@@ -1,34 +1,35 @@
-import { clamp, V } from "./mesh.js";
-import * as audio from "./sound.js";
-const el = (id) => document.getElementById(id);
-export const getBest = (i) => Number(audio.readKey("best-" + i)) || 0;
-const fixed = (n) => String(n).padStart(2, "0");
-export function format(seconds) {
-  const x = Math.round(seconds * 100);
-  return fixed(Math.floor(x / 6000)) + ":" + fixed(Math.floor(x / 100) % 60) + "." + fixed(x % 100);
-}
-export function button(id, icon, label) {
+import { clamp, V } from "./mesh.ts";
+import * as audio from "./sound.ts";
+import type { PerspectiveCamera } from "three";
+import type { Race } from "./race.ts";
+import { el, find } from "./dom.ts";
+import { format } from "./time.ts";
+export type Screen = "menu" | "race" | "pause" | "help" | "finish";
+export const getBest = (i: number) => Number(audio.readKey("best-" + i)) || 0;
+export function button(id: string, icon: string, label: string) {
   const btn = el(id);
   btn.setAttribute("aria-label", label);
   btn.title = label + " (" + (id === "sound" ? "M" : "F") + ")";
-  btn.querySelector("use").setAttribute("href", "#" + icon);
+  find<SVGUseElement>("use", btn).setAttribute("href", "#" + icon);
 }
-export function setScreen(name, race) {
-  document.activeElement?.blur();
+export function setScreen(name: Screen, race: Race) {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   document.body.dataset.screen = name;
   el("menu").hidden = name !== "menu";
   el("hud").hidden = name !== "race";
   el("overlay").hidden = name === "menu" || name === "race";
   el("overlay").scrollTop = 0;
-  document.querySelector(".tools").inert = !el("overlay").hidden;
+  find(".tools").inert = !el("overlay").hidden;
   el("info").hidden = name !== "help";
   el("results").hidden = name !== "finish";
   el("again").hidden = name === "help";
   el("home").hidden = name === "help";
   el("dismiss").hidden = name === "finish";
-  el("heading").textContent = { pause: "Paused", help: "How to play", finish: "Finish!" }[name] || "";
+  el("heading").textContent =
+    { menu: "", race: "", pause: "Paused", help: "How to play", finish: "Finish!" }[name] || "";
   el("subtitle").textContent = name === "help" ? "Island air racing" : race.course.name;
-  el("go").textContent = { pause: "Resume", help: "Play", finish: "Next course" }[name] || "";
+  el("go").textContent =
+    { menu: "", race: "", pause: "Resume", help: "Play", finish: "Next course" }[name] || "";
   el("again").textContent = name === "finish" ? "Race again" : "Restart";
   if (name === "race") {
     el("total").textContent = "/ " + race.gates.length;
@@ -38,7 +39,7 @@ export function setScreen(name, race) {
     if (race.course.motion) el("hint").textContent = "Blue rings move. Lead the target!";
   }
 }
-export function results(race) {
+export function results(race: Race) {
   const score = race.elapsed + race.penalty;
   const best = getBest(race.index),
     pb = !best || score < best;
@@ -51,7 +52,7 @@ export function results(race) {
   const label = document.createElement("strong");
   label.textContent = title + (pb ? " · New best!" : "");
   summary.append(label);
-  const rows = [
+  const rows: [string, string | number][] = [
     ["Rings", race.hits + " / " + race.gates.length],
     ["Perfect centers", race.perfect],
     ["Longest streak", race.longest],
@@ -67,13 +68,13 @@ export function results(race) {
     const row = document.createElement("div"),
       stat = document.createElement("b");
     row.textContent = label;
-    stat.textContent = value;
+    stat.textContent = String(value);
     row.append(stat);
     summary.append(row);
   }
 }
-let pop;
-export function notify(text, color = "#ffe43c", duration = 850) {
+let pop: Animation | undefined;
+export function notify(text: string, color = "#ffe43c", duration = 850) {
   const notice = el("notice");
   notice.style.color = color;
   notice.textContent = text;
@@ -89,14 +90,14 @@ export function notify(text, color = "#ffe43c", duration = 850) {
     { duration },
   );
 }
-export function hud(race, cam) {
+export function hud(race: Race, cam: PerspectiveCamera) {
   el("time").textContent = format(race.elapsed + race.penalty);
-  el("speed").textContent = Math.round(race.speed * 3.6);
-  el("hits").textContent = race.hits;
-  el("charge").firstElementChild.style.transform = "scaleX(" + race.boost + ")";
+  el("speed").textContent = String(Math.round(race.speed * 3.6));
+  el("hits").textContent = String(race.hits);
+  find("#charge b").style.transform = "scaleX(" + race.boost + ")";
   el("progress").style.transform = "scaleX(" + -race.pos.z / race.length + ")";
   el("turbo").style.filter = race.boosting ? "brightness(1.45)" : "";
-  el("hint").style.opacity = race.elapsed < 4 ? 1 : 0;
+  el("hint").style.opacity = race.elapsed < 4 ? "1" : "0";
   const gate = race.gates[race.stage],
     pos = race.pos;
   const ret = el("reticle"),

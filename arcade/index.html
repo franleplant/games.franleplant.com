@@ -74,60 +74,6 @@
       <p>Finish a race to save your time in this browser.</p>
       <div id="rows"></div>
     </dialog>
-    <script>
-      for (const block of document.querySelectorAll(".tracks")) {
-        const rail = block.querySelector(".rail");
-        const left = block.querySelector(".left"),
-          right = block.querySelector(".right");
-        const sync = () => {
-          left.disabled = rail.scrollLeft < 2;
-          right.disabled = rail.scrollWidth - rail.clientWidth - rail.scrollLeft < 2;
-        };
-        function slide(direction) {
-          const step = rail.children[1].offsetLeft - rail.children[0].offsetLeft;
-          rail.scrollBy({
-            left: direction * step * Math.max(1, Math.round(rail.clientWidth / step)),
-            behavior: "smooth",
-          });
-        }
-        left.onclick = () => slide(-1);
-        right.onclick = () => slide(1);
-        rail.addEventListener("scroll", sync);
-        new ResizeObserver(sync).observe(rail);
-        sync();
-      }
-      window.addEventListener("pageshow", () => {
-        const rows = document.getElementById("rows");
-        rows.replaceChildren();
-        let saved = false;
-        for (const card of document.querySelectorAll(".tile")) {
-          let time;
-          try {
-            time = Number(localStorage.getItem(card.dataset.key));
-          } catch {}
-          const link = document.createElement("a"),
-            mark = document.createElement("b");
-          link.href = card.href;
-          link.textContent = card.dataset.name;
-          mark.textContent = "--:--.--";
-          if (time > 0 && Number.isFinite(time)) {
-            saved = true;
-            const n = Math.round(time * 100),
-              pad = (v) => String(v).padStart(2, "0");
-            mark.textContent =
-              pad(Math.floor(n / 6000)) + ":" + pad(Math.floor(n / 100) % 60) + "." + pad(n % 100);
-            mark.className = "saved";
-          }
-          link.append(mark);
-          rows.append(link);
-        }
-        document.querySelector("#scores p").hidden = saved;
-      });
-      const scores = document.getElementById("scores");
-      document.getElementById("records").onclick = () => scores.showModal();
-      scores.onclick = (e) => {
-        if (e.target === scores) scores.close();
-      };
-    </script>
+    <!--script-->
   </body>
 </html>

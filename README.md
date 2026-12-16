@@ -21,15 +21,17 @@ Use `/sky-rush/?course=9` to link to an individual course. To fly offline, open 
 
 ## Development
 
-Use Node.js 22 or later. Run `npm ci`, `npm test`, and `npm run build`. Preview the committed site with `npm run serve` (Python 3) at http://127.0.0.1:4173/.
+Use Node.js 24 LTS (`nvm use`). Run `npm ci`, `npm test`, then `npm run build`. Run `npm run serve` to preview the site at http://127.0.0.1:4173/.
 
-The game lives in `src/`. Its routes and difficulty settings are in `src/courses.js`. The arcade home page lives in `arcade/`. Edit the source templates and rebuild to update the generated HTML in `site/`.
+All scripts are TypeScript. Node runs the build, preview server and tests directly. `npm test` runs strict type checking before the tests. The build bundles browser scripts into the static HTML.
+
+The game lives in `src/`. Its routes and difficulty settings are in `src/courses.ts`. The arcade home page lives in `arcade/`. Edit the source templates and rebuild to update the generated HTML in `site/`.
 
 ## Adding another game
 
-1. Put the browser-ready game in `site/<slug>/index.html` with its own assets. Use relative URLs and a link back to `../`.
+1. Write the game in TypeScript and put its browser-ready build in `site/<slug>/index.html` with its own assets. Use relative URLs and a link back to `../`.
 2. Add a wide landscape image at `site/covers/<slug>.jpg`.
-3. Add an entry with `slug`, `name`, `genre` and `description` to `arcade/catalog.js`. The course picker is optional.
+3. Add an entry with `slug`, `name`, `genre` and `description` to `arcade/catalog.ts`. The course picker is optional.
 4. Rebuild, test and commit the source and updated `site/` files.
 
 ## Deployment

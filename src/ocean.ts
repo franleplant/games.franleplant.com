@@ -1,9 +1,9 @@
 import * as T from "three";
-import { V } from "./mesh.js";
+import { V } from "./mesh.ts";
 
-import { skies } from "./skies.js";
-import { courses } from "./courses.js";
-export function makeOcean(course) {
+import { skies } from "./skies.ts";
+import { courses } from "./courses.ts";
+export function makeOcean(course: number) {
   const root = new T.Group();
   const time = { value: 0 };
   const colors = skies[course].colors.map((c) => new T.Color(c));
@@ -102,7 +102,7 @@ export function makeOcean(course) {
   return {
     root,
     fog: colors[2],
-    update(camera, t) {
+    update(camera: T.PerspectiveCamera, t: number) {
       water.position.z = sky.position.z = camera.position.z;
       sky.position.y = camera.position.y;
       if (course === 8)

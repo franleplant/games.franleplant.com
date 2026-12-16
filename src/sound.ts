@@ -1,20 +1,21 @@
-let ctx,
-  master,
-  hum,
-  wind,
-  engine,
+import type { Race } from "./race.ts";
+let ctx: AudioContext | undefined,
+  master: GainNode,
+  hum: GainNode,
+  wind: BiquadFilterNode,
+  engine: OscillatorNode,
   sequence = 0,
   step = 0;
-export function readKey(key) {
+export function readKey(key: string) {
   try {
     return localStorage.getItem("skyrush-" + key);
   } catch {
     return null;
   }
 }
-export function writeKey(key, value) {
+export function writeKey(key: string, value: number | boolean) {
   try {
-    localStorage.setItem("skyrush-" + key, value);
+    localStorage.setItem("skyrush-" + key, String(value));
   } catch {}
 }
 export let muted = readKey("muted") === "true";
@@ -56,7 +57,15 @@ export function toggle() {
   writeKey("muted", muted);
   if (!muted) play("tick");
 }
-function note(hz, delay, duration, vol, type = "sine", to = hz) {
+function note(
+  hz: number,
+  delay: number,
+  duration: number,
+  vol: number,
+  type: OscillatorType = "sine",
+  to = hz,
+) {
+  if (!ctx) return;
   const start = ctx.currentTime + delay;
   const osc = ctx.createOscillator(),
     gain = ctx.createGain();
@@ -71,23 +80,23 @@ function note(hz, delay, duration, vol, type = "sine", to = hz) {
   osc.start(start);
   osc.stop(start + duration + 0.01);
 }
-export function play(cue) {
+const sounds = {
+  tick: [620, 934],
+  go: [392, 494, 587, 784],
+  ring: [784, 1047],
+  perfect: [988, 1319, 1568],
+  miss: [235, 155],
+  finished: [523, 659, 784, 1047, 988, 1319, 1568],
+  boost: [165, 330],
+};
+export function play(cue: keyof typeof sounds) {
   if (!ctx || muted) return;
-  const sounds = {
-    tick: [620, 934],
-    go: [392, 494, 587, 784],
-    ring: [784, 1047],
-    perfect: [988, 1319, 1568],
-    miss: [235, 155],
-    finished: [523, 659, 784, 1047, 988, 1319, 1568],
-    boost: [165, 330],
-  };
   const timing = cue === "finished" ? 0.122 : 0.067;
   sounds[cue].forEach((f, i) =>
     note(f, i * timing, cue === "finished" ? 0.74 : 0.35, 0.34, "sine", cue === "miss" ? f * 0.6 : f),
   );
 }
-export function audioUpdate(flying, race) {
+export function audioUpdate(flying: boolean, race: Race) {
   if (!ctx) return;
   const t = ctx.currentTime;
   const rush = race.speed / race.course.base - 1;

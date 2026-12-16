@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { advance, courses, createRace } from "./src/race.js";
+import { advance, courses, createRace } from "./src/race.ts";
 
 const idle = { x: 0, y: 0, boost: false };
 const timestep = 1 / 120;
-function steer(delta, velocity) {
+function steer(delta: number, velocity: number) {
   const remaining = delta - velocity / 11;
   return Math.abs(remaining) > 0.32 ? Math.sign(remaining) : 0;
 }
@@ -73,11 +73,10 @@ test("Blue gates move on race time and reset on a retry", () => {
 });
 
 test("All moving rings stay inside the flight corridor", () => {
-  for (const [i, c] of courses.entries()) {
+  for (const c of courses) {
     if (!c.motion) continue;
-    const race = createRace(i);
     const [dx, dy] = c.motion;
-    for (const g of race.course.route.slice(1)) {
+    for (const g of c.route.slice(1)) {
       assert.ok(Math.abs(g[0]) + dx <= 35);
       assert.ok(g[1] - dy >= 12.2 && g[1] + dy <= 48);
     }

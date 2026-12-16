@@ -1,8 +1,17 @@
-export function controls(el, screen, actions) {
-  const keys = new Set();
+import { el, find } from "./dom.ts";
+import type { Screen } from "./ui.ts";
+import type { Axes } from "./race.ts";
+type Actions = Record<"mute" | "full" | "pause" | "resume" | "menu" | "start", () => void> & {
+  change: (delta: number) => void;
+};
+type Drag = { id: number; x: number; y: number; dx: number; dy: number };
+export function controls(screen: () => Screen, actions: Actions) {
+  const keys = new Set<string>();
   const pad = el("padbase");
-  const down = (...codes) => codes.some((c) => keys.has(c));
-  let drag, boostId;
+  const down = (...codes: string[]) => codes.some((c) => keys.has(c));
+  let drag: Drag | null = null,
+    boostId: number | null = null;
+  const stick = find("div", pad);
   window.addEventListener("keydown", (e) => {
     if (e.metaKey || e.altKey || e.ctrlKey) return;
     const state = screen();
@@ -49,22 +58,23 @@ export function controls(el, screen, actions) {
     const scale = Math.max(48, Math.hypot(x, y));
     drag.dx = x / scale;
     drag.dy = y / scale;
-    pad.firstElementChild.style.transform = "translate(" + drag.dx * 40 + "px," + drag.dy * 40 + "px)";
+    stick.style.transform = "translate(" + drag.dx * 40 + "px," + drag.dy * 40 + "px)";
   });
-  el("turbo").addEventListener("pointerdown", (e) => {
+  const turbo = el("turbo");
+  turbo.addEventListener("pointerdown", (e) => {
     if (boostId != null) return;
     boostId = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    turbo.setPointerCapture(e.pointerId);
     e.preventDefault();
   });
-  function release(e) {
+  function release(e: PointerEvent) {
     if (e.pointerId === drag?.id) {
       drag = null;
       pad.style.display = "none";
     }
     if (e.pointerId === boostId) boostId = null;
   }
-  for (const event of ["pointercancel", "pointerup", "lostpointercapture"])
+  for (const event of ["pointercancel", "pointerup", "lostpointercapture"] as const)
     window.addEventListener(event, release);
   window.addEventListener("blur", () => {
     if (screen() === "race") actions.pause();
@@ -73,7 +83,7 @@ export function controls(el, screen, actions) {
     if (document.hidden && screen() === "race") actions.pause();
   });
   return {
-    read() {
+    read(): Axes {
       const x = Number(down("ArrowRight", "KeyD")) - Number(down("ArrowLeft", "KeyA"));
       const y = Number(down("ArrowDown", "KeyS")) - Number(down("ArrowUp", "KeyW"));
       return { x: x || drag?.dx || 0, y: y || drag?.dy || 0, boost: down("Space") || boostId != null };

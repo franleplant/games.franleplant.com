@@ -1,17 +1,17 @@
 import * as T from "three";
-import { V, random, TAU, clamp, damp, Batch, halo } from "./mesh.js";
+import { V, random, TAU, clamp, damp, Batch, halo } from "./mesh.ts";
 
-import { courses, moving, placeGate } from "./courses.js";
+import { courses, moving, placeGate } from "./courses.ts";
 export { courses };
-export function layout(i) {
-  const c = courses[i],
-    rng = random(c.seed);
+export function layout(i: number) {
+  const c = courses[i];
   if (c.route)
     return c.route.map(([x, y], j) => {
       const p = V(x, y, -55 - j * c.space);
       placeGate(p, c, j, 0);
       return p;
     });
+  const rng = random(c.seed);
   const gates = [V(0, 15, -55), V(-11, 18, -55 - c.space), V(-22, 26, -55 - 2 * c.space)];
   const low = 14,
     high = 42;
@@ -29,10 +29,10 @@ export function layout(i) {
   }
   return gates;
 }
-export function createRace(index) {
+export function createRace(index: number) {
   const course = courses[index],
     gates = layout(index);
-  const length = -gates.at(-1).z;
+  const length = -gates[gates.length - 1].z;
   const times = course.motion
     ? [1.065, 1.23, 1.5]
     : course.route
@@ -61,7 +61,10 @@ export function createRace(index) {
     longest: 0,
   };
 }
-export function advance(race, axes, dt) {
+export type Race = ReturnType<typeof createRace>;
+export type Crossing = NonNullable<ReturnType<typeof advance>>;
+export type Axes = { x: number; y: number; boost: boolean };
+export function advance(race: Race, axes: Axes, dt: number) {
   const { pos, course } = race;
   if (race.boost > 0.18 || !axes.boost) race.exhausted = false;
   const boost = axes.boost && !race.exhausted && race.boost > 0;
@@ -111,11 +114,11 @@ export function advance(race, axes, dt) {
   return { gate, hit, perfect, finished: race.stage === race.gates.length };
 }
 
-function gateModel(radius, finish, night, mobile = false) {
+function gateModel(radius: number, finish: boolean, night = false, mobile = false) {
   const root = new T.Group(),
     r = radius,
     b = new Batch();
-  const torus = (color, radius, width, start = 0, length = TAU) => {
+  const torus = (color: number, radius: number, width: number, start = 0, length = TAU) => {
     const geo = new T.TorusGeometry(radius, width, 10, Math.ceil((112 * length) / TAU), length);
     geo.rotateZ(start);
     b.add(geo, color);
@@ -153,7 +156,7 @@ function gateModel(radius, finish, night, mobile = false) {
   root.add(anim);
   return root;
 }
-export function raceArt(race) {
+export function raceArt(race: Race) {
   const root = new T.Group();
   const { course } = race;
   const regular = gateModel(course.radius, false, course.night);
@@ -162,7 +165,7 @@ export function raceArt(race) {
     const m =
       j === race.gates.length - 1
         ? gateModel(course.radius, true, course.night, moving(course, j))
-        : (moving(course, j) ? drifter : regular).clone();
+        : (drifter && moving(course, j) ? drifter : regular).clone();
     m.position.copy(p);
     root.add(m);
     return m;
@@ -192,12 +195,12 @@ export function raceArt(race) {
   let burst = 0;
   return {
     root,
-    flash(event) {
+    flash(event: Crossing) {
       if (!event.hit) return;
       burst = 0.77;
       sparks.position.copy(event.gate);
     },
-    update(race, t, dt, menu) {
+    update(race: Race, t: number, dt: number, menu: boolean) {
       rings.forEach((m, i) => {
         m.visible = i >= race.stage && i < race.stage + (menu ? 2 : 4);
         m.position.copy(race.gates[i]);

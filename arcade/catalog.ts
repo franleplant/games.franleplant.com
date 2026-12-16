@@ -1,6 +1,14 @@
-import { courses } from "../src/courses.js";
+import { courses } from "../src/courses.ts";
 
-export const games = [
+type Game = {
+  slug: string;
+  name: string;
+  genre: string;
+  description: string;
+  courses?: ReadonlyArray<{ name: string; difficulty: string; count: number }>;
+  scoreKey?: string;
+};
+export const games: Game[] = [
   {
     slug: "sky-rush",
     name: "Sky Rush",
@@ -11,7 +19,7 @@ export const games = [
   },
 ];
 
-function tracks(game) {
+function tracks(game: Game) {
   if (!game.courses) return "";
   return `<section class="tracks" aria-label="${game.name} course selection">
     <div class="rail-head">

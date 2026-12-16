@@ -1,5 +1,5 @@
 import * as T from "three";
-import { Batch, V, TAU, halo, spriteMap } from "./mesh.js";
+import { Batch, V, TAU, halo, spriteMap } from "./mesh.ts";
 
 const red = 0xec171c,
   dark = 0x142641,
@@ -8,7 +8,8 @@ const red = 0xec171c,
   gold = 0xffb820;
 const half = Math.PI / 2;
 
-function skin(b, axis, sections, segments = 28) {
+type Section = [position: number, width: number, height: number, z: number, y: number, color?: number];
+function skin(b: Batch, axis: "body" | "wing" | "fin", sections: Section[], segments = 28) {
   const rings = sections.map(([at, r, h, z, y]) =>
     Array.from({ length: segments }, (_, i) => {
       const a = (i * TAU) / segments,
@@ -25,12 +26,12 @@ function skin(b, axis, sections, segments = 28) {
       let k = (j + 1) % segments;
       ids.push(j, k, k + segments, j, k + segments, j + segments);
     }
-    b.faces([...rings[i - 1], ...rings[i]], ids, sections[i][5], false);
+    b.faces([...rings[i - 1], ...rings[i]], ids, sections[i][5] ?? red, false);
   }
 }
-function wings(b) {
+function wings(b: Batch) {
   for (const sign of [-1, 1]) {
-    let points = [
+    const points: Section[] = [
       [0.12, 0.194, 1, -0.46, -0.14],
       [1.22, 0.157, 0.97, -0.44, -0.1, red],
       [2.63, 0.115, 0.818, -0.37, -0.04, red],
@@ -42,10 +43,10 @@ function wings(b) {
       [4.36, 0.033, 0.363, -0.3, 0.04, red],
       [4.4, 0, 0, -0.3, 0.045, red],
     ];
-    function surface(sections) {
+    function surface(sections: Section[]) {
       if (sign < 0)
         sections = sections
-          .map(([x, ...values], i) => [-x, ...values.slice(0, 4), sections[i + 1]?.[5]])
+          .map<Section>(([x, w, h, z, y], i) => [-x, w, h, z, y, sections[i + 1]?.[5]])
           .reverse();
       skin(b, "wing", sections);
     }
@@ -66,8 +67,8 @@ function wings(b) {
     b.ball(dark, sign * 0.726, -0.05, -1.73, 0.079, 0.113, 0.159);
   }
 }
-function fuselage(b) {
-  const sections = [
+function fuselage(b: Batch) {
+  const sections: Section[] = [
     [-2.42, 0.34, 0.34, 0, 0],
     [-2.36, 0.609, 0.61, 0, 0, dark],
     [-2.29, 0.716, 0.714, 0, 0, red],
@@ -99,7 +100,7 @@ function fuselage(b) {
     b.faces(pts, indices, ivory, false);
   }
   skin(b, "fin", [
-    [0.18, 0.784, 0.096, 2.15],
+    [0.18, 0.784, 0.096, 2.15, 0],
     [0.455, 0.702, 0.09, 2.255, 0, red],
     [0.82, 0.579, 0.076, 2.435, 0, red],
     [1.13, 0.464, 0.066, 2.558, 0, red],
@@ -118,7 +119,16 @@ function fuselage(b) {
     b.rock(0xdad6ce, 0.779 * Math.sin(a), 0.77 * Math.cos(a), -1.936, 0.022, 0.022, 0.022);
   }
 }
-function decal(object, x, y, z, ry, rx, size, content) {
+function decal(
+  object: T.Object3D,
+  x: number,
+  y: number,
+  z: number,
+  ry: number,
+  rx: number,
+  size: number,
+  content: string,
+) {
   const map = spriteMap((c, n) => {
     c.font = "italic 900 166px Arial, sans-serif";
     c.textAlign = "center";
@@ -134,7 +144,7 @@ function decal(object, x, y, z, ry, rx, size, content) {
   label.rotation.set(rx, ry, 0);
   object.add(label);
 }
-function wingMark(plane) {
+function wingMark(plane: T.Group) {
   const map = spriteMap((c) => {
     c.fillStyle = "#fff9de";
     c.beginPath();

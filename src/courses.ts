@@ -1,4 +1,28 @@
-export const courses = [
+import type { Vector3 } from "three";
+
+type Gate = [x: number, y: number];
+type MovingRoute = {
+  route: Gate[];
+  motion: [x: number, y: number, rate: number];
+  driftEvery: number;
+  seed?: never;
+};
+type Fixed = { motion?: never; driftEvery?: never };
+type CourseSpec = {
+  name: string;
+  difficulty: "Rookie" | "Sport" | "Pro" | "Expert" | "Ace";
+  base: number;
+  radius: number;
+  space: number;
+  night?: boolean;
+} & (
+  | ({ seed: number; count: number; route?: never } & Fixed)
+  | ({ route: Gate[]; seed?: never } & Fixed)
+  | MovingRoute
+);
+
+export type Course = CourseSpec & { count: number };
+const specs: CourseSpec[] = [
   { name: "Palm Bay", difficulty: "Rookie", count: 16, base: 30, radius: 8, space: 98, seed: 98 },
   { name: "Ember Coast", difficulty: "Rookie", count: 18, base: 33, radius: 7.4, space: 94, seed: 474 },
   {
@@ -241,14 +265,15 @@ export const courses = [
       [16, 27],
     ],
   },
-].map((course) => ({ ...course, count: course.route?.length ?? course.count }));
+];
+export const courses: Course[] = specs.map((c) => (c.route ? { ...c, count: c.route.length } : c));
 
-export function moving(course, i) {
+export function moving(course: Course, i: number) {
   return Boolean(course.motion && i > 0 && i % course.driftEvery === 0);
 }
 
-export function placeGate(point, course, i, elapsed) {
-  if (!moving(course, i)) return;
+export function placeGate(point: Vector3, course: Course, i: number, elapsed: number) {
+  if (!course.motion || !moving(course, i)) return;
   const [x, y] = course.route[i];
   const [dx, dy, rate] = course.motion;
   const phase = elapsed * rate + i * 2.07;

@@ -1,7 +1,7 @@
 import * as T from "three";
-import { TAU, V, random } from "./mesh.js";
+import { TAU, V, random } from "./mesh.ts";
 
-function ribbon(parent, side) {
+function ribbon(parent: T.Scene, side: number) {
   const n = 30;
   const geom = new T.BufferGeometry(),
     idx = [];
@@ -25,8 +25,8 @@ function ribbon(parent, side) {
   const mesh = new T.Mesh(geom, material);
   mesh.frustumCulled = false;
   parent.add(mesh);
-  return function update(plane, reset, power) {
-    const v = history.pop();
+  return function update(plane: T.Object3D, reset: boolean, power: number) {
+    const v = history.pop()!;
     v.set(side * 4.23, 0.045, -0.12).applyMatrix4(plane.matrixWorld);
     if (reset) for (const p of history) p.copy(v);
     history.unshift(v);
@@ -40,7 +40,7 @@ function ribbon(parent, side) {
     pos.needsUpdate = true;
   };
 }
-export function makeWake(scene, cam) {
+export function makeWake(scene: T.Scene, cam: T.Camera) {
   const rand = random(7819);
   const ribbons = [ribbon(scene, 1), ribbon(scene, -1)];
   const lines = new T.BufferGeometry();
@@ -59,7 +59,7 @@ export function makeWake(scene, cam) {
     const a = rand() * TAU;
     return [Math.cos(a) * 9, Math.sin(a) * 7, rand() * 60, rand() * 3 + 1];
   });
-  return function update(plane, reset, power, t) {
+  return function update(plane: T.Object3D, reset: boolean, power: number, t: number) {
     plane.updateMatrixWorld();
     for (const trail of ribbons) trail(plane, reset, power);
     rush.visible = power > 0.03;

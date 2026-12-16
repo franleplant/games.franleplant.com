@@ -1,16 +1,18 @@
-import { skies } from "./skies.js";
-import { courses } from "./courses.js";
-import { landmarks } from "./landmarks.js";
+import { skies } from "./skies.ts";
+import { courses } from "./courses.ts";
+import { landmarks } from "./landmarks.ts";
 import * as T from "three";
-import { Batch, TAU, V, random, halo } from "./mesh.js";
+import { Batch, TAU, V, random, halo } from "./mesh.ts";
 
 const white = 0xfff9e7,
   navy = 0x203854,
   coral = 0xf33628;
 const leaves = [0x449738, 0x72be31, 0x2a9a50, 0x9bca36, 0x147a43];
 const rocks = [0x95684e, 0x765650, 0xba835c, 0xb88764, 0x6d5858];
-const pick = (rng, opts) => opts[Math.floor(rng() * opts.length)];
-const at = (x, y, z, a, r) => V(x + Math.sin(a) * r, y, z + Math.cos(a) * r);
+type Random = () => number;
+const pick = (rng: Random, opts: number[]) => opts[Math.floor(rng() * opts.length)];
+const at = (x: number, y: number, z: number, a: number, r: number) =>
+  V(x + Math.sin(a) * r, y, z + Math.cos(a) * r);
 const shoreMaterial = new T.MeshBasicMaterial({
   vertexColors: true,
   transparent: true,
@@ -18,7 +20,15 @@ const shoreMaterial = new T.MeshBasicMaterial({
   side: T.DoubleSide,
 });
 
-function shore(root, x, z, r, depth, night, rand) {
+function shore(
+  root: T.Group,
+  x: number,
+  z: number,
+  r: number,
+  depth: number,
+  night: boolean,
+  rand: Random,
+) {
   const points = [],
     colors = [],
     triangles = [],
@@ -54,7 +64,7 @@ function shore(root, x, z, r, depth, night, rand) {
   surf.renderOrder = -1;
   root.add(surf);
 }
-function palm(b, x, y, z, h, rand) {
+function palm(b: Batch, x: number, y: number, z: number, h: number, rand: Random) {
   const a = rand() * TAU;
   let p = V(x, y - 0.24, z);
   for (let j = 1; j <= 5; j++) {
@@ -94,7 +104,7 @@ function palm(b, x, y, z, h, rand) {
   }
   b.rock(0x754831, p.x, p.y - 0.13, p.z, 0.32, 0.24, 0.32);
 }
-function lighthouse(root, b, x, y, z, night) {
+function lighthouse(root: T.Group, b: Batch, x: number, y: number, z: number, night: boolean) {
   b.cyl(0x63535b, x, y + 0.35, z, 3.93, 4, 0.85, 16);
   b.cyl(white, x, y + 1, z, 3.64, 3.64, 0.65, 16);
   for (let i = 0; i < 5; i++) {
@@ -128,7 +138,7 @@ function lighthouse(root, b, x, y, z, night) {
   for (const sign of [-1, 1])
     b.box(coral, x + 4.36 + sign * 1.33, y + 4, z, 3.36, 0.52, 6.21, 0, 0, -sign * 0.43);
 }
-function peak(b, x, y, z, r, h, rand) {
+function peak(b: Batch, x: number, y: number, z: number, r: number, h: number, rand: Random) {
   const col = pick(rand, rocks);
   b.rock(col, x, y, z, r, h, r * 0.89, rand() * TAU);
   b.rock(pick(rand, leaves), x, y + 0.77 * h, z, r * 0.78, h * 0.31, r * 0.73, rand() * TAU);
@@ -137,7 +147,16 @@ function peak(b, x, y, z, r, h, rand) {
     b.rock(pick(rand, leaves), p.x, p.y, p.z, 0.36 * r, 0.21 * h, 0.34 * r, i);
   }
 }
-function island(root, rand, x, z, r, h, type, night) {
+function island(
+  root: T.Group,
+  rand: Random,
+  x: number,
+  z: number,
+  r: number,
+  h: number,
+  type: string,
+  night: boolean,
+) {
   const b = new Batch(),
     depth = r * 0.87;
   shore(root, x, z, r, depth, night, rand);
@@ -210,7 +229,7 @@ function island(root, rand, x, z, r, h, type, night) {
   obj.position.set(x, 0, z);
   root.add(obj);
 }
-function boat(root, x, z, rand, c) {
+function boat(root: T.Group, x: number, z: number, rand: Random, c: number) {
   const b = new Batch();
   b.box(navy, 0, 0.42, 0, 1.83, 0.91, 5.43);
   b.box(white, 0, 0.83, 0, 1.92, 0.58, 5.52);
@@ -229,7 +248,7 @@ function boat(root, x, z, rand, c) {
   obj.rotation.y = -0.58 - rand() * 1.2;
   root.add(obj);
 }
-function balloon(root, x, y, z, c) {
+function balloon(root: T.Group, x: number, y: number, z: number, c: number) {
   const b = new Batch();
   for (let j = 0; j < 12; j++) {
     const geom = new T.SphereGeometry(1, 3, 15, (j * TAU) / 12, TAU / 12);
@@ -245,7 +264,7 @@ function balloon(root, x, y, z, c) {
   root.add(obj);
   return obj;
 }
-function clouds(rand, course) {
+function clouds(rand: Random, course: number) {
   const b = new Batch();
   const c = skies[course].cloud;
   for (let i = 0; i < (course >= 6 ? 17 : 54); i++) {
@@ -277,15 +296,16 @@ function clouds(rand, course) {
   });
   return b.mesh(cloudMaterial, false);
 }
-export function makeWorld(course, distance) {
+export function makeWorld(course: number, distance: number) {
   const root = new T.Group(),
     rand = random(83 + course * 16);
-  const night = courses[course].night;
+  const night = courses[course].night ?? false;
   const animate = landmarks(root, course, distance);
   const skyClouds = clouds(rand, course);
   root.add(skyClouds);
-  const balloons = [];
-  const isle = (x, z, r, h, type) => island(root, rand, x, z, r, h, type, night);
+  const balloons: T.Mesh[] = [];
+  const isle = (x: number, z: number, r: number, h: number, type = "") =>
+    island(root, rand, x, z, r, h, type, night);
   if (course <= 3) {
     isle(36, -95, 23, 0, "beacon");
     isle(-58, -35, 19, 5);
@@ -356,7 +376,7 @@ export function makeWorld(course, distance) {
         ),
       );
   }
-  const birds = [];
+  const birds: T.Object3D[] = [];
   for (let i = 0; course < 6 && i < 8; i++) {
     const bird = new T.Group();
     for (const s of [-1, 1]) {
@@ -380,7 +400,7 @@ export function makeWorld(course, distance) {
   const fixed = root.children.filter((obj) => obj !== skyClouds && !birds.includes(obj));
   return {
     root,
-    update(camera, t) {
+    update(camera: T.Camera, t: number) {
       animate(t);
       for (const obj of fixed) {
         const d = camera.position.z - obj.position.z;

@@ -6,14 +6,21 @@
     "three": "^0.180.0"
   },
   "scripts": {
-    "build": "node build.mjs",
-    "test": "node --test race.test.js",
-    "serve": "python3 -m http.server 4173 --bind 127.0.0.1 --directory site"
+    "build": "node build.ts",
+    "test": "npm run typecheck && node --test race.test.ts",
+    "serve": "node serve.ts",
+    "typecheck": "tsc --noEmit"
   },
   "name": "sky-rush",
   "private": true,
   "type": "module",
   "devDependencies": {
-    "prettier": "^3.6.2"
+    "@types/node": "^24.19.5",
+    "@types/three": "^0.180.0",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": "24.x"
   }
 }

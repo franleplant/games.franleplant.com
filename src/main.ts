@@ -1,18 +1,21 @@
 import * as T from "three";
-import { V, clamp, lerp, damp } from "./mesh.js";
-import { makePlane } from "./plane.js";
-import { skies } from "./skies.js";
-import { makeOcean } from "./ocean.js";
-import { makeWorld } from "./islands.js";
-import { createRace, raceArt, advance, courses } from "./race.js";
+import { V, clamp, lerp, damp } from "./mesh.ts";
+import { makePlane } from "./plane.ts";
+import { skies } from "./skies.ts";
+import { makeOcean } from "./ocean.ts";
+import { makeWorld } from "./islands.ts";
+import { createRace, raceArt, advance, courses } from "./race.ts";
 
-import * as audio from "./sound.js";
-import { controls } from "./controls.js";
-import { makeWake } from "./wake.js";
-import { getBest, format, setScreen, results, notify, hud, button } from "./ui.js";
+import * as audio from "./sound.ts";
+import { controls } from "./controls.ts";
+import { makeWake } from "./wake.ts";
+import { getBest, setScreen, results, notify, hud, button } from "./ui.ts";
 
-const el = (id) => document.getElementById(id);
-const canvas = el("world");
+import { el, find } from "./dom.ts";
+import { format } from "./time.ts";
+import type { Screen } from "./ui.ts";
+import type { Race, Crossing } from "./race.ts";
+const canvas = find<HTMLCanvasElement>("#world");
 const gl = canvas.getContext("webgl2", {
   antialias: true,
   alpha: false,
@@ -37,12 +40,12 @@ light.shadow.normalBias = 0.075;
 light.shadow.bias = -0.00018;
 const { plane, prop } = makePlane();
 scene.add(ambient, light, light.target, plane, cam);
-let world,
-  ocean,
-  art,
-  race,
+let world: ReturnType<typeof makeWorld>,
+  ocean: ReturnType<typeof makeOcean>,
+  art: ReturnType<typeof raceArt>,
+  race: Race,
   level = 0,
-  screen = "menu",
+  screen: Screen = "menu",
   clock = 0;
 let quality = 1;
 function resize() {
@@ -55,10 +58,10 @@ function resize() {
 }
 addEventListener("resize", resize);
 resize();
-function changeCourse(i) {
+function changeCourse(i: number) {
   level = (i + courses.length) % courses.length;
   race = createRace(level);
-  const two = (n) => String(n).padStart(2, "0");
+  const two = (n: number) => String(n).padStart(2, "0");
   el("number").textContent = "Course " + two(level + 1) + " / " + two(courses.length);
   el("difficulty").textContent = race.course.difficulty + " · " + race.course.count + " rings";
   if (location.protocol !== "file:") history.replaceState(null, "", "?course=" + (level + 1));
@@ -76,7 +79,7 @@ function changeCourse(i) {
   ambient.groundColor.set(theme.ground);
   scene.add(world.root, ocean.root, art.root);
 }
-function menuView(t) {
+function menuView(t: number) {
   const aspect = cam.aspect,
     portrait = aspect <= 1;
   cam.fov = portrait ? 64 : 49;
@@ -100,13 +103,16 @@ function menuView(t) {
     "YXZ",
   );
 }
-function dispose(root) {
+function dispose(root: T.Group) {
   scene.remove(root);
-  const materials = new Set();
+  const materials = new Set<T.Material>();
   root.traverse((o) => {
-    if (o.geometry && !o.isSprite) o.geometry.dispose();
-    if (o.material) materials.add(o.material);
-    if (o.isInstancedMesh) o.dispose();
+    if (o instanceof T.Mesh || o instanceof T.Line || o instanceof T.Sprite) {
+      if (!(o instanceof T.Sprite)) o.geometry.dispose();
+      for (const material of Array.isArray(o.material) ? o.material : [o.material])
+        materials.add(material);
+    }
+    if (o instanceof T.InstancedMesh) o.dispose();
   });
   for (const mat of materials) mat.dispose();
 }
@@ -120,7 +126,7 @@ let intro = 0,
   roll = 0,
   power = 0,
   resetTrail = true;
-function show(name) {
+function show(name: Screen) {
   screen = name;
   input.reset();
   setScreen(screen, race);
@@ -151,7 +157,7 @@ function resume() {
   show("race");
   audio.play("tick");
 }
-function change(by) {
+function change(by: number) {
   audio.unlock();
   audio.play("tick");
   changeCourse(level + by);
@@ -180,7 +186,7 @@ document.addEventListener("fullscreenchange", () =>
     document.fullscreenElement ? "Exit full screen" : "Full screen",
   ),
 );
-const input = controls(el, () => screen, { start, menu, pause, resume, change, mute, full });
+const input = controls(() => screen, { start, menu, pause, resume, change, mute, full });
 el("start").onclick = el("again").onclick = start;
 el("help").onclick = () => {
   audio.unlock();
@@ -197,13 +203,13 @@ el("stop").onclick = pause;
 el("sound").onclick = mute;
 el("fullscreen").onclick = full;
 el("home").onclick = menu;
-document.querySelector(".next").onclick = () => change(1);
-document.querySelector(".previous").onclick = () => change(-1);
+find(".next").onclick = () => change(1);
+find(".previous").onclick = () => change(-1);
 updateSound();
 const initial = Number(new URLSearchParams(location.search).get("course")) - 1;
 el("arcade").hidden = location.protocol === "file:";
 changeCourse(Number.isInteger(initial) && courses[initial] ? initial : 0);
-function crossing(event) {
+function crossing(event: Crossing) {
   art.flash(event);
   if (event.finished) {
     show("finish");
@@ -218,7 +224,7 @@ function crossing(event) {
     audio.play("miss");
   }
 }
-function tick(dt) {
+function tick(dt: number) {
   if (intro > 0) {
     intro = Math.max(0, intro - dt);
     if (!intro) {
@@ -238,7 +244,7 @@ function tick(dt) {
   power = damp(power, race.boosting ? 1 : 0, 5, dt);
   roll = damp(roll, -race.vx * 0.034, 7, dt);
 }
-function chase(t) {
+function chase(t: number) {
   const { pos, vx, vy } = race;
   const narrow = cam.aspect < 1;
   const distance = narrow ? 16.5 : 12.8;
@@ -271,7 +277,7 @@ function chase(t) {
 }
 let last = performance.now(),
   slow = 0;
-function adjustQuality(dt) {
+function adjustQuality(dt: number) {
   if (document.hidden || quality < 0.65) return;
   slow = dt > 0.036 ? slow + 1 : Math.max(0, slow - 1);
   if (slow < 24) return;
@@ -280,7 +286,7 @@ function adjustQuality(dt) {
   if (quality < 0.65) renderer.shadowMap.enabled = false;
   resize();
 }
-function frame(now) {
+function frame(now: number) {
   requestAnimationFrame(frame);
   const dt = clamp((now - last) / 1000, 0, 0.12);
   last = now;

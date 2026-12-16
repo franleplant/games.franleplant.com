@@ -1,2 +1,2 @@
 site/index.html linguist-generated=true -diff
-site/sky-rush/index.html linguist-generated=true -diff
+site/*/index.html linguist-generated=true -diff

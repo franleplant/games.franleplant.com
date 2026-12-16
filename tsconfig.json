@@ -12,5 +12,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["*.ts", "src/**/*.ts", "arcade/**/*.ts"]
+  "include": ["*.ts", "src/**/*.ts", "arcade/**/*.ts", "games/**/*.ts"]
 }

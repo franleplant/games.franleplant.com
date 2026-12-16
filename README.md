@@ -29,10 +29,10 @@ The game lives in `src/`. Its routes and difficulty settings are in `src/courses
 
 ## Adding another game
 
-1. Write the game in TypeScript and put its browser-ready build in `site/<slug>/index.html` with its own assets. Use relative URLs and a link back to `../`.
-2. Add a wide landscape image at `site/covers/<slug>.jpg`.
-3. Add an entry with `slug`, `name`, `genre` and `description` to `arcade/catalog.ts`. The course picker is optional.
-4. Rebuild, test and commit the source and updated `site/` files.
+1. Create `games/<slug>/` using lowercase letters, digits and hyphens. Put your TypeScript entry point in `main.ts`, styles in `styles.css` and a wide landscape preview in `cover.jpg`.
+2. In `index.html`, include `<!--style-->` in the head, `<!--script-->` at the end of the body and a link back to `../`.
+3. Add `game.json` with three text fields, `name`, `genre` and `description`. The build uses this file to discover the game.
+4. Run `npm test` and `npm run build`. The arcade lists the game automatically and the bundled page is in `site/<slug>/index.html`. Check it with `npm run serve` and commit the source and generated files together.
 
 ## Deployment
 

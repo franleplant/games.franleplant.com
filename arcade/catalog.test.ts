@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { library, readGame } from "./catalog.ts";
+
+const details = { name: 'Sun & "Moon"', genre: "Puzzle", description: "Find <three> stars." };
+
+test("The gallery links each game and keeps all Sky Rush course links and records", () => {
+  const slugs = ["puzzle", "a-new-game", "game-3"];
+  const html = library(slugs.map((slug) => readGame(slug, details)));
+  for (const slug of slugs) {
+    assert.ok(html.includes(`href="${slug}/"`));
+    assert.ok(html.includes(`src="${slug}/cover.jpg"`));
+  }
+  assert.ok(html.includes("Play Sun &amp; &quot;Moon&quot;"));
+  assert.ok(html.includes("Find &lt;three&gt; stars."));
+  for (let index = 0; index < 9; index++) {
+    assert.ok(html.includes(`href="sky-rush/?course=${index + 1}" data-key="skyrush-best-${index}"`));
+  }
+});
+
+test("Only publishable game names and complete metadata are accepted", () => {
+  for (const slug of ["sky-rush", "covers", "../", "bad name"]) {
+    assert.throws(() => readGame(slug, details), /directory/);
+  }
+  for (const key of Object.keys(details)) {
+    assert.throws(() => readGame("test", { ...details, [key]: " " }), new RegExp(key));
+  }
+});
+
+test("Without extra games the index still lets you play Sky Rush", () => {
+  const html = library([]);
+  assert.ok(html.includes('href="sky-rush/"'));
+  assert.ok(!html.includes('class="shelf"'));
+});

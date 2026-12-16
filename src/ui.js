@@ -33,8 +33,8 @@ export function setScreen(name, race) {
   if (name === "race") {
     el("total").textContent = "/ " + race.gates.length;
     el("hint").innerHTML = matchMedia("(pointer: coarse)").matches
-      ? "Drag to steer &nbsp; • &nbsp; Hold ⚡ to boost"
-      : '<span class="keys">WASD</span> or drag to steer <span class="keys">Space</span> Boost';
+      ? "Drag down to climb &nbsp; • &nbsp; Hold ⚡ to boost"
+      : '<span class="keys">S ↓</span> Climb <span class="keys">W ↑</span> Dive <span class="keys">Space</span> Boost';
   }
 }
 export function results(race) {

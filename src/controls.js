@@ -48,8 +48,8 @@ export function controls(el, screen, actions) {
       y = e.clientY - drag.y;
     const scale = Math.max(48, Math.hypot(x, y));
     drag.dx = x / scale;
-    drag.dy = -y / scale;
-    pad.firstElementChild.style.transform = "translate(" + drag.dx * 40 + "px," + -drag.dy * 40 + "px)";
+    drag.dy = y / scale;
+    pad.firstElementChild.style.transform = "translate(" + drag.dx * 40 + "px," + drag.dy * 40 + "px)";
   });
   el("turbo").addEventListener("pointerdown", (e) => {
     if (boostId != null) return;
@@ -75,7 +75,7 @@ export function controls(el, screen, actions) {
   return {
     read() {
       const x = Number(down("ArrowRight", "KeyD")) - Number(down("ArrowLeft", "KeyA"));
-      const y = Number(down("ArrowUp", "KeyW")) - Number(down("ArrowDown", "KeyS"));
+      const y = Number(down("ArrowDown", "KeyS")) - Number(down("ArrowUp", "KeyW"));
       return { x: x || drag?.dx || 0, y: y || drag?.dy || 0, boost: down("Space") || boostId != null };
     },
     reset() {

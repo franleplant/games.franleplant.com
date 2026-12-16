@@ -689,3 +689,55 @@ b {
     margin: 8px auto 0;
   }
 }
+
+#difficulty {
+  font-size: 0.48em;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #d3f5ff;
+}
+#arcade {
+  position: absolute;
+  left: var(--edge);
+  top: var(--edge);
+  border: 2px solid #ffffffba;
+  border-radius: 24px;
+  padding: 9px 15px 9px 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: clamp(14px, 1.8vmin, 19px);
+  line-height: 1;
+  background: #073764ad;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: white;
+  box-shadow: 0 3px 0 #06325752;
+}
+#arcade svg {
+  transform: rotate(180deg);
+  width: 1em;
+  height: 1em;
+}
+#arcade:hover {
+  background: var(--ink);
+}
+@media (max-aspect-ratio: 1/1) {
+  #arcade {
+    left: auto;
+    right: calc(var(--edge) + 93px);
+    font-size: 13px;
+  }
+  .courses {
+    bottom: 2.6%;
+  }
+  .intro {
+    top: 30%;
+  }
+}
+@media (max-height: 510px) and (orientation: landscape) {
+  #arcade {
+    font-size: 12px;
+    padding: 6px 9px;
+  }
+}

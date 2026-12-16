@@ -9,7 +9,7 @@
     <meta name="theme-color" content="#119ce4" />
     <meta
       name="description"
-      content="Race a stunt plane through golden rings on three island courses. A free 3D arcade game for keyboard, mouse and touch."
+      content="Race a stunt plane through golden rings on nine island courses. A free 3D arcade game for keyboard, mouse and touch."
     />
     <title>Sky Rush | Island Air Racing</title>
     <link
@@ -79,6 +79,9 @@
         </button>
       </div>
       <div id="menu">
+        <a id="arcade" href="../" aria-label="Back to arcade"
+          ><svg><use href="#arrow" /></svg>Arcade</a
+        >
         <section class="intro">
           <h1>
             <svg viewBox="0 0 520 330" role="img" aria-label="Sky Rush" id="logo">
@@ -175,6 +178,7 @@
               ><svg><use href="#flag" /></svg><span id="number"></span
             ></span>
             <strong id="track"></strong>
+            <span id="difficulty"></span>
             <span id="best-row"
               ><svg><use href="#trophy" /></svg> <span id="best"></span
             ></span>
@@ -213,7 +217,7 @@
           <div class="caption" id="subtitle"></div>
           <h2 id="heading"></h2>
           <div id="info">
-            <p>Fly through the gold rings as fast as you can. Each miss adds <b>3 seconds</b>.</p>
+            <p>Race through the rings. Blue rings move. Each miss adds <b>3 seconds</b>.</p>
             <div class="lesson">
               <i class="hoop"></i
               ><span>Hit rings to refill boost. Aim for the center to get extra charge.</span>

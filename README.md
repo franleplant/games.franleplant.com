@@ -1,8 +1,10 @@
-# Sky Rush
+# Franleplant Arcade
 
-Open `index.html` in a browser with WebGL 2. All code, fonts, sounds and scenery run locally. The game needs no server or internet connection.
+[Play in the arcade](https://games.franleplant.com/) or [open Sky Rush](https://games.franleplant.com/sky-rush/). The gallery and games are static files. No server-side code or accounts are needed.
 
-Race through the gold rings over Palm Bay, Ember Coast and Starfall Isles. Hit the center for a bigger boost refill. Each miss costs three seconds. The game stores your best time per course in the current browser when local storage is available.
+## Sky Rush
+
+Race through nine courses, from Palm Bay to Eclipse. Gold rings stay still and blue rings move. Each miss adds three seconds. Aim for the center to refill more boost. Your best times are saved in the current browser for this site.
 
 | Action          | Controls                                        |
 | --------------- | ----------------------------------------------- |
@@ -15,8 +17,21 @@ Race through the gold rings over Palm Bay, Ember Coast and Starfall Isles. Hit t
 | Mute            | M                                               |
 | Full screen     | F where supported                               |
 
+Use `/sky-rush/?course=9` to link to an individual course. To fly offline, open `site/sky-rush/index.html` directly in a WebGL 2 browser. Its 3D artwork, audio, Three.js, Changa One, Barlow and their licenses are bundled into the file.
+
 ## Development
 
-Use Node.js 22 or later. Run `npm ci`, then `npm test` to check the courses and scoring. After editing `src/`, run `npm run build` to regenerate the standalone `index.html`.
+Use Node.js 22 or later. Run `npm ci`, `npm test`, and `npm run build`. Preview the committed site with `npm run serve` (Python 3) at http://127.0.0.1:4173/.
 
-Three.js provides the WebGL renderer. The typefaces are Changa One and Barlow. The bundled HTML includes the dependency licenses.
+The game lives in `src/`. Its routes and difficulty settings are in `src/courses.js`. The arcade home page lives in `arcade/`. Edit the source templates and rebuild to update the generated HTML in `site/`.
+
+## Adding another game
+
+1. Put the browser-ready game in `site/<slug>/index.html` with its own assets. Use relative URLs and a link back to `../`.
+2. Add a wide landscape image at `site/covers/<slug>.jpg`.
+3. Add an entry with `slug`, `name`, `genre` and `description` to `arcade/catalog.js`. The course picker is optional.
+4. Rebuild, test and commit the source and updated `site/` files.
+
+## Deployment
+
+Push to `main` on GitHub. Run `npx wrangler@4 deploy` from the project root with the Cloudflare account that manages franleplant.com. The assets-only Worker configuration publishes just `site/` on games.franleplant.com.

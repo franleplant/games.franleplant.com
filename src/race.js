@@ -1,14 +1,17 @@
 import * as T from "three";
 import { V, random, TAU, clamp, damp, Batch, halo } from "./mesh.js";
 
-export const courses = [
-  { name: "Palm Bay", count: 16, base: 30, radius: 8, space: 98, seed: 98 },
-  { name: "Ember Coast", count: 18, base: 33, radius: 7.4, space: 94, seed: 474 },
-  { name: "Starfall Isles", count: 20, base: 36, radius: 6.9, space: 90, seed: 85 },
-];
+import { courses, moving, placeGate } from "./courses.js";
+export { courses };
 export function layout(i) {
   const c = courses[i],
     rng = random(c.seed);
+  if (c.route)
+    return c.route.map(([x, y], j) => {
+      const p = V(x, y, -55 - j * c.space);
+      placeGate(p, c, j, 0);
+      return p;
+    });
   const gates = [V(0, 15, -55), V(-11, 18, -55 - c.space), V(-22, 26, -55 - 2 * c.space)];
   const low = 14,
     high = 42;
@@ -30,7 +33,12 @@ export function createRace(index) {
   const course = courses[index],
     gates = layout(index);
   const length = -gates.at(-1).z;
-  const targets = [1.149, 1.35, 1.59].map((mult) => Math.ceil((mult * length) / (course.base * 1.6)));
+  const times = course.motion
+    ? [1.065, 1.23, 1.5]
+    : course.route
+      ? [1.1, 1.29, 1.54]
+      : [1.149, 1.35, 1.59];
+  const targets = times.map((mult) => Math.ceil((mult * length) / (course.base * 1.6)));
   return {
     index,
     course,
@@ -58,7 +66,8 @@ export function advance(race, axes, dt) {
   if (race.boost > 0.18 || !axes.boost) race.exhausted = false;
   const boost = axes.boost && !race.exhausted && race.boost > 0;
   race.boosting = boost;
-  race.boost = clamp(race.boost + dt * (boost ? -0.22 : 0.032), 0, 1);
+  const drain = course.motion ? 0.22 + (race.index - 4) * 0.034 : 0.22;
+  race.boost = clamp(race.boost + dt * (boost ? -drain : 0.032), 0, 1);
   if (race.boost === 0) race.exhausted = true;
   race.speed = damp(race.speed, course.base * (boost ? 1.6 : 1), 4.1, dt);
   const gate = race.gates[race.stage];
@@ -66,7 +75,7 @@ export function advance(race, axes, dt) {
   const prevX = pos.x,
     prevY = pos.y,
     prevZ = pos.z;
-  const steering = 17.5 + race.index * 1.3 + (boost ? 4 : 0);
+  const steering = 17.5 + Math.min(5, race.index) * 1.3 + (boost ? 4 : 0);
   race.vx = damp(race.vx, axes.x * steering, axes.x ? 8.8 : 12, step);
   race.vy = damp(race.vy, axes.y * steering * 0.87, axes.y ? 8.8 : 12, step);
   const nextZ = pos.z - race.speed * step;
@@ -75,7 +84,15 @@ export function advance(race, axes, dt) {
   pos.y = clamp(pos.y + race.vy * step, 12.2, 48);
   pos.z = nextZ;
   race.elapsed += step;
-  if (pos.z > gate.z + 0.0001) return null;
+  const crossed = pos.z <= gate.z + 0.0001;
+  if (course.motion) {
+    for (let i = race.stage; i < Math.min(race.gates.length, race.stage + 5); i++) {
+      const time =
+        crossed && i === race.stage ? race.elapsed + (pos.z - gate.z) / race.speed : race.elapsed;
+      placeGate(race.gates[i], course, i, time);
+    }
+  }
+  if (!crossed) return null;
   const f = clamp((prevZ - gate.z) / (prevZ - pos.z), 0, 1);
   const d = Math.hypot(prevX + (pos.x - prevX) * f - gate.x, prevY + (pos.y - prevY) * f - gate.y);
   const hit = d <= course.radius,
@@ -94,7 +111,7 @@ export function advance(race, axes, dt) {
   return { gate, hit, perfect, finished: race.stage === race.gates.length };
 }
 
-function gateModel(radius, finish, night) {
+function gateModel(radius, finish, night, mobile = false) {
   const root = new T.Group(),
     r = radius,
     b = new Batch();
@@ -107,7 +124,7 @@ function gateModel(radius, finish, night) {
   torus(0xffde29, r, 0.534);
   for (let i = 0; i < 8; i++) {
     const a = (i * TAU) / 8;
-    torus(0xffc617, r, 0.644, a + 0.075, TAU / 8 - 0.15);
+    torus(mobile ? 0x10faff : 0xffc617, r, 0.644, a + 0.075, TAU / 8 - 0.15);
     torus(0xfff9e3, r, 0.659, a - 0.08, 0.16);
     for (let s of [-1, 1]) torus(0xe76a02, r, 0.67, a + s * 0.095 - 0.013, 0.026);
   }
@@ -116,7 +133,7 @@ function gateModel(radius, finish, night) {
       torus(i % 2 ? 0xffffff : 0x091e39, r + 0.79, 0.38, (i * TAU) / 40, TAU / 40);
   const material = new T.MeshPhongMaterial({
     vertexColors: true,
-    emissive: 0x9c4901,
+    emissive: mobile ? 0x00729a : 0x9c4901,
     shininess: 36,
     specular: 0xffef84,
   });
@@ -129,7 +146,7 @@ function gateModel(radius, finish, night) {
   const anim = new T.Group();
   for (let j = 0; j < 4; j++) {
     const a = (j * TAU) / 4 + 0.32;
-    const g = halo(0xffb01b, night ? 6 : 4.44, 0.94);
+    const g = halo(mobile ? 0x00eaff : 0xffb01b, night ? 6 : 4.44, 0.94);
     g.position.set(Math.sin(a) * r, Math.cos(a) * r, 0.64);
     anim.add(g);
   }
@@ -138,12 +155,14 @@ function gateModel(radius, finish, night) {
 }
 export function raceArt(race) {
   const root = new T.Group();
-  const regular = gateModel(race.course.radius, false, race.index === 2);
+  const { course } = race;
+  const regular = gateModel(course.radius, false, course.night);
+  const drifter = course.motion ? gateModel(course.radius, false, course.night, true) : null;
   const rings = race.gates.map((p, j) => {
     const m =
       j === race.gates.length - 1
-        ? gateModel(race.course.radius, true, race.index === 2)
-        : regular.clone();
+        ? gateModel(course.radius, true, course.night, moving(course, j))
+        : (moving(course, j) ? drifter : regular).clone();
     m.position.copy(p);
     root.add(m);
     return m;
@@ -181,7 +200,8 @@ export function raceArt(race) {
     update(race, t, dt, menu) {
       rings.forEach((m, i) => {
         m.visible = i >= race.stage && i < race.stage + (menu ? 2 : 4);
-        m.position.y = race.gates[i].y + (menu ? 3.1 : 0);
+        m.position.copy(race.gates[i]);
+        if (menu) m.position.y += 3.1;
         m.children[2].rotation.z = t * 0.85;
         m.rotation.z = t * 0.115;
       });

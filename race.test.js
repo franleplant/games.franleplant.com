@@ -49,3 +49,37 @@ test("Empty boost recharges while cruising and a new flight starts with a full c
   assert.ok(race.boost > low && race.boost < 1);
   assert.equal(createRace(0).boost, 1);
 });
+
+test("The course list becomes faster and more precise without changing the original three tracks", () => {
+  assert.equal(courses.length, 9);
+  assert.deepEqual(
+    courses.slice(0, 3).map((c) => c.seed),
+    [98, 474, 85],
+  );
+  for (let n = 1; n < courses.length; n++) {
+    assert.ok(courses[n].radius < courses[n - 1].radius);
+    assert.ok(courses[n].space / courses[n].base < courses[n - 1].space / courses[n - 1].base);
+    assert.ok(courses[n].count > courses[n - 1].count);
+  }
+});
+
+test("Blue gates move on race time and reset on a retry", () => {
+  const r = createRace(8);
+  const initial = r.gates.map((g) => g.clone());
+  for (let i = 0; i < 60; i++) advance(r, idle, timestep);
+  assert.deepEqual(r.gates[0], initial[0]);
+  assert.notDeepEqual(r.gates[1], initial[1]);
+  assert.deepEqual(createRace(8).gates, initial);
+});
+
+test("All moving rings stay inside the flight corridor", () => {
+  for (const [i, c] of courses.entries()) {
+    if (!c.motion) continue;
+    const race = createRace(i);
+    const [dx, dy] = c.motion;
+    for (const g of race.course.route.slice(1)) {
+      assert.ok(Math.abs(g[0]) + dx <= 35);
+      assert.ok(g[1] - dy >= 12.2 && g[1] + dy <= 48);
+    }
+  }
+});

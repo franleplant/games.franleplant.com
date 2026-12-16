@@ -1,3 +1,6 @@
+import { skies } from "./skies.js";
+import { courses } from "./courses.js";
+import { landmarks } from "./landmarks.js";
 import * as T from "three";
 import { Batch, TAU, V, random, halo } from "./mesh.js";
 
@@ -244,12 +247,13 @@ function balloon(root, x, y, z, c) {
 }
 function clouds(rand, course) {
   const b = new Batch();
-  const c = [0xfffdf6, 0xffc6ab, 0x726baa][course];
-  for (let i = 0; i < 54; i++) {
+  const c = skies[course].cloud;
+  for (let i = 0; i < (course >= 6 ? 17 : 54); i++) {
     const a = rand() * TAU,
       d = 230 + rand() * 253;
     const p = at(0, 25 + rand() * 65, 0, a, d);
     const r = 10 + rand() * 19;
+    if (course === 8 && p.z < 0 && Math.abs(p.x / -p.z - 0.32) < 0.28) continue;
     for (let j = -3; j <= 3; j++) {
       let size = r * (0.32 + rand() * 0.45 + 0.38 * (1 - Math.abs(j) / 3));
       b.rock(
@@ -269,39 +273,57 @@ function clouds(rand, course) {
   const cloudMaterial = new T.MeshLambertMaterial({
     vertexColors: true,
     fog: false,
-    emissive: course === 0 ? 0x979ea9 : 0x43314b,
+    emissive: skies[course].glow,
   });
   return b.mesh(cloudMaterial, false);
 }
 export function makeWorld(course, distance) {
   const root = new T.Group(),
     rand = random(83 + course * 16);
-  const night = course === 2;
+  const night = courses[course].night;
+  const animate = landmarks(root, course, distance);
   const skyClouds = clouds(rand, course);
   root.add(skyClouds);
   const balloons = [];
   const isle = (x, z, r, h, type) => island(root, rand, x, z, r, h, type, night);
-  isle(36, -95, 23, 0, "beacon");
-  isle(-58, -35, 19, 5);
-  isle(13, -135, 13, 0);
-  isle(-64, -173, 32, 40);
-  isle(123, -221, 51, 48);
-  boat(root, -24, -41, rand, 0xff5d26);
-  boat(root, 13, -68, rand, 0xffc710);
-  boat(root, -37, -116, rand, 0xea3129);
-  balloons.push(balloon(root, -1, 47, -150, coral), balloon(root, 52, 56, -241, 0xff981f));
+  if (course <= 3) {
+    isle(36, -95, 23, 0, "beacon");
+    isle(-58, -35, 19, 5);
+    isle(13, -135, 13, 0);
+    isle(-64, -173, 32, 40);
+    isle(123, -221, 51, 48);
+    boat(root, -24, -41, rand, 0xff5d26);
+    boat(root, 13, -68, rand, 0xffc710);
+    boat(root, -37, -116, rand, 0xea3129);
+    balloons.push(
+      balloon(root, -1, course === 3 ? 36 : 47, -150, coral),
+      balloon(root, 52, 56, -241, 0xff981f),
+    );
+  } else {
+    if (course === 5) boat(root, -26, -50, rand, 0xff4931);
+    if (course === 4) balloons.push(balloon(root, -8, 45, -156, coral));
+  }
   for (let i = 0; i < 44; i++) {
     const b = new Batch(),
-      h = 24 + rand() * 97,
+      h = 24 + rand() * (course >= 6 ? 51 : 97),
       r = 38 + rand() * 49;
     const x = (i % 2 === 0 ? -1 : 1) * (150 + rand() * 174);
-    b.rock(0x446e7c, 0, -5, 0, r, h, r, rand() * TAU);
-    b.rock(0x548359, 0, h * 0.65, 0, r * 0.77, h * 0.33, r * 0.69, rand() * TAU);
+    b.rock(course >= 7 ? 0x241636 : 0x446e7c, 0, -5, 0, r, h, r, rand() * TAU);
+    b.rock(
+      course === 6 ? 0xc4f6ff : course >= 7 ? 0x443562 : 0x548359,
+      0,
+      h * 0.65,
+      0,
+      r * 0.77,
+      h * 0.33,
+      r * 0.69,
+      rand() * TAU,
+    );
     const m = b.mesh(undefined, false);
     m.position.set(x, 0, 150 - i * 62);
     root.add(m);
   }
-  for (let d = 285; d < distance + 350; d += 83 + rand() * 34) {
+  for (let d = 285; course <= 5 && d < distance + 350; d += 83 + rand() * 34) {
     for (const sign of [-1, 1]) {
       const r = 19 + rand() * 27;
       isle(
@@ -323,7 +345,7 @@ export function makeWorld(course, distance) {
       rand,
       pick(rand, [0xed3623, 0xffbb11, 0x239bea]),
     );
-    if (rand() < 0.43)
+    if (course !== 5 && rand() < 0.43)
       balloons.push(
         balloon(
           root,
@@ -335,7 +357,7 @@ export function makeWorld(course, distance) {
       );
   }
   const birds = [];
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; course < 6 && i < 8; i++) {
     const bird = new T.Group();
     for (const s of [-1, 1]) {
       const b = new Batch();
@@ -359,6 +381,7 @@ export function makeWorld(course, distance) {
   return {
     root,
     update(camera, t) {
+      animate(t);
       for (const obj of fixed) {
         const d = camera.position.z - obj.position.z;
         obj.visible = d > -90 && d < 525;

@@ -1,6 +1,7 @@
 import * as T from "three";
 import { V, clamp, lerp, damp } from "./mesh.js";
 import { makePlane } from "./plane.js";
+import { skies } from "./skies.js";
 import { makeOcean } from "./ocean.js";
 import { makeWorld } from "./islands.js";
 import { createRace, raceArt, advance, courses } from "./race.js";
@@ -57,18 +58,22 @@ resize();
 function changeCourse(i) {
   level = (i + courses.length) % courses.length;
   race = createRace(level);
-  el("number").textContent = "Course 0" + (level + 1) + " / 03";
+  const two = (n) => String(n).padStart(2, "0");
+  el("number").textContent = "Course " + two(level + 1) + " / " + two(courses.length);
+  el("difficulty").textContent = race.course.difficulty + " · " + race.course.count + " rings";
+  if (location.protocol !== "file:") history.replaceState(null, "", "?course=" + (level + 1));
   el("track").textContent = courses[level].name;
   updateBest();
   for (const item of [world, ocean, art]) if (item) dispose(item.root);
   world = makeWorld(level, race.length);
   ocean = makeOcean(level);
   art = raceArt(race);
-  scene.fog = new T.FogExp2(ocean.fog, [0.0056, 0.005, 0.0047][level]);
-  light.color.set([0xfff4db, 0xffb978, 0xb7d8ff][level]);
-  light.intensity = [2.3, 2.36, 1.58][level];
-  ambient.color.set([0xfffbff, 0xffc8ef, 0xb4b4ee][level]);
-  ambient.groundColor.set([0x92beec, 0xbf93f0, 0x837dd5][level]);
+  const theme = skies[level];
+  scene.fog = new T.FogExp2(ocean.fog, theme.fog);
+  light.color.set(theme.sun);
+  light.intensity = theme.intensity;
+  ambient.color.set(theme.sky);
+  ambient.groundColor.set(theme.ground);
   scene.add(world.root, ocean.root, art.root);
 }
 function menuView(t) {
@@ -80,13 +85,13 @@ function menuView(t) {
   const depth = portrait ? 10 : 11.45;
   const scale = 2 * depth * Math.tan((cam.fov * Math.PI) / 360);
   plane.position.set(
-    (portrait ? 0.08 : 0.175) * scale * aspect,
+    (portrait ? 0.045 : 0.175) * scale * aspect,
     (portrait ? -0.15 : -0.075) * scale + Math.cos(t * 1.47) * 0.092,
     -depth,
   );
   plane.position.applyQuaternion(cam.quaternion).add(cam.position);
   plane.scale.setScalar(
-    portrait ? Math.min(1.19, scale * aspect * 0.1) : Math.min(1.005, aspect * 0.565),
+    portrait ? Math.min(1.045, scale * aspect * 0.094) : Math.min(1.005, aspect * 0.565),
   );
   plane.rotation.set(
     0.099 + 0.037 * Math.sin(t),
@@ -195,7 +200,9 @@ el("home").onclick = menu;
 document.querySelector(".next").onclick = () => change(1);
 document.querySelector(".previous").onclick = () => change(-1);
 updateSound();
-changeCourse(0);
+const initial = Number(new URLSearchParams(location.search).get("course")) - 1;
+el("arcade").hidden = location.protocol === "file:";
+changeCourse(Number.isInteger(initial) && courses[initial] ? initial : 0);
 function crossing(event) {
   art.flash(event);
   if (event.finished) {

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Franleplant Arcade | Browser Games</title>
+    <meta name="theme-color" content="#0a1121" />
+    <meta
+      name="description"
+      content="A collection of original games by Franleplant. Play Sky Rush and race through nine island courses in your browser."
+    />
+    <meta property="og:image" content="https://games.franleplant.com/covers/sky-rush.jpg" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1730'/%3E%3Cpath fill='%23ffda32' d='M5 8h22v3h3v14h-7v-4H9v4H2V11h3z'/%3E%3Cpath fill='%230e1730' d='M9 11h3v3h3v3h-3v3H9v-3H6v-3h3zm9 5h3v3h-3zm5-4h3v3h-3z'/%3E%3C/svg%3E"
+    />
+    <!--style-->
+  </head>
+  <body>
+    <svg aria-hidden="true" width="0" height="0" style="position: absolute">
+      <defs>
+        <symbol id="gamepad" viewBox="0 0 46 36">
+          <path fill="#df8021" d="M6 11h34v4h4v18h-4v3h-7v-4h-4v-4H17v4h-4v4H6v-3H2V15h4z" />
+          <path fill="#ffdb36" d="M6 7h34v4h4v18h-4v3h-7v-4h-4v-4H17v4h-4v4H6v-3H2V11h4z" />
+          <path fill="#ffef9c" d="M6 7h34v3H6z" />
+          <path fill="#111931" d="M11 12h4v4h4v4h-4v4h-4v-4H7v-4h4zm15 6h4v4h-4zm6-5h4v4h-4z" />
+          <path fill="#fff" d="M21 3h4v4h-4zm4-3h8v3h-8z" />
+        </symbol>
+        <symbol id="trophy" viewBox="0 0 24 24">
+          <path d="M6 3h12v4q0 8-6 8T6 7ZM12 15v6m-4 0h8M6 5H2q0 7 6 7m10-7h4q0 7-6 7" />
+        </symbol>
+        <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M5 3l15 9-15 9z" /></symbol>
+        <symbol id="flag" viewBox="0 0 24 24">
+          <path d="M3 22V3h18v12H3" />
+          <path
+            fill="currentColor"
+            stroke="none"
+            d="M3 3h4.5v4H3zm9 0h4.5v4H12zM7.5 7H12v4H7.5zm9 0H21v4h-4.5zM3 11h4.5v4H3zm9 0h4.5v4H12z"
+          />
+        </symbol>
+        <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></symbol>
+        <symbol id="x" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5" /></symbol>
+        <symbol id="code" viewBox="0 0 24 24">
+          <path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16" />
+        </symbol>
+      </defs>
+    </svg>
+    <header>
+      <div class="wrap">
+        <h1>
+          <svg><use href="#gamepad" /></svg><span>Franleplant <em>Arcade</em></span>
+        </h1>
+        <button id="records">
+          <svg><use href="#trophy" /></svg>Best times
+        </button>
+      </div>
+    </header>
+    <main class="wrap" aria-label="Game library"><!--library--></main>
+    <footer class="wrap">
+      <a href="https://franleplant.com">franleplant.com</a>
+      <a href="https://github.com/franleplant/games.franleplant.com"
+        ><svg><use href="#code" /></svg>View on GitHub</a
+      >
+    </footer>
+    <dialog id="scores" aria-labelledby="scoresTitle">
+      <form method="dialog">
+        <h2 id="scoresTitle">
+          <svg><use href="#trophy" /></svg>Best times
+        </h2>
+        <button aria-label="Close">
+          <svg><use href="#x" /></svg>
+        </button>
+      </form>
+      <p>Finish a race to save your time in this browser.</p>
+      <div id="rows"></div>
+    </dialog>
+    <script>
+      for (const block of document.querySelectorAll(".tracks")) {
+        const rail = block.querySelector(".rail");
+        const left = block.querySelector(".left"),
+          right = block.querySelector(".right");
+        const sync = () => {
+          left.disabled = rail.scrollLeft < 2;
+          right.disabled = rail.scrollWidth - rail.clientWidth - rail.scrollLeft < 2;
+        };
+        function slide(direction) {
+          const step = rail.children[1].offsetLeft - rail.children[0].offsetLeft;
+          rail.scrollBy({
+            left: direction * step * Math.max(1, Math.round(rail.clientWidth / step)),
+            behavior: "smooth",
+          });
+        }
+        left.onclick = () => slide(-1);
+        right.onclick = () => slide(1);
+        rail.addEventListener("scroll", sync);
+        new ResizeObserver(sync).observe(rail);
+        sync();
+      }
+      window.addEventListener("pageshow", () => {
+        const rows = document.getElementById("rows");
+        rows.replaceChildren();
+        let saved = false;
+        for (const card of document.querySelectorAll(".tile")) {
+          let time;
+          try {
+            time = Number(localStorage.getItem(card.dataset.key));
+          } catch {}
+          const link = document.createElement("a"),
+            mark = document.createElement("b");
+          link.href = card.href;
+          link.textContent = card.dataset.name;
+          mark.textContent = "--:--.--";
+          if (time > 0 && Number.isFinite(time)) {
+            saved = true;
+            const n = Math.round(time * 100),
+              pad = (v) => String(v).padStart(2, "0");
+            mark.textContent =
+              pad(Math.floor(n / 6000)) + ":" + pad(Math.floor(n / 100) % 60) + "." + pad(n % 100);
+            mark.className = "saved";
+          }
+          link.append(mark);
+          rows.append(link);
+        }
+        document.querySelector("#scores p").hidden = saved;
+      });
+      const scores = document.getElementById("scores");
+      document.getElementById("records").onclick = () => scores.showModal();
+      scores.onclick = (e) => {
+        if (e.target === scores) scores.close();
+      };
+    </script>
+  </body>
+</html>

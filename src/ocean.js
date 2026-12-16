@@ -1,21 +1,22 @@
 import * as T from "three";
 import { V } from "./mesh.js";
 
-const palette = [
-  ["#0c78e5", "#39c0ff", "#c6f4ff", "#fff9dc", "#0170b4", "#15ccce", "#6ff6dc", "#edfeff"],
-  ["#6443c0", "#fd8593", "#ffd696", "#ffffbc", "#2d4aa5", "#4a98cd", "#ffc69e", "#ffedcc"],
-  ["#0d184c", "#3b4297", "#b5a0db", "#dcfbff", "#052766", "#026ca1", "#3bd0cb", "#98edff"],
-];
+import { skies } from "./skies.js";
+import { courses } from "./courses.js";
 export function makeOcean(course) {
   const root = new T.Group();
-  const colors = palette[course].map((c) => new T.Color(c));
+  const time = { value: 0 };
+  const colors = skies[course].colors.map((c) => new T.Color(c));
   const sky = new T.Mesh(
     new T.SphereGeometry(840, 40, 24),
     new T.ShaderMaterial({
       uniforms: {
         colors: { value: colors },
-        sun: { value: V(0.32, [0.42, 0.155, 0.26][course], -1).normalize() },
-        night: { value: course === 2 },
+        sun: { value: V(0.32, skies[course].altitude, -1).normalize() },
+        night: { value: !!courses[course].night },
+        aurora: { value: course === 6 },
+        eclipse: { value: course === 8 },
+        time,
       },
       side: T.BackSide,
       depthWrite: false,
@@ -25,7 +26,7 @@ export function makeOcean(course) {
       gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
     }`,
       fragmentShader: `varying vec3 dir;
-    uniform vec3 colors[8]; uniform vec3 sun;uniform bool night;
+    uniform vec3 colors[8]; uniform vec3 sun;uniform bool night, aurora, eclipse;uniform float time;
     void main(){
       vec3 n=normalize(dir);
       float y=max(n.y,0.);
@@ -38,13 +39,22 @@ export function makeOcean(course) {
         float seed=fract(sin(dot(floor(p),vec2(41.3,73.5)))*1828.24);
         c+=.76*smoothstep(.955,1.,seed)*(1.-smoothstep(0.,.16,length(fract(p)-.5)));
       }
+      if(aurora){
+        float x=n.x*6.+time*.33;
+        float curtain=.19+.056*sin(x)+.035*cos(x*2.3+time*.36);
+        float shine=exp(-abs(y-curtain)*10.)*(.73+.16*sin(x*19.)+.08*cos(x*33.));
+        c+=mix(vec3(.016,.97,.56),vec3(.48,.04,.86),smoothstep(curtain,curtain+.16,y))*shine;
+      }
+      if(eclipse){
+        c+=vec3(1.,.56,.26)*exp(-abs(d-.071)*93.);
+        c=mix(vec3(.007,.002,.019),c,smoothstep(.064,.071,d));
+      }
       gl_FragColor=vec4(c,1.);
       #include <colorspace_fragment>
     }`,
     }),
   );
   sky.renderOrder = -2;
-  const time = { value: 0 };
   const water = new T.Mesh(
     new T.PlaneGeometry(1400, 1400),
     new T.ShaderMaterial({
@@ -95,6 +105,10 @@ export function makeOcean(course) {
     update(camera, t) {
       water.position.z = sky.position.z = camera.position.z;
       sky.position.y = camera.position.y;
+      if (course === 8)
+        sky.material.uniforms.sun.value
+          .set(Math.min(0.32, camera.aspect * 0.36), skies[course].altitude, -1)
+          .normalize();
       time.value = t;
     },
   };

@@ -22,7 +22,7 @@ export function controls(el, screen, actions) {
       return;
     }
     if ((e.code === "Enter" || e.code === "Space") && state !== "race") {
-      if (document.activeElement instanceof HTMLButtonElement) return;
+      if (document.activeElement?.matches("button, a")) return;
       e.preventDefault();
       if (state === "pause") actions.resume();
       else actions.start();

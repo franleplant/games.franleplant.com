@@ -35,6 +35,7 @@ export function setScreen(name, race) {
     el("hint").innerHTML = matchMedia("(pointer: coarse)").matches
       ? "Drag down to climb &nbsp; • &nbsp; Hold ⚡ to boost"
       : '<span class="keys">S ↓</span> Climb <span class="keys">W ↑</span> Dive <span class="keys">Space</span> Boost';
+    if (race.course.motion) el("hint").textContent = "Blue rings move. Lead the target!";
   }
 }
 export function results(race) {

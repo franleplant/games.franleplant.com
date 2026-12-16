@@ -1,0 +1,14 @@
+{
+  "name": "bump-bay-rooms",
+  "main": "worker.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "games.franleplant.com/bump-bay/room/*", "zone_name": "franleplant.com" }
+  ],
+  "dev": { "ip": "127.0.0.1", "port": 8794, "local_protocol": "http" },
+  "vars": { "ARCADE_ORIGIN": "https://games.franleplant.com" },
+  "durable_objects": { "bindings": [{ "name": "BAYS", "class_name": "Bay" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Bay"] }],
+}

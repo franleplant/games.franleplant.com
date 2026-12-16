@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"
+    />
+    <meta name="theme-color" content="#120f30" />
+    <title>Moonfang | Franleplant Arcade</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23fff2ba' d='M2 1l9 8h10l9-8v22L16 32 2 23z'/%3E%3Cpath fill='%23bf1f42' d='M4 13l9 4v4L5 18zm24 0-9 4v4l8-3z'/%3E%3C/svg%3E"
+    />
+    <!--style-->
+  </head>
+  <body data-state="menu">
+    <svg style="position: absolute; width: 0; height: 0" aria-hidden="true">
+      <defs>
+        <symbol id="back" viewBox="0 0 16 16">
+          <path
+            d="M7 1h2v3H7v2H5v1h10v3H5v1h2v2h2v2H6v-2H4v-2H2V9H0V7h2V5h2V3h3z"
+          />
+        </symbol>
+        <symbol id="loud" viewBox="0 0 16 16">
+          <path
+            d="M0 5h3V4h2V2h2v12H5v-2H3v-1H0zm9 0h2v6H9zm3-3h2v2h-2zm2 2h2v8h-2zm-2 8h2v2h-2z"
+          />
+        </symbol>
+        <symbol id="quiet" viewBox="0 0 16 16">
+          <path
+            d="M0 5h3V4h2V2h2v12H5v-2H3v-1H0zm9 0h2v2H9zm4 0h2v2h-2zm-2 2h2v2h-2zM9 9h2v2H9zm4 0h2v2h-2z"
+          />
+        </symbol>
+        <symbol id="expand" viewBox="0 0 16 16">
+          <path
+            d="M0 0h6v2H2v4H0zm10 0h6v6h-2V2h-4zM0 10h2v4h4v2H0zm14 0h2v6h-6v-2h4z"
+          />
+        </symbol>
+        <symbol id="shrink" viewBox="0 0 16 16">
+          <path
+            d="M4 0h2v6H0V4h4zm6 0h2v4h4v2h-6zM0 10h6v6H4v-4H0zm10 0h6v2h-4v4h-2z"
+          />
+        </symbol>
+        <symbol id="triangle" viewBox="0 0 16 16">
+          <path d="M2 0h3v2h3v2h3v2h3v4h-3v2H8v2H5v2H2z" />
+        </symbol>
+        <symbol id="stop" viewBox="0 0 16 16">
+          <path d="M2 1h4v14H2zm8 0h4v14h-4z" />
+        </symbol>
+        <symbol id="gamepad" viewBox="0 0 22 16">
+          <path
+            fill-rule="evenodd"
+            d="M4 1h14v2h2v4h2v8h-5v-2h-2v-2H7v2H5v2H0V7h2V3h2zM5 4v2H3v2h2v2h2V8h2V6H7V4zm8 3v2h2V7zm3-3v2h2V4z"
+          />
+        </symbol>
+        <symbol id="cross" viewBox="0 0 16 16">
+          <path
+            d="M1 1h3v2h2v2h4V3h2V1h3v3h-2v2h-2v4h2v2h2v3h-3v-2h-2v-2H6v2H4v2H1v-3h2v-2h2V6H3V4H1z"
+          />
+        </symbol>
+        <symbol id="heart" viewBox="0 0 14 12">
+          <path d="M2 0h4v2h2V0h4v2h2v4h-2v2h-2v2H8v2H6v-2H4V8H2V6H0V2h2z" />
+          <path fill="#fff6cf" d="M2 2h3v1H3v2H2z" />
+        </symbol>
+      </defs>
+    </svg>
+    <canvas id="world" aria-label="Moonfang rooftop arena"></canvas>
+    <a id="arcade" href="../" class="tool"
+      ><svg><use href="#back" /></svg>Arcade</a
+    >
+    <nav>
+      <button id="mute" title="Mute (M)" aria-label="Mute" class="tool">
+        <svg><use href="#loud" /></svg>
+      </button>
+      <button
+        id="full"
+        title="Full screen (F)"
+        aria-label="Full screen"
+        class="tool"
+      >
+        <svg><use href="#expand" /></svg>
+      </button>
+      <button id="pause" title="Pause (P)" aria-label="Pause" class="tool">
+        <svg><use href="#stop" /></svg>
+      </button>
+    </nav>
+    <main>
+      <h1 aria-label="Moonfang">
+        <svg id="crest" viewBox="0 0 144 26">
+          <path
+            d="M0 13h46v1H0zm98 0h46v1H98zm-75 3h21v1H23zm77 0h21v1h-21zM47 13l4-4 4 4-4 4zm42 0 4-4 4 4-4 4z"
+          />
+          <path
+            d="M78 2c-13-5-21 12-11 19 7 5 16 0 16-7-7 7-17 0-13-8q2-4 8-4Z"
+          />
+          <path d="m78 5 1 3 3 1-3 1-1 3-1-3-3-1 3-1z" />
+        </svg>
+        <canvas id="logo" width="208" height="48"></canvas>
+      </h1>
+      <button class="primary" id="start">
+        <svg><use href="#triangle" /></svg>Play
+      </button>
+      <button id="guide" class="small">
+        <svg><use href="#gamepad" /></svg>How to play
+      </button>
+      <div id="best" hidden></div>
+    </main>
+    <section id="hud" hidden aria-label="Run">
+      <div id="stats">
+        <div id="lives">
+          <svg><use href="#heart" /></svg><svg><use href="#heart" /></svg
+          ><svg><use href="#heart" /></svg>
+        </div>
+        <div id="score"></div>
+        <div id="chain"></div>
+      </div>
+      <div id="stage">
+        <span id="wave"></span>
+        <div class="bar"><div id="meter"></div></div>
+      </div>
+      <div id="tip" hidden></div>
+      <div id="banner" hidden></div>
+    </section>
+    <div id="overlay" hidden>
+      <section id="panel" role="dialog" aria-labelledby="title">
+        <button class="tool" id="close" aria-label="Close">
+          <svg><use href="#cross" /></svg>
+        </button>
+        <h2 id="title"></h2>
+        <div id="rules" hidden>
+          <div>
+            <canvas id="fox" width="64" height="46"></canvas>
+            <p>
+              <strong>Hold to slow time and aim.</strong> Release to dash
+              through spirits. A quick tap works too.
+            </p>
+          </div>
+          <div>
+            <canvas id="oni" width="64" height="46"></canvas>
+            <p>
+              Cut through fireballs. Break gold armor with two hits.
+              <strong>Avoid spinning thorns.</strong>
+            </p>
+          </div>
+          <div>
+            <canvas id="twin" width="64" height="46"></canvas>
+            <p>
+              Chain quick cuts for up to 8× points.
+              <strong>Three kills in one dash</strong> restore a heart.
+            </p>
+          </div>
+          <p class="keys">
+            Aim with arrows or WASD. Hold and release Space to dash. Space alone
+            targets the nearest spirit.
+          </p>
+        </div>
+        <div id="result" hidden>
+          <div id="summary"></div>
+          <div id="total"></div>
+          <div id="record"></div>
+        </div>
+        <button id="action" class="primary"></button>
+        <button id="reset" class="small">Restart</button>
+        <button id="home" class="small">Main menu</button>
+      </section>
+    </div>
+    <!--script-->
+  </body>
+</html>

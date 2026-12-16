@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#2ebfec" />
+    <title>Bump Bay · Franleplant Arcade</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Ccircle cx='20' cy='20' r='14' fill='none' stroke='%23ff4e40' stroke-width='11'/%3E%3Ccircle cx='20' cy='20' r='14' fill='none' stroke='white' stroke-width='11' stroke-dasharray='10 12'/%3E%3C/svg%3E"
+    />
+    <!--style-->
+  </head>
+  <body>
+    <svg width="0" height="0" aria-hidden="true" style="position: absolute">
+      <defs>
+        <symbol id="back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7" /></symbol>
+        <symbol id="speaker" viewBox="0 0 24 24">
+          <path d="M11 4 5 9H2v6h3l6 5z" fill="currentColor" />
+          <path d="M15 8q4 4 0 8m4-12q7 8 0 16" class="waves" />
+          <path d="m16 9 6 6m0-6-6 6" class="mute" />
+        </symbol>
+        <symbol id="people" viewBox="0 0 24 24">
+          <circle cx="9" cy="8" r="4" />
+          <path d="M2 21v-2q0-5 7-5t7 5v2zm15-16a4 4 0 0 1 0 7m2 3q3 1 3 6" />
+        </symbol>
+        <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" /></symbol>
+        <symbol id="bot" viewBox="0 0 24 24">
+          <rect x="3" y="7" width="18" height="13" rx="4" />
+          <path d="M12 7V3M10 3h4m-5 9v3m6-3v3M1 12v3m22-3v3" />
+        </symbol>
+        <symbol id="link" viewBox="0 0 24 24">
+          <path d="m9 15 6-6M7 11l-2 2a4.5 4.5 0 0 0 6 7l3-3M17 13l2-2a4.5 4.5 0 0 0-6-7l-3 3" />
+        </symbol>
+        <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6" /></symbol>
+        <symbol id="star" viewBox="0 0 24 24">
+          <path d="m12 2 3 6 7 1-5 5 1.2 7-6.2-3.3L5.8 21 7 14 2 9l7-1z" />
+        </symbol>
+      </defs>
+    </svg>
+    <canvas id="ocean" aria-hidden="true"></canvas>
+    <header>
+      <a id="arcade" class="pill" href="../"
+        ><svg><use href="#back" /></svg>Arcade</a
+      >
+      <button class="pill" id="leave" hidden>
+        <svg><use href="#back" /></svg>Leave
+      </button>
+      <button class="pill circle" id="help" aria-label="How to play">?</button>
+      <button class="pill circle" id="sound" aria-label="Mute sound">
+        <svg><use href="#speaker" /></svg>
+      </button>
+    </header>
+    <main>
+      <section id="lobby">
+        <h1>
+          <canvas id="poster" width="1480" height="1350" role="img" aria-label="Bump Bay"
+            >Bump Bay</canvas
+          >
+        </h1>
+        <div class="panel">
+          <section id="start">
+            <div class="tag">
+              <svg><use href="#people" /></svg> ONLINE · 2 PLAYERS
+            </div>
+            <h2>Make a splash!</h2>
+            <p>Bump your rival off the raft.<br />First to 3 points wins.</p>
+            <button class="primary" id="create">
+              <svg><use href="#plus" /></svg>Create room
+            </button>
+            <div class="divider">OR JOIN WITH A CODE</div>
+            <form id="join">
+              <input
+                id="code"
+                aria-label="Room code"
+                placeholder="CODE"
+                autocomplete="off"
+                maxlength="6"
+                spellcheck="false"
+                autocapitalize="characters"
+              />
+              <button class="secondary">Join</button>
+            </form>
+            <button id="practice" class="text">
+              <svg><use href="#bot" /></svg>Practice vs CPU
+            </button>
+          </section>
+          <section id="waiting" hidden>
+            <div class="tag">YOUR ROOM</div>
+            <h2 id="number"></h2>
+            <p>Send this code or invite link<br />to a friend to start.</p>
+            <button id="copy" class="primary">
+              <svg><use href="#link" /></svg><span>Copy invite link</span>
+            </button>
+            <input id="invite" aria-label="Invite link" readonly hidden />
+            <p class="dots">Waiting for a rival</p>
+            <button id="cancel" class="text">Close room</button>
+          </section>
+          <section id="connecting" hidden>
+            <h2 class="dots">Connecting</h2>
+            <button id="stop" class="text">Cancel</button>
+          </section>
+          <p id="notice" role="alert" hidden></p>
+        </div>
+      </section>
+      <section id="play" aria-label="Match" hidden>
+        <div id="scoreboard">
+          <div class="seat">
+            <canvas width="156" height="156"></canvas>
+            <div>
+              <b>Tango</b>
+              <div class="stars"></div>
+            </div>
+          </div>
+          <div id="round"></div>
+          <div class="seat">
+            <canvas width="156" height="156"></canvas>
+            <div>
+              <b>Finn</b>
+              <div class="stars"></div>
+            </div>
+          </div>
+        </div>
+        <div id="status" role="status"></div>
+        <div id="field">
+          <canvas
+            id="board"
+            tabindex="0"
+            aria-label="Raft. Tap to aim, or use left and right arrows to turn, up and down for power. Press Enter or Space to lock in."
+          ></canvas>
+        </div>
+        <div id="controls" class="panel">
+          <label for="power">Power <output id="percent"></output></label>
+          <input type="range" min="0" max="100" step="1" id="power" />
+          <button class="primary" id="lock">
+            <svg><use href="#check" /></svg><span>Lock in</span>
+          </button>
+        </div>
+        <div id="finish" hidden class="panel">
+          <canvas id="champion" width="340" height="260" aria-hidden="true"></canvas>
+          <h2 id="result"></h2>
+          <p id="summary"></p>
+          <button class="primary" id="again">Rematch</button>
+          <button class="text" id="home">Main menu</button>
+        </div>
+      </section>
+    </main>
+    <dialog id="guide" class="panel" aria-labelledby="guideTitle">
+      <h2 id="guideTitle">How to play</h2>
+      <ol>
+        <li>
+          <strong>Aim your float.</strong> Tap or drag toward your target. Aim farther for more
+          power, or adjust the slider.
+        </li>
+        <li>
+          <strong>Lock in.</strong> Both moves stay secret until you’re both ready. Bounce off
+          yellow buoys. Try moving sideways to dodge a big hit.
+        </li>
+        <li>
+          <strong>Stay on the raft.</strong> Your float’s center must stay on the wood. If both
+          survive, the raft shrinks to the dashed line.
+        </li>
+      </ol>
+      <p>
+        Both out is a draw. After five shots, closest to center wins the point. First to three takes
+        the match.
+      </p>
+      <p class="keys">← → Turn &nbsp; · &nbsp; ↑ ↓ Power &nbsp; · &nbsp; Space to lock in</p>
+      <form method="dialog"><button class="primary">Got it</button></form>
+    </dialog>
+    <dialog id="quit" class="panel" aria-labelledby="quitTitle">
+      <h2 id="quitTitle">Leave the bay?</h2>
+      <p>This will end the match.</p>
+      <form method="dialog"><button class="primary">Keep playing</button></form>
+      <button class="text" id="confirm">Leave match</button>
+    </dialog>
+    <!--script-->
+  </body>
+</html>

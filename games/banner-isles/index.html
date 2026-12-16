@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>Banner Isles · Franleplant Arcade</title>
+    <meta name="theme-color" content="#137e9e" />
+    <meta
+      name="description"
+      content="Command a fleet in a turn-based duel across three island chains. Outmaneuver the rival captain or capture the enemy castle."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23133355'/%3E%3Cpath fill='%23ffd453' d='M5 7l6 7 5-10 5 10 6-7-3 17H8z'/%3E%3C/svg%3E"
+    />
+    <!--style-->
+  </head>
+  <body>
+    <svg width="0" height="0" aria-hidden="true" style="position: absolute">
+      <defs>
+        <symbol id="backIcon" viewBox="0 0 24 24"><path d="M21 12H3m8-8-8 8 8 8" /></symbol>
+        <symbol id="newIcon" viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 9a9 9 0 1 1 1 8" /></symbol>
+        <symbol id="soundIcon" viewBox="0 0 24 24">
+          <path d="M2 9v6h4l6 5V4L6 9Z" fill="currentColor" stroke-width="1.4" />
+          <path d="M16 9q2 3 0 6m3-9q5 6 0 12" />
+        </symbol>
+        <symbol id="muteIcon" viewBox="0 0 24 24">
+          <path d="M2 9v6h4l6 5V4L6 9Z" fill="currentColor" stroke-width="1.4" />
+          <path d="m16 9 6 6m0-6-6 6" />
+        </symbol>
+        <symbol id="helpIcon" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9.8" />
+          <path d="M9.3 9a2.8 2.8 0 1 1 4.5 2.4q-1.8 1-1.8 2.1M12 17v.1" />
+        </symbol>
+        <symbol id="undoIcon" viewBox="0 0 24 24">
+          <path d="M3 10h10q8 0 8 9M9 4l-6 6 6 6" />
+        </symbol>
+        <symbol id="closeIcon" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></symbol>
+        <symbol id="endIcon" viewBox="0 0 24 24">
+          <path d="m6 5 7 7-7 7m12-14v14" stroke-width="3.5" />
+        </symbol>
+        <symbol id="crownIcon" viewBox="0 0 32 32">
+          <path d="m2 7 8 7 6-11 6 11 8-7-3 18H5Z" fill="currentColor" stroke-width="1.2" />
+          <path d="M6 29h20" />
+        </symbol>
+        <symbol id="flagIcon" viewBox="0 0 32 32">
+          <path d="M5 29V4" stroke-width="3" />
+          <path
+            d="M7 5q5-3 11 0t12 0l-5 8 5 7q-6 3-12 0T7 20Z"
+            fill="currentColor"
+            stroke-width="1"
+          />
+        </symbol>
+      </defs>
+    </svg>
+    <div id="sea" aria-hidden="true"></div>
+    <main>
+      <header>
+        <div class="brand">
+          <a href="../" aria-label="Back to Franleplant Arcade" title="Back to arcade"
+            ><svg><use href="#backIcon" /></svg
+          ></a>
+          <h1>Banner <span>Isles</span></h1>
+        </div>
+        <div class="scoreboard">
+          <div class="score blue">
+            <svg><use href="#flagIcon" /></svg>You <b id="blue"></b>
+          </div>
+          <div class="round">
+            Round <strong><span id="round"></span><small> / 10</small></strong>
+          </div>
+          <div class="score red">
+            <svg><use href="#flagIcon" /></svg>Rival <b id="red"></b>
+          </div>
+        </div>
+        <nav>
+          <button id="new" title="New game (R)" aria-label="New game">
+            <svg><use href="#newIcon" /></svg><span>New game</span>
+          </button>
+          <button id="sound" title="Mute (M)" aria-label="Mute">
+            <svg><use href="#soundIcon" /></svg>
+          </button>
+          <button id="help" title="How to play (?)" aria-label="How to play">
+            <svg><use href="#helpIcon" /></svg>
+          </button>
+        </nav>
+      </header>
+      <section id="map" aria-label="Island chart">
+        <svg
+          id="board"
+          role="group"
+          aria-label="Select an island, then a connected destination"
+        ></svg>
+      </section>
+      <footer>
+        <div class="panel">
+          <div class="turn">
+            <strong id="turn">Your turn</strong>
+            <div class="moves"><i></i><i></i><span id="moves"></span></div>
+          </div>
+          <div class="advice" role="status">
+            <strong id="hint"></strong>
+            <span id="sub"></span>
+          </div>
+          <div class="actions">
+            <button id="undo" title="Undo move (U)" aria-label="Undo move">
+              <svg><use href="#undoIcon" /></svg>
+            </button>
+            <button class="primary" id="end" title="End turn (E)">
+              End turn <svg><use href="#endIcon" /></svg>
+            </button>
+          </div>
+        </div>
+      </footer>
+    </main>
+    <dialog id="guide" aria-labelledby="guideTitle">
+      <form method="dialog">
+        <button class="close" aria-label="Close">
+          <svg><use href="#closeIcon" /></svg>
+        </button>
+        <h2 id="guideTitle">How to play</h2>
+        <p class="lead">
+          You fly the blue flag. Take the red castle to win immediately, or control the most islands
+          after 10 rounds. Total ships break a tie.
+        </p>
+        <ol>
+          <li>
+            <b>Pick a blue island.</b> Its number is your fleet. All but one ship sail along a
+            dotted route. You get two moves per turn.
+          </li>
+          <li>
+            <b>Choose a neighbor.</b> Outnumber its defenders to capture it. Each defender costs one
+            ship. Sail to a blue island to combine fleets.
+          </li>
+          <li>
+            <b>Plan ahead.</b> Each island can sail once per turn. A new capture must wait until
+            your next turn. Tap your selection again to cancel.
+          </li>
+          <li>
+            <b>End your turn.</b> From round two, each island gains a ship at the start of its turn.
+            Castles and windmills gain two. Growth stops at 12.
+          </li>
+        </ol>
+        <p class="keys">
+          Arrows to navigate · Enter to select · Esc to cancel<br />U to undo · E to end turn · M
+          for sound · R for new game
+        </p>
+        <button class="primary">Got it</button>
+      </form>
+    </dialog>
+    <dialog id="setup" aria-labelledby="setupTitle">
+      <form method="dialog">
+        <button class="close" aria-label="Close">
+          <svg><use href="#closeIcon" /></svg>
+        </button>
+        <h2 id="setupTitle">New game</h2>
+        <label for="chart">Island chart</label>
+        <select id="chart"></select>
+        <svg id="preview" aria-hidden="true" viewBox="0 0 1320 600"></svg>
+        <label for="level">Rival captain</label>
+        <select id="level">
+          <option value="0">Skipper · Easy</option>
+          <option value="1">Captain · Normal</option>
+          <option value="2">Admiral · Hard</option>
+        </select>
+        <p id="replace">Starting a new game replaces this match.</p>
+        <button class="primary" value="play">Set sail</button>
+      </form>
+    </dialog>
+    <dialog id="result" aria-labelledby="outcome">
+      <form method="dialog">
+        <button class="close" aria-label="View board">
+          <svg><use href="#closeIcon" /></svg>
+        </button>
+        <svg class="crown"><use href="#crownIcon" /></svg>
+        <h2 id="outcome"></h2>
+        <p class="lead" id="reason"></p>
+        <div id="totals"></div>
+        <button class="primary" value="again">Play again</button>
+        <button value="setup">Choose map &amp; rival</button>
+      </form>
+    </dialog>
+    <!--script-->
+  </body>
+</html>

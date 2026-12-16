@@ -1,6 +1,12 @@
 # Franleplant Arcade
 
-[Play in the arcade](https://games.franleplant.com/) or [open Sky Rush](https://games.franleplant.com/sky-rush/). The gallery and games are static files. No server-side code or accounts are needed.
+[Play in the arcade](https://games.franleplant.com/). The gallery and all five games run in the browser. Bump Bay uses a separate Cloudflare Worker for multiplayer rooms. No player accounts are needed.
+
+- [Banner Isles](https://games.franleplant.com/banner-isles/) lets you command a fleet against a rival captain.
+- [Bump Bay](https://games.franleplant.com/bump-bay/) lets two players share a room or one player practice against the computer.
+- [Lotus Leap](https://games.franleplant.com/lotus-leap/) has 24 ponds to solve.
+- [Moonfang](https://games.franleplant.com/moonfang/) has five waves of rooftop action.
+- [Sky Rush](https://games.franleplant.com/sky-rush/) has nine island courses.
 
 ## Sky Rush
 
@@ -25,7 +31,7 @@ Use Node.js 24 LTS (`nvm use`). Run `npm ci`, `npm test`, then `npm run build`. 
 
 All scripts are TypeScript. Node runs the build, preview server and tests directly. `npm test` runs strict type checking before the tests. The build bundles browser scripts into the static HTML.
 
-The game lives in `src/`. Its routes and difficulty settings are in `src/courses.ts`. The arcade home page lives in `arcade/`. Edit the source templates and rebuild to update the generated HTML in `site/`.
+Sky Rush lives in `src/`. Its routes and difficulty settings are in `src/courses.ts`. The arcade home page lives in `arcade/` and other games in `games/`. See the [Bump Bay guide](games/bump-bay/README.md) to run the multiplayer Worker locally. Edit the source templates and rebuild to update the generated HTML in `site/`.
 
 ## Adding another game
 
@@ -36,4 +42,4 @@ The game lives in `src/`. Its routes and difficulty settings are in `src/courses
 
 ## Deployment
 
-Push to `main` on GitHub. Run `npx wrangler@4 deploy` from the project root with the Cloudflare account that manages franleplant.com. The assets-only Worker configuration publishes just `site/` on games.franleplant.com.
+Push to `main` on GitHub. If the room backend has changed, [deploy it first](games/bump-bay/README.md#production). Run `npx wrangler@4 deploy` from the project root with the Cloudflare account that manages franleplant.com. The assets-only Worker configuration publishes just `site/` on games.franleplant.com.

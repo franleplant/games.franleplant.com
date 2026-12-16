@@ -1,0 +1,379 @@
+import { Scene } from "./scene.ts";
+import { wordmark } from "./mark.ts";
+import { finalWave, Run, type Point, type Cue } from "./game.ts";
+import { paint } from "./render.ts";
+import { fighter, spirit, thorn } from "./spirits.ts";
+import { sound, unlock } from "./audio.ts";
+
+const byId = (id: string) => document.getElementById(id)!;
+const canvas = (id: string) => byId(id) as HTMLCanvasElement;
+const brush = (id: string) => canvas(id).getContext("2d")!;
+const world = canvas("world");
+const p = world.getContext("2d", { alpha: false })!;
+const show = (id: string, visible: boolean) => (byId(id).hidden = !visible);
+function set(id: string, value: string) {
+  const element = byId(id);
+  if (element.textContent !== value) element.textContent = value;
+}
+function icon(id: string, symbol: string, label: string, key: string) {
+  byId(id)
+    .querySelector("use")!
+    .setAttribute("href", "#" + symbol);
+  byId(id).ariaLabel = label;
+  byId(id).title = label + " (" + key + ")";
+}
+wordmark(brush("logo"));
+fighter(brush("fox"), 32, 24, 0, 1, false);
+spirit(brush("oni"), 18, 23, 0, "guard", true);
+thorn(brush("oni"), 48, 23, 0);
+spirit(brush("twin"), 19, 22, 0, "wisp", false);
+spirit(brush("twin"), 46, 22, 0, "mage", false);
+
+function save(key: string, value: number) {
+  try {
+    localStorage.setItem("moonfang-" + key, String(value));
+  } catch {
+    /* Storage can be disabled. */
+  }
+}
+function read(key: string) {
+  try {
+    return Number(localStorage.getItem("moonfang-" + key)) || 0;
+  } catch {
+    return 0;
+  }
+}
+const format = (score: number) => score.toLocaleString("en-US");
+let best = read("best"),
+  muted = !!read("muted");
+let scene: Scene,
+  run: Run | undefined,
+  clock = 0;
+type Panel = "guide" | "pause" | "lose" | "win";
+let panel: Panel | undefined;
+let resultAt = 0;
+const keys = new Set<string>();
+let pointer: number | undefined,
+  aim: Point | undefined,
+  hold = 0;
+
+function audio(c: Cue | "go" | "click", n = 0) {
+  if (!muted) sound(c, n);
+}
+function syncSound() {
+  icon("mute", muted ? "quiet" : "loud", muted ? "Unmute" : "Mute", "M");
+}
+function toggleSound() {
+  muted = !muted;
+  syncSound();
+  save("muted", Number(muted));
+  if (!muted) {
+    unlock();
+    audio("click");
+  }
+}
+syncSound();
+function fullscreen() {
+  if (!document.fullscreenEnabled) return;
+  const action = document.fullscreenElement
+    ? document.exitFullscreen()
+    : document.documentElement.requestFullscreen();
+  action.catch(() => {});
+}
+document.addEventListener("fullscreenchange", () => {
+  const full = !!document.fullscreenElement;
+  icon(
+    "full",
+    full ? "shrink" : "expand",
+    full ? "Exit full screen" : "Full screen",
+    "F",
+  );
+});
+show("full", document.fullscreenEnabled);
+function clearAim() {
+  aim = undefined;
+  pointer = undefined;
+  hold = 0;
+  keys.clear();
+  if (run) run.queued = undefined;
+}
+function resize() {
+  const ratio = innerWidth / innerHeight;
+  const h = run
+    ? Math.max(310, Math.min(730, 310 / ratio))
+    : ratio <= 1.16
+      ? Math.max(424, Math.min(720, 336 / ratio))
+      : 320;
+  const width = Math.round(h * ratio),
+    height = Math.round(h);
+  if (
+    scene &&
+    width === world.width &&
+    height === world.height &&
+    !!scene.foreground === !run
+  )
+    return;
+  world.width = width;
+  world.height = height;
+  p.imageSmoothingEnabled = false;
+  run?.resize(width, height);
+  scene = new Scene(p, !run);
+  clearAim();
+  if (panel) {
+    scene.paint(p, clock);
+    if (run) paint(p, run, clock, undefined, 0);
+  }
+}
+
+function syncScreen() {
+  document.body.dataset.state = panel ? "panel" : run ? "play" : "menu";
+  show("hud", !!run && !panel);
+  show("overlay", !!panel);
+  if (document.activeElement instanceof HTMLElement)
+    document.activeElement.blur();
+  clearAim();
+}
+function menu() {
+  panel = undefined;
+  run = undefined;
+  set("best", "BEST   " + format(best));
+  show("best", best > 0);
+  syncScreen();
+  resize();
+}
+function play() {
+  if (!muted) unlock();
+  panel = undefined;
+  run = new Run(world.width, world.height, audio);
+  syncScreen();
+  resize();
+  audio("go");
+}
+function openPanel(next: Panel) {
+  if (panel) return;
+  panel = next;
+  syncScreen();
+  const result = next === "win" || next === "lose";
+  show("close", !result);
+  show("rules", next === "guide");
+  show("result", result);
+  show("reset", next === "pause");
+  show("home", next !== "guide");
+  set(
+    "title",
+    {
+      pause: "Paused",
+      win: "Victory",
+      lose: "Run over",
+      guide: "How to play",
+    }[next],
+  );
+  set("action", result ? "Play again" : next === "pause" ? "Resume" : "Play");
+  if (result && run) {
+    resultAt = performance.now();
+    const record = run.score > best;
+    if (record) {
+      best = run.score;
+      save("best", best);
+    }
+    set(
+      "summary",
+      "Wave " +
+        run.wave +
+        " / " +
+        finalWave +
+        "   ·   " +
+        run.defeated +
+        " defeated   ·   " +
+        run.peak +
+        "× chain",
+    );
+    set("total", format(run.score));
+    set("record", record ? "New best!" : "Best   " + format(best));
+  }
+}
+function closePanel() {
+  if (panel === "guide") {
+    menu();
+    return;
+  }
+  if (panel === "pause") {
+    panel = undefined;
+    syncScreen();
+    audio("click");
+  }
+}
+function pause() {
+  if (panel === "pause" || panel === "guide") closePanel();
+  else if (run && !run.outcome) openPanel("pause");
+}
+function action() {
+  if (panel === "pause") closePanel();
+  else play();
+}
+for (const [id, fn] of Object.entries({
+  mute: toggleSound,
+  full: fullscreen,
+  pause,
+  guide: () => openPanel("guide"),
+  close: closePanel,
+  start: play,
+  action,
+  home: menu,
+  reset: play,
+})) {
+  byId(id).addEventListener("click", () => {
+    byId(id).blur();
+    fn();
+  });
+}
+window.addEventListener("resize", resize);
+function suspend() {
+  if (run && !panel && !run.outcome) openPanel("pause");
+}
+window.addEventListener("blur", suspend);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) suspend();
+});
+
+function coordinates(e: PointerEvent) {
+  const b = world.getBoundingClientRect();
+  return {
+    x: ((e.clientX - b.left) * world.width) / b.width,
+    y: ((e.clientY - b.top) * world.height) / b.height,
+  };
+}
+world.addEventListener("contextmenu", (e) => e.preventDefault());
+world.addEventListener("pointerdown", (e) => {
+  if (!run || panel || e.button !== 0 || aim || run.between) return;
+  pointer = e.pointerId;
+  world.setPointerCapture(pointer);
+  aim = coordinates(e);
+  hold = 0;
+});
+world.addEventListener("pointermove", (e) => {
+  if (pointer === e.pointerId) aim = coordinates(e);
+});
+world.addEventListener("pointerup", (e) => {
+  if (pointer !== e.pointerId) return;
+  if (!panel) run?.dash(coordinates(e));
+  pointer = undefined;
+  aim = undefined;
+  hold = 0;
+});
+world.addEventListener("lostpointercapture", (e) => {
+  if (pointer === e.pointerId) clearAim();
+});
+const arrows = [
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "KeyW",
+  "KeyA",
+  "KeyS",
+  "KeyD",
+];
+function keyAim() {
+  const down = (k: string, s: string) =>
+    Number(keys.has("Arrow" + k) || keys.has("Key" + s));
+  return run!.direction(
+    down("Right", "D") - down("Left", "A"),
+    down("Down", "S") - down("Up", "W"),
+  );
+}
+window.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  const key = e.code;
+  if (key === "KeyM" && !e.repeat) toggleSound();
+  if (key === "KeyF" && !e.repeat) fullscreen();
+  if (key === "KeyP" || key === "Escape") {
+    if (!e.repeat) pause();
+    return;
+  }
+  if (key === "KeyR" && run && !e.repeat) {
+    play();
+    return;
+  }
+  if (key === "Space" || key === "Enter") {
+    if (e.target instanceof HTMLElement && e.target.matches("a,button")) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    if (run?.outcome && performance.now() - resultAt < 450) return;
+    if (!run || panel) {
+      action();
+      return;
+    }
+    if (key === "Space" && pointer === undefined && !run.between) {
+      keys.add(key);
+      aim = keyAim();
+      hold = 0;
+    }
+  }
+  if (arrows.includes(key) && run && !panel) {
+    e.preventDefault();
+    keys.add(key);
+  }
+});
+window.addEventListener("keyup", (e) => {
+  if (keys.has("Space") && e.code === "Space") {
+    if (run && !panel) run.dash(keyAim());
+    aim = undefined;
+    hold = 0;
+  }
+  keys.delete(e.code);
+});
+
+const tips = [
+  "Hold to aim  ·  Release to dash through spirits",
+  "Avoid spinning thorns  ·  Slice through fireballs",
+  "Gold armor takes two hits",
+  "Cut three in one dash to heal",
+  "Clear the spirits, then strike the Oni Lord",
+];
+function hud(g: Run) {
+  set("score", String(g.score).padStart(6, "0"));
+  set(
+    "wave",
+    g.wave === finalWave ? "ONI LORD" : "WAVE  " + g.wave + " / " + finalWave,
+  );
+  set("chain", g.combo > 1 && g.chainTime > 0 ? g.combo + "× CHAIN" : "");
+  byId("meter").style.width = g.progress * 100 + "%";
+  Array.from(byId("lives").children).forEach((el, j) =>
+    el.classList.toggle("lost", j >= g.hearts),
+  );
+  byId("lives").ariaLabel = g.hearts === 1 ? "1 heart" : g.hearts + " hearts";
+  const tip = g.intro
+    ? tips[0]
+    : g.wave > 1 && g.sinceWave < 5.5
+      ? tips[g.wave - 1]
+      : "";
+  show("tip", !!tip && !g.between);
+  set("tip", tip);
+  show("banner", !!g.between);
+  set("banner", "Wave " + g.wave + " clear");
+}
+let last = 0;
+function frame(ms: number) {
+  const dt = Math.min(0.06, (ms - last) / 1000);
+  last = ms;
+  if (!panel) {
+    if (aim) {
+      hold += dt;
+      if (keys.has("Space")) aim = keyAim();
+    }
+    const delta = aim && hold < 1.2 ? dt * 0.23 : dt;
+    clock += delta;
+    scene.paint(p, clock);
+    if (run) {
+      for (let elapsed = 0; elapsed < delta; elapsed += 1 / 120)
+        run.step(Math.min(1 / 120, delta - elapsed));
+      paint(p, run, clock, aim, hold);
+      hud(run);
+      if (run.outcome) openPanel(run.outcome);
+    }
+  }
+  requestAnimationFrame(frame);
+}
+menu();
+requestAnimationFrame(frame);

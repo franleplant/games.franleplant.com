@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#119ce4" />
+    <meta
+      name="description"
+      content="Race a stunt plane through golden rings on three island courses. A free 3D arcade game for keyboard, mouse and touch."
+    />
+    <title>Sky Rush | Island Air Racing</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b3a67'/%3E%3Cpath d='M18 3 8 18h7l-3 11 13-17h-8z' fill='%23ffd336'/%3E%3C/svg%3E"
+    />
+    <!--style-->
+  </head>
+  <body data-screen="menu">
+    <svg class="library" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <symbol id="audio" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M3 9h4l6-5v16l-6-5H3z" />
+          <path d="M16 8q4 4 0 8m3-11q7 7 0 14" />
+        </symbol>
+        <symbol id="muted" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M3 9h4l6-5v16l-6-5H3z" />
+          <path d="m17 10 5 5m0-5-5 5" />
+        </symbol>
+        <symbol id="expand" viewBox="0 0 24 24">
+          <path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5" />
+        </symbol>
+        <symbol id="shrink" viewBox="0 0 24 24">
+          <path d="M8 4v5H3m18 0h-5V4m0 16v-5h5M3 15h5v5" />
+        </symbol>
+        <symbol id="pause" viewBox="0 0 24 24">
+          <path stroke-width="5.5" d="M7.5 5.5v13M16.5 5.5v13" />
+        </symbol>
+        <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M5 3l15 9-15 9z" /></symbol>
+        <symbol id="pad" viewBox="0 0 28 24">
+          <path d="M8 5h12c4 0 5 5 6 11 1 4-3 6-6 2l-2-2h-8l-2 2c-3 4-7 2-6-2C3 10 4 5 8 5Z" />
+          <path d="M7 11h5m-2.5-2.5v5m8-2h.1m3-2.5h.1" />
+        </symbol>
+        <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5" /></symbol>
+        <symbol id="arrow" viewBox="0 0 24 24"><path stroke-width="3.5" d="m9 5 7 7-7 7" /></symbol>
+        <symbol id="bolt" viewBox="0 0 24 24">
+          <path fill="currentColor" d="m14 2-10 12h7l-2 8 11-13h-8z" />
+        </symbol>
+        <symbol id="clock" viewBox="0 0 24 24">
+          <circle cx="12" cy="14" r="8.2" />
+          <path d="M12 14V9m-2-7h4m-2 0v3m6 3 2-2" />
+        </symbol>
+        <symbol id="flag" viewBox="0 0 24 24">
+          <path d="M4 22V3h16v12H4" />
+          <path
+            stroke="none"
+            fill="currentColor"
+            d="M4 3h4v4H4zm8 0h4v4h-4zM8 7h4v4H8zm8 0h4v4h-4zM4 11h4v4H4zm8 0h4v4h-4z"
+          />
+        </symbol>
+        <symbol id="trophy" viewBox="0 0 24 24">
+          <path d="M6 3h12v4q0 8-6 8T6 7ZM12 15v6m-4 0h8M6 5H2q0 7 6 7m10-7h4q0 7-6 7" />
+        </symbol>
+      </defs>
+    </svg>
+    <main id="app">
+      <canvas id="world" aria-label="Sky Rush 3D island race"></canvas>
+      <div class="tools">
+        <button id="sound" class="round" aria-label="Mute" title="Mute (M)">
+          <svg><use href="#audio" /></svg>
+        </button>
+        <button id="fullscreen" class="round" aria-label="Full screen" title="Full screen (F)">
+          <svg><use href="#expand" /></svg>
+        </button>
+        <button id="stop" class="round" aria-label="Pause" title="Pause (Esc)">
+          <svg><use href="#pause" /></svg>
+        </button>
+      </div>
+      <div id="menu">
+        <section class="intro">
+          <h1>
+            <svg viewBox="0 0 520 330" role="img" aria-label="Sky Rush" id="logo">
+              <defs>
+                <linearGradient id="ice" x2="0" y2="1">
+                  <stop offset=".5" stop-color="#fff" />
+                  <stop offset="1" stop-color="#c0f1ff" />
+                </linearGradient>
+                <linearGradient id="lemon" x2="0" y2="1">
+                  <stop offset=".14" stop-color="#fff866" />
+                  <stop offset=".54" stop-color="#ffcf1e" />
+                  <stop offset="1" stop-color="#ff9820" />
+                </linearGradient>
+                <path id="spark" d="M0-18Q2-2 14 0 2 2 0 18-2 2-14 0-2-2 0-18" />
+              </defs>
+              <g transform="rotate(-6 260 165)" stroke-linejoin="round">
+                <g stroke="#072c55" stroke-width="12">
+                  <path
+                    fill="#fafefe"
+                    d="m88 65-68-3 62 19zm-7 31-51-2 46 13zm305 48 93-21-85 8zm10-26 97-32-85 13z"
+                  />
+                </g>
+                <g stroke="#072c55" stroke-width="23">
+                  <g transform="translate(0 13)">
+                    <g transform="skewX(-10)">
+                      <text x="282" y="156" textLength="367" lengthAdjust="spacingAndGlyphs">SKY</text>
+                      <text x="286" y="282" textLength="458" lengthAdjust="spacingAndGlyphs">RUSH</text>
+                    </g>
+                  </g>
+                  <g transform="translate(0 6)">
+                    <g transform="skewX(-10)">
+                      <text x="282" y="156" textLength="367" lengthAdjust="spacingAndGlyphs">SKY</text>
+                      <text x="286" y="282" textLength="458" lengthAdjust="spacingAndGlyphs">RUSH</text>
+                    </g>
+                  </g>
+                  <g>
+                    <g transform="skewX(-10)">
+                      <text x="282" y="156" textLength="367" lengthAdjust="spacingAndGlyphs">SKY</text>
+                      <text x="286" y="282" textLength="458" lengthAdjust="spacingAndGlyphs">RUSH</text>
+                    </g>
+                  </g>
+                </g>
+                <g transform="translate(0 6)" fill="#2774aa" stroke="#165683" stroke-width="3">
+                  <g transform="skewX(-10)">
+                    <text x="282" y="156" textLength="367" lengthAdjust="spacingAndGlyphs">SKY</text>
+                    <text x="286" y="282" textLength="458" lengthAdjust="spacingAndGlyphs">RUSH</text>
+                  </g>
+                </g>
+                <g transform="skewX(-10)">
+                  <text
+                    x="282"
+                    y="156"
+                    fill="url(#ice)"
+                    textLength="367"
+                    lengthAdjust="spacingAndGlyphs"
+                  >
+                    SKY
+                  </text>
+                  <text
+                    x="286"
+                    y="282"
+                    fill="url(#lemon)"
+                    stroke="#fff282"
+                    stroke-width="2"
+                    textLength="458"
+                    lengthAdjust="spacingAndGlyphs"
+                  >
+                    RUSH
+                  </text>
+                </g>
+              </g>
+              <g fill="white">
+                <use href="#spark" transform="translate(75 54) scale(1.12)" />
+                <use href="#spark" transform="translate(49 36) scale(.54)" />
+                <use href="#spark" transform="translate(457 235) scale(.91)" />
+              </g>
+            </svg>
+          </h1>
+          <div class="actions">
+            <button class="primary" id="start">
+              <svg><use href="#play" /></svg>Play
+            </button>
+            <button class="secondary" id="help">
+              <svg><use href="#pad" /></svg>How to play
+            </button>
+          </div>
+        </section>
+        <section class="courses" aria-label="Select a course">
+          <button class="switch previous" aria-label="Previous course">
+            <svg><use href="#arrow" /></svg>
+          </button>
+          <div class="course-text" aria-live="polite">
+            <span class="caption"
+              ><svg><use href="#flag" /></svg><span id="number"></span
+            ></span>
+            <strong id="track"></strong>
+            <span id="best-row"
+              ><svg><use href="#trophy" /></svg> <span id="best"></span
+            ></span>
+          </div>
+          <button class="switch next" aria-label="Next course">
+            <svg><use href="#arrow" /></svg>
+          </button>
+        </section>
+      </div>
+      <section id="hud" hidden>
+        <div class="count"><i class="hoop"></i><span id="hits"></span><small id="total"></small></div>
+        <div class="timer">
+          <svg><use href="#clock" /></svg><span id="time"></span>
+        </div>
+        <div class="race-line"><b id="progress"></b></div>
+        <div id="notice"></div>
+        <div id="reticle"></div>
+        <div id="guide">
+          <svg><use href="#arrow" /></svg>
+        </div>
+        <div class="speed"><span id="speed"></span> <small>km/h</small></div>
+        <button id="turbo">
+          <svg><use href="#bolt" /></svg><span id="charge"><b></b></span
+          ><small id="boostkey">Space</small>
+        </button>
+        <div id="padbase"><div></div></div>
+        <div id="hint">
+          <span class="keys">WASD</span> or drag to steer <span class="keys">Space</span> Boost
+        </div>
+      </section>
+      <section id="overlay" hidden>
+        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="heading">
+          <button id="dismiss" class="round" aria-label="Close">
+            <svg><use href="#close" /></svg>
+          </button>
+          <div class="caption" id="subtitle"></div>
+          <h2 id="heading"></h2>
+          <div id="info">
+            <p>Fly through the gold rings as fast as you can. Each miss adds <b>3 seconds</b>.</p>
+            <div class="lesson">
+              <i class="hoop"></i
+              ><span>Hit rings to refill boost. Aim for the center to get extra charge.</span>
+            </div>
+            <div class="lesson">
+              <svg><use href="#pad" /></svg
+              ><span>Steer with <b>WASD</b> or <b>arrow keys</b>. You can also drag anywhere.</span>
+            </div>
+            <div class="lesson">
+              <svg><use href="#bolt" /></svg
+              ><span
+                >Hold <b>Space</b> or the lightning button to boost. Press <b>Esc</b> to pause.</span
+              >
+            </div>
+          </div>
+          <div id="results"></div>
+          <button id="go" class="primary"></button>
+          <button id="again" class="secondary">Restart</button>
+          <button id="home" class="link">Main menu</button>
+        </div>
+      </section>
+      <div id="error" hidden>
+        Sky Rush needs WebGL 2. Enable hardware acceleration in your browser and reload.
+      </div>
+    </main>
+    <!--game-->
+  </body>
+</html>

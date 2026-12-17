@@ -332,7 +332,7 @@ window.onkeydown = (e) => {
       break;
     case " ":
     case "Enter":
-      if (e.target instanceof HTMLButtonElement) return;
+      if (e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement) return;
       if (!e.repeat) lock();
       break;
     default:

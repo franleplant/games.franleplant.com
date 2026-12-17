@@ -255,8 +255,7 @@ h1 {
 .previous svg {
   transform: rotate(180deg);
 }
-#overlay,
-#error {
+#overlay {
   position: absolute;
   inset: 0;
   background: #04224273;

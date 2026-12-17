@@ -95,6 +95,18 @@ form {
 header .wrap {
   height: clamp(74px, 9vh, 96px);
 }
+header .wrap nav,
+.resources {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 2vw, 28px);
+}
+header .wrap nav a {
+  color: #c1d4ef;
+  font-weight: 800;
+  text-transform: capitalize;
+  line-height: 44px;
+}
 h1 {
   font: clamp(22px, 2.05vw, 32px) Changa;
   display: flex;
@@ -419,14 +431,15 @@ form h2 svg {
 .rail-head {
   margin: clamp(26px, 4vh, 50px) 0 16px;
 }
-h3,
+.rail-head h2,
+.answers h2,
 form h2 {
   display: flex;
   gap: 0.48em;
   align-items: center;
   font: clamp(24px, 2.1vw, 32px) Changa;
 }
-h3 svg {
+.rail-head h2 svg {
   width: 1em;
   height: 1em;
   transform: skew(-9deg);
@@ -497,7 +510,7 @@ button:disabled {
   padding: 0.22em 0.56em;
   transform: skew(-7deg);
 }
-h4 {
+.tile h3 {
   font: clamp(20px, 1.79vw, 26px) / 1.1 Changa;
   letter-spacing: 0.01em;
 }
@@ -538,6 +551,40 @@ footer.wrap {
   border-top: 1px solid #24314b;
   margin-top: 45px;
   padding: 23px 0 29px;
+}
+.answers {
+  margin-top: 42px;
+}
+.answers > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px 5%;
+  margin-top: 20px;
+}
+.answers h3 {
+  font-size: 19px;
+  margin-bottom: 6px;
+}
+.answers p {
+  line-height: 1.5;
+  color: #c1cfe3;
+  max-width: 62ch;
+}
+.answers a {
+  color: #8ae9ff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.resources {
+  flex-wrap: wrap;
+  padding-bottom: 18px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.answers a:hover,
+.resources a:hover,
+header .wrap nav a:hover {
+  color: var(--sun);
 }
 footer a {
   color: var(--muted);
@@ -635,6 +682,12 @@ dialog p {
   }
 }
 @media (max-width: 760px) {
+  .answers > div {
+    grid-template-columns: 1fr;
+  }
+  header .wrap nav a span {
+    display: none;
+  }
   .shelf {
     grid-template-columns: 1fr;
   }
@@ -738,13 +791,29 @@ dialog p {
     font-size: 14px;
   }
 }
-@media (max-width: 364px) {
+@media (max-width: 480px) {
+  header .wrap nav {
+    gap: 10px;
+    font-size: 14px;
+  }
   #records {
     font-size: 0;
     padding: 0;
   }
   #records svg {
     font-size: 16px;
+  }
+}
+@media (max-width: 350px) {
+  header h1 {
+    font-size: 15px;
+  }
+}
+@media (scripting: none) {
+  #records,
+  #share,
+  .rail-head .nav {
+    display: none;
   }
 }
 @media (any-pointer: coarse) {
@@ -798,7 +867,9 @@ dialog p {
 }
 .daily strong {
   display: block;
-  font: 26px Changa, sans-serif;
+  font:
+    26px Changa,
+    sans-serif;
   text-transform: uppercase;
   transform: skew(-7deg);
 }

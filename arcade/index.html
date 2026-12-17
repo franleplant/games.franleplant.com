@@ -23,7 +23,9 @@
         <symbol id="trophy" viewBox="0 0 24 24">
           <path d="M6 3h12v4q0 8-6 8T6 7ZM12 15v6m-4 0h8M6 5H2q0 7 6 7m10-7h4q0 7-6 7" />
         </symbol>
-        <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M5 3l15 9-15 9z" /></symbol>
+        <symbol id="play" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M5 3l15 9-15 9z" />
+        </symbol>
         <symbol id="flag" viewBox="0 0 24 24">
           <path d="M3 22V3h18v12H3" />
           <path
@@ -44,12 +46,70 @@
         <h1>
           <svg><use href="#gamepad" /></svg><span>Franleplant <em>Arcade</em></span>
         </h1>
-        <button id="records" aria-label="Sky Rush best times">
-          <svg><use href="#trophy" /></svg>Best times
-        </button>
+        <nav aria-label="Arcade">
+          <a href="guides/" aria-label="Game guides"><span>Game </span>guides</a>
+          <button id="records" aria-label="Sky Rush best times" aria-haspopup="dialog">
+            <svg><use href="#trophy" /></svg>Best times
+          </button>
+        </nav>
       </div>
     </header>
-    <main class="wrap" aria-label="Game library"><!--library--></main>
+    <main class="wrap" aria-label="Game library">
+      <!--library-->
+      <section class="answers" id="faq" aria-labelledby="questions">
+        <h2 id="questions">Playing at Franleplant Arcade</h2>
+        <div>
+          <section id="requirements">
+            <h3>Do I need an account or an app?</h3>
+            <p>
+              Every game is free to play in your browser. No sign-up or installation is needed. Use
+              touch, a mouse or a keyboard. See <a href="guides/">controls for every game</a> and
+              WebGL 2 requirements.
+            </p>
+          </section>
+          <section id="multiplayer">
+            <h3>Which game can I play with a friend?</h3>
+            <p>
+              Open <a href="bump-bay/">Bump Bay</a>, choose Create room and send your friend the
+              invite link or six-character code. You can also choose Practice vs CPU to play alone.
+            </p>
+          </section>
+          <section id="daily-puzzle">
+            <h3>When does the daily puzzle change?</h3>
+            <p>
+              <a href="daily/">Lotus Leap Daily</a> gives everyone the same new pond at midnight
+              UTC. A shared result opens that day's pond. For more practice, try the
+              <a href="lotus-leap/">24 Lotus Leap levels</a>.
+            </p>
+          </section>
+          <section id="progress">
+            <h3>Where is my progress saved?</h3>
+            <p>
+              Return in the same browser on the same device to pick up your game. Clearing site data
+              erases local saves. To rejoin a live Bump Bay match, reload the same tab while the
+              room is active.
+            </p>
+          </section>
+          <section id="graphics">
+            <h3>What can I play without WebGL 2?</h3>
+            <p>
+              If your browser has trouble with 3D graphics, try a strategy game like
+              <a href="banner-isles/">Banner Isles</a>, a puzzle like
+              <a href="lotus-leap/">Lotus Leap</a> or a rooftop battle in
+              <a href="moonfang/">Moonfang</a>.
+            </p>
+          </section>
+          <section id="english">
+            <h3>Which game teaches English to Spanish speakers?</h3>
+            <p>
+              <a href="correo-de-nube/" lang="es">El correo de Nube</a> teaches 18 English words
+              with spoken prompts, pictures and hints in Spanish. Children can listen and choose a
+              picture without using a microphone.
+            </p>
+          </section>
+        </div>
+      </section>
+    </main>
     <footer class="wrap">
       <a href="https://franleplant.com">franleplant.com</a>
       <button id="share">Share arcade</button>
@@ -57,14 +117,19 @@
         ><svg><use href="#code" /></svg>View on GitHub</a
       >
     </footer>
+    <nav class="wrap resources" aria-label="Arcade resources">
+      <a href="catalog.json">Game catalog (JSON)</a>
+      <a href="llms.txt">Text index</a>
+      <a href="daily/feed.xml">Daily puzzle RSS</a>
+    </nav>
     <details class="wrap privacy">
       <summary>How we count plays</summary>
       <p>
-        The arcade, Lotus Leap, Bump Bay, Sky Rush and Wake Riot send play counts to this site.
-        We group them by day, game, source and action, such as starting or sharing a game.
-        The counters store no player IDs, room codes or full links. Lotus Leap Daily keeps your
-        first and latest play dates in this browser to count returns after one and seven days.
-        We skip counting when Do Not Track or Global Privacy Control is on.
+        The arcade, Lotus Leap, Bump Bay, Sky Rush and Wake Riot send play counts to this site. We
+        group them by day, game, source and action, such as starting or sharing a game. The counters
+        store no player IDs, room codes or full links. Lotus Leap Daily keeps your first and latest
+        play dates in this browser to count returns after one and seven days. We skip counting when
+        Do Not Track or Global Privacy Control is on.
       </p>
     </details>
     <dialog id="scores" aria-labelledby="scoresTitle">

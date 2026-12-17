@@ -1,0 +1,56 @@
+#arcade-help {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translate(-50%, calc(-100% - 100vh));
+  z-index: 10000;
+  box-sizing: border-box;
+  width: min(92%, 520px);
+  max-height: 88vh;
+  overflow: auto;
+  touch-action: pan-y;
+  border: 2px solid #ffda36;
+  border-radius: 16px;
+  background: #0a1121;
+  padding: 20px;
+  text-align: left;
+  color: #fff;
+  font:
+    16px/1.45 system-ui,
+    sans-serif;
+}
+#arcade-help:focus-within,
+#arcade-help.graphics-error {
+  transform: translateX(-50%);
+}
+#arcade-help [role="heading"] {
+  font-size: 22px;
+  font-weight: bold;
+}
+#arcade-help.graphics-error > a {
+  display: inline-block;
+  margin-top: 20px;
+}
+#arcade-help a {
+  all: revert;
+  color: #ffda36;
+  font-weight: bold;
+}
+#arcade-help p {
+  all: revert;
+  margin: 10px 0 0;
+}
+#arcade-help .no-script {
+  display: none;
+}
+@media (scripting: none) {
+  body > :not(#arcade-help) {
+    display: none !important;
+  }
+  #arcade-help {
+    transform: translateX(-50%);
+  }
+  #arcade-help .no-script {
+    display: block;
+  }
+}

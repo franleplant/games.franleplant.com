@@ -1,3 +1,4 @@
+import { createGraphics } from "../../src/graphics.ts";
 import {
   Game,
   journey,
@@ -69,17 +70,7 @@ let snapshot = JSON.stringify(initial);
 let saved = restore(initial);
 const sound = new Sound();
 sound.enabled = record.sound;
-let scene: Scene;
-try {
-  scene = new Scene(canvas, $("#ink") as HTMLCanvasElement);
-} catch (e) {
-  menus.innerHTML = panel(
-    "Cinderwake",
-    "Graphics unavailable",
-    "<p>Enable WebGL 2 or try a browser with hardware acceleration.</p>",
-  );
-  throw e;
-}
+const scene = createGraphics(() => new Scene(canvas, $("#ink") as HTMLCanvasElement));
 scene.reduced = record.reduced;
 const titleRun = journey(818);
 let game = new Game(saved || journey(818));

@@ -1,5 +1,9 @@
 {
   "name": "Banner Isles",
   "genre": "Turn-based strategy",
-  "description": "Command your fleet in a ten-round duel. Claim the most islands or capture the rival castle."
+  "description": "Command your fleet in a ten-round duel. Claim the most islands or capture the rival castle.",
+  "start": "Select a blue island with at least two ships, then a connected island. Make up to two moves and choose End turn.",
+  "keyboard": "Use arrows to focus islands and Enter to select. Escape cancels, U undoes and E ends your turn.",
+  "pointer": "Tap a blue island, then a highlighted neighbor. Tap your selection again to cancel.",
+  "tip": "One ship stays behind. To capture an island with two defenders, send a fleet from an island with at least four ships."
 }

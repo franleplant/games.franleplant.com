@@ -41,6 +41,10 @@ window.addEventListener("pageshow", () => {
   const challenge = document.querySelector(".daily");
   if (challenge) {
     const solved = streak?.day === utcDay();
+    challenge.setAttribute(
+      "aria-label",
+      solved ? "View your Lotus Leap Daily result" : "Play Lotus Leap Daily",
+    );
     find("small", challenge).textContent = solved ? `${streak.count}-day streak` : "Daily puzzle";
     find("b span", challenge).textContent = solved ? "Your result" : "Play today";
   }

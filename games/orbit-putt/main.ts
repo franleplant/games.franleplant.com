@@ -1,4 +1,5 @@
 import { checkpoint, fits, indexIn } from "../../src/checkpoint.ts";
+import { graphicsUnavailable } from "../../src/graphics.ts";
 import { View } from "./view.ts";
 import { holes, sectors } from "./courses.ts";
 import { course, dt, launch, spawn, step } from "./physics.ts";
@@ -692,7 +693,6 @@ try {
   document.fonts.ready.then(resize);
   requestAnimationFrame(animate);
 } catch (e) {
-  $("#failure").hidden = false;
-  $("#home").hidden = true;
+  graphicsUnavailable();
   console.error(e);
 }

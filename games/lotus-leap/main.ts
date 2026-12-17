@@ -211,6 +211,8 @@ function instructions() {
   );
 }
 
+const labels = ["up", "right", "down", "left"];
+
 function draw() {
   portrait = tall();
   resize();
@@ -229,7 +231,6 @@ function draw() {
   board.replaceChildren();
   const targets = moves(level, state);
   const complete = state.at === level.goal;
-  const labels = ["up", "right", "down", "left"];
   state.pads.forEach((count, i) => {
     if (!count) return;
     const tile = arrows[direction(arrows.indexOf(level.tiles[i]))] ?? level.tiles[i];
@@ -277,6 +278,7 @@ function draw() {
   );
   position(node("hero"), state.at);
   position(board.querySelector(".shadow")!, state.at);
+  board.setAttribute("aria-busy", "false");
   instructions();
   if (complete) {
     if (day && day === utcDay()) {
@@ -355,6 +357,7 @@ function jump(dir: number) {
   const dest = moves(level, state)[dir];
   if (dest === undefined) return blocked("Choose a glowing pad in a straight line.");
   countPlay("start", day);
+  board.setAttribute("aria-busy", "true");
   const from = state.at;
   const dx = (coords(dest).x - coords(from).x) * step;
   const dy = (coords(dest).y - coords(from).y) * step * pitch;
@@ -444,8 +447,11 @@ function suggest() {
     sound("blocked");
     return;
   }
-  board.querySelector(`[data-index="${dest}"]`)!.classList.add("recommended");
-  message("Hop to the gold ring.");
+  const cell = board.querySelector(`[data-index="${dest}"]`)!;
+  cell.classList.add("recommended");
+  cell.setAttribute("aria-description", "Suggested hop");
+  const dir = moves(level, state).indexOf(dest);
+  message(`Hop ${labels[direction(dir)]} to the gold ring.`);
   sound("button");
 }
 

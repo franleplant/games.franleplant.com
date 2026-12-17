@@ -1,5 +1,9 @@
 {
   "name": "Lotus Leap",
   "genre": "Puzzle",
-  "description": "Hop across 24 ponds. Sink every lily pad and land on the lotus last."
+  "description": "Hop across 24 ponds. Sink every lily pad and land on the lotus last.",
+  "start": "Hop to the nearest pad in a straight line. You can cross open water. Clear every pad before the lotus. Choose a level to switch ponds.",
+  "keyboard": "Use arrows or WASD to hop. Z undoes, H gives a hint and R restarts the level.",
+  "pointer": "Tap a glowing pad or swipe across the pond. Use Undo to back up one hop.",
+  "tip": "Gold pads take two visits. A violet arrow tells you which way to leave the pad. Plan that exit before you land."
 }

@@ -1,5 +1,10 @@
 {
   "name": "Whales of Vesper",
   "genre": "3D story adventure",
-  "description": "Follow your sister’s voice across a floating city. Reel between towers and learn the sky whales’ song."
+  "description": "Follow your sister’s voice across a floating city. Reel between towers and learn the sky whales’ song.",
+  "webgl": true,
+  "start": "Choose Begin voyage and follow the radio signal. Choose Continue to resume a saved voyage. The log keeps your objective and transcript.",
+  "keyboard": "Walk with WASD, sprint with Shift and jump with Space. E interacts, Q reels and F faces the objective. J opens the log and P pauses.",
+  "pointer": "Move the mouse or drag to look. Click to interact and right-click to reel. On touch, move with your left thumb, swipe to look and tap a target.",
+  "tip": "Collect all four of Kit’s soundings across the five chapters to unlock a third ending. Check your count in the log."
 }

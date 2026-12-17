@@ -1,4 +1,5 @@
 import { checkpoint, indexIn } from "../../src/checkpoint.ts";
+import { createGraphics } from "../../src/graphics.ts";
 import {
   routes,
   regions,
@@ -39,7 +40,7 @@ const ui = element("ui"),
   toast = element("toast");
 const overlay = element("draft") as HTMLCanvasElement;
 const ctx = overlay.getContext("2d")!;
-const view = new View(element("bay") as HTMLCanvasElement);
+const view = createGraphics(() => new View(element("bay") as HTMLCanvasElement));
 const sound = new Sound(),
   book = load();
 sound.muted = book.mute;
@@ -878,7 +879,7 @@ window.addEventListener("keydown", (e) => {
     return;
   if (
     (k === "enter" || k === " ") &&
-    document.activeElement instanceof HTMLButtonElement
+    document.activeElement?.matches("a,button")
   )
     return;
   sound.open();

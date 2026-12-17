@@ -1,5 +1,10 @@
 {
   "name": "Bump Bay",
   "genre": "Two-player online",
-  "description": "Invite a friend to a private room and bump them off a shrinking raft. First to three wins."
+  "description": "Invite a friend to a private room and bump them off a shrinking raft. First to three wins.",
+  "onlineDuel": true,
+  "start": "Choose Practice vs CPU for a solo match. For two players, choose Create room and give a friend the invite link or six-character code. They can enter the code and choose Join.",
+  "keyboard": "Left and right turn, up and down adjust power, and Shift fine-tunes the angle. Press Space to lock in.",
+  "pointer": "Drag toward your target, adjust the power slider and choose Lock in. Both players move together once both shots are locked.",
+  "tip": "Watch the dashed circle. The raft shrinks after each shot. If both players survive five shots, the one nearer the center scores."
 }

@@ -68,18 +68,18 @@
       </div>
     </header>
     <main aria-label="Lily pond">
-      <div id="board"></div>
+      <div id="board" role="group" aria-label="Lily pads" aria-describedby="tip"></div>
     </main>
     <footer>
       <div class="caption"><div id="tip" role="status" aria-live="polite"></div></div>
       <div class="tools">
-        <button id="undo" title="Undo (Z)">
+        <button id="undo" title="Undo (Z)" aria-keyshortcuts="Z">
           <svg><use href="#reverse" /></svg>Undo
         </button>
-        <button id="reset" title="Restart (R)">
+        <button id="reset" title="Restart (R)" aria-keyshortcuts="R">
           <svg><use href="#again" /></svg>Restart
         </button>
-        <button id="hint" class="sun" title="Hint (H)">
+        <button id="hint" class="sun" title="Hint (H)" aria-keyshortcuts="H">
           <svg><use href="#light" /></svg>Hint
         </button>
       </div>

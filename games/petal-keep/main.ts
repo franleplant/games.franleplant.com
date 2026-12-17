@@ -1,4 +1,5 @@
 import { checkpoint as createCheckpoint } from "../../src/checkpoint.ts";
+import { createGraphics } from "../../src/graphics.ts";
 import {
   Garden,
   validPlan,
@@ -25,17 +26,7 @@ const world = byId<HTMLCanvasElement>("world"),
 const icon = (name: string) => '<svg aria-hidden="true"><use href="#' + name + '"/></svg>';
 const symbols = ["sun", "frost", "poppy"];
 const sound = new Sound();
-function initialize() {
-  try {
-    return new View(world, byId("overlay"), byId("arena"));
-  } catch (error) {
-    dialog.innerHTML =
-      '<h2 id="modal-title">3D unavailable</h2><p>Petal Keep needs WebGL 2. Try a browser with hardware acceleration enabled.</p><a href="../">Back to arcade</a>';
-    dialog.showModal();
-    throw error;
-  }
-}
-const view = initialize();
+const view = createGraphics(() => new View(world, byId("overlay"), byId("arena")));
 let game: Garden;
 let stage = lastGarden();
 let atHome = true;

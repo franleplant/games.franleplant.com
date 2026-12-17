@@ -1,5 +1,10 @@
 {
   "name": "Bellbound",
   "genre": "3D adventure",
-  "description": "Hop through six flooded gardens. Ring shrine bells, repel wisps and hunt for 18 hidden butterflies."
+  "description": "Hop through six flooded gardens. Ring shrine bells, repel wisps and hunt for 18 hidden butterflies.",
+  "webgl": true,
+  "start": "Choose Play to enter Peachwater. Hop between islands and ring three shrine bells to open the moon gate.",
+  "keyboard": "Hold WASD or the arrow keys to hop. Space or E rings a bell. P opens the pause map.",
+  "pointer": "Tap a nearby island or drag to steer. Tap Chime or right-click to ring a bell.",
+  "tip": "Look for three butterflies in each garden. Every six butterflies unlock a scarf color."
 }

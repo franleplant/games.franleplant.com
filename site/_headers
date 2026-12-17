@@ -1,0 +1,5 @@
+/:slug/index.md
+  Content-Type: text/markdown; charset=utf-8
+  Link: <https://games.franleplant.com/:slug/>; rel="canonical", </llms.txt>; rel="describedby"
+/catalog.json
+  Link: <https://games.franleplant.com/>; rel="canonical", </llms.txt>; rel="describedby"

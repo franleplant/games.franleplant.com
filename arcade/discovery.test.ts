@@ -16,6 +16,7 @@ test("the daily feed rolls over at UTC midnight and only links to playable dates
 });
 
 const game = {
+  ...daily,
   slug: "puzzle",
   name: "A & B",
   description: 'Solve <one> "puzzle".',
@@ -34,9 +35,9 @@ test("the daily challenge is discoverable separately from the 24 campaign levels
   assert.throws(() => readGame("daily", game), /reserved/);
 });
 
-test("Only canonical arcade and game URLs go in the sitemap", () => {
+test("Only canonical arcade, game and guide URLs go in the sitemap", () => {
   const urls = Array.from(sitemap(games).matchAll(/<loc>(.*?)<\/loc>/g), ([, url]) => url);
-  assert.deepEqual(urls, [gameUrl(), gameUrl("sky-rush"), gameUrl("puzzle")]);
+  assert.deepEqual(urls, [gameUrl(), gameUrl("sky-rush"), gameUrl("puzzle"), gameUrl("guides")]);
 });
 test("Each game has its own share preview and safe structured data", () => {
   const meta = metadata(games, game);

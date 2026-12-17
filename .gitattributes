@@ -1,3 +1,7 @@
 site/index.html linguist-generated=true -diff
 site/*/index.html linguist-generated=true -diff
+site/guides/styles.css linguist-generated=true -diff
+site/*/index.md linguist-generated=true
+site/catalog.json linguist-generated=true
+site/llms.txt linguist-generated=true
 launch/lotus-leap.html linguist-generated=true -diff

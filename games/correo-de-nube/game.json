@@ -2,5 +2,9 @@
   "lang": "es",
   "name": "El correo de Nube",
   "genre": "Inglés para peques",
-  "description": "Volá con Nube, repartí regalos en el bosque y juntá estampillas mientras aprendés 18 palabras en inglés."
+  "description": "Volá con Nube, repartí regalos en el bosque y juntá estampillas mientras aprendés 18 palabras en inglés.",
+  "start": "Tocá Escuchar en inglés y elegí el dibujo que corresponde a la palabra. En el vuelo de vuelta, llevá el avión hasta la imagen.",
+  "keyboard": "Elegí con 1, 2 o 3, o usá las flechas y Enter. R repite la palabra, H da una pista en castellano y M cambia el sonido.",
+  "pointer": "Tocá el dibujo o arrastrá el avión hasta él. Tocá a Nube para volver a escuchar la palabra.",
+  "tip": "Juntá las seis estampillas para abrir un vuelo sorpresa con las 18 palabras. El álbum queda guardado en este navegador."
 }

@@ -1,0 +1,433 @@
+{
+  "name": "Franleplant Arcade",
+  "url": "https://games.franleplant.com/",
+  "guides": "https://games.franleplant.com/guides/",
+  "free": true,
+  "accountRequired": false,
+  "requiresJavaScript": true,
+  "games": [
+    {
+      "slug": "daily",
+      "name": "Lotus Leap Daily",
+      "genre": "Daily logic puzzle",
+      "description": "Hop across the lily pads and reach the lotus last. Everyone gets the same new puzzle at midnight UTC. Share your result without giving away the route.",
+      "language": "en",
+      "url": "https://games.franleplant.com/daily/",
+      "guide": "https://games.franleplant.com/guides/#daily",
+      "markdown": "https://games.franleplant.com/daily/index.md",
+      "image": "https://games.franleplant.com/lotus-leap/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": false,
+      "start": "Hop to the nearest pad in a straight line, even across water. Each pad sinks when you leave it. Clear every pad before the lotus.",
+      "controls": {
+        "keyboard": "Use arrows or WASD to hop. Z undoes a hop, H gives a hint and R restarts the pond.",
+        "pointerAndTouch": "Tap a glowing pad or swipe in the direction you want to hop. Tap Hint for the next move."
+      },
+      "tip": "Each daily pond has one solution. Solve consecutive days to grow your streak in this browser. Replaying a past puzzle leaves it unchanged.",
+      "daily": {
+        "reset": "00:00 UTC",
+        "firstDay": "2026-12-17",
+        "replay": "https://games.franleplant.com/daily/?day=YYYY-MM-DD"
+      }
+    },
+    {
+      "slug": "whales-of-vesper",
+      "name": "Whales of Vesper",
+      "genre": "3D story adventure",
+      "description": "Follow your sister’s voice across a floating city. Reel between towers and learn the sky whales’ song.",
+      "language": "en",
+      "url": "https://games.franleplant.com/whales-of-vesper/",
+      "guide": "https://games.franleplant.com/guides/#whales-of-vesper",
+      "markdown": "https://games.franleplant.com/whales-of-vesper/index.md",
+      "image": "https://games.franleplant.com/whales-of-vesper/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": true,
+      "start": "Choose Begin voyage and follow the radio signal. Choose Continue to resume a saved voyage. The log keeps your objective and transcript.",
+      "controls": {
+        "keyboard": "Walk with WASD, sprint with Shift and jump with Space. E interacts, Q reels and F faces the objective. J opens the log and P pauses.",
+        "pointerAndTouch": "Move the mouse or drag to look. Click to interact and right-click to reel. On touch, move with your left thumb, swipe to look and tap a target."
+      },
+      "tip": "Collect all four of Kit’s soundings across the five chapters to unlock a third ending. Check your count in the log."
+    },
+    {
+      "slug": "far-choir",
+      "name": "Far Choir",
+      "genre": "3D space campaign",
+      "description": "Steal a salvage tug and chase a lost convoy into a dying sun. Every survivor you rescue joins your crew.",
+      "language": "en",
+      "url": "https://games.franleplant.com/far-choir/",
+      "guide": "https://games.franleplant.com/guides/#far-choir",
+      "markdown": "https://games.franleplant.com/far-choir/index.md",
+      "image": "https://games.franleplant.com/far-choir/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": true,
+      "start": "Choose New campaign and then Story for extra armor or Pilot for standard combat. Choose Continue to return to an existing campaign.",
+      "controls": {
+        "keyboard": "Fly with WASD. Shift boosts and Space rolls. Hold E to tow or F for assisted fire. Q pings, R fires a salvo and P pauses.",
+        "pointerAndTouch": "Aim with the mouse and hold the left button to fire. Hold the right button to mark ships and release for a salvo. On touch, steer on the left and aim on the right."
+      },
+      "tip": "Fly through blue gates to repair shields and recharge boost. Approach green pods and hold Tow to rescue crew."
+    },
+    {
+      "slug": "correo-de-nube",
+      "name": "El correo de Nube",
+      "genre": "Inglés para peques",
+      "description": "Volá con Nube, repartí regalos en el bosque y juntá estampillas mientras aprendés 18 palabras en inglés.",
+      "language": "es",
+      "url": "https://games.franleplant.com/correo-de-nube/",
+      "guide": "https://games.franleplant.com/guides/#correo-de-nube",
+      "markdown": "https://games.franleplant.com/correo-de-nube/index.md",
+      "image": "https://games.franleplant.com/correo-de-nube/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": false,
+      "start": "Tocá Escuchar en inglés y elegí el dibujo que corresponde a la palabra. En el vuelo de vuelta, llevá el avión hasta la imagen.",
+      "controls": {
+        "keyboard": "Elegí con 1, 2 o 3, o usá las flechas y Enter. R repite la palabra, H da una pista en castellano y M cambia el sonido.",
+        "pointerAndTouch": "Tocá el dibujo o arrastrá el avión hasta él. Tocá a Nube para volver a escuchar la palabra."
+      },
+      "tip": "Juntá las seis estampillas para abrir un vuelo sorpresa con las 18 palabras. El álbum queda guardado en este navegador."
+    },
+    {
+      "slug": "wake-riot",
+      "name": "Wake Riot",
+      "genre": "Powerboat racing",
+      "description": "Race six rivals across nine coastal circuits. Jump their wakes and time your turbo for landing.",
+      "language": "en",
+      "url": "https://games.franleplant.com/wake-riot/",
+      "guide": "https://games.franleplant.com/guides/#wake-riot",
+      "markdown": "https://games.franleplant.com/wake-riot/index.md",
+      "image": "https://games.franleplant.com/wake-riot/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": true,
+      "start": "Choose Race for the selected circuit or Events to pick a mode. The boat accelerates automatically. Steer inside the buoy line.",
+      "controls": {
+        "keyboard": "Steer with A and D or the arrow keys. S brakes, Space fires turbo, P pauses and R restarts.",
+        "pointerAndTouch": "Drag sideways to steer. Pull down to brake and turn more sharply. Swipe up or tap Turbo for a burst."
+      },
+      "tip": "Cross a rival’s white wake at speed. Fire turbo as your bow drops to gain an extra 0.7 seconds of boost on landing."
+    },
+    {
+      "slug": "cinderwake",
+      "name": "Cinderwake",
+      "genre": "3D action RPG",
+      "description": "Cross the cloud sea, turn strikes against masked spirits and forge a relic build to challenge three fallen gods.",
+      "language": "en",
+      "url": "https://games.franleplant.com/cinderwake/",
+      "guide": "https://games.franleplant.com/guides/#cinderwake",
+      "markdown": "https://games.franleplant.com/cinderwake/index.md",
+      "image": "https://games.franleplant.com/cinderwake/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": true,
+      "start": "Choose Begin pilgrimage, pick a path and select Set out. Gentle gives you unlimited revivals. Choose Continue to keep a saved journey.",
+      "controls": {
+        "keyboard": "Move with WASD or arrows. Space steps or counters. Hold Shift and release at the chime for Draw. Q fires Nova and P pauses.",
+        "pointerAndTouch": "Drag to move. Tap Step to dodge, hold Draw until the ring turns white and release to strike. Tap Nova or right-click to use fire."
+      },
+      "tip": "Get close to a spirit to attack automatically. Time a Step as the enemy strikes to turn the hit against it."
+    },
+    {
+      "slug": "trestle-tide",
+      "name": "Trestle & Tide",
+      "genre": "Bridge engineering",
+      "description": "Build a railway across island ravines. Brace the tracks, ride the tides and bring the freight train home.",
+      "language": "en",
+      "url": "https://games.franleplant.com/trestle-tide/",
+      "guide": "https://games.franleplant.com/guides/#trestle-tide",
+      "markdown": "https://games.franleplant.com/trestle-tide/index.md",
+      "image": "https://games.franleplant.com/trestle-tide/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": true,
+      "start": "Choose Start building to try the first of 16 crossings. Connect the white railway joints to fixed gold joints, then send the train across.",
+      "controls": {
+        "keyboard": "Move with WASD or arrows. Enter selects joints. Z undoes, H suggests a brace, Space sends the train and I inspects the crossing.",
+        "pointerAndTouch": "Tap two joints or drag between them to add a beam. Tap a beam to refund it. Drag during a test to orbit the bridge."
+      },
+      "tip": "Build triangles with shared endpoints. Two beams that cross in the middle do not support each other."
+    },
+    {
+      "slug": "sky-rush",
+      "name": "Sky Rush",
+      "genre": "3D air racing",
+      "description": "Fly a stunt plane through nine island courses. Chain boosts, chase gold medals and beat your best times.",
+      "language": "en",
+      "url": "https://games.franleplant.com/sky-rush/",
+      "guide": "https://games.franleplant.com/guides/#sky-rush",
+      "markdown": "https://games.franleplant.com/sky-rush/index.md",
+      "image": "https://games.franleplant.com/covers/sky-rush.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": true,
+      "start": "Select a course with the arrows and choose Play. Palm Bay has 16 stationary rings for your first flight.",
+      "controls": {
+        "keyboard": "Steer with A and D. S climbs and W dives. Hold Space to boost. P pauses and R restarts.",
+        "pointerAndTouch": "Drag sideways to turn, down to climb or up to dive. Double-tap for a boost or hold the lightning button."
+      },
+      "tip": "Aim for the center of each ring to refill more boost. Blue rings move. Each miss adds three seconds.",
+      "courses": [
+        {
+          "name": "Palm Bay",
+          "difficulty": "Rookie",
+          "rings": 16,
+          "url": "https://games.franleplant.com/sky-rush/?course=1"
+        },
+        {
+          "name": "Ember Coast",
+          "difficulty": "Rookie",
+          "rings": 18,
+          "url": "https://games.franleplant.com/sky-rush/?course=2"
+        },
+        {
+          "name": "Starfall Isles",
+          "difficulty": "Sport",
+          "rings": 20,
+          "url": "https://games.franleplant.com/sky-rush/?course=3"
+        },
+        {
+          "name": "Coral Dash",
+          "difficulty": "Sport",
+          "rings": 22,
+          "url": "https://games.franleplant.com/sky-rush/?course=4"
+        },
+        {
+          "name": "Sunspire",
+          "difficulty": "Pro",
+          "rings": 24,
+          "url": "https://games.franleplant.com/sky-rush/?course=5"
+        },
+        {
+          "name": "Gale Strait",
+          "difficulty": "Pro",
+          "rings": 26,
+          "url": "https://games.franleplant.com/sky-rush/?course=6"
+        },
+        {
+          "name": "Aurora Pass",
+          "difficulty": "Expert",
+          "rings": 28,
+          "url": "https://games.franleplant.com/sky-rush/?course=7"
+        },
+        {
+          "name": "Cinder Bay",
+          "difficulty": "Expert",
+          "rings": 30,
+          "url": "https://games.franleplant.com/sky-rush/?course=8"
+        },
+        {
+          "name": "Eclipse",
+          "difficulty": "Ace",
+          "rings": 36,
+          "url": "https://games.franleplant.com/sky-rush/?course=9"
+        }
+      ]
+    },
+    {
+      "slug": "banner-isles",
+      "name": "Banner Isles",
+      "genre": "Turn-based strategy",
+      "description": "Command your fleet in a ten-round duel. Claim the most islands or capture the rival castle.",
+      "language": "en",
+      "url": "https://games.franleplant.com/banner-isles/",
+      "guide": "https://games.franleplant.com/guides/#banner-isles",
+      "markdown": "https://games.franleplant.com/banner-isles/index.md",
+      "image": "https://games.franleplant.com/banner-isles/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": false,
+      "start": "Select a blue island with at least two ships, then a connected island. Make up to two moves and choose End turn.",
+      "controls": {
+        "keyboard": "Use arrows to focus islands and Enter to select. Escape cancels, U undoes and E ends your turn.",
+        "pointerAndTouch": "Tap a blue island, then a highlighted neighbor. Tap your selection again to cancel."
+      },
+      "tip": "One ship stays behind. To capture an island with two defenders, send a fleet from an island with at least four ships."
+    },
+    {
+      "slug": "bellbound",
+      "name": "Bellbound",
+      "genre": "3D adventure",
+      "description": "Hop through six flooded gardens. Ring shrine bells, repel wisps and hunt for 18 hidden butterflies.",
+      "language": "en",
+      "url": "https://games.franleplant.com/bellbound/",
+      "guide": "https://games.franleplant.com/guides/#bellbound",
+      "markdown": "https://games.franleplant.com/bellbound/index.md",
+      "image": "https://games.franleplant.com/bellbound/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": true,
+      "start": "Choose Play to enter Peachwater. Hop between islands and ring three shrine bells to open the moon gate.",
+      "controls": {
+        "keyboard": "Hold WASD or the arrow keys to hop. Space or E rings a bell. P opens the pause map.",
+        "pointerAndTouch": "Tap a nearby island or drag to steer. Tap Chime or right-click to ring a bell."
+      },
+      "tip": "Look for three butterflies in each garden. Every six butterflies unlock a scarf color."
+    },
+    {
+      "slug": "bump-bay",
+      "name": "Bump Bay",
+      "genre": "Two-player online",
+      "description": "Invite a friend to a private room and bump them off a shrinking raft. First to three wins.",
+      "language": "en",
+      "url": "https://games.franleplant.com/bump-bay/",
+      "guide": "https://games.franleplant.com/guides/#bump-bay",
+      "markdown": "https://games.franleplant.com/bump-bay/index.md",
+      "image": "https://games.franleplant.com/bump-bay/cover.jpg",
+      "players": [
+        1,
+        2
+      ],
+      "modes": [
+        "solo-practice",
+        "online-duel"
+      ],
+      "requiresWebGL2": false,
+      "start": "Choose Practice vs CPU for a solo match. For two players, choose Create room and give a friend the invite link or six-character code. They can enter the code and choose Join.",
+      "controls": {
+        "keyboard": "Left and right turn, up and down adjust power, and Shift fine-tunes the angle. Press Space to lock in.",
+        "pointerAndTouch": "Drag toward your target, adjust the power slider and choose Lock in. Both players move together once both shots are locked."
+      },
+      "tip": "Watch the dashed circle. The raft shrinks after each shot. If both players survive five shots, the one nearer the center scores."
+    },
+    {
+      "slug": "lotus-leap",
+      "name": "Lotus Leap",
+      "genre": "Puzzle",
+      "description": "Hop across 24 ponds. Sink every lily pad and land on the lotus last.",
+      "language": "en",
+      "url": "https://games.franleplant.com/lotus-leap/",
+      "guide": "https://games.franleplant.com/guides/#lotus-leap",
+      "markdown": "https://games.franleplant.com/lotus-leap/index.md",
+      "image": "https://games.franleplant.com/lotus-leap/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": false,
+      "start": "Hop to the nearest pad in a straight line. You can cross open water. Clear every pad before the lotus. Choose a level to switch ponds.",
+      "controls": {
+        "keyboard": "Use arrows or WASD to hop. Z undoes, H gives a hint and R restarts the level.",
+        "pointerAndTouch": "Tap a glowing pad or swipe across the pond. Use Undo to back up one hop."
+      },
+      "tip": "Gold pads take two visits. A violet arrow tells you which way to leave the pad. Plan that exit before you land."
+    },
+    {
+      "slug": "moonfang",
+      "name": "Moonfang",
+      "genre": "Pixel art action",
+      "description": "Slow time, dash through spirits and chain rooftop strikes to defeat the Oni Lord.",
+      "language": "en",
+      "url": "https://games.franleplant.com/moonfang/",
+      "guide": "https://games.franleplant.com/guides/#moonfang",
+      "markdown": "https://games.franleplant.com/moonfang/index.md",
+      "image": "https://games.franleplant.com/moonfang/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": false,
+      "start": "Choose Play and dash through the first spirit. Survive five waves and defeat the Oni Lord.",
+      "controls": {
+        "keyboard": "Tap a direction with WASD or arrows, or hold to aim and release to dash. Space targets a nearby spirit. P pauses.",
+        "pointerAndTouch": "Tap a spirit to dash through it. Hold to slow time, aim and release to strike."
+      },
+      "tip": "Line up three spirits in one dash to regain a heart. You can cut through fireballs. Steer clear of spinning thorns."
+    },
+    {
+      "slug": "orbit-putt",
+      "name": "Orbit Putt",
+      "genre": "3D mini golf",
+      "description": "Bank off bumpers, chip across gaps and putt through portals. Collect 36 stars on 12 floating greens.",
+      "language": "en",
+      "url": "https://games.franleplant.com/orbit-putt/",
+      "guide": "https://games.franleplant.com/guides/#orbit-putt",
+      "markdown": "https://games.franleplant.com/orbit-putt/index.md",
+      "image": "https://games.franleplant.com/orbit-putt/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": true,
+      "start": "Choose Play and aim for the flag. Putt to roll along the green or choose Chip to jump a gap.",
+      "controls": {
+        "keyboard": "Left and right aim, up and down set power, and Shift allows fine adjustments. C switches shots, Space shoots and R restarts the hole.",
+        "pointerAndTouch": "Drag toward the target and release to shoot. Drag farther for more power or back to the starting point to cancel."
+      },
+      "tip": "Finish a hole, match or beat par and collect the gold star to earn all three stars. You can complete the goals on separate attempts."
+    },
+    {
+      "slug": "petal-keep",
+      "name": "Petal Keep",
+      "genre": "3D tower defense",
+      "description": "Plant flowers in pairs and send beetles tumbling back. Defend three windmills, then take on endless swarms.",
+      "language": "en",
+      "url": "https://games.franleplant.com/petal-keep/",
+      "guide": "https://games.franleplant.com/guides/#petal-keep",
+      "markdown": "https://games.franleplant.com/petal-keep/index.md",
+      "image": "https://games.franleplant.com/petal-keep/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": true,
+      "start": "Choose Play garden, select a plot marked + and plant a flower. Add a second type nearby and choose Send wave.",
+      "controls": {
+        "keyboard": "Use arrows or WASD to move and Enter to select. Keys 1 to 3 buy flowers. Space sends the wave, G triggers Gust and P pauses.",
+        "pointerAndTouch": "Tap a plot to plant or upgrade. Drag to rotate the garden. Tap Gust to push beetles back once per wave."
+      },
+      "tip": "Plant a Frostbell near a Sunbud or Poppy. Frostbell freezes beetles and the other flower shatters the ice."
+    }
+  ]
+}

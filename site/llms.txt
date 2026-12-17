@@ -1,0 +1,29 @@
+# Franleplant Arcade
+
+> Free browser games for desktop and mobile. No account or installation required.
+
+Playing requires JavaScript. Each guide lists the first action, controls and graphics requirements. Progress is stored in the current browser. Open the play link to start a game. Press Tab on a fresh game page to reveal its guide link.
+
+## Arcade
+
+- [All games](https://games.franleplant.com/)
+- [Game guides](https://games.franleplant.com/guides/)
+- [JSON catalog with controls, player counts and deep links](https://games.franleplant.com/catalog.json)
+
+## Games
+
+- [Lotus Leap Daily](https://games.franleplant.com/daily/index.md) — Daily logic puzzle. Hop across the lily pads and reach the lotus last. Everyone gets the same new puzzle at midnight UTC. Share your result without giving away the route. [Play](https://games.franleplant.com/daily/)
+- [Whales of Vesper](https://games.franleplant.com/whales-of-vesper/index.md) — 3D story adventure. Follow your sister’s voice across a floating city. Reel between towers and learn the sky whales’ song. [Play](https://games.franleplant.com/whales-of-vesper/)
+- [Far Choir](https://games.franleplant.com/far-choir/index.md) — 3D space campaign. Steal a salvage tug and chase a lost convoy into a dying sun. Every survivor you rescue joins your crew. [Play](https://games.franleplant.com/far-choir/)
+- [El correo de Nube](https://games.franleplant.com/correo-de-nube/index.md) — Inglés para peques. Volá con Nube, repartí regalos en el bosque y juntá estampillas mientras aprendés 18 palabras en inglés. [Jugar](https://games.franleplant.com/correo-de-nube/)
+- [Wake Riot](https://games.franleplant.com/wake-riot/index.md) — Powerboat racing. Race six rivals across nine coastal circuits. Jump their wakes and time your turbo for landing. [Play](https://games.franleplant.com/wake-riot/)
+- [Cinderwake](https://games.franleplant.com/cinderwake/index.md) — 3D action RPG. Cross the cloud sea, turn strikes against masked spirits and forge a relic build to challenge three fallen gods. [Play](https://games.franleplant.com/cinderwake/)
+- [Trestle & Tide](https://games.franleplant.com/trestle-tide/index.md) — Bridge engineering. Build a railway across island ravines. Brace the tracks, ride the tides and bring the freight train home. [Play](https://games.franleplant.com/trestle-tide/)
+- [Sky Rush](https://games.franleplant.com/sky-rush/index.md) — 3D air racing. Fly a stunt plane through nine island courses. Chain boosts, chase gold medals and beat your best times. [Play](https://games.franleplant.com/sky-rush/)
+- [Banner Isles](https://games.franleplant.com/banner-isles/index.md) — Turn-based strategy. Command your fleet in a ten-round duel. Claim the most islands or capture the rival castle. [Play](https://games.franleplant.com/banner-isles/)
+- [Bellbound](https://games.franleplant.com/bellbound/index.md) — 3D adventure. Hop through six flooded gardens. Ring shrine bells, repel wisps and hunt for 18 hidden butterflies. [Play](https://games.franleplant.com/bellbound/)
+- [Bump Bay](https://games.franleplant.com/bump-bay/index.md) — Two-player online. Invite a friend to a private room and bump them off a shrinking raft. First to three wins. [Play](https://games.franleplant.com/bump-bay/)
+- [Lotus Leap](https://games.franleplant.com/lotus-leap/index.md) — Puzzle. Hop across 24 ponds. Sink every lily pad and land on the lotus last. [Play](https://games.franleplant.com/lotus-leap/)
+- [Moonfang](https://games.franleplant.com/moonfang/index.md) — Pixel art action. Slow time, dash through spirits and chain rooftop strikes to defeat the Oni Lord. [Play](https://games.franleplant.com/moonfang/)
+- [Orbit Putt](https://games.franleplant.com/orbit-putt/index.md) — 3D mini golf. Bank off bumpers, chip across gaps and putt through portals. Collect 36 stars on 12 floating greens. [Play](https://games.franleplant.com/orbit-putt/)
+- [Petal Keep](https://games.franleplant.com/petal-keep/index.md) — 3D tower defense. Plant flowers in pairs and send beetles tumbling back. Defend three windmills, then take on endless swarms. [Play](https://games.franleplant.com/petal-keep/)

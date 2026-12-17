@@ -6,6 +6,10 @@ const details = {
   name: 'Sun & "Moon"',
   genre: "Puzzle",
   description: "Find <three> stars.",
+  start: "Choose Play.",
+  pointer: "Tap a star.",
+  keyboard: "Press Enter.",
+  tip: "Look up.",
 };
 
 test("The gallery links each game and keeps all Sky Rush course links and records", () => {
@@ -66,12 +70,13 @@ test("both PC campaigns lead the gallery with the same order as the sitemap", ()
 });
 
 test("Only publishable game names and complete metadata are accepted", () => {
-  for (const slug of ["sky-rush", "covers", "../", "bad name"]) {
+  for (const slug of ["sky-rush", "covers", "guides", "count", "../", "bad name"]) {
     assert.throws(() => readGame(slug, details), /directory/);
   }
   for (const key of Object.keys(details)) {
     assert.throws(() => readGame("test", { ...details, [key]: " " }), new RegExp(key));
   }
+  assert.throws(() => readGame("test", { ...details, webgl: "false" }), /boolean webgl/);
 });
 
 test("The Spanish game leads the four featured cards with a Spanish accessible name", () => {

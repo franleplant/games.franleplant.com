@@ -3,6 +3,14 @@ import { copyFileSync, globSync, readFileSync, writeFileSync, mkdirSync } from "
 import { basename, dirname, resolve } from "node:path";
 import { daily, shelves, library, readGame, type Game } from "./arcade/catalog.ts";
 import { metadata, origin, sitemap, sky } from "./arcade/discovery.ts";
+import {
+  catalogData,
+  gameHelp,
+  guideArticle,
+  guideIndex,
+  llms,
+  markdown,
+} from "./arcade/guides.ts";
 
 const read = (path: string) => readFileSync(path, "utf8");
 const games = globSync("games/*/game.json")
@@ -18,6 +26,8 @@ const entries: Record<string, string> = {
   arcade: "arcade/main.ts",
   ui: "src/ui.css",
   styles: "arcade/styles.css",
+  guides: "arcade/guides.css",
+  help: "arcade/help.css",
 };
 for (const { slug } of games) {
   entries[`${slug}/main`] = `games/${slug}/main.ts`;
@@ -46,12 +56,23 @@ function asset(name: string) {
   return file.text;
 }
 
+const fonts = ["@fontsource/barlow", "@fontsource/changa-one"];
+function credits(packages: string[]) {
+  return packages.map((name) => read("node_modules/" + name + "/LICENSE")).join("\n");
+}
+
 function page(path: string, markup: string, css: string, script: string, game?: Game) {
   if (!markup.includes("<!--style-->") || !markup.includes("<!--script-->")) {
     throw new Error(`Missing style or script placeholder for ${path}`);
   }
+  let styles = asset(css);
+  if (game) {
+    styles += asset("help.css");
+    markup = markup.replace(/<body\b[^>]*>/, (body) => body + "\n" + gameHelp(game));
+    writeFileSync(`${dirname(path)}/index.md`, markdown(game));
+  }
   const html = markup
-    .replace("<!--style-->", () => metadata(catalog, game) + "\n<style>" + asset(css) + "</style>")
+    .replace("<!--style-->", () => metadata(catalog, game) + "\n<style>" + styles + "</style>")
     .replace(
       "<!--script-->",
       () => "<script>" + asset(script).replaceAll("</script", "<\\/script") + "</script>",
@@ -59,11 +80,9 @@ function page(path: string, markup: string, css: string, script: string, game?: 
   const inputs = Object.keys(bundle.metafile.outputs[`dist/${script}`].inputs);
   const usesThree = inputs.some((path) => path.includes("node_modules/three/"));
   const licenses = usesThree ? ["three", ...fonts] : fonts;
-  const credits = licenses.map((name) => read("node_modules/" + name + "/LICENSE")).join("\n");
-  writeFileSync(path, html + "\n<!--\n" + credits.replaceAll("--", "- -") + "\n-->");
+  writeFileSync(path, html + "\n<!--\n" + credits(licenses).replaceAll("--", "- -") + "\n-->");
 }
 
-const fonts = ["@fontsource/barlow", "@fontsource/changa-one"];
 for (const game of games) {
   const { slug } = game;
   const source = `games/${slug}`;
@@ -83,6 +102,7 @@ page(
   "site/daily/index.html",
   read("games/lotus-leap/index.html")
     .replace("<body>", "<body data-daily>")
+    .replace("<h1>", '<h1 aria-label="Lotus Leap Daily">')
     .replace(
       '<p id="progress"></p>',
       '<p id="progress">A new logic puzzle every day at midnight UTC. Sink every lily pad and reach the lotus last.</p><a href="feed.xml">Follow daily puzzles via RSS</a>',
@@ -101,8 +121,9 @@ mkdirSync("launch", { recursive: true });
 writeFileSync(
   "launch/lotus-leap.html",
   read("site/lotus-leap/index.html").replaceAll(
-    /href="\.\.\/(daily\/)?"/g,
-    (_, path = "") => `href="${origin}/${path}?utm_source=itch" target="_blank" rel="noopener"`,
+    /href="\.\.\/(daily\/|guides\/)?(#[a-z-]+)?"/g,
+    (_, path = "", hash = "") =>
+      `href="${origin}/${path}?utm_source=itch${hash}" target="_blank" rel="noopener"`,
   ),
 );
 mkdirSync("site/sky-rush", { recursive: true });
@@ -116,8 +137,30 @@ page(
   "arcade.js",
 );
 page("site/sky-rush/index.html", read("src/index.html"), "ui.css", "game.js", sky);
+mkdirSync("site/guides", { recursive: true });
+// Keep font data out of the HTML so a text client can read all the guides in one small request.
+writeFileSync("site/guides/styles.css", asset("guides.css") + "\n/*\n" + credits(fonts) + "\n*/\n");
+writeFileSync(
+  "site/guides/index.html",
+  read("arcade/guides.html")
+    .replace("<!--metadata-->", () => metadata(catalog, "guides"))
+    .replace("<!--index-->", () => guideIndex(catalog))
+    .replace("<!--articles-->", () => catalog.map(guideArticle).join("\n")),
+);
+writeFileSync("site/catalog.json", JSON.stringify(catalogData(catalog), null, 2) + "\n");
+writeFileSync("site/llms.txt", llms(catalog));
+// Keep the playable URL canonical even for clients that start with Markdown.
+writeFileSync(
+  "site/_headers",
+  `/:slug/index.md
+  Content-Type: text/markdown; charset=utf-8
+  Link: <${origin}/:slug/>; rel="canonical", </llms.txt>; rel="describedby"
+/catalog.json
+  Link: <${origin}/>; rel="canonical", </llms.txt>; rel="describedby"
+`,
+);
 writeFileSync("site/sitemap.xml", sitemap(catalog));
 writeFileSync(
   "site/robots.txt",
-  `User-agent: *\nAllow: /\nDisallow: /bump-bay/room/\nSitemap: ${origin}/sitemap.xml\n`,
+  `User-agent: *\nAllow: /\nDisallow: /bump-bay/room/\nDisallow: /count/\nSitemap: ${origin}/sitemap.xml\n`,
 );

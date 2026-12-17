@@ -1,4 +1,5 @@
 import { checkpoint, fits } from "../../src/checkpoint.ts";
+import { createGraphics } from "../../src/graphics.ts";
 import { Score } from "./audio.ts";
 import { Voyage, blank, clamp, loadSave, wrap, type Save, travelTime } from "./game.ts";
 import { renderer } from "./render.ts";
@@ -29,15 +30,7 @@ function write(key: string, data: string) {
 let save = loadSave(read("voyage"));
 const audio = new Score(),
   game = new Voyage();
-const view = (() => {
-  try {
-    return renderer(canvas, game);
-  } catch (e) {
-    el("intro").innerHTML =
-      "<h2>Graphics unavailable</h2><p>Enable WebGL 2 or try a browser with hardware acceleration.</p>";
-    throw e;
-  }
-})();
+const view = createGraphics(() => renderer(canvas, game));
 let muted = read("mute") === "1",
   lock = read("lock") === null ? matchMedia("(pointer:fine)").matches : read("lock") === "1",
   sensitivity = clamp(Number(read("look")) || 1, 0.3, 2.3),

@@ -83,11 +83,17 @@ All scripts are TypeScript. Node runs the build, preview server and tests direct
 
 Sky Rush lives in `src/`. Its routes and difficulty settings are in `src/courses.ts`. The arcade home page lives in `arcade/` and other games in `games/`. See the [Bump Bay guide](games/bump-bay/README.md) to run the multiplayer Worker locally. Edit the source templates and rebuild to update the generated HTML in `site/`.
 
+## Finding games and controls
+
+Open [Game guides](https://games.franleplant.com/guides/) to compare games without loading a game engine. Link directly to a guide with `/guides/#bump-bay`. On a fresh game page, press Tab to reveal the guide shortcut. With JavaScript disabled the page shows the objective, first move and links to the guide and arcade.
+
+Agents can start at [llms.txt](https://games.franleplant.com/llms.txt) or fetch [catalog.json](https://games.franleplant.com/catalog.json). Each game has a canonical play URL, a guide anchor and a short Markdown page at `/<slug>/index.md`. The catalog includes player counts, language, WebGL 2 requirements, controls, Sky Rush course URLs and the supported daily replay format. The sitemap contains only the arcade, the playable pages and the guide directory.
+
 ## Adding another game
 
 1. Create `games/<slug>/` using lowercase letters, digits and hyphens. Put your TypeScript entry point in `main.ts`, styles in `styles.css` and a wide landscape preview in `cover.jpg`.
 2. In `index.html`, include `<!--style-->` in the head, `<!--script-->` at the end of the body and a link back to `../`.
-3. Add `game.json` with three text fields, `name`, `genre` and `description`. The build generates the page title, search description, share preview, structured data and sitemap from this entry. Leave those tags out of the HTML template.
+3. Add `game.json` with `name`, `genre`, `description`, `start`, `keyboard`, `pointer` and `tip` as plain text. Use the actual menu labels in `start` and cover touch controls in `pointer`. Set `webgl` to true for games that need WebGL 2, `onlineDuel` to true for solo practice plus two-player online play, and `lang` to `"es"` for Spanish. The build generates guides, discovery files, titles and share previews. Leave those tags out of the HTML template.
 4. Run `npm test` and `npm run build`. The arcade lists the game automatically and the bundled page is in `site/<slug>/index.html`. Check it with `npm run serve` and commit the source and generated files together.
 
 The daily challenge, story campaigns and featured row are set in `arcade/catalog.ts`. The order there also determines which games come first in the sitemap and structured data. The build includes the Three.js license in each page that bundles it.

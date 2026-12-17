@@ -1,5 +1,10 @@
 {
   "name": "Orbit Putt",
   "genre": "3D mini golf",
-  "description": "Bank off bumpers, chip across gaps and putt through portals. Collect 36 stars on 12 floating greens."
+  "description": "Bank off bumpers, chip across gaps and putt through portals. Collect 36 stars on 12 floating greens.",
+  "webgl": true,
+  "start": "Choose Play and aim for the flag. Putt to roll along the green or choose Chip to jump a gap.",
+  "keyboard": "Left and right aim, up and down set power, and Shift allows fine adjustments. C switches shots, Space shoots and R restarts the hole.",
+  "pointer": "Drag toward the target and release to shoot. Drag farther for more power or back to the starting point to cancel.",
+  "tip": "Finish a hole, match or beat par and collect the gold star to earn all three stars. You can complete the goals on separate attempts."
 }

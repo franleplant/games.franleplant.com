@@ -1,5 +1,10 @@
 {
   "name": "Petal Keep",
   "genre": "3D tower defense",
-  "description": "Plant flowers in pairs and send beetles tumbling back. Defend three windmills, then take on endless swarms."
+  "description": "Plant flowers in pairs and send beetles tumbling back. Defend three windmills, then take on endless swarms.",
+  "webgl": true,
+  "start": "Choose Play garden, select a plot marked + and plant a flower. Add a second type nearby and choose Send wave.",
+  "keyboard": "Use arrows or WASD to move and Enter to select. Keys 1 to 3 buy flowers. Space sends the wave, G triggers Gust and P pauses.",
+  "pointer": "Tap a plot to plant or upgrade. Drag to rotate the garden. Tap Gust to push beetles back once per wave.",
+  "tip": "Plant a Frostbell near a Sunbud or Poppy. Frostbell freezes beetles and the other flower shatters the ice."
 }

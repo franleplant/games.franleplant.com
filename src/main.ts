@@ -1,4 +1,5 @@
 import { checkpoint, indexIn } from "./checkpoint.ts";
+import { graphicsUnavailable } from "./graphics.ts";
 import * as T from "three";
 import { V, clamp, lerp, damp } from "./mesh.ts";
 import { makePlane } from "./plane.ts";
@@ -26,7 +27,7 @@ const gl = canvas.getContext("webgl2", {
   powerPreference: "high-performance",
 });
 if (!gl) {
-  el("error").hidden = false;
+  graphicsUnavailable();
   throw Error("WebGL unavailable");
 }
 const renderer = new T.WebGLRenderer({ canvas, context: gl });

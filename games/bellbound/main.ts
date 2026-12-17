@@ -1,4 +1,5 @@
 import { checkpoint, fits, indexIn } from "../../src/checkpoint.ts";
+import { graphicsUnavailable } from "../../src/graphics.ts";
 import { Run, clamp, cooldown, seconds } from "./game.ts";
 import { gardens } from "./gardens.ts";
 import { View } from "./view.ts";
@@ -442,14 +443,7 @@ function boot() {
   try {
     view = new View(canvas);
   } catch {
-    panel(
-      "pause",
-      "Bellbound",
-      "WebGL 2 needed",
-      "Enable hardware acceleration or try another browser to play.",
-    );
-    action("Reload", () => location.reload(), "again", true);
-    action("Arcade", () => location.assign("../"), "back");
+    graphicsUnavailable();
     return;
   }
   init();

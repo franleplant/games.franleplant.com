@@ -1,4 +1,5 @@
 import { checkpoint, fits, indexIn } from "../../src/checkpoint.ts";
+import { createGraphics } from "../../src/graphics.ts";
 import { courses, daily, today, Track, type Mode, clamp } from "./courses.ts";
 import { Race, Boat, hulls, step, type Input } from "./race.ts";
 import {
@@ -23,16 +24,7 @@ const prefs = loadProfile();
 const audio = new Sound(prefs);
 const main = document.querySelector("main")!;
 const canvas = el<HTMLCanvasElement>("game");
-function setup() {
-  try {
-    return new View(canvas);
-  } catch {
-    main.textContent =
-      "This game needs WebGL 2. Enable hardware acceleration or try another browser.";
-    throw new Error("WebGL 2 unavailable");
-  }
-}
-const view = setup();
+const view = createGraphics(() => new View(canvas));
 let page: ui.Page = "home",
   mode: Mode = "tour",
   index = prefs.index,

@@ -1,5 +1,10 @@
 {
   "name": "Wake Riot",
   "genre": "Powerboat racing",
-  "description": "Race six rivals across nine coastal circuits. Jump their wakes and time your turbo for landing."
+  "description": "Race six rivals across nine coastal circuits. Jump their wakes and time your turbo for landing.",
+  "webgl": true,
+  "start": "Choose Race for the selected circuit or Events to pick a mode. The boat accelerates automatically. Steer inside the buoy line.",
+  "keyboard": "Steer with A and D or the arrow keys. S brakes, Space fires turbo, P pauses and R restarts.",
+  "pointer": "Drag sideways to steer. Pull down to brake and turn more sharply. Swipe up or tap Turbo for a burst.",
+  "tip": "Cross a rival’s white wake at speed. Fire turbo as your bow drops to gain an extra 0.7 seconds of boost on landing."
 }

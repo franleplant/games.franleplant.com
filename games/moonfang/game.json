@@ -1,5 +1,9 @@
 {
   "name": "Moonfang",
   "genre": "Pixel art action",
-  "description": "Slow time, dash through spirits and chain rooftop strikes to defeat the Oni Lord."
+  "description": "Slow time, dash through spirits and chain rooftop strikes to defeat the Oni Lord.",
+  "start": "Choose Play and dash through the first spirit. Survive five waves and defeat the Oni Lord.",
+  "keyboard": "Tap a direction with WASD or arrows, or hold to aim and release to dash. Space targets a nearby spirit. P pauses.",
+  "pointer": "Tap a spirit to dash through it. Hold to slow time, aim and release to strike.",
+  "tip": "Line up three spirits in one dash to regain a heart. You can cut through fireballs. Steer clear of spinning thorns."
 }

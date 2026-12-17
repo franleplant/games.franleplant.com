@@ -1,4 +1,5 @@
 import { checkpoint as bookmark, indexIn } from "../../src/checkpoint.ts";
+import { createGraphics } from "../../src/graphics.ts";
 import { Flight, clamp, neutral, fresh, restore, type Input } from "./sim.ts";
 import { flightState, recoverFlight } from "./flight-save.ts";
 import { chapters, ending, type Line, cast } from "./story.ts";
@@ -46,19 +47,7 @@ let checkpoint = restore(read(key)),
   assist = Number(read(key + "-aim")) || 1;
 let mobile = matchMedia("(pointer:coarse)").matches;
 const hud = new HUD(overlay);
-function create() {
-  try {
-    return new View(canvas);
-  } catch (e) {
-    ui.innerHTML = panel(
-      "Display error",
-      "WebGL 2 unavailable",
-      "<p>Enable hardware acceleration in a WebGL 2 browser, then reload this page.</p>",
-    );
-    throw e;
-  }
-}
-const view = create();
+const view = createGraphics(() => new View(canvas));
 let f = new Flight(fresh());
 type Mode =
   | "home"

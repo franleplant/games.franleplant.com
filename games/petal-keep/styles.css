@@ -529,6 +529,17 @@ dialog .round,
   width: 36px;
   height: 36px;
 }
+.option .damage {
+  display: none;
+}
+@media (hover: none), (max-width: 640px) {
+  .option .damage {
+    display: block;
+    font-size: 11px;
+    margin-right: 3px;
+    color: #813016;
+  }
+}
 .option .info {
   display: grid;
   line-height: 1.1;

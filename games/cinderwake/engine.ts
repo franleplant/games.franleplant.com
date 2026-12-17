@@ -116,6 +116,8 @@ const hero = () => ({
   blink: 0,
   anim: 0,
   combo: 0,
+  strideX: 0,
+  strideZ: 0,
   chain: 0,
   swing: 0,
   step: 0,
@@ -220,6 +222,7 @@ export type Input = {
   nova?: boolean;
   draw?: boolean;
 };
+const stepDuration = 0.2;
 export const idle = { x: 0, z: 0 };
 export class Game {
   s: Run;
@@ -344,6 +347,8 @@ export class Game {
           roll: 0,
           draw: 0,
           step: 0,
+          strideX: 0,
+          strideZ: 0,
           inv: 0,
           vx: 0,
           vz: 0,
@@ -1062,7 +1067,7 @@ export class Game {
       b = s.bag,
       w = weapons[s.weapon];
     p.step -= dt;
-    p.roll -= dt;
+    p.roll = p.roll > dt + 1e-8 ? p.roll - dt : 0;
     p.parry -= dt;
     p.inv -= dt;
     p.anim -= dt;
@@ -1122,17 +1127,20 @@ export class Game {
     if (input.step && p.step <= 0) {
       p.angle = facing;
       p.step = stepTime(s);
-      p.roll = 0.195;
+      p.roll = stepDuration;
       p.parry = 0.235 + 0.07 * b[14];
       p.inv = 0.34 + 0.07 * b[14];
       p.hits = [];
       p.draw = 0;
-      p.vx = p.vz = 0;
+      p.vx = p.vz = p.strideX = p.strideZ = 0;
       this.emit("step", p, "", p.angle);
       if (s.encounter >= 0) this.fire(b[7] * 5);
     }
     if (p.roll > 0) {
-      const v = point(p.angle, dt * 19);
+      // Integrate a linear falloff from 25.5 to 12.5 units per second.
+      const interval = Math.min(dt, p.roll);
+      const midpoint = (p.roll - interval / 2) / stepDuration;
+      const v = point(p.angle, interval * (12.5 + 13 * midpoint));
       this.move(p, v.x, v.z);
       for (const e of s.enemies)
         if (dist(e, p) < e.r + 1.02 && !p.hits.includes(e.id)) {
@@ -1193,14 +1201,24 @@ export class Game {
             "",
             charged,
           );
-          this.freeze = charged ? 0.074 : finisher ? 0.048 : 0.02;
+          this.freeze = Math.max(
+            this.freeze,
+            charged ? 0.044 : finisher ? 0.027 : 0,
+          );
         } else if (charged && has(s, 3) && d < 6.6) this.hit(e, 28, a, 18, 42);
       }
     } else if (p.anim < 0.13) p.angle = inReach ? bearing(p, target) : facing;
     const speed =
       6.15 * (1 + b[6] * 0.1) * (p.draw ? 0.56 : p.anim > 0.18 ? 0.69 : 1);
-    let vx = x * speed + p.vx,
-      vz = z * speed + p.vz;
+    const response = this.navigate.length
+      ? 1
+      : 1 - Math.exp(-dt * (moving ? 32 : 52));
+    p.strideX += (x * speed - p.strideX) * response;
+    p.strideZ += (z * speed - p.strideZ) * response;
+    if (!moving && Math.hypot(p.strideX, p.strideZ) < 0.06)
+      p.strideX = p.strideZ = 0;
+    let vx = p.strideX + p.vx,
+      vz = p.strideZ + p.vz;
     for (const e of s.enemies) {
       const overlap = p.r + e.r - dist(p, e);
       if (overlap > 0 && e.hp > 0) {
@@ -1354,7 +1372,12 @@ export function restore(data: unknown): Run | null {
       i.seen = !!prior.seen;
     }
     world.foxes.forEach((f, i) => (f.found = !!s.world.foxes[i].found));
-    return { ...s, world };
+    const p = { ...s.p };
+    for (const key of ["strideX", "strideZ"] as const) {
+      if (p[key] === undefined) p[key] = 0;
+      if (!Number.isFinite(p[key]) || Math.abs(p[key]) > 9) return null;
+    }
+    return { ...s, p, world };
   } catch {
     return null;
   }

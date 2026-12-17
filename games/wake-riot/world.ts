@@ -10,6 +10,17 @@ const ink = "#101b3c",
 function palm(m: MeshKit, rnd: () => number, x: number, z: number, h: number) {
   const lean = (rnd() - 0.5) * h * 0.53;
   m.rod([x, 0, z], [x + lean, h, z], h * 0.044, h * 0.024, "#a36550", 6);
+  for (let i = 0; i < 3; i++)
+    m.post(
+      x + lean + (i - 1) * 0.31,
+      z + (i === 1 ? 0.26 : 0),
+      h - 0.74,
+      0.64,
+      0.22,
+      0.38,
+      "#824529",
+      5,
+    );
   for (let i = 0; i < 10; i++) {
     const a = i * 2.396,
       r = h * (0.33 + rnd() * 0.24),
@@ -24,11 +35,36 @@ function palm(m: MeshKit, rnd: () => number, x: number, z: number, h: number) {
       right = pos(0.5, k - 0.03, -0.17),
       tip = pos(1, k - 0.4),
       mid = pos(0.54, k + 0.1);
-    const col = i % 2 ? "#38b860" : "#90d743";
+    const col = ["#04a775", "#56bc4c", "#b1dc48", "#1a9256"][i % 4];
     m.triangle(center, left, mid, col, 0.78);
     m.triangle(center, right, mid, col);
     m.triangle(left, tip, mid, col, 0.75);
     m.triangle(right, tip, mid, col, 1.15);
+  }
+}
+function parasol(m: MeshKit, x: number, z: number, color: string) {
+  m.post(x, z, 0.91, 3.24, 0.08, 0.07, ivory, 5);
+  const edge = (i: number): V => [
+    x + Math.sin((i * Math.PI) / 6) * 2.38,
+    3.48,
+    z + Math.cos((i * Math.PI) / 6) * 2.38,
+  ];
+  for (let i = 0; i < 12; i++) {
+    const a = edge(i),
+      b = edge(i + 1),
+      paint = i % 2 ? ivory : color;
+    m.triangle(
+      a,
+      b,
+      [x, 4.32, z],
+      paint,
+      0.9 + 0.23 * Math.sin((i * Math.PI) / 6),
+    );
+    m.triangle(a, b, [(a[0] + b[0]) / 2, 3.21, (a[2] + b[2]) / 2], paint, 0.65);
+  }
+  for (const sign of [-1, 1]) {
+    m.box(x + sign * 0.87, 1.38, z + 1, 1.1, 0.19, 2.45, ivory);
+    m.box(x + sign * 0.87, 1.48, z + 1, 0.81, 0.06, 2.22, color);
   }
 }
 function lighthouse(m: MeshKit) {
@@ -88,6 +124,20 @@ function tower(
   const col = night ? "#774491" : region === 2 ? "#88c8db" : ivory;
   for (let y = 2; y <= h + 1; y += region === 2 ? 4 : 3.4) {
     m.box(x, y, z, w + 1, region === 2 ? 0.75 : 1.45, w + 1, col);
+    if (!night && region !== 2) {
+      for (const offset of [-0.31, -0.1, 0.1, 0.31]) {
+        m.box(
+          x + w * offset,
+          y - 1.7,
+          z + w * 0.501,
+          0.16,
+          2.08,
+          0.1,
+          "#b0edf5",
+        );
+      }
+      m.box(x, y - 0.83, z + w * 0.515, w * 0.89, 0.14, 0.27, "#6083a0");
+    }
     if (night)
       for (let j = 0; j < 4; j++)
         if (rnd() > 0.38)
@@ -281,7 +331,12 @@ export function scenery(track: Track, index: number) {
           crane(m);
         }
       } else if (kind > 0.25 || side || c.region === 2) {
-        m.post(0, 0, -6, 7.25, 31, 23, "#ffe09a", 10);
+        m.post(0, 0, -2, 2.38, 27.5, 24.74, "#ffd58b", 10);
+        m.post(0, 0, -6, 7.25, 31, 23, "#ffe6aa", 10);
+        if (c.region === 0) {
+          parasol(m, -6.5, 18.8, j % 2 ? red : teal);
+          parasol(m, 5.7, 18.8, j % 2 ? gold : red);
+        }
         m.post(0, -4, 0.1, 2.3, 22, 19, "#78c34b", 9);
         for (let q = -1; q <= 1; q++)
           palm(m, rng, q * 11 + 3 * rng(), 10 + rng() * 7, 7 + rng() * 9);

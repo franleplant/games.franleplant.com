@@ -1,4 +1,4 @@
-import { validPlan, type Plan, stages } from "./garden.ts";
+import { validPlan, type Plan, type Shot, stages } from "./garden.ts";
 import { gameAudio, gameOutput, releaseGameAudio } from "../../src/audio-session.ts";
 
 export type RecordBook = { stars: number; cleared: number; save: Plan | null };
@@ -80,6 +80,36 @@ export class Sound {
     osc.connect(gain).connect(gameOutput(this.ctx));
     osc.start(t);
     osc.stop(t + duration + 0.01);
+  }
+  private lastShot = [-1, -1, -1];
+  private lastShatter = -1;
+  attack(e: Shot) {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (e.shatters.length && now - this.lastShatter > 0.12) {
+      this.lastShatter = now;
+      this.tone(1319, 0.17, 0.025, 0.071, 988);
+      this.tone(1976, 0.23, 0.012, 0.095, 1568);
+    }
+    if (now - this.lastShot[e.kind] < 0.057) return;
+    this.lastShot[e.kind] = now;
+    if (e.kind === 0) {
+      this.tone(
+        e.end ? 1175 : e.burst ? 880 : 660,
+        e.end ? 0.19 : 0.088,
+        e.burst ? 0.024 : 0.015,
+        0,
+        e.end ? 147 : 390,
+      );
+      if (e.second) this.tone(784, 0.07, 0.013, 0.049, 490);
+    } else if (e.kind === 1) {
+      this.tone(988, 0.24, 0.017, 0, 1050);
+      this.tone(e.burst ? 1976 : 1480, 0.29, 0.012, 0.058, 1475);
+    } else {
+      this.tone(260, 0.135, 0.023, 0, 380);
+      this.tone(e.tier === 2 ? 168 : 205, 0.23, 0.064, 0.12, 56);
+      this.tone(390, 0.078, 0.026, 0.134, 87);
+    }
   }
   chord(notes: number[]) {
     notes.forEach((f, i) => this.tone(f, 0.28, 0.058, 0.102 * i, f));

@@ -24,12 +24,22 @@ import {
   pi,
   point,
   tau,
-  turn,
   type Vec,
   type World,
 } from "./world.ts";
 import { seals, type Run, type Enemy, type FX } from "./engine.ts";
 
+import { Motion } from "./motion.ts";
+const down = new T.Vector3(0, -1, 0),
+  delta = new T.Vector3();
+function bone(mesh: T.Mesh, start: T.Vector3, end: T.Vector3) {
+  delta.subVectors(end, start);
+  mesh.position.copy(start);
+  mesh.scale.y = delta.length();
+  mesh.quaternion.setFromUnitVectors(down, delta.normalize());
+}
+const hipJoint = new T.Vector3(),
+  knee = new T.Vector3();
 const white = "#fff9c3",
   red = "#ff2340",
   gold = "#ffbc32";
@@ -63,7 +73,7 @@ type Tag = {
   shadow: T.Mesh;
   halo: T.Mesh;
   key: string;
-  pos: Vec;
+  motion: Motion;
 };
 type Spark = { m: T.Mesh; age: number; life: number; velocity: T.Vector3 };
 type Flash = {
@@ -503,7 +513,14 @@ export class Scene {
       halo.position.y = 0.108;
       root.add(parts.g, shadow, halo);
       this.scene.add(root);
-      tag = { root, parts, shadow, halo, key, pos: { x: p.x, z: p.z } };
+      tag = {
+        root,
+        parts,
+        shadow,
+        halo,
+        key,
+        motion: new Motion(p, title ? -0.36 : p.angle),
+      };
       this.actors.set(id, tag);
     }
     const { root, parts: m, shadow, halo } = tag;
@@ -530,59 +547,100 @@ export class Scene {
           part.material = hide ? ghost : matte;
       });
     }
-    const running = dist(tag.pos, p) > 0.014;
-    tag.pos = { x: p.x, z: p.z };
+    const a = tag.motion;
     root.position.copy(vec(p));
     shadow.scale.setScalar(size * 0.74);
     halo.visible = !title && (!e || e.elite || k >= 5);
     halo.scale.setScalar(size * 0.82);
     const angle = title ? -0.36 : p.angle;
-    m.g.rotation.y += turn(m.g.rotation.y, angle) * Math.min(1, dt * 24);
+    a.advance(p, angle, size, dt);
+    m.g.rotation.y = a.yaw;
     m.g.scale.setScalar(size);
-    const progress = 1 - clamp(p.anim / (e ? 0.31 : 0.27), 0, 1);
-    const cut = progress < 1,
-      charge = e
-        ? e.attack
-          ? 1 - e.attack.time / e.attack.duration
-          : 0
-        : s.p.draw;
-    const rolling = !e && s.p.roll > 0,
-      lean = rolling ? 0.67 : running ? 0.19 : 0;
-    const foot = running ? Math.sin(t * 17) * 0.77 : 0;
-    m.g.position.y = Math.abs(foot) * 0.12 + (rolling ? 0.26 : 0.03);
-    m.legs[0].rotation.x = foot - 0.13;
-    m.legs[1].rotation.x = -foot + 0.13;
-    const sw = cut ? Math.sin(pi * progress) : 0,
-      left = !e && s.p.combo === 2 ? -1 : 1;
-    m.body.rotation.y = cut
-      ? (1 - progress * 2) * sw * 1.47 * left
-      : charge * 0.91;
-    m.body.rotation.x =
-      lean +
-      sw * 0.17 +
-      (e?.stun && e.stun > 0 ? 0.6 : 0) -
-      (p.blink > 0 ? 0.24 : 0);
-    m.head.rotation.y = -m.body.rotation.y * 0.53;
-    m.head.rotation.x = Math.sin(t * 2.3) * 0.046 - lean * 0.43;
-    m.body.position.y = 0.023 * Math.sin(t * 3.85);
-    m.arm.rotation.set(
-      -0.15 - charge * 1.34 + sw * 0.24,
-      cut
-        ? left * (1 - progress * 2) * 1.44
-        : rolling
-          ? 2.51
-          : title
-            ? 1.3
-            : 0.86 + 0.096 * Math.sin(t * 3),
+    const stride = Math.hypot(a.forward, a.across);
+    const cycle = a.travel * tau;
+    const swing = Math.cos(cycle) * stride;
+    const progress = clamp(1 - p.anim / (e ? 0.31 : 0.27), 0, 1);
+    const cut = Math.sin(progress * pi) ** 2;
+    const back = !e && s.p.combo === 2 ? -1 : 1;
+    const arc = Math.sin(progress * pi * 2) * Math.sin(progress * pi) * back;
+    const dash = a.dash;
+    const breath = Math.sin(t * 3.55 + id);
+    const lean =
+      0.17 * a.forward +
+      0.49 * dash +
+      0.15 * cut +
+      0.44 * a.slump -
+      0.16 * a.recoil;
+    const bob =
+      -0.024 * stride * Math.cos(2 * cycle - 1.2) +
+      0.014 * breath * (1 - stride);
+    const height = m.hip + bob - 0.083 * a.pull - 0.038 * cut + 0.038 * dash;
+    m.body.position.set(0, height, 0);
+    m.body.rotation.set(
+      lean,
+      0.14 * swing + 0.71 * arc + 0.64 * a.pull,
+      -0.12 * a.across - 0.105 * a.twist + 0.056 * swing,
+      "YXZ",
+    );
+    m.head.rotation.set(
+      0.036 * breath - lean * 0.68,
+      -m.body.rotation.y * 0.69 + 0.21 * a.twist,
+      -0.64 * m.body.rotation.z,
+    );
+    for (const [i, leg] of m.legs.entries()) {
+      const foot = a.step(i),
+        side = i ? 1 : -1;
+      leg.foot.position.set(foot.x, 0.088 + 0.092 / size + foot.y, foot.z);
+      leg.foot.rotation.set(foot.pitch, side * 0.1, 0);
+      hipJoint.set(0.198 * side, height, 0);
+      knee.lerpVectors(hipJoint, leg.foot.position, 0.49);
+      const bend = Math.sqrt(
+        Math.max(
+          0.002,
+          0.31 ** 2 - hipJoint.distanceToSquared(leg.foot.position) / 4,
+        ),
+      );
+      delta.subVectors(leg.foot.position, hipJoint);
+      knee.addScaledVector(delta.set(0, delta.z, -delta.y).normalize(), bend);
+      bone(leg.thigh, hipJoint, knee);
+      bone(leg.shin, knee, leg.foot.position);
+    }
+    // The grip rides the animated wrist even through a reverse cut.
+    m.hands[0].rotation.set(
+      -0.22 - 0.75 * swing - 0.58 * cut + 0.58 * dash,
       0,
+      -0.22,
+    );
+    const hand = m.hands[1];
+    hand.rotation.set(
+      -0.08 + 0.39 * swing - 0.89 * a.pull - 0.47 * cut + 0.56 * dash,
+      0.62 * arc - 0.67 * cut,
+      0.065 + 0.29 * dash,
+    );
+    m.arm.position
+      .set(0.14, -0.31, 0.26)
+      .applyQuaternion(hand.quaternion)
+      .add(hand.position);
+    m.arm.rotation.set(
+      -0.24 - 0.92 * a.pull + 0.145 * swing + 0.19 * cut - 0.09 * dash,
+      (title ? 1.3 : 0.77 + 0.05 * breath + 0.33 * stride) * (1 - cut) +
+        arc * 1.19 -
+        0.37 * cut +
+        0.75 * a.pull +
+        0.86 * dash,
+      -0.32 * cut,
       "YXZ",
     );
     for (const [j, f] of m.scarf.entries()) {
       f.rotation.x =
         j === 0
-          ? 0.23 + lean * 0.41
-          : 0.13 * Math.cos(t * 4 - j * 0.67) - 0.068;
-      f.rotation.y = j === 0 ? -0.54 : 0.19 * Math.sin(t * 3.65 - j * 0.5);
+          ? 0.095 - lean * 0.72 + stride * 0.24 + dash * 0.22
+          : 0.081 * Math.cos(t * (4 + stride * 2) - j * 0.94) -
+            0.062 * (1 - stride);
+      f.rotation.y =
+        j === 0
+          ? -0.41 - m.body.rotation.y * 0.65 - a.twist * 0.72 - a.across * 0.44
+          : 0.125 * Math.sin(t * 4.7 - j * 0.76) - 0.074 * a.twist;
     }
   }
   warningCache = new Map<string, T.BufferGeometry>();
@@ -762,7 +820,7 @@ export class Scene {
     const loud =
       k === "counter" || k === "hurt" || k === "boom" || k === "wave";
     if (!this.reduced && (loud || (k === "spark" && n > 8)))
-      this.shake = Math.max(this.shake, loud ? 0.205 : 0.107);
+      this.shake = Math.max(this.shake, loud ? 0.124 : 0.052);
     if (k === "cut") {
       const full = f.value === "draw",
         back = f.value === "back",
@@ -986,9 +1044,9 @@ export class Scene {
       const f = this.focus;
       cam.position.set(f.x, 13.5 * this.zoom, f.z + 11.65 * this.zoom);
       cam.lookAt(f.x, 0, f.z);
-      this.shake *= Math.exp(-dt * 14);
-      cam.position.x += (Math.random() - 0.5) * this.shake * 2;
-      cam.position.y += (Math.random() - 0.5) * this.shake;
+      if (!paused) this.shake *= Math.exp(-dt * 15);
+      cam.position.x += Math.sin(t * 68) * this.shake;
+      cam.position.y += Math.sin(t * 89 + 0.6) * this.shake * 0.56;
     }
     this.first = false;
     const fog = this.scene.fog as T.Fog;
@@ -1048,10 +1106,10 @@ export class Scene {
       this.fox.scale.setScalar(0.71);
     }
     this.decorate(s);
-    this.animate(s, null, dt, title);
+    this.animate(s, null, paused ? 0 : dt, title);
     for (const [id, tag] of this.actors)
       if (id && !s.enemies.some((e) => e.id === id)) this.retire(id, tag);
-    for (const e of s.enemies) this.animate(s, e, dt, title);
+    for (const e of s.enemies) this.animate(s, e, paused ? 0 : dt, title);
     this.danger(s);
     this.particles(paused ? 0 : dt);
     this.r.render(this.scene, cam);

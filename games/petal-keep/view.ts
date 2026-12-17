@@ -1,6 +1,7 @@
 import * as T from "three";
 import { Garden, dist, type Effect, type Point, type Plant, stats } from "./garden.ts";
-import { island, bed, flower, enemy, themes, petal, accent } from "./models.ts";
+import { paintShot, paintStatus, bloom } from "./effects.ts";
+import { island, bed, flower, enemy, themes, accent } from "./models.ts";
 
 const pi = Math.PI;
 const sizes = [0.9, 0.78, 1.16, 1.57];
@@ -231,7 +232,14 @@ export class View {
     }
     this.effects.push({
       age: 0,
-      duration: event.type === "shot" ? 0.37 : event.type === "gust" ? 0.63 : 0.76,
+      duration:
+        event.type === "shot"
+          ? event.kind === 2
+            ? 0.55
+            : 0.46
+          : event.type === "gust"
+            ? 0.63
+            : 0.76,
       event,
     });
   }
@@ -253,11 +261,23 @@ export class View {
         this.field.material.color.setHex(accent[active.kind]);
       }
     }
+    const starter =
+      !this.demo &&
+      g.phase === "plan" &&
+      g.state.wave === 1 &&
+      g.state.beds.filter(Boolean).length === 1 &&
+      g.state.cash >= 50;
     g.state.beds.forEach((plant, i) => {
       const { mark } = this.pads[i];
       mark.visible = !plant;
       mark.position.y = 0.054 * Math.sin(t * 3 + i);
       mark.rotation.y = a;
+      const hint =
+        starter &&
+        !plant &&
+        g.state.beds.some((other, j) => other && dist(g.map.plots[i], g.map.plots[j]) <= 4);
+      mark.scale.setScalar(hint ? 1.23 + 0.17 * Math.sin(t * 5) : 1);
+      mark.position.y += hint ? 0.14 + 0.105 * Math.sin(t * 5) : 0;
       let p = this.plants[i];
       const key = plant ? plant.kind * 3 + plant.tier : -1;
       if (p && p.key !== key) {
@@ -311,7 +331,9 @@ export class View {
       v.group.position.set(x, 0.03, z);
       v.group.rotation.y = Math.atan2(X - x, Z - z);
       v.group.scale.setScalar(sizes[b.kind]);
-      v.body.rotation.z = 0.108 * Math.sin(b.distance * 11);
+      const recoil = (b.flash / 0.16) ** 2;
+      v.body.scale.set(1 + 0.12 * recoil, 1 - 0.17 * recoil, 1 + 0.08 * recoil);
+      v.body.rotation.z = 0.108 * Math.sin(b.distance * 11) + recoil * 0.17;
       v.body.position.y = 0.045 * Math.abs(Math.sin(b.distance * 7));
     }
   }
@@ -336,12 +358,7 @@ export class View {
       const coord = g.map.plots[selected];
       if (plant)
         g.state.beds.forEach((other, i) => {
-          if (
-            i !== selected &&
-            other &&
-            plant.kind !== other.kind &&
-            dist(g.map.plots[i], coord) <= 4
-          ) {
+          if (i !== selected && other && g.pair(selected, i, plant.kind)) {
             c.setLineDash([u * 0.07, u * 0.14]);
             line(
               this.project(coord, 0.55),
@@ -354,6 +371,16 @@ export class View {
         });
     }
     for (const b of g.enemies) {
+      if (b.ice || b.burn || b.frozen)
+        paintStatus(
+          c,
+          this.project(b.pos, 0.53 * sizes[b.kind]),
+          u * sizes[b.kind],
+          this.time,
+          !!b.ice,
+          !!b.frozen,
+          !!b.burn,
+        );
       if (b.hp === b.max && b.kind !== 3) continue;
       const [x, y] = this.project(b.pos, 1.16 * sizes[b.kind]);
       const w = Math.max(15, u * sizes[b.kind] * 0.78);
@@ -366,41 +393,48 @@ export class View {
         b.cold ? "#88faff" : b.hp < b.max * 0.25 ? "#ff665d" : "#b4ef52",
       );
     }
+    const project = (pos: Point, h: number) => this.project(pos, h);
+    const labels: Point[] = [];
     for (const fx of this.effects) {
       const e = fx.event,
         f = fx.age / fx.duration;
       fx.age += dt;
       c.globalAlpha = Math.min(1, 2 * (1 - f));
       if (e.type === "shot") {
-        const [x, y] = this.project(g.map.plots[e.plot], 1.54);
-        const [X, Y] = this.project(e.target, 0.4);
-        const k = Math.min(f * 3.2, 1),
-          color = "#" + petal[e.kind].toString(16);
-        if (k < 1) {
-          const xy = (r: number): Point => [
-            x + (X - x) * r,
-            y + (Y - y) * r - Math.sin(r * pi) * u * 0.56,
-          ];
-          line(xy(Math.max(0, k - 0.23)), xy(k), u * 0.117, color);
-          line(xy(k), xy(k + 0.01), u * 0.245, "#fffad7");
-        } else {
-          c.strokeStyle = color;
-          c.lineWidth = u * 0.064 * (1 - f) + 0.76;
-          c.beginPath();
-          c.ellipse(
-            X,
-            Y,
-            u * (e.area || 0.34) * f,
-            u * (e.area || 0.34) * f * Math.sin(this.pitch),
-            0,
-            0,
-            2 * pi,
-          );
-          c.stroke();
-        }
+        paintShot(c, e, project(g.map.plots[e.plot], 1.54), project, u, Math.sin(this.pitch), f);
+        const shatter = e.shatters.length > 0;
+        const big = e.burst || e.hits > 1 || shatter || (e.kind === 2 && e.tier === 2);
+        if (this.demo || f < 0.28 || (!big && e.kind !== 2) || labels.length >= 4) continue;
+        const [x, y] = project(e.target, 1.28);
+        const size = Math.max(14, Math.min(26, u * 0.38));
+        const tx = x + u * 0.53,
+          ty = y - Math.max(u, 26) * f * 0.88;
+        if (labels.some(([X, Y]) => Math.abs(tx - X) < size * 3 && Math.abs(ty - Y) < size * 1.3))
+          continue;
+        labels.push([tx, ty]);
+        const label = (shatter ? "❄ " : "") + Math.round(e.damage) + (e.burst ? "!" : "");
+        c.font = size + "px 'Changa One'";
+        c.textAlign = "center";
+        c.lineWidth = 3.5;
+        c.strokeStyle = "#2a1931";
+        c.fillStyle = shatter || e.kind === 1 ? "#aaffff" : e.kind === 2 ? "#ffb594" : "#fff8ba";
+        c.strokeText(label, tx, ty);
+        c.fillText(label, tx, ty);
+      } else if (e.type === "bloom") {
+        bloom(
+          c,
+          project(g.map.plots[e.plot], 1.32),
+          e.links.map((i) => project(g.map.plots[i], 1.32)),
+          u,
+          f,
+          e.kind,
+        );
       } else if (e.type === "gust") {
         for (let n = 0; n < 13; n++) {
-          const [x, y] = this.project(g.trail.point(Math.max(0, g.trail.length * (n / 12) - f * 4)), 1);
+          const [x, y] = this.project(
+            g.trail.point(Math.max(0, g.trail.length * (n / 12) - f * 4)),
+            1,
+          );
           c.beginPath();
           c.arc(x, y, u * f * 1.74, -f * 10, -f * 10 + 4);
           c.strokeStyle = "#e9fffd";

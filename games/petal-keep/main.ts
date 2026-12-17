@@ -152,8 +152,9 @@ function launch(save?: Plan) {
 function effect(e: Effect) {
   view.effect(e);
   if (e.type === "shot") {
-    const f = [556, 892, 230][e.kind];
-    sound.tone(f, 0.072, 0.012, 0, f * 0.48);
+    sound.attack(e);
+  } else if (e.type === "bloom") {
+    sound.chord(e.links.length ? [523, 659, 784, 1046] : [520, 650, 780]);
   } else if (e.type === "pop") {
     sound.tone(810, 0.088, 0.019, 0, 1220);
     updateStats();
@@ -173,9 +174,9 @@ function updateStats() {
 }
 function shortTip() {
   const { wave, beds, cash } = game.state;
-  if (!beds.some(Boolean)) return ["Select a + plot", "Plant near a bend in the trail."];
+  if (!beds.some(Boolean)) return ["Select a + plot", "Start with two different flowers."];
   if (wave === 1 && cash >= 50 && beds.filter(Boolean).length === 1)
-    return ["Plant a neighbor", "Mix nearby types for +25% damage."];
+    return ["Plant a neighbor", "Mix types on a bouncing +."];
   if (wave === 1) return ["Garden ready", "Flowers fire automatically."];
   const boss = wave >= game.map.waves;
   const count = game.lineup.replaceAll(" ", "").length;
@@ -184,9 +185,9 @@ function shortTip() {
     boss
       ? "Queen costs 6 hearts"
       : wave === 2
-        ? "Slow sprinters with Frostbell."
+        ? "Break ice with sun or fire."
         : wave === 3
-          ? "Select flowers to upgrade."
+          ? "Upgrade for armored guards."
           : wave === 4
             ? "Poppies blast groups."
             : "Mix neighbors for +25% damage.",
@@ -264,6 +265,10 @@ function options() {
   if (old.tier) return [null];
   return [{ kind: old.kind, tier: 1 }, { kind: old.kind, tier: 2 }, null] as (Plant | null)[];
 }
+function hitText(plant: Plant) {
+  const hit = Math.round(stats(plant).power * (game.linked(cursor, plant.kind) ? 1.25 : 1));
+  return (plant.kind === 0 && plant.tier === 1 ? "2×" : "") + hit + " dmg";
+}
 function showShop() {
   const old = game.state.beds[cursor];
   const list = options();
@@ -272,7 +277,9 @@ function showShop() {
     const blocked = !p && !game.canSell(cursor);
     const label = data ? data.name : blocked ? "Keep" : sellCheck ? "Confirm" : "Sell";
     const detail = data
-      ? data.text
+      ? p?.kind === 2 && p.tier === 2 && game.linked(cursor, 2)
+        ? Math.round(data.power * 1.5 * 1.25) + " at center"
+        : data.text
       : blocked
         ? "Last flower"
         : sellCheck
@@ -295,6 +302,7 @@ function showShop() {
         "</b><small>" +
         detail +
         '</small></span><span class="price">' +
+        (p ? '<span class="damage">' + hitText(p) + "</span>" : "") +
         icon("coin") +
         pay +
         "</span>",
@@ -329,22 +337,18 @@ function updateChoice(n: number) {
   const linked = preview && game.linked(cursor, preview.kind);
   const price = preview ? stats(preview).price : 0;
   const paused = game.phase === "battle" ? "Paused · " : "";
-  info.textContent =
-    paused +
-    (opts[choice] && price > game.state.cash
-      ? "Need " + (price - game.state.cash) + " more"
-      : linked
-        ? "Neighbors · +25% damage"
-        : old
-          ? "Choose an upgrade"
-          : "Mix neighbors for +25%");
-  if (old?.tier)
-    info.textContent =
-      paused +
-      (linked ? "Pollinated · " : "") +
-      Math.round(stats(old).power * (linked ? 1.25 : 1)) +
-      " damage per hit";
-  dock.querySelectorAll(".option").forEach((btn, i) => btn.classList.toggle("focused", choice === i));
+  let detail = "80% refund";
+  if (preview) {
+    const { range } = stats(preview);
+    detail =
+      (linked ? "+25% · " : "") + hitText(preview) + " · " + Number(range.toFixed(2)) + " range";
+  }
+  if (opts[choice] && price > game.state.cash)
+    detail = "Need " + (price - game.state.cash) + " more";
+  info.textContent = paused + detail;
+  dock
+    .querySelectorAll(".option")
+    .forEach((btn, i) => btn.classList.toggle("focused", choice === i));
 }
 function select(i: number) {
   if (i < 0) {
@@ -401,7 +405,7 @@ function buy(index: number) {
   const linked = p && game.linked(cursor, p.kind);
   cancelShop();
   if (linked) toast("Pollinated! Nearby mixed flowers hit 25% harder.", 2400);
-  sound.chord(p ? [520, 650, 780] : [420, 320]);
+  if (!p) sound.chord([420, 320]);
 }
 function startWave() {
   if (game.phase !== "plan") return;
@@ -429,7 +433,9 @@ function finishWave() {
   }
   history = [];
   cancelShop();
-  sound.chord(lost ? [330, 277, 220, 147] : won ? [392, 523, 659, 784, 1046, 1318] : [659, 784, 988]);
+  sound.chord(
+    lost ? [330, 277, 220, 147] : won ? [392, 523, 659, 784, 1046, 1318] : [659, 784, 988],
+  );
   if (won || lost) popup(won ? "won" : "lost");
   else toast("Wave clear! +25 coins", 2100);
 }
@@ -472,11 +478,11 @@ function popup(name: Modal) {
         ) +
         row(
           "sun",
-          "Pick a <strong>+ plot</strong> to plant. Flowers fire on their own. Select one to upgrade or sell. Planning pauses the swarm.",
+          "Plant on a <strong>+ plot</strong>. Flowers fire automatically. Every third Sunbud shot hits twice as hard. Select a plant to pause and upgrade.",
         ) +
         row(
           "frost",
-          "Pair different flowers nearby for <strong>+25% damage</strong> each. Dotted lines show the pairs. Frostbells slow groups.",
+          "Link different neighbors for <strong>+25% damage</strong>. Frostbells slow groups. Hit an icy bug with sun or fire to <strong>shatter</strong> the ice for bonus damage.",
         ) +
         row(
           "poppy",
@@ -677,7 +683,13 @@ world.addEventListener("pointermove", (e) => {
 });
 world.addEventListener("pointerup", (e) => {
   if (!drag || e.pointerId !== drag.id) return;
-  if (!contextLost && !atHome && !modal && !drag.moved && drag.plot === view.hit(e.clientX, e.clientY))
+  if (
+    !contextLost &&
+    !atHome &&
+    !modal &&
+    !drag.moved &&
+    drag.plot === view.hit(e.clientX, e.clientY)
+  )
     select(drag.plot);
   drag = null;
   world.style.cursor = "grab";
@@ -698,7 +710,7 @@ document.addEventListener("click", (e) => {
   trigger(btn.dataset.action ?? btn.id);
 });
 dock.addEventListener("pointerover", (e) => {
-  if (shopping && e.pointerType === "mouse") {
+  if (shopping && e.pointerType === "mouse" && matchMedia("(any-hover: hover)").matches) {
     const btn = (e.target as Element).closest<HTMLButtonElement>(".option");
     if (btn) updateChoice(Number(btn.dataset.action!.slice(-1)));
   }
@@ -766,7 +778,9 @@ window.addEventListener("keydown", (e) => {
   if ((key === "enter" || key === " ") && focus && !e.repeat) return;
   if (
     !dir &&
-    ![" ", "enter", "escape", "p", "g", "f", "u", "m", "q", "e", "r", "?", "1", "2", "3"].includes(key)
+    ![" ", "enter", "escape", "p", "g", "f", "u", "m", "q", "e", "r", "?", "1", "2", "3"].includes(
+      key,
+    )
   )
     return;
   e.preventDefault();

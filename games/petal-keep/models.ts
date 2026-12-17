@@ -156,7 +156,8 @@ export function island(map: Stage, trail: Trail, index: number) {
     trees = new Model(),
     trim = new Model(),
     sea = new Model();
-  const radius = (a: number) => 1 / (Math.abs(Math.cos(a)) ** 4 + Math.abs(Math.sin(a)) ** 4) ** 0.25;
+  const radius = (a: number) =>
+    1 / (Math.abs(Math.cos(a)) ** 4 + Math.abs(Math.sin(a)) ** 4) ** 0.25;
   function rim(a: number, r: number, h: number): V {
     const f =
       radius(a) *
@@ -213,7 +214,9 @@ export function island(map: Stage, trail: Trail, index: number) {
       );
   }
 
-  const samples = Array.from({ length: Math.ceil(trail.length * 4) }, (_, i) => trail.point(i * 0.25));
+  const samples = Array.from({ length: Math.ceil(trail.length * 4) }, (_, i) =>
+    trail.point(i * 0.25),
+  );
   function path(s: number, offset: number): Point {
     const [x, z] = trail.point(s),
       [X, Z] = trail.point(s + 0.05);
@@ -271,7 +274,8 @@ export function island(map: Stage, trail: Trail, index: number) {
     for (let k = 0; k < 3; k++) {
       const r = h * (0.34 - k * 0.057);
       const color = [theme.deep, theme.leaf, theme.tip][k];
-      if (pine) trees.tube([x, h * (0.45 + k * 0.205), z], 0, r, h * 0.5, color, 8, [0, k * 0.34, 0]);
+      if (pine)
+        trees.tube([x, h * (0.45 + k * 0.205), z], 0, r, h * 0.5, color, 8, [0, k * 0.34, 0]);
       else
         trees.stone(
           [x + 0.12 * Math.sin(k * 3), h * (0.46 + k * 0.175), z],
@@ -308,9 +312,17 @@ export function island(map: Stage, trail: Trail, index: number) {
     } else if (i < 375) {
       const color = pick([theme.edge, theme.edge, theme.tip, 0xfcdf45]);
       for (const k of [-1, 1])
-        trees.tube([x + k * 0.065, 0.09, z], 0, 0.06, 0.14 + rand() * 0.2, color, 4, [0, 0, -k * 0.45]);
+        trees.tube([x + k * 0.065, 0.09, z], 0, 0.06, 0.14 + rand() * 0.2, color, 4, [
+          0,
+          0,
+          -k * 0.45,
+        ]);
       if (rand() < 0.39) {
-        trim.stone([x, 0.24, z], [0.108, 0.088, 0.109], pick([0xfffaf3, 0xff7157, 0xffe86b, 0xfff4dd]));
+        trim.stone(
+          [x, 0.24, z],
+          [0.108, 0.088, 0.109],
+          pick([0xfffaf3, 0xff7157, 0xffe86b, 0xfff4dd]),
+        );
         trim.stone([x + 0.17, 0.17, z + 0.13], [0.078, 0.06, 0.08], 0xfff8de);
       }
     } else {
@@ -390,7 +402,11 @@ export function island(map: Stage, trail: Trail, index: number) {
   const blades = new Model();
   for (let i = 0; i < 4; i++) {
     const a = (i * Math.PI) / 2;
-    blades.block([0.78 * Math.cos(a), 0.78 * Math.sin(a), 0], [1.65, 0.094, 0.092], wood, [0, 0, a]);
+    blades.block([0.78 * Math.cos(a), 0.78 * Math.sin(a), 0], [1.65, 0.094, 0.092], wood, [
+      0,
+      0,
+      a,
+    ]);
     blades.block(
       [1.09 * Math.cos(a) - 0.14 * Math.sin(a), 1.09 * Math.sin(a) + 0.14 * Math.cos(a), 0.014],
       [1.1, 0.32, 0.055],
@@ -417,7 +433,15 @@ export function island(map: Stage, trail: Trail, index: number) {
   const group = new T.Group();
   const ground = land.mesh();
   ground.castShadow = false;
-  group.add(ground, trees.mesh(), trim.mesh(ink), shadeMap.mesh(shade), sea.mesh(ink), windmill, cave);
+  group.add(
+    ground,
+    trees.mesh(),
+    trim.mesh(ink),
+    shadeMap.mesh(shade),
+    sea.mesh(ink),
+    windmill,
+    cave,
+  );
   return { group, mill, cave, windmill };
 }
 
@@ -498,6 +522,26 @@ export function flower(p: Plant) {
   }
   head.ball([0, -0.074, 0.38], [0.077, 0.048, 0.05], 0xffdb71);
   if (p.tier) head.stone([0, 0.703, 0.164], [0.15, 0.25, 0.12], p.tier === 1 ? 0xffdb39 : 0xfc5dbc);
+  if (p.tier === 1) {
+    // Paired buds echo the split attack, frost crystals and fire seeds.
+    for (const sign of [-1, 1]) {
+      const x = sign * 0.58;
+      m.tube([0.5 * x, 0.996, 0], 0.056, 0.073, 0.74, 0x29964a, 6, [0, 0, -sign * 0.97]);
+      m.stone([x, 1.18, 0], [0.18, 0.24, 0.18], petal[k]);
+      m.ball([x, 1.3, 0], [0.118, 0.107, 0.118], accent[k]);
+    }
+  }
+  if (p.tier === 2) {
+    for (let j = 0; j < n; j++) {
+      const a = ((j + 0.5) * tau) / n;
+      const at: V = [Math.cos(a) * 0.66, Math.sin(a) * 0.66, -0.15];
+      head.stone(at, [0.28, 0.103, 0.109], k === 1 ? 0xe4ffff : k === 0 ? 0xfff188 : 0xff902e, [
+        0,
+        0,
+        a,
+      ]);
+    }
+  }
   const stem = m.mesh(),
     face = head.mesh();
   stem.castShadow = face.castShadow = false;

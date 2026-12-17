@@ -20,6 +20,8 @@ import {
   weapons,
 } from "./world.ts";
 import { Scene } from "./scene.ts";
+import { Frames } from "./motion.ts";
+const frames = new Frames();
 import { Sound } from "./audio.ts";
 import * as ui from "./ui.ts";
 
@@ -276,6 +278,7 @@ function go(next: Screen) {
   orbit = null;
   wipe();
   lag = 0;
+  frames.clear();
   if (was !== homeScene()) scene.first = true;
   const html = menu();
   if (html) grace = performance.now() + 160;
@@ -656,7 +659,8 @@ function input(): Input {
   if (step && tapDirection !== undefined && !x && !z)
     ({ x, z } = point(tapDirection));
   const d = Math.hypot(x, z),
-    scale = d < 0.18 ? 0 : 1 / Math.max(1, d);
+    // Ease into motion outside the stick's dead zone, retaining full diagonal speed.
+    scale = d <= 0.18 ? 0 : Math.min(1, (d - 0.18) / 0.82) / d;
   return {
     x: x * scale,
     z: z * scale,
@@ -860,6 +864,7 @@ function frame(now: number) {
     lag += dt;
     while (lag >= 1 / 60 && active()) {
       const frozen = game.freeze > 0;
+      frames.capture(s);
       game.tick(input());
       if (!frozen) {
         step = nova = false;
@@ -899,7 +904,12 @@ function frame(now: number) {
     active() && s.encounter >= 0,
     active() && s.encounter === 6,
   );
-  scene.draw(title ? titleRun : s, dt, title, !active() && !title);
+  scene.draw(
+    title ? titleRun : active() ? frames.sample(s, lag * 60) : s,
+    dt,
+    title,
+    !active() && !title,
+  );
   if (active()) signs();
   requestAnimationFrame(frame);
 }

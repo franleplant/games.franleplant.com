@@ -113,6 +113,32 @@ function skyMap(theme: number) {
   ctx.beginPath();
   ctx.arc(x, y, theme === 1 ? 91 : 44, 0, 7);
   ctx.fill();
+  if (theme !== 3) {
+    // Small flocks over the headlands, kept clear of the racing line.
+    ctx.fillStyle = theme === 1 ? "#633659a6" : "#1b4e81a6";
+    for (let flock = 0; flock < 6; flock++) {
+      const x = 130 + flock * 665,
+        y = 510 + rng() * 75;
+      for (let j = -3; j <= 3; j++) {
+        const r = 0.55 + rng() * 0.41;
+        ctx.save();
+        ctx.translate(
+          x + j * 36 + rng() * 14,
+          y - Math.abs(j) * 13 + rng() * 21,
+        );
+        ctx.scale(r, r);
+        ctx.rotate(rng() * 0.56 - 0.28);
+        ctx.beginPath();
+        ctx.moveTo(-17, -5);
+        ctx.quadraticCurveTo(-6, -7, 0, 0);
+        ctx.quadraticCurveTo(4, -7, 16, -6);
+        ctx.quadraticCurveTo(6, -4, 0, 4);
+        ctx.quadraticCurveTo(-8, -3, -17, -5);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
   const map = new T.CanvasTexture(c);
   map.colorSpace = T.SRGBColorSpace;
   map.wrapS = T.RepeatWrapping;
@@ -219,10 +245,14 @@ export function ocean(
        vec3 reflection=texture2D(mirror,clamp(uv,vec2(.002),vec2(.998))).rgb;
        float f=.28+world.y*.34+n.x*.76+a.z*.3+b.z*.2;
        vec3 col=mix(deep,foam,clamp(f,.0,.94));
-       col=mix(col,reflection,.18+.58*fre);
+       col=mix(col,reflection,.15+.53*fre);
+       float caustic=pow(max(0.,1.-abs(a.z-b.z+.18)*3.),4.);
+       col+=foam*(1.-fre)*caustic*.097;
        vec3 light=normalize(vec3(.28,.42,-1.));
        float spot=clamp(dot(reflect(-v,n),light),0.,1.);
-       col+=sun*(pow(spot,12.)*.12+pow(spot,310.)*1.7);
+       col+=sun*(pow(spot,12.)*.11+pow(spot,310.)*1.42);
+       float fleck=smoothstep(.43,.61,a.z+b.z+world.y*.42);
+       col+=mix(foam,sun,.54)*fleck*(.52+.48*spot);
        col+=vec3(.85)*smoothstep(.58,.78,a.z+b.z+world.y*.3)*.45;
        col=mix(col,mist,smoothstep(84.,390.,dist));
        gl_FragColor=vec4(col,1.);

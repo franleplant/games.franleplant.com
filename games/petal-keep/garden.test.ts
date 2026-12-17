@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { Garden, Trail, dist, stages, validPlan, type Kind } from "./garden.ts";
+import { Garden, Trail, dist, stages, validPlan, type Kind, type Shot } from "./garden.ts";
 
 function wave(game: Garden, gustAt = Infinity) {
   assert.ok(game.start());
@@ -8,7 +8,8 @@ function wave(game: Garden, gustAt = Infinity) {
   while (game.phase === "battle") {
     game.step(1 / 60);
     assert.ok(steps++ < 60 * 120, "Wave should finish");
-    if (game.ready && game.enemies.some((b) => b.distance / game.trail.length > gustAt)) game.gust();
+    if (game.ready && game.enemies.some((b) => b.distance / game.trail.length > gustAt))
+      game.gust();
   }
 }
 test("Petal Keep trails stay continuous, clear of planting plots and reachable by flowers", () => {
@@ -44,7 +45,7 @@ test("Petal Keep validates saves and deep-copies state at the checkpoint", () =>
   const resumed = new Garden(1, state);
   wave(resumed);
   assert.equal(state.wave, 1);
-  assert.equal(state.cash, 70);
+  assert.equal(state.cash, 80);
   assert.equal(resumed.state.wave, 2);
 });
 test("Petal Keep rejects overspending, invalid upgrades and empty waves", () => {
@@ -55,9 +56,10 @@ test("Petal Keep rejects overspending, invalid upgrades and empty waves", () => 
   assert.equal(g.buy(3, { kind: 2, tier: 1 }), false);
   assert.equal(g.buy(3, { kind: 0, tier: 2 }), false);
   assert.ok(g.buy(3, { kind: 0, tier: 1 }));
-  assert.equal(g.state.cash, 0);
+  assert.equal(g.state.cash, 10);
+  assert.equal(g.buy(0, { kind: 0, tier: 0 }), false);
   assert.ok(g.sell(3));
-  assert.equal(g.state.cash, 96);
+  assert.equal(g.state.cash, 106);
   assert.equal(g.sell(3), false);
 });
 test("Selling the last flower cannot strand a garden without enough coins to play", () => {
@@ -93,6 +95,103 @@ test("Petal Keep gust pushes active enemies only once per wave", () => {
   assert.ok(!g.gust());
   while (g.phase === "battle") g.step(1 / 60);
   assert.ok(g.ready);
+});
+test("all mixed opening pairs fit the budget and protect Clover Cove without Gust", () => {
+  for (let i = 0; i < stages[0].plots.length; i++) {
+    for (let j = 0; j < stages[0].plots.length; j++) {
+      if (i === j) continue;
+      for (const [a, b] of [
+        [0, 1],
+        [0, 2],
+        [1, 2],
+      ] as const) {
+        const g = new Garden();
+        assert.ok(g.buy(i, { kind: a, tier: 0 }));
+        assert.ok(g.buy(j, { kind: b, tier: 0 }));
+        wave(g);
+        assert.equal(g.state.health, 10);
+        if (g.linked(i)) {
+          wave(g);
+          wave(g);
+          assert.ok(g.state.health >= 5);
+        }
+      }
+    }
+  }
+});
+
+function practice(kind: Kind, tier: Kind, count = 1) {
+  const game = new Garden();
+  game.state.beds[0] = { kind, tier };
+  const shots: Shot[] = [];
+  game.emit = (e) => {
+    if (e.type === "shot") shots.push(e);
+  };
+  game.start();
+  game.cooldown[0] = 10;
+  game.step(1 / 60);
+  const bug = game.enemies[0];
+  Object.assign(bug, { distance: 1.5, speed: 0, hp: 1000, max: 1000 });
+  for (let i = 1; i < count; i++)
+    game.enemies.push({ ...bug, id: 100 + i, distance: 1.5 + 0.4 * i });
+  const fire = () => {
+    game.cooldown[0] = 0;
+    game.step(1 / 60);
+    return shots.at(-1)!;
+  };
+  return { game, bug, fire };
+}
+
+test("Sunbud charges, Twin sun splits or stacks, and the lance pierces aligned bugs", () => {
+  const sun = practice(0, 0);
+  assert.deepEqual(
+    [sun.fire().damage, sun.fire().damage, sun.fire().damage, sun.fire().damage],
+    [10, 10, 20, 10],
+  );
+  const twin = practice(0, 1, 2);
+  assert.equal(twin.fire().hits, 2);
+  assert.deepEqual(
+    twin.game.enemies.map((e) => e.hp),
+    [989, 989],
+  );
+  assert.equal(practice(0, 1).fire().damage, 22);
+  const lance = practice(0, 2, 2);
+  assert.equal(lance.fire().damage, 66);
+  lance.bug.distance = 0;
+  assert.equal(lance.fire().hits, 1);
+});
+
+test("ice shatters once without removing the slow and Deep freeze locks on every third cast", () => {
+  const { game, bug, fire } = practice(1, 1);
+  fire();
+  fire();
+  assert.equal(bug.frozen, 0);
+  fire();
+  assert.ok(bug.frozen > 0);
+  game.state.beds[0] = { kind: 2, tier: 0 };
+  const impact = fire();
+  assert.equal(impact.shatters.length, 1);
+  assert.equal(impact.damage, 38);
+  assert.ok(bug.cold > 0);
+  assert.equal(fire().damage, 28);
+});
+
+test("Wildfire burns twice, awards one bounty and Meteor hits hardest at the center", () => {
+  const { game, bug, fire } = practice(2, 1);
+  bug.hp = 46;
+  fire();
+  game.cooldown[0] = 5;
+  for (let i = 0; i < 32; i++) game.step(1 / 60);
+  assert.equal(bug.hp, 5);
+  for (let i = 0; i < 35; i++) game.step(1 / 60);
+  assert.ok(!game.enemies.includes(bug));
+  assert.equal(game.state.cash, 135);
+  const meteor = practice(2, 2, 2);
+  meteor.fire();
+  assert.deepEqual(
+    meteor.game.enemies.map((e) => e.hp),
+    [924, 886],
+  );
 });
 test("Petal Keep defeat freezes play and permits a fresh attempt", () => {
   const g = new Garden();

@@ -565,8 +565,7 @@ export function actor(kind: number, weapon: number) {
         [0, 0, -sign * 0.14],
       );
     }
-    m.rod([0.28 * sign, 1.23, 0.03], [0.46 * sign, 0.96, 0.31], 0.24, cloth);
-    m.ball([0.48 * sign, 0.95, 0.32], [0.146, 0.164, 0.166], dark);
+
     h.rod(
       [sign * 0.24, 0.26, 0.09],
       [sign * (hero ? 0.415 : 0.68), hero ? 0.82 : 0.69, 0.04],
@@ -729,18 +728,39 @@ export function actor(kind: number, weapon: number) {
     sword.rod([0, 0, 1.58], [0, 0.105, 1.95], 0.212, bone, 0.04, 4);
   }
   head.add(h.mesh(), glow.mesh(light));
-  head.position.y = 1.786;
+  const hip = 0.69;
+  head.position.y = 1.786 - hip;
   arm.add(sword.mesh());
-  arm.position.set(0.51, 0.97, 0.32);
-  const legs = [-0.213, 0.213].map((x) => {
-    const l = new Model();
-    l.cyl([0, -0.29, 0], [0.22, 0.55, 0.22], dark, 1.37);
-    l.cyl([0, -0.37, 0], [0.262, 0.074, 0.26], trim);
-    l.box([0, -0.49, 0.061], [0.26, 0.176, 0.41], dark);
-    const foot = l.mesh();
-    foot.position.set(x, 0.63, 0);
-    g.add(foot);
-    return foot;
+  const hands = [-1, 1].map((side) => {
+    const sleeve = new Model();
+    sleeve.rod([0, 0, 0], [side * 0.14, -0.31, 0.26], 0.235, cloth);
+    sleeve.ball([side * 0.14, -0.31, 0.26], [0.151, 0.157, 0.16], dark);
+    sleeve.cyl(
+      [side * 0.13, -0.25, 0.22],
+      [0.273, 0.055, 0.26],
+      trim,
+      1,
+      8,
+      [-0.67, 0, 0],
+    );
+    const hand = sleeve.mesh();
+    hand.position.set(0.38 * side, 1.27 - hip, 0.05);
+    body.add(hand);
+    return hand;
+  });
+  const legs = [-1, 1].map(() => {
+    const l = new Model(),
+      u = new Model(),
+      boot = new Model();
+    u.cyl([0, -0.5, 0], [0.235, 1.1, 0.235], dark, 1.16);
+    l.cyl([0, -0.5, 0], [0.228, 1.13, 0.228], dark, 1.14);
+    l.cyl([0, -0.31, 0], [0.262, 0.19, 0.26], trim);
+    boot.box([0, 0, 0.061], [0.26, 0.176, 0.41], dark);
+    const thigh = u.mesh(),
+      shin = l.mesh(),
+      foot = boot.mesh();
+    g.add(thigh, shin, foot);
+    return { thigh, shin, foot };
   });
   const scarf: T.Mesh[] = [];
   if (hero || kind === 5)
@@ -753,7 +773,7 @@ export function actor(kind: number, weapon: number) {
       );
       const part = strip.mesh();
       if (j === 0) {
-        part.position.set(0, 1.52, -0.29);
+        part.position.set(0, 1.52 - hip, -0.29);
         body.add(part);
       } else {
         part.position.z = -0.28;
@@ -762,9 +782,10 @@ export function actor(kind: number, weapon: number) {
       scarf.push(part);
     }
   const torso = m.mesh();
+  torso.position.y = -hip;
   body.add(head, arm, torso);
   g.add(body);
-  return { g, head, arm, body, legs, scarf, torso };
+  return { g, head, arm, body, legs, scarf, torso, hands, hip };
 }
 export type Actor = ReturnType<typeof actor>;
 

@@ -1,6 +1,7 @@
 import { courses } from "../src/courses.ts";
 
 export type Game = {
+  lang?: "en" | "es";
   slug: string;
   name: string;
   genre: string;
@@ -17,8 +18,11 @@ export function readGame(slug: string, data: unknown): Game {
     }
     return value.trim();
   }
+  const lang = (data as { lang?: unknown } | null)?.lang ?? "en";
+  if (lang !== "en" && lang !== "es") throw new Error(`Unsupported game language: ${slug}`);
   return {
     slug,
+    lang,
     name: field("name"),
     genre: field("genre"),
     description: field("description"),
@@ -74,7 +78,9 @@ export function cover(game: Game) {
 
 function card(game: Game, featured: boolean) {
   const title = escape(game.name);
-  return `<a class="card" id="${game.slug}" href="${game.slug}/" aria-label="Play ${title}">
+  const spanish = game.lang === "es";
+  const label = spanish ? `Jugar a ${title}` : `Play ${title}`;
+  return `<a class="card" id="${game.slug}" href="${game.slug}/"${spanish ? ' lang="es"' : ""} aria-label="${label}">
     <img src="${cover(game)}" alt=""${featured ? "" : ' loading="lazy"'}>
     <div class="caption">
       <span class="launch"><svg><use href="#play"/></svg></span>
@@ -86,12 +92,15 @@ function card(game: Game, featured: boolean) {
 }
 
 const stories = ["whales-of-vesper", "far-choir"];
-const featured = [...stories, "wake-riot", "cinderwake", "trestle-tide"];
+const featured = [...stories, "correo-de-nube", "wake-riot", "cinderwake", "trestle-tide"];
 
 export function shelves(games: Game[]) {
   const latest = featured.flatMap((slug) => games.filter((game) => game.slug === slug));
   if (!latest.length) return { latest: [sky], more: games };
-  return { latest, more: [sky, ...games.filter((game) => !featured.includes(game.slug))] };
+  return {
+    latest,
+    more: [sky, ...games.filter((game) => !featured.includes(game.slug))],
+  };
 }
 
 function spotlight(game: Game) {

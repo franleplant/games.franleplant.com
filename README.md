@@ -2,6 +2,12 @@
 
 [Play in the arcade](https://games.franleplant.com/). All games run in the browser with keyboard, pointer and touch controls. Bump Bay uses a separate Cloudflare Worker for multiplayer rooms. No player accounts are needed.
 
+## Inglés para chicos
+
+[El correo de Nube](https://games.franleplant.com/correo-de-nube/) invita a repartir regalos en seis rincones del bosque. Escuchá una palabra en inglés y tocá el dibujo. En el viaje de vuelta, probá reconocerla de oído. Podés repetir la palabra o pedir una pista en castellano. Con las seis estampillas se abre un vuelo sorpresa que mezcla las 18 palabras. El álbum se guarda en este navegador.
+
+Las voces sintéticas se generaron con [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (af_heart y ef_dora). El juego incluye el audio y funciona sin micrófono.
+
 ## Story campaigns
 
 - [Whales of Vesper](https://games.franleplant.com/whales-of-vesper/) starts with a radio transmission from your missing sister. Traverse a floating city in first person, tune its machinery and learn the signal bells across five chapters. Four optional recordings unlock a third ending.
@@ -30,6 +36,7 @@ Both campaigns are designed for keyboard and mouse and also have touch controls.
 
 | Game | Touch and pointer | Keyboard |
 | --- | --- | --- |
+| El correo de Nube | Tocá un dibujo o arrastrá el avión en el vuelo de vuelta. Tocá a Nube para repetir la palabra. | 1, 2 o 3 para elegir, o flechas y Enter. R para repetir, H para una pista y M para el sonido. |
 | Whales of Vesper | Move the mouse or drag to look, click to use or fire, right-click to reel. On touch, move with the left thumb, swipe to look and tap a target. | WASD to walk, Shift to sprint, Space to jump. E uses the key, Q reels, F faces the objective, J opens the log and L switches mouse modes. P opens settings. |
 | Far Choir | Aim with the mouse, hold left to fire, hold right to mark targets and release for a salvo. On touch, steer on the left and aim on the right. | WASD to fly, Shift to boost, Space to roll. Hold E to tow, Q to ping, X for Echo, F for assisted fire and R for salvo. P pauses. |
 | Wake Riot | Drag sideways to steer, pull down to brake or swipe up for turbo. | A/D or arrows steer, S brakes, Space fires turbo and P pauses. |

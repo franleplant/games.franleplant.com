@@ -132,7 +132,7 @@ form h2 svg {
   margin-top: clamp(22px, 3.5vh, 44px);
 }
 .featured {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin-top: var(--gap);
 }
 .stories .cover:only-child {
@@ -280,18 +280,41 @@ form h2 svg {
 }
 .featured .caption {
   width: 100%;
-  padding: 45px 22px 16px;
+  padding: 45px 16px 16px;
   background: linear-gradient(0deg, #040f24f7 0%, #061330a6 60%, transparent);
 }
 .featured .caption h2 {
-  margin: 5px 38px 0 0;
+  margin: 5px 46px 0 0;
+  font-size: clamp(22px, 1.85vw, 30px);
 }
 .featured .launch {
   top: auto;
   bottom: 20px;
   width: 40px;
 }
+@media (min-width: 1001px) and (max-width: 1260px) {
+  .featured .caption {
+    padding: 42px 12px 14px;
+  }
+  .featured .caption .genre {
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    padding: 0;
+  }
+  .featured .caption h2 {
+    font-size: 1.7vw;
+    margin-right: 34px;
+  }
+  .featured .launch {
+    right: 10px;
+    bottom: 13px;
+    width: 32px;
+  }
+}
 @media (max-width: 1000px) {
+  .featured {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .featured .caption .genre {
     font-size: 10px;
     letter-spacing: 0.1em;
@@ -342,15 +365,6 @@ form h2 svg {
   .featured .launch,
   .featured .caption .genre {
     display: none;
-  }
-}
-@media (max-width: 520px) {
-  .featured {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .featured .card:first-child {
-    grid-column: 1/-1;
-    min-height: 44vw;
   }
 }
 .card {

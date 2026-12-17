@@ -19,11 +19,15 @@ export function metadata(games: Game[], game?: Game) {
   const url = gameUrl(game?.slug);
   const image = gameUrl() + cover(game ?? games[0] ?? sky);
   const name = game?.name ?? "Franleplant Arcade";
+  const spanish = game?.lang === "es";
+  const imageAlt = spanish
+    ? `Partida de ${name}`
+    : `${game?.name ?? games[0]?.name ?? sky.name} gameplay`;
   const title = game
-    ? `${name} | ${game.genre} browser game`
+    ? `${name} | ${game.genre}${spanish ? "" : " browser game"}`
     : "Franleplant Arcade | Free browser games for mobile and desktop";
   const description = game
-    ? `${game.description} Play free on mobile or desktop.`
+    ? `${game.description} ${spanish ? "Jugá gratis en celular o computadora." : "Play free on mobile or desktop."}`
     : "Explore a city above the clouds, rescue a stranded space fleet or race powerboats. Play free browser games on desktop and mobile.";
   const schema = {
     "@context": "https://schema.org",
@@ -38,7 +42,7 @@ export function metadata(games: Game[], game?: Game) {
           genre: game.genre,
           gamePlatform: "Web browser",
           applicationCategory: "Game",
-          inLanguage: "en",
+          inLanguage: game.lang ?? "en",
         }
       : {
           "@type": "CollectionPage",
@@ -62,7 +66,7 @@ export function metadata(games: Game[], game?: Game) {
     <meta property="og:description" content="${escape(description)}">
     <meta property="og:url" content="${url}">
     <meta property="og:image" content="${image}">
-    <meta property="og:image:alt" content="${escape(game?.name ?? games[0]?.name ?? sky.name)} gameplay">
+    <meta property="og:image:alt" content="${escape(imageAlt)}">
     <meta name="twitter:card" content="summary_large_image">
     <script type="application/ld+json">${JSON.stringify(schema).replaceAll("<", "\\u003c")}</script>`;
 }

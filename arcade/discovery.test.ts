@@ -24,3 +24,13 @@ test("Each game has its own share preview and safe structured data", () => {
   assert.equal(data.description.startsWith(game.description), true);
   assert.equal(data.url, gameUrl("puzzle"));
 });
+
+test("The language of the game applies to its preview and structured data", () => {
+  const spanish = { ...game, lang: "es", genre: "Inglés para peques" } as const;
+  const meta = metadata([spanish], spanish);
+  assert.ok(meta.includes("Inglés para peques</title>"));
+  assert.ok(meta.includes("Jugá gratis en celular o computadora."));
+  assert.ok(meta.includes("Partida de A &amp; B"));
+  assert.ok(meta.includes('"inLanguage":"es"'));
+  assert.ok(metadata(games, game).includes('"inLanguage":"en"'));
+});

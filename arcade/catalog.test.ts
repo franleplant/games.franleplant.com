@@ -74,6 +74,22 @@ test("Only publishable game names and complete metadata are accepted", () => {
   }
 });
 
+test("The Spanish game leads the four featured cards with a Spanish accessible name", () => {
+  const game = readGame("correo-de-nube", {
+    ...details,
+    name: "El correo de Nube",
+    lang: "es",
+  });
+  const games = ["wake-riot", "cinderwake", "trestle-tide"].map((slug) => readGame(slug, details));
+  games.push(game);
+  assert.equal(shelves(games).latest[0], game);
+  const html = library(games);
+  assert.ok(
+    html.includes('href="correo-de-nube/" lang="es" aria-label="Jugar a El correo de Nube"'),
+  );
+  assert.throws(() => readGame("test", { ...details, lang: "other" }), /language/);
+});
+
 test("Without extra games the index still lets you play Sky Rush", () => {
   const html = library([]);
   assert.ok(html.includes('href="sky-rush/"'));

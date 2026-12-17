@@ -37,6 +37,7 @@ const bundle = await build({
     ".svg": "dataurl",
     ".png": "dataurl",
     ".jpg": "dataurl",
+    ".mp3": "base64",
   },
 });
 function asset(name: string) {

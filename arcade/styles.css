@@ -413,6 +413,20 @@ footer a {
   align-items: center;
   font-size: 15px;
 }
+#share {
+  padding-inline: 18px;
+  color: var(--sun);
+}
+@media (max-width: 540px) {
+  footer.wrap {
+    flex-wrap: wrap;
+    row-gap: 18px;
+  }
+  #share {
+    order: -1;
+    width: 100%;
+  }
+}
 dialog {
   width: min(440px, 93vw);
   background: #111e35;

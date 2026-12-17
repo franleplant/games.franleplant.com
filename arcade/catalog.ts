@@ -1,6 +1,6 @@
 import { courses } from "../src/courses.ts";
 
-type Game = {
+export type Game = {
   slug: string;
   name: string;
   genre: string;
@@ -47,7 +47,7 @@ function tracks() {
   </section>`;
 }
 
-function escape(value: string) {
+export function escape(value: string) {
   return value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")

@@ -95,7 +95,8 @@ function receive(next: Snapshot) {
   if (!next.started) {
     el("number").textContent = connection.code;
     el("invite").hidden = true;
-    el("copy").querySelector("span")!.textContent = "Copy invite link";
+    el("copy").querySelector("span")!.textContent =
+      typeof navigator.share === "function" ? "Share invite" : "Copy invite link";
     show("waiting");
     return;
   }
@@ -342,6 +343,14 @@ code.oninput = () => {
 el("practice").onclick = beginPractice;
 el("copy").onclick = async () => {
   const url = invite(connection.code);
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: "Bump Bay", text: "Join my raft duel in Bump Bay!", url });
+      return;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+    }
+  }
   try {
     await navigator.clipboard.writeText(url);
     el("copy").querySelector("span")!.textContent = "Link copied!";

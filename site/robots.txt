@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+Disallow: /bump-bay/room/
+Sitemap: https://games.franleplant.com/sitemap.xml

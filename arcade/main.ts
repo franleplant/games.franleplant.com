@@ -1,5 +1,8 @@
 import { el, find } from "../src/dom.ts";
 import { format } from "../src/time.ts";
+import { shareButton } from "../src/share.ts";
+
+shareButton(el("share"), () => "Five free browser games to play on your phone or computer.");
 
 for (const block of document.querySelectorAll(".tracks")) {
   const rail = find(".rail", block);

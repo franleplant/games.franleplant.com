@@ -4,6 +4,7 @@ import { levels } from "./levels.ts";
 import { arrows, hint, hop, moves, pond, remaining } from "./puzzle.ts";
 import type { State } from "./puzzle.ts";
 import { paint, scenery } from "./scenery.ts";
+import { shareButton } from "../../src/share.ts";
 
 const node = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => node<HTMLButtonElement>(id);
@@ -497,5 +498,9 @@ document.addEventListener("keydown", (e) => {
   if (key === "?") button("help").click();
 });
 restore();
+shareButton(
+  button("share"),
+  () => `I cleared ${solved.size} of ${levels.length} ponds in Lotus Leap. Can you solve them all?`,
+);
 updateAudio();
 draw();

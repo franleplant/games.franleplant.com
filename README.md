@@ -46,9 +46,11 @@ Sky Rush lives in `src/`. Its routes and difficulty settings are in `src/courses
 
 1. Create `games/<slug>/` using lowercase letters, digits and hyphens. Put your TypeScript entry point in `main.ts`, styles in `styles.css` and a wide landscape preview in `cover.jpg`.
 2. In `index.html`, include `<!--style-->` in the head, `<!--script-->` at the end of the body and a link back to `../`.
-3. Add `game.json` with three text fields, `name`, `genre` and `description`. The build uses this file to discover the game.
+3. Add `game.json` with three text fields, `name`, `genre` and `description`. The build generates the page title, search description, share preview, structured data and sitemap from this entry. Leave those tags out of the HTML template.
 4. Run `npm test` and `npm run build`. The arcade lists the game automatically and the bundled page is in `site/<slug>/index.html`. Check it with `npm run serve` and commit the source and generated files together.
 
 ## Deployment
 
 Push to `main` on GitHub. If the room backend has changed, [deploy it first](games/bump-bay/README.md#production). Run `npx wrangler@4 deploy` from the project root with the Cloudflare account that manages franleplant.com. The assets-only Worker configuration publishes just `site/` on games.franleplant.com.
+
+The public sitemap lives at [sitemap.xml](https://games.franleplant.com/sitemap.xml). Run `node indexnow.ts prepare` before deploying from a fresh checkout to create the local verification file. After deploying, run `node indexnow.ts submit` to notify IndexNow of changed pages. The verification file is served publicly for ownership checks and excluded from Git.

@@ -5,6 +5,7 @@ import { paint } from "./render.ts";
 import { fighter, spirit, thorn } from "./spirits.ts";
 import { sound, unlock } from "./audio.ts";
 import { DashKeys } from "./keyboard.ts";
+import { shareButton } from "../../src/share.ts";
 
 const byId = (id: string) => document.getElementById(id)!;
 const canvas = (id: string) => byId(id) as HTMLCanvasElement;
@@ -161,6 +162,7 @@ function openPanel(next: Panel) {
   show("close", !result);
   show("rules", next === "guide");
   show("result", result);
+  show("share", result);
   show("reset", next === "pause");
   show("home", next !== "guide");
   set(
@@ -193,6 +195,11 @@ function openPanel(next: Panel) {
         "× chain",
     );
     set("total", format(run.score));
+    const score = format(run.score);
+    shareButton(
+      byId("share"),
+      () => `I scored ${score} in Moonfang. Can you beat my run?`,
+    );
     set("record", record ? "New best!" : "Best   " + format(best));
   }
 }

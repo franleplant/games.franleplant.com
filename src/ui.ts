@@ -4,6 +4,7 @@ import type { PerspectiveCamera } from "three";
 import type { Race } from "./race.ts";
 import { el, find } from "./dom.ts";
 import { format } from "./time.ts";
+import { shareButton } from "./share.ts";
 export type Screen = "menu" | "race" | "pause" | "help" | "finish";
 export const getBest = (i: number) => Number(audio.readKey("best-" + i)) || 0;
 export function button(id: string, icon: string, label: string) {
@@ -24,6 +25,7 @@ export function setScreen(name: Screen, race: Race) {
   el("results").hidden = name !== "finish";
   el("again").hidden = name === "help";
   el("home").hidden = name === "help";
+  el("share").hidden = name !== "finish";
   el("dismiss").hidden = name === "finish";
   el("heading").textContent =
     { menu: "", race: "", pause: "Paused", help: "How to play", finish: "Finish!" }[name] || "";
@@ -41,6 +43,11 @@ export function setScreen(name: Screen, race: Race) {
 }
 export function results(race: Race) {
   const score = race.elapsed + race.penalty;
+  shareButton(
+    el("share"),
+    () => `I flew ${race.course.name} in ${format(score)} in Sky Rush. Can you beat my time?`,
+    `?course=${race.index + 1}`,
+  );
   const best = getBest(race.index),
     pb = !best || score < best;
   if (pb) audio.writeKey("best-" + race.index, score);

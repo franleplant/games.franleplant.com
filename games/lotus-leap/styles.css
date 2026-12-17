@@ -688,6 +688,11 @@ p {
   width: 100%;
   height: 100%;
 }
+#share {
+  margin: 20px auto 0;
+  font-size: 17px;
+  min-height: 44px;
+}
 #won a {
   display: block;
   color: #2b6863;

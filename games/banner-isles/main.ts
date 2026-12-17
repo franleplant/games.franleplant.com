@@ -1,3 +1,4 @@
+import { shareButton } from "../../src/share.ts";
 import {
   actions,
   bonus,
@@ -176,6 +177,10 @@ function showResult() {
   get("outcome").textContent = outcome(won);
   get("reason").textContent = reason(won);
   get("totals").innerHTML = totals(1) + totals(2);
+  shareButton(
+    get("share"),
+    () => `I held ${score(game, 1).count} islands on ${map.name} in Banner Isles. Your turn!`,
+  );
   result.returnValue = "";
   result.showModal();
 }

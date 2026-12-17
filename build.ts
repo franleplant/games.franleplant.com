@@ -1,7 +1,8 @@
 import { build } from "esbuild";
 import { copyFileSync, globSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { library, readGame } from "./arcade/catalog.ts";
+import { library, readGame, type Game } from "./arcade/catalog.ts";
+import { metadata, origin, sitemap, sky } from "./arcade/discovery.ts";
 
 const read = (path: string) => readFileSync(path, "utf8");
 const games = globSync("games/*/game.json")
@@ -10,6 +11,7 @@ const games = globSync("games/*/game.json")
     const slug = basename(dirname(path));
     return readGame(slug, JSON.parse(read(path)));
   });
+const catalog = [sky, ...games];
 const entries: Record<string, string> = {
   game: "src/main.ts",
   arcade: "arcade/main.ts",
@@ -36,12 +38,19 @@ function asset(name: string) {
   return file.text;
 }
 
-function page(path: string, markup: string, css: string, script: string, licenses: string[]) {
+function page(
+  path: string,
+  markup: string,
+  css: string,
+  script: string,
+  licenses: string[],
+  game?: Game,
+) {
   if (!markup.includes("<!--style-->") || !markup.includes("<!--script-->")) {
     throw new Error(`Missing style or script placeholder for ${path}`);
   }
   const html = markup
-    .replace("<!--style-->", () => "<style>" + asset(css) + "</style>")
+    .replace("<!--style-->", () => metadata(catalog, game) + "\n<style>" + asset(css) + "</style>")
     .replace(
       "<!--script-->",
       () => "<script>" + asset(script).replaceAll("</script", "<\\/script") + "</script>",
@@ -51,7 +60,8 @@ function page(path: string, markup: string, css: string, script: string, license
 }
 
 const fonts = ["@fontsource/barlow", "@fontsource/changa-one"];
-for (const { slug } of games) {
+for (const game of games) {
+  const { slug } = game;
   const source = `games/${slug}`;
   const destination = `site/${slug}`;
   mkdirSync(destination, { recursive: true });
@@ -62,6 +72,7 @@ for (const { slug } of games) {
     `${slug}/styles.css`,
     `${slug}/main.js`,
     fonts,
+    game,
   );
 }
 mkdirSync("site/sky-rush", { recursive: true });
@@ -72,4 +83,16 @@ page(
   "arcade.js",
   fonts,
 );
-page("site/sky-rush/index.html", read("src/index.html"), "ui.css", "game.js", ["three", ...fonts]);
+page(
+  "site/sky-rush/index.html",
+  read("src/index.html"),
+  "ui.css",
+  "game.js",
+  ["three", ...fonts],
+  sky,
+);
+writeFileSync("site/sitemap.xml", sitemap(catalog));
+writeFileSync(
+  "site/robots.txt",
+  `User-agent: *\nAllow: /\nDisallow: /bump-bay/room/\nSitemap: ${origin}/sitemap.xml\n`,
+);

@@ -2,9 +2,12 @@ import { validPlan, type Plan, type Shot, stages } from "./garden.ts";
 import { gameAudio, gameOutput, releaseGameAudio } from "../../src/audio-session.ts";
 
 export type RecordBook = { stars: number; cleared: number; save: Plan | null };
-function read(stage: number): RecordBook {
+function key(stage: number, night: boolean) {
+  return (night ? "petal-keep-moon-v1-" : "petal-keep-v1-") + stage;
+}
+function read(stage: number, night = false): RecordBook {
   try {
-    const data: RecordBook = JSON.parse(localStorage.getItem("petal-keep-v1-" + stage) ?? "null");
+    const data: RecordBook = JSON.parse(localStorage.getItem(key(stage, night)) ?? "null");
     if (
       data &&
       Number.isInteger(data.stars) &&
@@ -13,7 +16,8 @@ function read(stage: number): RecordBook {
       Number.isInteger(data.cleared) &&
       data.cleared >= 0
     ) {
-      if (!validPlan(data.save) || data.save.stage !== stage) data.save = null;
+      if (!validPlan(data.save) || data.save.stage !== stage || !!data.save.night !== night)
+        data.save = null;
       return data;
     }
   } catch {
@@ -21,23 +25,34 @@ function read(stage: number): RecordBook {
   }
   return { stars: 0, cleared: 0, save: null };
 }
-export const book = stages.map((_, i) => read(i));
-export function lastGarden() {
+export const campaign = stages.map((_, i) => read(i));
+export const nights = stages.map((_, i) => read(i, true));
+export const moonOpen = () => campaign.every((entry) => entry.stars > 0);
+export function lastNight() {
+  try {
+    return moonOpen() && localStorage.getItem("petal-keep-mode") === "moon";
+  } catch {
+    return false;
+  }
+}
+export function lastGarden(book: RecordBook[]) {
   try {
     const current = Number(localStorage.getItem("petal-keep-current"));
-    if (book[current]?.save) return current;
+    if (book[current]?.save || book[current]?.stars) return current;
   } catch {}
   return Math.max(
     0,
     book.findLastIndex((entry) => entry.save !== null),
   );
 }
-export function persist(stage: number) {
+export function persist(stage: number, book: RecordBook[]) {
+  const night = book === nights;
   try {
-    const stored = read(stage);
+    const stored = read(stage, night);
     book[stage].stars = Math.max(book[stage].stars, stored.stars);
     book[stage].cleared = Math.max(book[stage].cleared, stored.cleared);
-    localStorage.setItem("petal-keep-v1-" + stage, JSON.stringify(book[stage]));
+    localStorage.setItem(key(stage, night), JSON.stringify(book[stage]));
+    localStorage.setItem("petal-keep-mode", night ? "moon" : "day");
     localStorage.setItem("petal-keep-current", String(stage));
   } catch {
     /* Still playable without a save. */

@@ -35,6 +35,72 @@ export const themes = [
     rock: 0x706090,
     light: 0xffcfdf,
   },
+  {
+    grass: 0x96d575,
+    edge: 0x559f68,
+    leaf: 0xfb849f,
+    tip: 0xffdbd5,
+    deep: 0xb64977,
+    sea: 0x5fbbbe,
+    water: 0x8be0d6,
+    rock: 0xb27b80,
+    light: 0xffe2cb,
+  },
+  {
+    grass: 0xedbc57,
+    edge: 0xb87547,
+    leaf: 0xe5582b,
+    tip: 0xffd668,
+    deep: 0x943944,
+    sea: 0x409589,
+    water: 0x70c694,
+    rock: 0xab5153,
+    light: 0xffdea2,
+  },
+  {
+    grass: 0xc1edee,
+    edge: 0x6188b9,
+    leaf: 0x279cd7,
+    tip: 0xcaffff,
+    deep: 0x504c9c,
+    sea: 0x427bbb,
+    water: 0x85ceed,
+    rock: 0x8094c3,
+    light: 0xe2f6ff,
+  },
+  {
+    grass: 0x90d959,
+    edge: 0x40b47a,
+    leaf: 0x169e63,
+    tip: 0xb0ea36,
+    deep: 0x0c6f66,
+    sea: 0x139cb9,
+    water: 0x54e2d8,
+    rock: 0xb59476,
+    light: 0xffefbd,
+  },
+  {
+    grass: 0xb5686a,
+    edge: 0x672749,
+    leaf: 0xee4b28,
+    tip: 0xffc647,
+    deep: 0x48283f,
+    sea: 0xbc393c,
+    water: 0xff842e,
+    rock: 0x512f49,
+    light: 0xffbd90,
+  },
+  {
+    grass: 0x9280c6,
+    edge: 0x564f8e,
+    leaf: 0x2cb5ae,
+    tip: 0x9cfbd5,
+    deep: 0x533769,
+    sea: 0x353169,
+    water: 0x565295,
+    rock: 0x4a4279,
+    light: 0xffe8ef,
+  },
 ];
 export const petal = [0xffb20e, 0x4ce7ff, 0xff4461];
 export const accent = [0xffe451, 0xcefffa, 0xff9081];
@@ -147,7 +213,7 @@ function random(seed: number) {
 const tau = 2 * Math.PI;
 const wood = 0x7e402b,
   cream = 0xfff1bc;
-export function island(map: Stage, trail: Trail, index: number) {
+export function island(map: Stage, trail: Trail, index: number, golden: boolean) {
   const theme = themes[index],
     rand = random(391 + index);
   const pick = (items: number[]) => items[Math.floor(rand() * items.length)];
@@ -270,7 +336,62 @@ export function island(map: Stage, trail: Trail, index: number) {
   function tree(x: number, z: number, h: number) {
     shadeMap.shadow(x, 0.012, z, h * 0.64, h * 0.5, 0.56);
     trees.tube([x, h * 0.24, z], h * 0.049, h * 0.086, h * 0.48, wood, 7);
-    const pine = rand() < 0.65;
+    if (index === 4) {
+      trees.tube([x, h * 0.43, z], h * 0.118, h * 0.185, h * 0.8, cream, 7);
+      trees.tube([x, h * 0.79, z], h * 0.12, h * 0.45, h * 0.42, theme.leaf, 9);
+      for (let k = 0; k < 5; k++) {
+        const a = (tau * k) / 5;
+        trees.ball(
+          [x + h * 0.235 * Math.sin(a), h * 0.854, z + h * 0.235 * Math.cos(a)],
+          [h * 0.068, h * 0.05, h * 0.068],
+          theme.tip,
+        );
+      }
+      return;
+    }
+    if (index === 5 || index === 7 || index === 8) {
+      for (let k = -1; k < 2; k++) {
+        const size = h * (k === 0 ? 1 : 0.56);
+        trees.tube(
+          [x + k * h * 0.19, size * 0.39, z + Math.abs(k) * 0.08],
+          size * 0.098,
+          size * 0.185,
+          size * 0.79,
+          k === 0 ? theme.deep : theme.leaf,
+          5,
+          [0, 0.33, k * -0.23],
+        );
+        trees.tube(
+          [x + k * h * 0.24, size * 0.877, z + Math.abs(k) * 0.08],
+          0,
+          size * 0.099,
+          size * 0.21,
+          theme.tip,
+          5,
+          [0, 0.33, k * -0.23],
+        );
+      }
+      if (index === 8) {
+        trees.stone([x, h * 1.12, z], [0.14, 0.24, 0.14], 0xffeaaa);
+        trees.stone([x, h * 1.12, z], [0.23, 0.075, 0.078], 0xfff3bf);
+      }
+      return;
+    }
+    if (index === 6) {
+      trees.tube([x, h * 0.57, z], h * 0.038, h * 0.057, h * 0.57, wood, 7);
+      for (let k = 0; k < 7; k++) {
+        const a = (k * tau) / 7;
+        trees.stone(
+          [x + 0.21 * h * Math.sin(a), h * 0.81, z + 0.21 * h * Math.cos(a)],
+          [0.14 * h, 0.075 * h, 0.35 * h],
+          k % 2 ? theme.tip : theme.leaf,
+          [0.13, a, 0],
+        );
+      }
+      trees.ball([x + 0.08, h * 0.73, z + 0.09], [0.13, 0.15, 0.13], 0xbc622b);
+      return;
+    }
+    const pine = index !== 3 && rand() < 0.65;
     for (let k = 0; k < 3; k++) {
       const r = h * (0.34 - k * 0.057);
       const color = [theme.deep, theme.leaf, theme.tip][k];
@@ -389,7 +510,7 @@ export function island(map: Stage, trail: Trail, index: number) {
       0.65 - i * 0.32,
       1.11 - i * 0.325,
       0.53,
-      [0xce273b, 0xeb393d, 0xff583f][i],
+      index >= 3 ? [theme.deep, theme.leaf, theme.tip][i] : [0xce273b, 0xeb393d, 0xff583f][i],
     );
   tower.ball([0, 3.51, 0], [0.13, 0.18, 0.13], 0xffc417);
   tower.block([0, 0.62, 0.97], [0.59, 1.04, 0.13], wood);
@@ -410,16 +531,26 @@ export function island(map: Stage, trail: Trail, index: number) {
     blades.block(
       [1.09 * Math.cos(a) - 0.14 * Math.sin(a), 1.09 * Math.sin(a) + 0.14 * Math.cos(a), 0.014],
       [1.1, 0.32, 0.055],
-      cream,
+      golden ? 0xffd039 : cream,
       [0, 0, a],
     );
     blades.block(
       [1.49 * Math.cos(a) - 0.14 * Math.sin(a), 1.49 * Math.sin(a) + 0.14 * Math.cos(a), 0.05],
       [0.14, 0.32, 0.056],
-      0xe74932,
+      golden ? 0xfff7a5 : 0xe74932,
       [0, 0, a],
     );
   }
+  if (golden)
+    for (let j = 0; j < 12; j++) {
+      const a = (tau * j) / 12;
+      blades.stone(
+        [0.31 * Math.cos(a), 0.31 * Math.sin(a), 0.11],
+        [0.23, 0.09, 0.12],
+        j % 2 ? 0xffec51 : 0xff9d19,
+        [0, 0, a],
+      );
+    }
   blades.ball([0, 0, 0.1], [0.24, 0.24, 0.17], 0xffb72d);
   const mill = blades.mesh();
   mill.position.set(0, 2.33, 1.09);
@@ -497,6 +628,17 @@ export function flower(p: Plant) {
       m.stone([Math.sin(a) * 0.576, 0.567, Math.cos(a) * 0.576], [0.095, 0.126, 0.097], accent[k]);
     }
   }
+  if (p.crown) {
+    head.tube([0, 0.68, 0.12], 0.38, 0.28, 0.16, 0xf79919, 8);
+    for (let j = -1; j <= 1; j++) {
+      head.tube([j * 0.233, 0.872, 0.125], 0, 0.149, 0.37 - 0.11 * Math.abs(j), 0xffdf42, 5, [
+        0,
+        0,
+        -j * 0.26,
+      ]);
+      head.stone([j * 0.268, 1.03 - 0.05 * Math.abs(j), 0.125], [0.058, 0.078, 0.068], 0xfffac3);
+    }
+  }
   const n = k === 0 ? 10 : k === 1 ? 6 : 5;
   const c = k === 0 ? 0xb05a25 : k === 1 ? 0x2869bd : 0xffb128;
   for (let j = 0; j < n; j++) {
@@ -554,7 +696,7 @@ export function flower(p: Plant) {
 
 export function enemy(kind: number) {
   const m = new Model();
-  const shell = [0xef3449, 0xa646f2, 0x5162bb, 0x69245b][kind],
+  const shell = [0xef3449, 0xa646f2, 0x5162bb, 0x69245b, 0x17c984, 0xe56b19, 0x472d8d][kind],
     black = 0x241b43;
   m.ball([0, 0.29, 0], [0.426, 0.277, 0.55], black);
   m.ball([0, 0.408, -0.067], [0.452, 0.365, 0.513], shell);
@@ -571,14 +713,40 @@ export function enemy(kind: number) {
     }
     if (kind === 1)
       m.ball([0.365 * s, 0.56, -0.31], [0.22, 0.098, 0.404], 0xffbafa, [-0.53, -s * 0.45, 0]);
-    if (kind >= 2) m.tube([0.325 * s, 0.6, -0.16], 0, 0.14, 0.44, cream, 5, [0, 0, -0.46 * s]);
+    if (kind >= 2 && kind !== 4)
+      m.tube([0.325 * s, 0.6, -0.16], 0, 0.14, 0.44, cream, 5, [0, 0, -0.46 * s]);
     m.stone([0.18 * s, 0.57, 0.535], [0.033, 0.17, 0.029], black, [0.26, 0, -s * 0.45]);
     m.stone([0.26 * s, 0.72, 0.57], [0.062, 0.061, 0.061], 0xffbd52);
   }
   m.ball([0, 0.32, 0.41], [0.338, 0.292, 0.258], black);
   for (const s of [-1, 1])
     m.ball([0.144 * s, 0.416, 0.64], [0.059, 0.094, 0.054], kind === 3 ? 0xff6e41 : 0xfff9db);
-  if (kind === 3) {
+  if (kind === 4) {
+    for (const side of [-1, 1])
+      m.ball([side * 0.45, 0.54, -0.12], [0.21, 0.07, 0.4], 0x8dffce, [
+        0,
+        side * -0.4,
+        side * 0.33,
+      ]);
+    m.block([0, 0.787, -0.04], [0.19, 0.08, 0.63], cream);
+    m.block([0, 0.788, -0.04], [0.63, 0.08, 0.19], cream);
+  }
+  if (kind === 5) {
+    for (const side of [-1, 1]) {
+      m.tube([side * 0.27, 0.72, 0.44], 0.047, 0.125, 0.62, 0xffe98a, 6, [0.56, 0, -side * 0.38]);
+      m.tube([side * 0.32, 0.828, 0.51], 0, 0.076, 0.32, 0xffefa6, 5, [0.42, 0, side * 0.56]);
+    }
+  }
+  if (kind === 6)
+    for (const side of [-1, 1]) {
+      m.stone([0.49 * side, 0.67, -0.28], [0.202, 0.115, 0.576], 0xff72b0, [
+        -0.48,
+        -side * 0.55,
+        side * 0.3,
+      ]);
+      m.stone([0.52 * side, 0.61, 0.02], [0.175, 0.088, 0.31], 0xffba56, [-0.28, -side * 1.23, 0]);
+    }
+  if (kind === 3 || kind === 6) {
     m.tube([0, 0.787, 0], 0.335, 0.264, 0.18, 0xff9e0f);
     for (let j = 0; j < 6; j++)
       m.tube(

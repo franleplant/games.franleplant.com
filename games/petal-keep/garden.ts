@@ -1,3 +1,4 @@
+import { blessings, lineup, nightWaves, offers, seasons } from "./waves.ts";
 // Simulation units are world metres and seconds. The renderer consumes events only.
 export type Point = [number, number];
 export type Stage = {
@@ -81,6 +82,154 @@ export const stages: Stage[] = [
       [1.6, 4.65],
     ],
   },
+  {
+    name: "Peach Springs",
+    waves: 8,
+    waypoints: [
+      [-6.8, -3.8],
+      [-4, -3.8],
+      [-1, 1.4],
+      [-4.5, 3.55],
+      [1.8, 3.55],
+      [1.8, -3.5],
+      [5.8, -3.5],
+      [5.8, 2.6],
+    ],
+    plots: [
+      [-5.2, -1.55],
+      [-4.15, 1.15],
+      [-0.75, -2.95],
+      [0.15, 0.02],
+      [-0.15, 5.15],
+      [3.75, -1.65],
+      [3.8, 1.3],
+      [7.28, -0.5],
+      [3.25, 4.1],
+    ],
+  },
+  {
+    name: "Honey Hollow",
+    waves: 8,
+    waypoints: [
+      [-6.8, 3.75],
+      [-4.25, 3.75],
+      [-4.25, -3.6],
+      [-0.4, -3.6],
+      [-0.4, 2.6],
+      [3.75, 2.6],
+      [3.75, -2.7],
+      [6.75, -2.7],
+    ],
+    plots: [
+      [-6.25, 0.55],
+      [-2.3, 1.65],
+      [-2.35, -1.5],
+      [1.63, -2.72],
+      [1.62, 0.48],
+      [1.5, 4.6],
+      [5.65, -0.6],
+      [5.55, 2.7],
+      [-1.7, 4.45],
+    ],
+  },
+  {
+    name: "Crystal Fjord",
+    waves: 9,
+    waypoints: [
+      [-6.7, -3.8],
+      [-4.65, 3.9],
+      [-1.5, -3.7],
+      [1.7, 3.7],
+      [4.6, -3.55],
+      [6.35, 2.1],
+    ],
+    plots: [
+      [-6.83, 1.9],
+      [-4, -2.98],
+      [-4.08, 5.21],
+      [-1.72, 2.78],
+      [1.23, -3.37],
+      [-1.54, 0.36],
+      [1.7, -0.78],
+      [4.25, 3.5],
+      [6.8, -2.96],
+    ],
+  },
+  {
+    name: "Palm Lagoon",
+    waves: 9,
+    waypoints: [
+      [-6.8, -2.5],
+      [-2.7, 1],
+      [-5.8, 3.75],
+      [0.6, 3.75],
+      [0.6, -3.65],
+      [5.9, -3.65],
+      [5.9, 3.15],
+      [3.25, 3.15],
+    ],
+    plots: [
+      [-5.65, 1.05],
+      [-3.85, -2.77],
+      [-1.16, -1.06],
+      [-1.05, 1.98],
+      [3.2, -1.6],
+      [3.4, 1.02],
+      [7.35, -0.25],
+      [-2.9, 5.26],
+      [-1.05, -4.1],
+    ],
+  },
+  {
+    name: "Ember Ridge",
+    waves: 10,
+    waypoints: [
+      [-6.95, 2.7],
+      [-4, 2.7],
+      [-4, -3.75],
+      [4.85, -3.75],
+      [4.85, -0.25],
+      [-0.42, -0.25],
+      [-0.42, 3.85],
+      [6.45, 3.85],
+    ],
+    plots: [
+      [-6.05, -0.1],
+      [-2.15, -1.84],
+      [-2.15, 1.13],
+      [0.95, -1.98],
+      [3.4, -1.98],
+      [1.45, 1.84],
+      [4.68, 1.8],
+      [6.7, -1.89],
+      [-2.26, 4.2],
+      [1.25, -5.28],
+    ],
+  },
+  {
+    name: "Starfall Peak",
+    waves: 10,
+    waypoints: [
+      [-6.8, -3.8],
+      [5.85, -3.8],
+      [5.85, 3.86],
+      [-5.3, 3.86],
+      [-5.3, -0.15],
+      [0.55, -0.15],
+    ],
+    plots: [
+      [-5.4, -2.02],
+      [-2.42, -2],
+      [1.96, -2.08],
+      [4.25, -1.15],
+      [3.8, 1.74],
+      [0.05, 2.18],
+      [-3.35, 1.92],
+      [-7, 0.85],
+      [7.45, -0.2],
+      [2.55, -5.25],
+    ],
+  },
 ];
 export const dist = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 function mix(a: Point, b: Point, t: number): Point {
@@ -129,7 +278,7 @@ export class Trail {
 }
 
 export type Kind = 0 | 1 | 2;
-export type Plant = { kind: Kind; tier: Kind };
+export type Plant = { kind: Kind; tier: Kind; crown?: boolean };
 export const flowers = [
   [
     {
@@ -229,15 +378,30 @@ export const flowers = [
   ],
 ];
 export const types: Kind[] = [0, 1, 2];
-export const stats = ({ kind, tier }: Plant) => flowers[kind][tier];
+export const crownPrice = 125;
+export const bloomPrice = 160;
+export function stats({ kind, tier, crown }: Plant) {
+  const base = flowers[kind][tier];
+  return crown
+    ? { ...base, name: "Crown", text: "+50% damage", power: base.power * 1.5, price: crownPrice }
+    : base;
+}
 export const refund = (p: Plant) =>
-  Math.floor((flowers[p.kind][0].price + (p.tier ? stats(p).price : 0)) * 0.8);
+  Math.floor(
+    (flowers[p.kind][0].price +
+      (p.tier ? flowers[p.kind][p.tier].price : 0) +
+      (p.crown ? crownPrice : 0)) *
+      0.8,
+  );
 
 export const bugs = [
   { name: "Beetles", hp: 1, speed: 1.64, harm: 1, coins: 5 },
   { name: "Sprinters", hp: 0.64, speed: 2.85, harm: 1, coins: 4 },
   { name: "Guards", hp: 2.55, speed: 1.34, harm: 2, coins: 9 },
   { name: "Queen", hp: 9, speed: 1.12, harm: 6, coins: 30 },
+  { name: "Menders", hp: 1.32, speed: 1.56, harm: 1, coins: 8 },
+  { name: "Stags", hp: 1.44, speed: 1.48, harm: 2, coins: 8 },
+  { name: "Empress", hp: 10.2, speed: 1.04, harm: 8, coins: 48 },
 ];
 export type Bug = {
   id: number;
@@ -255,6 +419,8 @@ export type Bug = {
   burn: number;
   ember: number;
   flash: number;
+  pulse?: number;
+  brood?: number;
 };
 export type Shot = Plant & {
   type: "shot";
@@ -272,9 +438,12 @@ export type Effect =
   | Shot
   | { type: "bloom"; plot: number; kind: Kind; links: number[] }
   | { type: "pop" | "leak"; point: Point; count: number }
-  | { type: "gust" };
+  | { type: "gust" }
+  | { type: "heal" | "charge" | "hatch"; point: Point; targets: Point[] };
 export type Plan = {
   stage: number;
+  night?: boolean;
+  gifts?: number[];
   wave: number;
   health: number;
   cash: number;
@@ -283,45 +452,40 @@ export type Plan = {
 export type Phase = "plan" | "battle" | "won" | "lost";
 export function validPlan(value: unknown): value is Plan {
   if (!value || typeof value !== "object") return false;
-  const { stage, wave, health, cash, beds } = value as Plan;
+  const { stage, wave, health, cash, beds, night, gifts } = value as Plan;
   return (
     Number.isInteger(stage) &&
     !!stages[stage] &&
     Number.isInteger(wave) &&
     wave >= 1 &&
     wave < 10000 &&
+    (night === undefined || typeof night === "boolean") &&
+    (!night || wave <= nightWaves) &&
+    (gifts === undefined ||
+      (Array.isArray(gifts) &&
+        gifts.length <= Math.max(0, Math.ceil((wave - stages[stage].waves) / 3)) &&
+        gifts.every((n) => Number.isInteger(n) && !!blessings[n]))) &&
     Number.isInteger(health) &&
     health > 0 &&
-    health <= 10 &&
+    health <= (night ? 5 : 10) &&
     Number.isSafeInteger(cash) &&
     cash >= 0 &&
     Array.isArray(beds) &&
     beds.length === stages[stage].plots.length &&
-    beds.every((p) => p === null || (p && types.includes(p.kind) && types.includes(p.tier)))
+    beds.every(
+      (p) =>
+        p === null ||
+        (p &&
+          types.includes(p.kind) &&
+          types.includes(p.tier) &&
+          (p.crown === undefined || (p.crown === true && p.tier !== 0))),
+    )
   );
 }
 
-// Each row is a series of packs. A blank gives a brief opening between packs.
-const patterns = [
-  "0000 0000",
-  "0000 111 111 000",
-  "2000 00000 1121",
-  "11111111 200002 1111111",
-  "22000 110011 22002",
-  "200002 1111111111 220022",
-  "111111 22222 111111 220022",
-  "2020202 11111111 222222 111111",
-];
-export function roster(stage: number, wave: number) {
-  const boss = wave >= stages[stage].waves;
-  const index = Math.min(patterns.length - 1, wave - 1);
-  let text = patterns[index];
-  if (stage > 0 && wave >= 2) text += " " + "1".repeat(2 * stage);
-  if (boss) text = text.replace(" ", " 3 ");
-  if (wave > stages[stage].waves)
-    text += " " + "2021".repeat(Math.min(6, Math.floor((wave - stages[stage].waves) / 2)));
-  return text;
-}
+export const roster = (stage: number, wave: number, night = false) =>
+  lineup(stage, wave, stages[stage].waves, night);
+export const boss = (kind: number) => kind === 3 || kind === 6;
 
 export class Garden {
   state: Plan;
@@ -331,24 +495,57 @@ export class Garden {
   cooldown: number[];
   private volleys: number[];
   ready = true;
+  bloomTime = -1;
   private queue = "";
   private spawnIn = 0;
   private serial = 0;
   sent = 0;
   total = 0;
   emit: (event: Effect) => void = () => {};
-  constructor(stage = 0, save?: Plan) {
+  constructor(stage = 0, save?: Plan, night = false) {
     this.state = save
       ? structuredClone(save)
-      : { stage, wave: 1, health: 10, cash: 130, beds: stages[stage].plots.map(() => null) };
+      : {
+          stage,
+          ...(night ? { night: true } : {}),
+          wave: 1,
+          health: night ? 5 : 10,
+          cash: night ? 520 : 130,
+          beds: stages[stage].plots.map(() => null),
+        };
     this.trail = new Trail(this.map.waypoints);
     this.cooldown = this.map.plots.map(() => 0);
     this.volleys = this.map.plots.map(() => 0);
   }
   snapshot() {
-    const { state, phase, enemies, cooldown, volleys, ready, queue, spawnIn, serial, sent, total } =
-      this;
-    return { state, phase, enemies, cooldown, volleys, ready, queue, spawnIn, serial, sent, total };
+    const {
+      state,
+      phase,
+      enemies,
+      cooldown,
+      volleys,
+      ready,
+      queue,
+      spawnIn,
+      serial,
+      sent,
+      total,
+      bloomTime,
+    } = this;
+    return {
+      state,
+      phase,
+      enemies,
+      cooldown,
+      volleys,
+      ready,
+      queue,
+      spawnIn,
+      serial,
+      sent,
+      total,
+      bloomTime,
+    };
   }
   static resume(d: ReturnType<Garden["snapshot"]>) {
     if (
@@ -356,8 +553,10 @@ export class Garden {
       !validPlan(d.state) ||
       !["battle", "plan"].includes(d.phase) ||
       typeof d.ready !== "boolean" ||
+      (d.bloomTime !== undefined &&
+        (!Number.isFinite(d.bloomTime) || d.bloomTime < -1 || d.bloomTime > 4)) ||
       typeof d.queue !== "string" ||
-      !/^[ 0-3]*$/.test(d.queue) ||
+      !/^[ 0-6]*$/.test(d.queue) ||
       ![d.spawnIn, d.serial, d.sent, d.total].every(Number.isFinite) ||
       ![d.cooldown, d.volleys].every(
         (a) => Array.isArray(a) && a.length === d.state.beds.length && a.every(Number.isFinite),
@@ -385,6 +584,8 @@ export class Garden {
             e.burn,
             e.ember,
             e.flash,
+            e.pulse ?? 0,
+            e.brood ?? 0,
           ].every(Number.isFinite),
       )
     )
@@ -392,12 +593,63 @@ export class Garden {
     const garden = new Garden(d.state.stage, d.state);
     for (const key of Object.keys(garden.snapshot()))
       Object.assign(garden, { [key]: d[key as keyof typeof d] });
+    garden.bloomTime ??= -1;
     return garden;
   }
   get map() {
     return stages[this.state.stage];
   }
+  get trial() {
+    return this.state.night ? this.state.stage : -1;
+  }
+  get linkBonus() {
+    return this.trial === 1 ? 0.6 : 0.25;
+  }
+  get goal() {
+    return this.state.night ? nightWaves : this.map.waves;
+  }
+  get season() {
+    return this.endless ? seasons[(this.state.wave - this.goal - 1) % seasons.length] : undefined;
+  }
+  get draft() {
+    const { stage, wave, gifts = [] } = this.state;
+    const round = Math.floor((wave - this.goal - 1) / 3);
+    return this.endless && gifts.length <= round ? offers(stage, round) : [];
+  }
+  choose(id: number) {
+    if (this.phase !== "plan" || !this.draft.includes(id)) return false;
+    const level = Math.ceil((this.state.wave - this.goal) / 3);
+    // Old endless saves enter the new draft at their current milestone.
+    const list = (this.state.gifts ??= []);
+    while (list.length < level) list.push(id);
+    if (id === 5) this.state.health = Math.min(10, this.state.health + 3);
+    return true;
+  }
+  bonus(id: number) {
+    return this.state.gifts?.reduce((n, i) => n + Number(i === id), 0) ?? 0;
+  }
+  range(plant: Plant) {
+    return stats(plant).range + 0.6 * this.bonus(2) - (this.trial === 7 ? 0.45 : 0);
+  }
+  strength(plot: number, plant: Plant) {
+    return (
+      (this.linked(plot, plant.kind) ? 1 + this.linkBonus : 1) *
+      (1 + 0.25 * this.bonus(0)) *
+      (plant.kind === 2 && this.trial === 7 ? 1.35 : 1)
+    );
+  }
+  get crowns() {
+    return !!this.state.night || this.endless || (this.state.stage >= 3 && this.state.wave >= 6);
+  }
   get stars() {
+    if (this.state.night)
+      return this.state.health === 5
+        ? 3
+        : this.state.health >= 3
+          ? 2
+          : this.state.health > 0
+            ? 1
+            : 0;
     return this.state.health === 10
       ? 3
       : this.state.health >= 5
@@ -407,10 +659,10 @@ export class Garden {
           : 0;
   }
   get endless() {
-    return this.state.wave > this.map.waves;
+    return this.state.wave > this.goal;
   }
   get lineup() {
-    return roster(this.state.stage, this.state.wave);
+    return roster(this.state.stage, this.state.wave, this.state.night);
   }
   // A bed gets one pollination bonus, even with multiple neighbours.
   pair(i: number, j: number, kind: Kind) {
@@ -425,7 +677,11 @@ export class Garden {
   buy(i: number, p: Plant) {
     const old = this.state.beds[i];
     if (this.phase === "lost" || this.phase === "won" || old === undefined) return false;
-    if (old ? old.tier !== 0 || old.kind !== p.kind || p.tier === 0 : p.tier !== 0) return false;
+    if (p.crown) {
+      if (!this.crowns || !old?.tier || old.crown || p.kind !== old.kind || p.tier !== old.tier)
+        return false;
+    } else if (old ? old.tier !== 0 || old.kind !== p.kind || p.tier === 0 : p.tier !== 0)
+      return false;
     const cost = stats(p).price;
     if (cost > this.state.cash) return false;
     this.state.cash -= cost;
@@ -452,8 +708,9 @@ export class Garden {
     return true;
   }
   start() {
-    if (this.phase !== "plan" || !this.state.beds.some(Boolean)) return false;
+    if (this.phase !== "plan" || this.draft.length || !this.state.beds.some(Boolean)) return false;
     this.queue = this.lineup;
+    this.bloomTime = -1;
     this.spawnIn = 0;
     this.cooldown.fill(0);
     this.volleys.fill(0);
@@ -463,29 +720,64 @@ export class Garden {
     this.total = this.queue.replaceAll(" ", "").length;
     return true;
   }
+  get canBloom() {
+    return this.endless && this.phase === "battle" && !this.ready && this.bloomTime === -1;
+  }
+  bloom() {
+    if (!this.canBloom || this.state.cash < bloomPrice || !this.enemies.length) return false;
+    this.bloomTime = 4;
+    this.state.cash -= bloomPrice;
+    return true;
+  }
   gust() {
     if (this.phase !== "battle" || !this.ready || !this.enemies.length) return false;
     this.ready = false;
-    for (const b of this.enemies) b.push = 0.55;
+    for (const b of this.enemies) {
+      b.push = this.trial === 0 ? 1.1 : 0.55;
+      if (this.trial === 6) b.frozen = 2.55;
+      if (b.kind === 5) b.pulse = 0;
+      if (this.bonus(1)) b.frozen = 0.55 + 2 * this.bonus(1);
+    }
     this.emit({ type: "gust" });
     return true;
   }
   continue() {
-    if (this.phase !== "won") return;
+    if (this.phase !== "won" || this.state.night) return;
     this.state.wave++;
     this.phase = "plan";
     this.ready = true;
   }
   private spawn(kind: number) {
     const { wave, stage } = this.state;
-    const curve = [0.86, 0.9, 0.95][wave - 1] ?? 1 + Math.min(0.14, (wave - 3) * 0.028);
-    const basic =
-      (32 + 11 * (wave - 1) + 3.35 * (wave - 1) ** 2) *
-      (1 + stage * 0.14) *
+    const age = Math.min(wave, this.map.waves) - 1;
+    const curve = [0.86, 0.9, 0.95][age] ?? 1 + Math.min(0.14, (age - 2) * 0.028);
+    const base =
+      (32 + 11 * age + 3.35 * age ** 2) *
       curve *
-      1.18 ** Math.max(0, wave - this.map.waves);
-    const hp = Math.round(basic * bugs[kind].hp);
-    const speed = bugs[kind].speed * (1 + Math.min(0.45, 0.015 * (wave - 1)));
+      (1 + Math.min(2, stage) * 0.14 + Math.max(0, stage - 2) * 0.034);
+    const basic = this.state.night
+      ? [207, 267, 326, 393, 442][wave - 1] *
+        (this.trial === 6 ? 0.89 : 1) *
+        (1 + stage * 0.032) *
+        (this.trial === 1 ? 1.2 : 1)
+      : base *
+        (stage === 8 && wave >= 9 ? 0.87 : 1) *
+        (stage === 5 || stage === 7 ? 1 + Math.min(age, 6) * 0.022 : 1) *
+        1.105 ** Math.max(0, wave - this.goal);
+    const hp = Math.round(
+      basic * bugs[kind].hp * (kind === 2 && this.season === seasons[3] ? 1.2 : 1),
+    );
+    const speed =
+      bugs[kind].speed *
+      (1 + Math.min(0.45, 0.015 * (wave - 1))) *
+      (this.season === seasons[0] ? 1.15 : 1) *
+      (this.trial === 0 && kind === 1
+        ? 1.25
+        : this.trial === 2 && kind === 5
+          ? 1.3
+          : this.trial === 6
+            ? 1.2
+            : 1);
     this.enemies.push({
       id: ++this.serial,
       kind,
@@ -505,10 +797,54 @@ export class Garden {
     });
     this.sent++;
   }
+  private special(b: Bug, dt: number) {
+    if (b.kind === 4) {
+      b.pulse = (b.pulse ?? 0) + dt;
+      if (b.pulse < (this.trial === 4 ? 1.4 : 2.8)) return;
+      b.pulse = 0;
+      const targets: Point[] = [];
+      for (const ally of this.enemies) {
+        if (ally.hp <= 0 || ally.hp >= ally.max || ally.kind === 4 || dist(ally.pos, b.pos) > 2.65)
+          continue;
+        ally.hp = Math.min(
+          ally.max,
+          ally.hp + Math.round(b.max * (this.trial === 4 ? 0.19 : 0.105)),
+        );
+        targets.push(ally.pos);
+      }
+      if (targets.length) this.emit({ type: "heal", point: b.pos, targets });
+    } else if (b.kind === 5) {
+      const clock = b.pulse ?? 0;
+      b.pulse = (clock + dt) % 4.6;
+      if (clock < 3.6 && b.pulse >= 3.6) this.emit({ type: "charge", point: b.pos, targets: [] });
+    } else if (b.kind === 6) {
+      const count = b.brood ?? 0;
+      if (count >= 2 || b.hp > b.max * (count ? 0.34 : 0.68)) return;
+      b.brood = count + 1;
+      const targets: Point[] = [];
+      for (let i = 1; i <= 3; i++) {
+        this.spawn(i === 2 ? 0 : 1);
+        this.total++;
+        const larva = this.enemies.at(-1)!;
+        larva.distance = Math.max(0, b.distance - i * 0.8);
+        larva.pos = this.trail.point(larva.distance);
+        targets.push(larva.pos);
+      }
+      this.emit({ type: "hatch", point: b.pos, targets });
+    }
+  }
   private hurt(b: Bug, power: number) {
     b.hp -= power;
     b.flash = 0.16;
     if (b.hp > 0) return;
+    if (this.trial === 3 && b.kind === 2) {
+      this.spawn(1);
+      this.total++;
+      const runner = this.enemies.at(-1)!;
+      runner.distance = Math.max(0, b.distance - 0.65);
+      runner.pos = this.trail.point(runner.distance);
+      this.emit({ type: "hatch", point: b.pos, targets: [runner.pos] });
+    }
     const count = bugs[b.kind].coins;
     this.state.cash += count;
     this.emit({ type: "pop", point: b.pos, count });
@@ -517,9 +853,10 @@ export class Garden {
     const { kind, tier } = plant;
     const s = stats(plant);
     const origin = this.map.plots[plot];
-    const boost = this.linked(plot) ? 1.25 : 1;
+    const boost = this.strength(plot, plant);
     const charged = ++this.volleys[plot] % 3 === 0;
-    const burst = charged && ((kind === 0 && tier === 0) || (kind === 1 && tier === 1));
+    const burst =
+      charged && ((kind === 0 && tier === 0) || (kind === 1 && (tier === 1 || this.trial === 2)));
     const shot: Shot = {
       type: "shot",
       ...plant,
@@ -534,15 +871,15 @@ export class Garden {
     const hit = (b: Bug, power: number) => {
       let damage = power * boost;
       if (kind === 1) {
-        const chill = s.slow * (b.kind === 3 ? 0.65 : 1);
+        const chill = s.slow * (this.trial === 5 ? 0.5 : 1) * (boss(b.kind) ? 0.65 : 1);
         if (!b.cold || chill >= b.chill) {
           b.cold = 1.55;
           b.chill = chill;
         }
         b.ice = Math.max(b.ice, tier ? 10 : 6);
-        if (burst) b.frozen = b.kind === 3 ? 0.25 : 0.7;
+        if (burst) b.frozen = boss(b.kind) ? 0.25 : 0.7;
       } else if (b.ice) {
-        damage += b.ice;
+        damage += b.ice + 60 * this.bonus(4) + (this.trial === 5 ? 35 : 0);
         b.ice = 0;
         shot.shatters.push(b.pos);
       }
@@ -561,7 +898,7 @@ export class Garden {
           b !== target &&
           b.hp > 0 &&
           (!second || b.distance > second.distance) &&
-          dist(origin, b.pos) <= s.range
+          dist(origin, b.pos) <= this.range(plant)
         )
           second = b;
       }
@@ -569,7 +906,7 @@ export class Garden {
       hit(target, second ? s.power : 2 * s.power);
       if (second) hit(second, s.power);
     } else if (kind === 0 && tier === 2) {
-      const reach = s.range + 1.5;
+      const reach = this.range(plant) + 1.5;
       const d = dist(origin, target.pos);
       const dx = (target.pos[0] - origin[0]) / d,
         dz = (target.pos[1] - origin[1]) / d;
@@ -614,9 +951,13 @@ export class Garden {
         if (b.hp <= 0) continue;
       }
       if (b.push > 0) {
-        b.distance = Math.max(0, b.distance - Math.min(b.push, dt) * (b.kind === 3 ? 4 : 8));
+        b.distance = Math.max(0, b.distance - Math.min(b.push, dt) * (boss(b.kind) ? 4 : 8));
         b.push -= dt;
-      } else if (!b.frozen) b.distance += dt * b.speed * (1 - (b.cold ? b.chill : 0));
+      } else if (!b.frozen) {
+        if (b.kind >= 4) this.special(b, dt);
+        const charge = b.kind === 5 && (b.pulse ?? 0) >= 3.6;
+        b.distance += dt * b.speed * (charge ? 3.05 : 1) * (1 - (b.cold ? b.chill : 0));
+      }
       b.pos = this.trail.point(b.distance);
       if (b.distance >= this.trail.length) {
         b.hp = 0;
@@ -625,7 +966,7 @@ export class Garden {
       }
     }
     for (let i = 0; i < beds.length; i++) {
-      this.cooldown[i] -= dt;
+      this.cooldown[i] -= dt * (this.bloomTime > 0 ? 2 : 1);
       const p = beds[i];
       if (!p || this.cooldown[i] > 0) continue;
       const s = stats(p);
@@ -634,19 +975,21 @@ export class Garden {
         if (
           b.hp > 0 &&
           (!target || b.distance > target.distance) &&
-          dist(this.map.plots[i], b.pos) <= s.range
+          dist(this.map.plots[i], b.pos) <= this.range(p)
         )
           target = b;
       }
       if (!target) continue;
-      this.cooldown[i] = s.period + Math.max(-dt, this.cooldown[i]);
+      this.cooldown[i] = s.period / (1 + 0.2 * this.bonus(3)) + Math.max(-dt, this.cooldown[i]);
       this.attack(i, p, target);
     }
+    if (this.bloomTime > 0) this.bloomTime = Math.max(0, this.bloomTime - dt);
     this.enemies = this.enemies.filter((b) => b.hp > 0);
     if (!this.state.health) this.phase = "lost";
     else if (!this.queue && !this.enemies.length) {
       this.state.cash += 25;
-      if (this.state.wave === this.map.waves) this.phase = "won";
+      if (this.endless) this.state.health = Math.min(10, this.state.health + this.bonus(5));
+      if (this.state.wave === this.goal) this.phase = "won";
       else {
         this.state.wave++;
         this.phase = "plan";

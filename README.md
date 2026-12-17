@@ -33,7 +33,7 @@ Both campaigns are designed for keyboard and mouse and also have touch controls.
 
 - [Bellbound](https://games.franleplant.com/bellbound/) takes you across six flooded gardens. Leap between islands, ring the bells and find hidden butterflies.
 - [Orbit Putt](https://games.franleplant.com/orbit-putt/) lets you bank shots, chip across gaps and collect stars on 12 floating mini golf courses.
-- [Petal Keep](https://games.franleplant.com/petal-keep/) challenges you to defend three gardens from beetles. Shatter Frostbell ice with Sunbuds or Poppies, upgrade your garden and see how long you last in endless mode.
+- [Petal Keep](https://games.franleplant.com/petal-keep/) has nine gardens and 75 campaign waves. Stop the Empress at Starfall Peak to unlock nine Moonrise trials. Each trial has a special rule, five waves and five hearts. Clear all nine for golden sails. In Endless, choose a blessing every three waves and spend coins on Crowns or Super Bloom.
 - [Banner Isles](https://games.franleplant.com/banner-isles/) lets you command a fleet against a rival captain.
 - [Bump Bay](https://games.franleplant.com/bump-bay/) lets two players share a room or one player practice against the computer.
 - [Lotus Leap](https://games.franleplant.com/lotus-leap/) has 24 ponds to solve.
@@ -52,7 +52,7 @@ Both campaigns are designed for keyboard and mouse and also have touch controls.
 | Trestle & Tide | Tap two joints or drag between them. Tap a beam to refund it. | WASD or arrows move the cursor. Enter selects. 1 to 3 pick materials. Z/Y undo and redo. H shows a hint, G toggles freight, Space dispatches and I inspects. |
 | Bellbound | Tap a nearby island or drag to steer. Tap Chime or right-click to ring a bell. | WASD or arrows hop. Space or E chimes. P opens the pause map and R restarts. |
 | Orbit Putt | Drag toward the target and release. Drag farther for power. Return to the starting point to cancel. | Arrows or WASD aim and adjust power. Hold Shift for fine adjustments. C toggles chip shots, Space shoots, P pauses and R restarts. |
-| Petal Keep | Tap a plot to plant or upgrade. Drag to rotate the garden. | Arrows or WASD select plots. Enter opens a plot, 1 to 3 buy flowers, Space sends a wave, G triggers Gust and P pauses. |
+| Petal Keep | Tap a plot to plant or upgrade. Drag to rotate the garden. | Arrows or WASD select plots. Enter opens a plot, 1 to 3 buy flowers, Space sends a wave, G triggers Gust, B triggers Super Bloom in Endless, T opens Gardens from the title and P pauses. |
 | Moonfang | Click or tap a spirit. Hold to slow time, aim and release to dash. | Tap WASD or arrows to dash, combine for diagonals, hold to aim, or press Space to target a spirit. P pauses and R restarts. |
 | Lotus Leap | Tap a glowing pad or swipe across the pond. | WASD or arrows hop, Z undoes, H gives a hint and R restarts. |
 | Banner Isles | Select a blue island, then a highlighted destination. | Arrows focus an island, Enter selects it, U undoes and E ends the turn. |

@@ -2,6 +2,8 @@ import { checkpoint as createCheckpoint } from "../../src/checkpoint.ts";
 import { createGraphics } from "../../src/graphics.ts";
 import {
   Garden,
+  bloomPrice,
+  boss,
   validPlan,
   stages,
   bugs,
@@ -13,7 +15,9 @@ import {
   type Effect,
 } from "./garden.ts";
 import { View } from "./view.ts";
-import { book, persist, Sound, lastGarden } from "./progress.ts";
+import { atlas } from "./atlas.ts";
+import { nightWaves, blessings, trials } from "./waves.ts";
+import { campaign, nights, lastNight, moonOpen, persist, Sound, lastGarden } from "./progress.ts";
 
 function byId<T extends HTMLElement = HTMLElement>(id: string) {
   return document.getElementById(id) as T;
@@ -28,7 +32,11 @@ const symbols = ["sun", "frost", "poppy"];
 const sound = new Sound();
 const view = createGraphics(() => new View(world, byId("overlay"), byId("arena")));
 let game: Garden;
-let stage = lastGarden();
+let book = lastNight() ? nights : campaign;
+let stage = lastGarden(book);
+let previewNight = false;
+const moon = () => book === nights;
+const trial = () => trials[stage];
 let atHome = true;
 let speed = 1;
 let cursor = -1;
@@ -42,10 +50,21 @@ let preview: Plant | null = null;
 let previousStamp = 0,
   accumulator = 0;
 let contextLost = false;
-type Modal = "help" | "pause" | "lost" | "won" | "restart" | "replace" | "retry" | "";
+type Modal =
+  | "atlas"
+  | "gift"
+  | "brief"
+  | "help"
+  | "pause"
+  | "lost"
+  | "won"
+  | "restart"
+  | "replace"
+  | "retry"
+  | "";
 let modal: Modal = "";
 let helpReturn: Modal = "";
-const unlocked = () => stage === 0 || book[stage - 1].stars > 0;
+const unlocked = () => (moon() ? moonOpen() : stage === 0 || book[stage - 1].stars > 0);
 const stars = (count: number) =>
   '<div class="stars" aria-label="' +
   count +
@@ -70,8 +89,8 @@ function toast(text: string, ms = 2800) {
 }
 function demo() {
   accumulator = 0;
-  game = new Garden(stage);
-  game.state.wave = stages[stage].waves;
+  game = new Garden(stage, undefined, moon());
+  game.state.wave = game.goal;
   game.state.beds[1] = { kind: 1, tier: 0 };
   game.state.beds[3] = { kind: 0, tier: 1 };
   game.state.beds[5] = { kind: 2, tier: 0 };
@@ -92,14 +111,18 @@ function menu(index: number) {
   shopping = false;
   preview = null;
   toast("");
-  document.body.className = record.save ? "menu saved" : "menu";
+  document.body.className = "menu" + (record.save ? " saved" : "") + (moon() ? " moon" : "");
+  byId("home").querySelector("p")!.textContent = moon()
+    ? trial()[0]
+    : "Grow a garden. Guard the mill.";
   const picker =
     '<div class="panel picker">' +
     action("prev", icon("next"), "round previous", 'aria-label="Previous garden"') +
-    "<div><small>Garden " +
+    "<div><small>" +
+    (moon() ? "Moonrise " : "Garden ") +
     (stage + 1) +
-    " · " +
-    map.waves +
+    "/9 · " +
+    (moon() ? nightWaves : map.waves) +
     " waves</small><h2>" +
     map.name +
     "</h2>" +
@@ -113,36 +136,56 @@ function menu(index: number) {
     picker +
     (unlocked()
       ? record.save
-        ? action("resumeSave", icon("play") + " Resume wave " + record.save.wave, "primary") +
-          action("replace", icon("reset") + " Start over", "subtle")
-        : action("play", icon("play") + " Play garden", "primary")
-      : action("locked", icon("lock") + " Clear " + stages[stage - 1].name, "primary", "disabled"));
+        ? action(
+            "resumeSave",
+            icon("play") +
+              (record.save.wave > map.waves ? " Endless · " : " Resume wave ") +
+              record.save.wave,
+            "primary",
+          ) + action("replace", icon("reset") + " Start over", "subtle")
+        : action("play", icon("play") + (moon() ? " Play trial" : " Play garden"), "primary")
+      : action(
+          "locked",
+          icon("lock") + (moon() ? " Clear Starfall Peak" : " Clear " + stages[stage - 1].name),
+          "primary",
+          "disabled",
+        ));
   demo();
-  view.load(game, true);
+  view.load(
+    game,
+    true,
+    nights.every((r) => !!r.stars),
+  );
   currentGarden.save();
 }
 function checkpoint() {
   book[stage].save = structuredClone(game.state);
-  persist(stage);
+  persist(stage, book);
   currentGarden.save();
 }
 function launch(save?: Plan) {
   hideDialog();
   atHome = false;
-  document.body.className = "";
+  document.body.className = moon() ? "moon" : "";
   speed = 1;
   accumulator = 0;
-  game = new Garden(stage, save);
+  game = new Garden(stage, save, moon());
   game.emit = effect;
   history = [];
   cancelShop();
-  view.load(game, false);
+  view.load(
+    game,
+    false,
+    nights.every((r) => !!r.stars),
+  );
   checkpoint();
   toast(
     save ? "Wave " + save.wave + " · Plan your defense" : "Protect the windmill from beetles",
     2400,
   );
   sound.chord([392, 523, 659]);
+  if (game.draft.length) popup("gift");
+  else if (!save && moon()) popup("brief");
 }
 function effect(e: Effect) {
   view.effect(e);
@@ -160,12 +203,17 @@ function effect(e: Effect) {
     el.classList.remove("hit");
     void el.offsetWidth;
     el.classList.add("hit");
+  } else if (e.type === "heal") sound.chord([520, 692]);
+  else if (e.type === "charge") sound.tone(220, 0.21, 0.047, 0, 96);
+  else if (e.type === "hatch") {
+    sound.chord([330, 294, 220]);
+    toast("Hatchlings on the trail!", 1700);
   } else sound.tone(138, 0.61, 0.066, 0, 678);
 }
 function updateStats() {
   byId("health").textContent = String(game.state.health);
   byId("cash").textContent = String(game.state.cash);
-  byId("round").textContent = game.state.wave + "/" + (game.endless ? "∞" : game.map.waves);
+  byId("round").textContent = game.state.wave + "/" + (game.endless ? "∞" : game.goal);
 }
 function shortTip() {
   const { wave, beds, cash } = game.state;
@@ -173,19 +221,24 @@ function shortTip() {
   if (wave === 1 && cash >= 50 && beds.filter(Boolean).length === 1)
     return ["Plant a neighbor", "Mix types on a bouncing +."];
   if (wave === 1) return ["Garden ready", "Flowers fire automatically."];
-  const boss = wave >= game.map.waves;
+  if (game.season) return [game.season.name, game.season.tip];
+  const incoming = game.lineup;
+  if (incoming.includes("6")) return ["The Empress", "Hatches two broods · 8 hearts"];
+  if (incoming.includes("3")) return ["Queen incoming", "A queen costs 6 hearts."];
+  if (incoming.includes("4") && wave <= 3) return ["Menders", "Heal nearby bugs. Blast the pack."];
+  if (incoming.includes("5") && wave <= 4) return ["Charging stags", "Gust cancels their charge."];
+  if (game.crowns && wave === 6) return ["Crowns unlocked", "Crown an upgrade for +50% dmg."];
+  if (moon()) return [trial()[0], "See the trial rule in Pause."];
   const count = game.lineup.replaceAll(" ", "").length;
   return [
-    boss ? "Queen + " + (count - 1) + " bugs" : count + " incoming",
-    boss
-      ? "Queen costs 6 hearts"
-      : wave === 2
-        ? "Break ice with sun or fire."
-        : wave === 3
-          ? "Upgrade for armored guards."
-          : wave === 4
-            ? "Poppies blast groups."
-            : "Mix neighbors for +25% damage.",
+    count + " incoming",
+    wave === 2
+      ? "Break ice with sun or fire."
+      : wave === 3
+        ? "Upgrade for armored guards."
+        : wave === 4
+          ? "Poppies blast groups."
+          : "Mix neighbors for +25% damage.",
   ];
 }
 function controls() {
@@ -203,7 +256,7 @@ function controls() {
         ? '<span title="' +
           b.name +
           '" style="color:' +
-          ["#ff5161", "#e785ff", "#8ab3ff", "#ffcf4e"][i] +
+          ["#ff5161", "#e785ff", "#8ab3ff", "#ffcf4e", "#63ffac", "#ff943f", "#caa4ff"][i] +
           '">' +
           icon("bug") +
           "</span>"
@@ -221,16 +274,20 @@ function controls() {
     : pack +
       '<div><b id="left">' +
       remaining() +
-      "</b><small>Select a plot to pause &amp; plant.</small></div>";
-  const disabled = plan ? !game.state.beds.some(Boolean) : !game.ready;
+      '</b><small id="combatTip">Select a plot to pause &amp; plant.</small><div class="bossTrack" hidden><i></i></div></div>';
+  const disabled = plan ? !game.state.beds.some(Boolean) : !game.ready && !game.canBloom;
   const label = plan
     ? "<span>Send wave " + icon("play") + "</span><small>Wave " + game.state.wave + "</small>"
-    : "<span>" +
-      icon("wind") +
-      (game.ready ? " Gust" : " Used") +
-      "</span><small>" +
-      (game.ready ? "Push bugs back" : "Once per wave") +
-      "</small>";
+    : game.canBloom
+      ? "<span>Bloom</span><small>" + bloomPrice + " coins · 2× fire</small>"
+      : game.bloomTime > 0
+        ? '<span>Bloom</span><small id="bloomClock">4.0 s</small>'
+        : "<span>" +
+          icon("wind") +
+          (game.ready ? " Gust" : " Used") +
+          "</span><small>" +
+          (game.ready ? "Push bugs back" : "Once per wave") +
+          "</small>";
   dock.innerHTML =
     (plan && history.length
       ? action("undo", icon("reset"), "round", 'title="Undo (U)" aria-label="Undo"')
@@ -239,10 +296,15 @@ function controls() {
     hint +
     "</div>" +
     action(
-      plan ? "wave" : "gust",
+      plan ? "wave" : game.canBloom ? "bloom" : "gust",
       label,
-      plan ? "primary" : "primary gust",
-      (disabled ? "disabled " : "") + (plan ? 'title="Send wave (Space)"' : 'title="Gust (G)"'),
+      plan || game.canBloom ? "primary" : game.bloomTime > 0 ? "primary blooming" : "primary gust",
+      (disabled ? "disabled " : "") +
+        (plan
+          ? 'title="Send wave (Space)"'
+          : game.canBloom
+            ? 'title="Super Bloom (B)"'
+            : 'title="Gust (G)"'),
     ) +
     action(
       "speed",
@@ -251,17 +313,39 @@ function controls() {
       'title="Change speed (F)" aria-label="Speed ' + speed + ' times"',
     );
 }
+function battleHud() {
+  const timer = document.getElementById("bloomClock");
+  if (timer && game.bloomTime <= 0) controls();
+  else if (timer) timer.textContent = game.bloomTime.toFixed(1) + " s";
+  const left = byId("left");
+  const text = remaining();
+  if (text !== left.textContent) left.textContent = text;
+  const leader = game.enemies.find((b) => boss(b.kind));
+  const bar = dock.querySelector<HTMLElement>(".bossTrack")!;
+  const tip = byId("combatTip");
+  bar.hidden = !leader;
+  if (leader) {
+    const ratio = leader.hp / leader.max;
+    const name = bugs[leader.kind].name + " · " + Math.ceil(100 * ratio) + "%";
+    if (tip.textContent !== name) tip.textContent = name;
+    bar.firstElementChild!.setAttribute("style", "transform:scaleX(" + ratio + ")");
+    bar.classList.toggle("brood", leader.kind === 6);
+  } else {
+    const advice = game.canBloom ? "Bloom doubles fire for 4s." : "Select a plot to pause & plant.";
+    if (tip.textContent !== advice) tip.textContent = advice;
+  }
+}
 function remaining() {
   return game.total - game.sent + game.enemies.length + " left";
 }
 function options() {
   const old = game.state.beds[cursor];
   if (!old) return types.map((kind) => ({ kind, tier: 0 }) as Plant | null);
-  if (old.tier) return [null];
+  if (old.tier) return game.crowns && !old.crown ? [{ ...old, crown: true }, null] : [null];
   return [{ kind: old.kind, tier: 1 }, { kind: old.kind, tier: 2 }, null] as (Plant | null)[];
 }
 function hitText(plant: Plant) {
-  const hit = Math.round(stats(plant).power * (game.linked(cursor, plant.kind) ? 1.25 : 1));
+  const hit = Math.round(stats(plant).power * game.strength(cursor, plant));
   return (plant.kind === 0 && plant.tier === 1 ? "2×" : "") + hit + " dmg";
 }
 function showShop() {
@@ -272,8 +356,8 @@ function showShop() {
     const blocked = !p && !game.canSell(cursor);
     const label = data ? data.name : blocked ? "Keep" : sellCheck ? "Confirm" : "Sell";
     const detail = data
-      ? p?.kind === 2 && p.tier === 2 && game.linked(cursor, 2)
-        ? Math.round(data.power * 1.5 * 1.25) + " at center"
+      ? p?.kind === 2 && p.tier === 2 && !p.crown
+        ? Math.round(data.power * 1.5 * game.strength(cursor, p)) + " at center"
         : data.text
       : blocked
         ? "Last flower"
@@ -305,16 +389,17 @@ function showShop() {
       blocked ? "disabled" : "",
     );
   });
-  const max = old?.tier
-    ? '<div class="maxed">' +
-      icon(symbols[old.kind]) +
-      "<small>Fully grown<br/>" +
-      stats(old).text +
-      "</small></div>"
-    : "";
+  const max =
+    old?.tier && list.length === 1
+      ? '<div class="maxed">' +
+        icon(symbols[old.kind]) +
+        (old.crown ? "<small>Crowned<br/>" : "<small>Fully grown<br/>") +
+        stats(old).text +
+        "</small></div>"
+      : "";
   dock.innerHTML =
     '<section class="panel shop"><div class="shopHead"><b>' +
-    (old ? stats(old).name : "Plant a flower") +
+    (old ? stats({ ...old, crown: false }).name : "Plant a flower") +
     '</b><span id="info"></span>' +
     action("close", icon("close"), "round", 'aria-label="Close plot"') +
     '</div><div class="options">' +
@@ -334,9 +419,13 @@ function updateChoice(n: number) {
   const paused = game.phase === "battle" ? "Paused · " : "";
   let detail = "80% refund";
   if (preview) {
-    const { range } = stats(preview);
+    const range = game.range(preview);
     detail =
-      (linked ? "+25% · " : "") + hitText(preview) + " · " + Number(range.toFixed(2)) + " range";
+      (linked ? "+" + Math.round(game.linkBonus * 100) + "% · " : "") +
+      hitText(preview) +
+      " · " +
+      Number(range.toFixed(2)) +
+      " range";
   }
   if (opts[choice] && price > game.state.cash)
     detail = "Need " + (price - game.state.cash) + " more";
@@ -399,7 +488,12 @@ function buy(index: number) {
   }
   const linked = p && game.linked(cursor, p.kind);
   cancelShop();
-  if (linked) toast("Pollinated! Nearby mixed flowers hit 25% harder.", 2400);
+  if (p?.crown) toast("Crowned! +50% damage", 1900);
+  else if (linked)
+    toast(
+      "Pollinated! Nearby mixed flowers hit " + Math.round(game.linkBonus * 100) + "% harder.",
+      2400,
+    );
   if (!p) sound.chord([420, 320]);
 }
 function startWave() {
@@ -422,8 +516,8 @@ function finishWave() {
     record.cleared = Math.max(record.cleared, game.state.wave - (won ? 0 : 1));
     if (won) {
       record.stars = Math.max(record.stars, game.stars);
-      record.save = { ...structuredClone(game.state), wave: game.state.wave + 1 };
-      persist(stage);
+      record.save = moon() ? null : { ...structuredClone(game.state), wave: game.state.wave + 1 };
+      persist(stage, book);
     } else checkpoint();
   }
   history = [];
@@ -433,12 +527,17 @@ function finishWave() {
   );
   currentGarden.save();
   if (won || lost) popup(won ? "won" : "lost");
+  else if (game.draft.length) popup("gift");
+  else if (game.crowns && game.state.wave === 6)
+    toast("Crown an upgraded flower for +50% damage.", 3700);
+  else if (game.season) toast(game.season.name + " · " + game.season.tip, 3500);
   else toast("Wave clear! +25 coins", 2100);
 }
 function hideDialog() {
   modal = "";
   if (dialog.open) {
     dialog.close();
+    dialog.className = "panel";
     dialog.replaceChildren();
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }
@@ -447,6 +546,7 @@ function hideDialog() {
 function popup(name: Modal) {
   if (name === "help" && modal !== "help") helpReturn = modal;
   modal = name;
+  dialog.className = "panel " + name;
   toast("");
   const go = (id: string, label: string) => action(id, label, "primary");
   const back = action("menu", "Gardens");
@@ -465,12 +565,45 @@ function popup(name: Modal) {
   let content = "",
     buttons = "";
   switch (name) {
+    case "atlas":
+      content = atlas(stage, moon(), previewNight, stars);
+      break;
+    case "brief":
+      content =
+        title(trial()[0]) +
+        desc(trial()[1]) +
+        desc("Five waves. Five hearts. Build with 520 coins and stop the Empress.");
+      buttons = go("begin", "Plant by moonlight") + back;
+      break;
+    case "gift":
+      content =
+        title("Choose a blessing") +
+        desc("Pick one for the rest of this run. Choose again in three waves.");
+      buttons =
+        game.draft
+          .map((id, i) => {
+            const b = blessings[id];
+            return action(
+              "gift-" + id,
+              icon(b.icon) +
+                "<span><b>" +
+                b.name +
+                "</b><small>" +
+                b.tip +
+                "</small></span><kbd>" +
+                (i + 1) +
+                "</kbd>",
+              "blessing",
+            );
+          })
+          .join("") + back;
+      break;
     case "help":
       content =
         '<h2 id="modal-title">How to play</h2><section class="guide">' +
         row(
           "heart",
-          "Keep beetles from the windmill. Start with <strong>10 hearts</strong>. Guards cost 2, queens cost 6, others cost 1.",
+          "Protect the mill. Guards and stags cost 2 hearts, queens cost 6 and the Empress costs 8. Smaller bugs cost 1.",
         ) +
         row(
           "sun",
@@ -484,12 +617,48 @@ function popup(name: Modal) {
           "poppy",
           "Poppies blast packs. Use <strong>Gust</strong> once per wave to push bugs back. Finish with 10 hearts for 3 stars, 5+ for 2.",
         ) +
+        row(
+          "bug",
+          "Green <strong>Menders</strong> heal their pack. Use Gust as a stag glows orange to stop its charge. The Empress hatches bugs at two-thirds and one-third health.",
+        ) +
+        row(
+          "star",
+          "From garden 4, <strong>Crown</strong> an upgraded flower from wave 6 for 50% more damage. Crowns are always available in Endless and Moonrise.",
+        ) +
+        row(
+          "leaf",
+          "In <strong>Endless</strong>, pick a blessing every three waves. After Gust, spend 160 coins on <strong>Bloom</strong> for 4 seconds of double fire. Press B or tap Bloom.",
+        ) +
+        row(
+          "moon",
+          "Clear all nine gardens to try <strong>Moonrise</strong>. Night trials start with 5 hearts. Win with all 5 for three stars.",
+        ) +
         row("view", "Drag to orbit or tilt the garden. Tap the view button to center it.") +
         '<p class="keys"><strong>Arrows / WASD</strong> move · <strong>Enter</strong> select · <strong>1–3</strong> buy · <strong>Esc</strong> back · <strong>Space</strong> send wave · <strong>G</strong> gust · <strong>U</strong> undo before wave · <strong>F</strong> speed · <strong>Q/E</strong> orbit · <strong>R</strong> center · <strong>P</strong> pause · <strong>M</strong> sound</p></section>';
       buttons = go("closeHelp", "Got it");
       break;
     case "pause":
-      content = title("Garden paused");
+      content =
+        title("Garden paused") +
+        (moon() ? desc("<strong>" + trial()[0] + "</strong><br>" + trial()[1]) : "") +
+        (game.season
+          ? desc("<strong>" + game.season.name + "</strong><br>" + game.season.tip)
+          : "") +
+        (game.state.gifts?.length
+          ? '<div class="activeGifts">' +
+            blessings
+              .map((b, i) =>
+                game.bonus(i)
+                  ? "<span>" +
+                    icon(b.icon) +
+                    b.name +
+                    (game.bonus(i) > 1 ? " ×" + game.bonus(i) : "") +
+                    "</span>"
+                  : "",
+              )
+              .join("") +
+            "</div>"
+          : "");
       buttons =
         resume +
         (game.phase === "battle" ? action("retry", "Retry wave") : "") +
@@ -497,25 +666,42 @@ function popup(name: Modal) {
         action("restart", "Restart garden") +
         back;
       break;
-    case "won":
+    case "won": {
+      const final = stage === stages.length - 1;
+      const nextTrial = nights.findIndex((r) => !r.stars);
+      const complete = moon() && nextTrial < 0;
+      const msg = moon()
+        ? complete
+          ? "Nine moon trials won. Your mills now fly golden sails."
+          : "Moonrise · " + nights.filter((r) => r.stars).length + " of 9 trials won."
+        : final
+          ? "The Empress has fallen. All nine Moonrise trials are open."
+          : stages[stage + 1].name + " is open!";
       content =
-        title("Mill defended!") +
+        title(
+          complete
+            ? "Golden sails!"
+            : moon()
+              ? "Dawn breaks!"
+              : final
+                ? "Gardens saved!"
+                : "Mill defended!",
+        ) +
         stars(game.stars) +
-        desc(
-          game.state.health +
-            " hearts left. " +
-            (stage + 1 < stages.length
-              ? stages[stage + 1].name + " is open!"
-              : "All gardens unlocked!"),
-        );
+        desc(msg);
       buttons =
-        (stage + 1 < stages.length
-          ? go("advance", "Next garden " + icon("next"))
-          : go("endless", "Continue endless")) +
-        (stage + 1 < stages.length ? action("endless", "Continue endless") : "") +
+        (moon()
+          ? complete
+            ? go("moonrise", "See all gardens")
+            : go("trial-" + nextTrial, "Next trial " + icon("next"))
+          : (final
+              ? go("moonrise", icon("moon") + " Explore Moonrise")
+              : go("advance", "Next garden " + icon("next"))) +
+            action("endless", "Continue endless")) +
         action("new", "Play again") +
-        back;
+        (complete ? "" : back);
       break;
+    }
     case "lost":
       content =
         title("Mill overrun") +
@@ -547,6 +733,10 @@ function popup(name: Modal) {
   dialog.scrollTop = 0;
 }
 function back() {
+  if (modal === "atlas" || modal === "brief") {
+    hideDialog();
+    return;
+  }
   if (modal === "help") {
     if (helpReturn === "pause") popup("pause");
     else hideDialog();
@@ -560,6 +750,31 @@ function back() {
 function trigger(id: string) {
   if (contextLost) return;
   sound.unlock();
+  if (id === "atlas" || id === "moonrise") {
+    if (!atHome) {
+      book = nights;
+      menu(stage);
+    }
+    previewNight = moon();
+    popup("atlas");
+    return;
+  }
+  if (modal === "atlas") {
+    if (id === "dismiss") hideDialog();
+    if (id === "day" || id === "night") {
+      previewNight = id === "night";
+      popup("atlas");
+      dialog
+        .querySelector<HTMLButtonElement>('[data-action="' + id + '"]')
+        ?.focus({ preventScroll: true });
+    }
+    if (id.startsWith("map-")) {
+      book = previewNight ? nights : campaign;
+      menu(Number(id.slice(4)));
+      sound.tone(462);
+    }
+    return;
+  }
   if (id === "audio") {
     sound.toggle();
     drawAudio();
@@ -578,7 +793,19 @@ function trigger(id: string) {
     return;
   }
   if (modal) {
-    if (["resume", "closeHelp", "cancel"].includes(id)) back();
+    if (["resume", "closeHelp", "cancel", "begin"].includes(id)) back();
+    if (id.startsWith("trial-")) menu(Number(id.slice(6)));
+    if (modal === "gift" && id.startsWith("gift-")) {
+      const which = Number(id.slice(5));
+      if (game.choose(which)) {
+        history = [];
+        hideDialog();
+        checkpoint();
+        controls();
+        toast(blessings[which].name + " · " + blessings[which].tip, 3500);
+        sound.chord([523, 659, 784, 1046]);
+      }
+    }
     if (id === "retryNow") launch(book[stage].save ?? undefined);
     if (id === "advance") menu(stage + 1);
     if (id === "retry" || id === "restart") popup(id);
@@ -587,7 +814,7 @@ function trigger(id: string) {
       game.continue();
       checkpoint();
       controls();
-      toast("Endless · Hold out as long as you can!");
+      popup("gift");
     }
     return;
   }
@@ -624,6 +851,19 @@ function trigger(id: string) {
   if (id === "gust" && game.phase === "battle" && game.ready) {
     if (game.gust()) controls();
     else toast("Wait for the first beetle.", 1300);
+  }
+  if (id === "bloom" && game.canBloom) {
+    if (game.bloom()) {
+      sound.chord([523, 784, 1046, 1568]);
+      controls();
+      toast("Super Bloom! Double fire for 4 seconds.", 1900);
+    } else
+      toast(
+        game.state.cash < bloomPrice
+          ? "Bloom needs " + (bloomPrice - game.state.cash) + " more coins."
+          : "Wait for the next beetle.",
+        1600,
+      );
   }
   if (id === "wave") startWave();
   if (id === "undo" && game.phase === "plan" && history.length) {
@@ -774,9 +1014,25 @@ window.addEventListener("keydown", (e) => {
   if ((key === "enter" || key === " ") && focus && !e.repeat) return;
   if (
     !dir &&
-    ![" ", "enter", "escape", "p", "g", "f", "u", "m", "q", "e", "r", "?", "1", "2", "3"].includes(
-      key,
-    )
+    ![
+      " ",
+      "enter",
+      "escape",
+      "p",
+      "g",
+      "f",
+      "u",
+      "m",
+      "t",
+      "b",
+      "q",
+      "e",
+      "r",
+      "?",
+      "1",
+      "2",
+      "3",
+    ].includes(key)
   )
     return;
   e.preventDefault();
@@ -790,6 +1046,10 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (modal) {
+    if (modal === "gift" && ["1", "2", "3"].includes(key)) {
+      trigger("gift-" + game.draft[Number(key) - 1]);
+      return;
+    }
     if (modal === "help" && dir?.[1]) {
       dialog.scrollBy(0, dir[1] * 60);
       return;
@@ -798,7 +1058,8 @@ window.addEventListener("keydown", (e) => {
     else if (dir) {
       const buttons = [...dialog.querySelectorAll("button")];
       const n = buttons.indexOf(active as HTMLButtonElement);
-      buttons[(n + (dir[0] || dir[1]) + buttons.length) % buttons.length].focus();
+      const jump = modal === "atlas" && n >= 3 && dir[1] ? 3 * dir[1] : dir[0] || dir[1];
+      buttons[(n + jump + buttons.length) % buttons.length].focus();
     }
     return;
   }
@@ -808,7 +1069,8 @@ window.addEventListener("keydown", (e) => {
   }
   if (focus) active.blur();
   if (atHome) {
-    if (dir) trigger((dir[0] || dir[1]) > 0 ? "next" : "prev");
+    if (key === "t") trigger("atlas");
+    else if (dir) trigger((dir[0] || dir[1]) > 0 ? "next" : "prev");
     if (key === "enter" || key === " ") trigger(book[stage].save ? "resumeSave" : "play");
     return;
   }
@@ -839,6 +1101,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (key === " ") trigger("wave");
   if (key === "g") trigger("gust");
+  if (key === "b") trigger("bloom");
   if (key === "f") trigger("speed");
   if (key === "u") trigger("undo");
 });
@@ -900,11 +1163,7 @@ function tick(stamp: number) {
         break;
       }
     }
-    if (!atHome && game.phase === "battle") {
-      const left = byId("left"),
-        text = remaining();
-      if (text !== left.textContent) left.textContent = text;
-    }
+    if (!atHome && game.phase === "battle") battleHud();
   }
   view.draw(game, shopping && game.phase === "battle" ? 0 : dt, cursor, preview);
 }
@@ -925,22 +1184,33 @@ function resumeGarden() {
   if (
     !restored ||
     !Array.isArray(data.history) ||
-    !data.history.every((p) => validPlan(p) && p.stage === restored.state.stage) ||
-    JSON.stringify(data.start) !== JSON.stringify(book[restored.state.stage].save)
+    !data.history.every(
+      (p) =>
+        validPlan(p) && p.stage === restored.state.stage && !!p.night === !!restored.state.night,
+    ) ||
+    JSON.stringify(data.start) !==
+      JSON.stringify((restored.state.night ? nights : campaign)[restored.state.stage].save)
   )
     return false;
   stage = restored.state.stage;
+  book = restored.state.night ? nights : campaign;
   if (!unlocked()) return false;
   atHome = false;
   game = restored;
   game.emit = effect;
-  document.body.className = "";
+  document.body.className = moon() ? "moon" : "";
   speed = data.speed === 2 ? 2 : 1;
   history = data.history;
   cancelShop();
-  view.load(game, false);
+  view.load(
+    game,
+    false,
+    nights.every((r) => !!r.stars),
+  );
   view.draw(game, 0, cursor, null);
   if (game.phase === "battle") popup("pause");
+  else if (game.draft.length) popup("gift");
+  else if (moon() && game.state.wave === 1 && !game.state.beds.some(Boolean)) popup("brief");
   return true;
 }
 drawAudio();

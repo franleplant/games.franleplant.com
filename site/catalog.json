@@ -409,7 +409,7 @@
       "slug": "petal-keep",
       "name": "Petal Keep",
       "genre": "3D tower defense",
-      "description": "Plant flowers in pairs and send beetles tumbling back. Defend three windmills, then take on endless swarms.",
+      "description": "Defend nine gardens, fight the Empress and take on nine Moonrise trials. Build a new set of blessings in Endless.",
       "language": "en",
       "url": "https://games.franleplant.com/petal-keep/",
       "guide": "https://games.franleplant.com/guides/#petal-keep",
@@ -424,10 +424,10 @@
       "requiresWebGL2": true,
       "start": "Choose Play garden, select a plot marked + and plant a flower. Add a second type nearby and choose Send wave.",
       "controls": {
-        "keyboard": "Use arrows or WASD to move and Enter to select. Keys 1 to 3 buy flowers. Space sends the wave, G triggers Gust and P pauses.",
+        "keyboard": "Use arrows or WASD to move and Enter to select. Keys 1 to 3 buy flowers. Space sends the wave, G triggers Gust, B activates Bloom in Endless and P pauses.",
         "pointerAndTouch": "Tap a plot to plant or upgrade. Drag to rotate the garden. Tap Gust to push beetles back once per wave."
       },
-      "tip": "Plant a Frostbell near a Sunbud or Poppy. Frostbell freezes beetles and the other flower shatters the ice."
+      "tip": "Mix nearby flowers for bonus damage. Crown an upgraded flower from wave six in the later gardens. Clear Starfall Peak to unlock Moonrise."
     }
   ]
 }

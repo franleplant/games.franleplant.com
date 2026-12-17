@@ -1,10 +1,10 @@
 import * as T from "three";
-import { Garden, dist, type Effect, type Point, type Plant, stats } from "./garden.ts";
+import { Garden, dist, type Effect, type Point, type Plant, bugs, boss } from "./garden.ts";
 import { paintShot, paintStatus, bloom } from "./effects.ts";
 import { island, bed, flower, enemy, themes, accent } from "./models.ts";
 
 const pi = Math.PI;
-const sizes = [0.9, 0.78, 1.16, 1.57];
+const sizes = [0.9, 0.78, 1.16, 1.57, 1.02, 1.07, 1.82];
 function dispose(root: T.Object3D) {
   root.traverse((m) => {
     if (m instanceof T.Mesh) m.geometry.dispose();
@@ -19,12 +19,13 @@ export class View {
   renderer: T.WebGLRenderer;
   scene = new T.Scene();
   camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 145);
+  private sky = new T.HemisphereLight(0xfffdf5, 0xffd9eb, 1.6);
   private sun = new T.DirectionalLight(0xfff5db, 2.1);
   private world?: ReturnType<typeof island>;
   private pads: ReturnType<typeof bed>[] = [];
   private plants: (PlantView | null)[] = [];
   private bugs = new Map<number, BugView>();
-  private pool: BugView[][] = [[], [], [], []];
+  private pool: BugView[][] = bugs.map(() => []);
   private halo = new T.RingGeometry(0.45, 0.57, 18);
   private frost = new T.MeshBasicMaterial({ color: 0xabffff, side: T.DoubleSide });
   private glow = new T.Mesh(
@@ -63,6 +64,7 @@ export class View {
   private dpr = 1;
   private low = false;
   private stage = -1;
+  private golden = false;
   private scratch = new T.Vector3();
   scale = 1;
   yaw = 0;
@@ -95,24 +97,22 @@ export class View {
     this.sun.shadow.bias = -0.00055;
     this.sun.shadow.normalBias = 0.022;
     this.sun.shadow.radius = 3;
-    this.scene.add(this.sun, new T.HemisphereLight(0xfffdf5, 0xffd9eb, 1.6));
+    this.scene.add(this.sun, this.sky);
     for (const part of [this.sea, this.field, this.glow, this.range]) {
       part.rotation.x = -pi / 2;
       this.scene.add(part);
     }
     this.sea.position.y = -1.9;
   }
-  load(g: Garden, demo: boolean) {
+  load(g: Garden, demo: boolean, golden: boolean) {
     this.clearFX();
     this.demo = demo;
-    if (g.state.stage !== this.stage) {
+    if (g.state.stage !== this.stage || golden !== this.golden) {
+      this.golden = golden;
       if (this.world) dispose(this.world.group);
       this.stage = g.state.stage;
-      this.world = island(g.map, g.trail, this.stage);
+      this.world = island(g.map, g.trail, this.stage, golden);
       this.scene.add(this.world.group);
-      const theme = themes[this.stage];
-      this.sea.material.color.setHex(theme.sea);
-      this.sun.color.setHex(theme.light);
       this.renderer.shadowMap.needsUpdate = true;
       this.pads.forEach((p) => dispose(p.group));
       this.pads = g.map.plots.map(([x, z]) => {
@@ -122,6 +122,13 @@ export class View {
         return b;
       });
     }
+    const theme = themes[this.stage];
+    const night = g.state.night;
+    this.sea.material.color.setHex(night ? 0x242452 : theme.sea);
+    this.sky.color.setHex(night ? 0x9bb4ff : 0xfffdf5);
+    this.sky.groundColor.setHex(night ? 0xc696ff : 0xffd9eb);
+    this.sun.color.setHex(night ? 0xb2dfff : theme.light);
+    this.sun.intensity = night ? 1.37 : 2.1;
     this.plants.forEach((p) => {
       if (p) dispose(p.group);
     });
@@ -256,7 +263,7 @@ export class View {
       if (active) {
         for (const obj of [this.field, this.range]) {
           obj.position.set(x, 0.108, z);
-          obj.scale.setScalar(stats(active).range);
+          obj.scale.setScalar(g.range(active));
         }
         this.field.material.color.setHex(accent[active.kind]);
       }
@@ -279,7 +286,7 @@ export class View {
       mark.scale.setScalar(hint ? 1.23 + 0.17 * Math.sin(t * 5) : 1);
       mark.position.y += hint ? 0.14 + 0.105 * Math.sin(t * 5) : 0;
       let p = this.plants[i];
-      const key = plant ? plant.kind * 3 + plant.tier : -1;
+      const key = plant ? plant.kind * 3 + plant.tier + (plant.crown ? 9 : 0) : -1;
       if (p && p.key !== key) {
         dispose(p.group);
         p = this.plants[i] = null;
@@ -345,6 +352,36 @@ export class View {
       u = this.scale;
     c.clearRect(0, 0, this.width, this.height);
     c.lineCap = "round";
+    if (g.state.night || this.stage >= 3) {
+      const dots = ["", "", "", "#ffe6fa", "#fff492", "#fffaff", "#fffbd1", "#ffb55a", "#b8fff5"];
+      const now = this.time;
+      c.fillStyle = g.state.night ? "#ffee89" : dots[this.stage];
+      const drifting = this.stage === 3 || this.stage === 5;
+      for (let i = 0; i < (g.state.night ? 46 : 28); i++) {
+        const t = now * 0.36 + i * 5.77;
+        const [x, y] = this.project(
+          [
+            Math.sin(i * 73) * 8.3 + Math.cos(t) * 0.43,
+            Math.sin(i * 23.3) * 6.1 + Math.sin(t) * 0.46,
+          ],
+          g.state.night
+            ? 1 + 0.65 * Math.sin(2 * t)
+            : 0.2 + ((((i * 0.39 + (drifting ? -1 : 1) * now * 0.19) % 1) + 1) % 1) * 3.3,
+        );
+        const r = Math.max(1.1, u * 0.04) * (1 + Math.sin(4 * t) * 0.32);
+        c.globalAlpha = 0.7 + 0.25 * Math.sin(t * 3);
+        c.beginPath();
+        c.ellipse(x, y, r * (this.stage === 3 ? 1.9 : 1), r, t, 0, 2 * pi);
+        c.fill();
+        if (g.state.night || this.stage >= 7) {
+          c.globalAlpha = 0.18;
+          c.beginPath();
+          c.arc(x, y, r * 3, 0, pi * 2);
+          c.fill();
+        }
+      }
+      c.globalAlpha = 1;
+    }
     const line = (from: Point, to: Point, width: number, color: string) => {
       c.beginPath();
       c.moveTo(...from);
@@ -370,6 +407,20 @@ export class View {
           }
         });
     }
+    if (g.bloomTime > 0) {
+      g.state.beds.forEach((p, i) => {
+        if (!p) return;
+        const [x, y] = this.project(g.map.plots[i], 0.2);
+        c.strokeStyle = "#ffea78";
+        c.lineWidth = Math.max(1.8, 0.072 * u);
+        for (let side = 0; side < 2; side++) {
+          const a = this.time * 4 + i + side * pi;
+          c.beginPath();
+          c.ellipse(x, y, u * 0.95, u * 0.95 * Math.sin(this.pitch), 0, a, a + 2.3);
+          c.stroke();
+        }
+      });
+    }
     for (const b of g.enemies) {
       if (b.ice || b.burn || b.frozen)
         paintStatus(
@@ -381,7 +432,23 @@ export class View {
           !!b.frozen,
           !!b.burn,
         );
-      if (b.hp === b.max && b.kind !== 3) continue;
+      if (b.kind === 5 && (b.pulse ?? 0) > 2.9) {
+        const hot = b.pulse! >= 3.6;
+        const [x, y] = this.project(b.pos, 0.1);
+        c.beginPath();
+        c.ellipse(x, y, u * 0.89, u * 0.89 * Math.sin(this.pitch), 0, 0, 2 * pi);
+        c.lineWidth = hot ? 3 : 2;
+        c.strokeStyle = hot ? "#fff0a3" : "#ff7635";
+        c.stroke();
+        if (hot)
+          line(
+            [x, y],
+            this.project(g.trail.point(Math.max(0, b.distance - 1.1)), 0.17),
+            Math.max(2, 0.09 * u),
+            "#ff972b",
+          );
+      }
+      if (b.hp === b.max && !boss(b.kind)) continue;
       const [x, y] = this.project(b.pos, 1.16 * sizes[b.kind]);
       const w = Math.max(15, u * sizes[b.kind] * 0.78);
       const h = Math.max(3, u * 0.078);
@@ -429,6 +496,28 @@ export class View {
           f,
           e.kind,
         );
+      } else if ("targets" in e) {
+        const color = e.type === "heal" ? "#afff90" : e.type === "hatch" ? "#ffa3ef" : "#ffe79d";
+        const pos = project(e.point, 0.73);
+        c.strokeStyle = c.fillStyle = color;
+        c.lineWidth = 2;
+        c.beginPath();
+        c.ellipse(
+          ...pos,
+          (0.36 + 1.9 * f) * u,
+          (0.36 + 1.9 * f) * u * Math.sin(this.pitch),
+          0,
+          0,
+          2 * pi,
+        );
+        c.stroke();
+        for (const target of e.targets) {
+          const p = project(target, 0.83 + f * 0.6);
+          line(pos, p, 2.4, color);
+          const r = Math.max(4, u * 0.135);
+          line([p[0] - r, p[1]], [p[0] + r, p[1]], 3, color);
+          line([p[0], p[1] - r], [p[0], p[1] + r], 3, color);
+        }
       } else if (e.type === "gust") {
         for (let n = 0; n < 13; n++) {
           const [x, y] = this.project(

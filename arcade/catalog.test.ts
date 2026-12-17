@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { library, readGame } from "./catalog.ts";
+import { library, readGame, shelves } from "./catalog.ts";
 
-const details = { name: 'Sun & "Moon"', genre: "Puzzle", description: "Find <three> stars." };
+const details = {
+  name: 'Sun & "Moon"',
+  genre: "Puzzle",
+  description: "Find <three> stars.",
+};
 
 test("The gallery links each game and keeps all Sky Rush course links and records", () => {
   const slugs = ["puzzle", "a-new-game", "game-3"];
@@ -14,8 +18,25 @@ test("The gallery links each game and keeps all Sky Rush course links and record
   assert.ok(html.includes("Play Sun &amp; &quot;Moon&quot;"));
   assert.ok(html.includes("Find &lt;three&gt; stars."));
   for (let index = 0; index < 9; index++) {
-    assert.ok(html.includes(`href="sky-rush/?course=${index + 1}" data-key="skyrush-best-${index}"`));
+    assert.ok(
+      html.includes(`href="sky-rush/?course=${index + 1}" data-key="skyrush-best-${index}"`),
+    );
   }
+});
+
+test("New games appear first after Sky Rush and each game has one card", () => {
+  const games = ["puzzle", "bellbound", "petal-keep", "game-3", "orbit-putt"].map((slug) =>
+    readGame(slug, details),
+  );
+  const { latest, more } = shelves(games);
+  assert.equal(latest.length, 3);
+  assert.equal(more.length, 2);
+  const links = Array.from(library(games).matchAll(/class="card" id="([^"]+)"/g), ([, id]) => id);
+  assert.deepEqual(
+    links,
+    [...latest, ...more].map(({ slug }) => slug),
+  );
+  assert.equal(new Set(links).size, games.length);
 });
 
 test("Only publishable game names and complete metadata are accepted", () => {

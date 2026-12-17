@@ -1,6 +1,14 @@
 # Franleplant Arcade
 
-[Play in the arcade](https://games.franleplant.com/). The gallery and all five games run in the browser. Bump Bay uses a separate Cloudflare Worker for multiplayer rooms. No player accounts are needed.
+[Play in the arcade](https://games.franleplant.com/). All games run in the browser with keyboard, pointer and touch controls. Bump Bay uses a separate Cloudflare Worker for multiplayer rooms. No player accounts are needed.
+
+## New in 3D
+
+- [Bellbound](https://games.franleplant.com/bellbound/) takes you across six flooded gardens. Leap between islands, ring the bells and find hidden butterflies.
+- [Orbit Putt](https://games.franleplant.com/orbit-putt/) lets you bank shots, chip across gaps and collect stars on 12 floating mini golf courses.
+- [Petal Keep](https://games.franleplant.com/petal-keep/) challenges you to defend three gardens from beetles. Plant flowers, choose upgrades and see how long you last in endless mode.
+
+## More games
 
 - [Banner Isles](https://games.franleplant.com/banner-isles/) lets you command a fleet against a rival captain.
 - [Bump Bay](https://games.franleplant.com/bump-bay/) lets two players share a room or one player practice against the computer.
@@ -12,6 +20,9 @@
 
 | Game | Touch and pointer | Keyboard |
 | --- | --- | --- |
+| Bellbound | Tap a nearby island or drag to steer. Tap Chime or right-click to ring a bell. | WASD or arrows hop. Space or E chimes. P opens the pause map and R restarts. |
+| Orbit Putt | Drag toward the target and release. Drag farther for power. Return to the starting point to cancel. | Arrows or WASD aim and adjust power. Hold Shift for fine adjustments. C toggles chip shots, Space shoots, P pauses and R restarts. |
+| Petal Keep | Tap a plot to plant or upgrade. Drag to rotate the garden. | Arrows or WASD select plots. Enter opens a plot, 1 to 3 buy flowers, Space sends a wave, G triggers Gust and P pauses. |
 | Moonfang | Click or tap a spirit. Hold to slow time, aim and release to dash. | Tap WASD or arrows to dash, combine for diagonals, hold to aim, or press Space to target a spirit. P pauses and R restarts. |
 | Lotus Leap | Tap a glowing pad or swipe across the pond. | WASD or arrows hop, Z undoes, H gives a hint and R restarts. |
 | Banner Isles | Select a blue island, then a highlighted destination. | Arrows focus an island, Enter selects it, U undoes and E ends the turn. |
@@ -48,6 +59,8 @@ Sky Rush lives in `src/`. Its routes and difficulty settings are in `src/courses
 2. In `index.html`, include `<!--style-->` in the head, `<!--script-->` at the end of the body and a link back to `../`.
 3. Add `game.json` with three text fields, `name`, `genre` and `description`. The build generates the page title, search description, share preview, structured data and sitemap from this entry. Leave those tags out of the HTML template.
 4. Run `npm test` and `npm run build`. The arcade lists the game automatically and the bundled page is in `site/<slug>/index.html`. Check it with `npm run serve` and commit the source and generated files together.
+
+The featured row is set in `arcade/catalog.ts`. The order there also determines which games come first in the sitemap and structured data. The build includes the Three.js license in each page that bundles it.
 
 ## Deployment
 

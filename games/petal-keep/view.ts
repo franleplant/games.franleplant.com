@@ -1,0 +1,440 @@
+import * as T from "three";
+import { Garden, dist, type Effect, type Point, type Plant, stats } from "./garden.ts";
+import { island, bed, flower, enemy, themes, petal, accent } from "./models.ts";
+
+const pi = Math.PI;
+const sizes = [0.9, 0.78, 1.16, 1.57];
+function dispose(root: T.Object3D) {
+  root.traverse((m) => {
+    if (m instanceof T.Mesh) m.geometry.dispose();
+  });
+  root.removeFromParent();
+}
+type PlantView = ReturnType<typeof flower> & { key: number; recoil: number; angle: number };
+type BugView = ReturnType<typeof enemy> & { halo: T.Mesh };
+type Fx = { age: number; duration: number; event: Effect };
+
+export class View {
+  renderer: T.WebGLRenderer;
+  scene = new T.Scene();
+  camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 145);
+  private sun = new T.DirectionalLight(0xfff5db, 2.1);
+  private world?: ReturnType<typeof island>;
+  private pads: ReturnType<typeof bed>[] = [];
+  private plants: (PlantView | null)[] = [];
+  private bugs = new Map<number, BugView>();
+  private pool: BugView[][] = [[], [], [], []];
+  private halo = new T.RingGeometry(0.45, 0.57, 18);
+  private frost = new T.MeshBasicMaterial({ color: 0xabffff, side: T.DoubleSide });
+  private glow = new T.Mesh(
+    new T.RingGeometry(0.93, 1.028, 48),
+    new T.MeshBasicMaterial({ color: 0xfff684, side: T.DoubleSide }),
+  );
+  private range = new T.Mesh(
+    new T.RingGeometry(0.985, 1, 90),
+    new T.MeshBasicMaterial({
+      color: 0xfff9da,
+      transparent: true,
+      opacity: 0.87,
+      side: T.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  private field = new T.Mesh(
+    new T.CircleGeometry(1, 90),
+    new T.MeshBasicMaterial({
+      color: 0xfffbaa,
+      transparent: true,
+      opacity: 0.16,
+      side: T.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  private sea = new T.Mesh(new T.PlaneGeometry(180, 180), new T.MeshBasicMaterial());
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private area: HTMLElement;
+  private effects: Fx[] = [];
+  private time = 0;
+  private width = 1;
+  private height = 1;
+  private portrait = false;
+  private dpr = 1;
+  private low = false;
+  private stage = -1;
+  private scratch = new T.Vector3();
+  scale = 1;
+  yaw = 0;
+  pitch = 0;
+  demo = true;
+  constructor(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement, area: HTMLElement) {
+    this.area = area;
+    this.canvas = overlay;
+    this.ctx = overlay.getContext("2d")!;
+    this.renderer = new T.WebGLRenderer({
+      canvas,
+      alpha: false,
+      antialias: true,
+      powerPreference: "high-performance",
+    });
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = T.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.sun.position.set(-7, 15, 6);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(1536, 1536);
+    Object.assign(this.sun.shadow.camera, {
+      left: -13,
+      right: 13,
+      bottom: -13,
+      top: 13,
+      near: 1,
+      far: 42,
+    });
+    this.sun.shadow.bias = -0.00055;
+    this.sun.shadow.normalBias = 0.022;
+    this.sun.shadow.radius = 3;
+    this.scene.add(this.sun, new T.HemisphereLight(0xfffdf5, 0xffd9eb, 1.6));
+    for (const part of [this.sea, this.field, this.glow, this.range]) {
+      part.rotation.x = -pi / 2;
+      this.scene.add(part);
+    }
+    this.sea.position.y = -1.9;
+  }
+  load(g: Garden, demo: boolean) {
+    this.clearFX();
+    this.demo = demo;
+    if (g.state.stage !== this.stage) {
+      if (this.world) dispose(this.world.group);
+      this.stage = g.state.stage;
+      this.world = island(g.map, g.trail, this.stage);
+      this.scene.add(this.world.group);
+      const theme = themes[this.stage];
+      this.sea.material.color.setHex(theme.sea);
+      this.sun.color.setHex(theme.light);
+      this.renderer.shadowMap.needsUpdate = true;
+      this.pads.forEach((p) => dispose(p.group));
+      this.pads = g.map.plots.map(([x, z]) => {
+        const b = bed();
+        b.group.position.set(x, 0, z);
+        this.scene.add(b.group);
+        return b;
+      });
+    }
+    this.plants.forEach((p) => {
+      if (p) dispose(p.group);
+    });
+    this.plants = g.map.plots.map(() => null);
+    this.resize(true);
+  }
+  clearFX() {
+    this.effects = [];
+    for (const v of this.bugs.values()) {
+      v.group.visible = false;
+      this.pool[v.group.userData.kind as number].push(v);
+    }
+    this.bugs.clear();
+  }
+  reset() {
+    this.pitch = this.portrait ? 1.01 : this.demo ? 0.75 : 0.91;
+    this.yaw = this.portrait ? -pi / 2 : this.demo ? -0.29 : -0.085;
+    this.fit();
+  }
+  reduce() {
+    if (this.low || this.dpr <= 1) return;
+    this.low = true;
+    this.resize();
+  }
+  resize(force = false) {
+    const w = (this.width = window.innerWidth),
+      h = (this.height = window.innerHeight);
+    this.dpr = Math.min(this.low ? 1 : 2, window.devicePixelRatio, Math.sqrt(2400000 / (w * h)));
+    this.renderer.setPixelRatio(this.dpr);
+    this.renderer.setSize(w, h, false);
+    this.canvas.width = Math.round(w * this.dpr);
+    this.canvas.height = Math.round(h * this.dpr);
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const frame = this.area.getBoundingClientRect();
+    const portrait = frame.width < frame.height * 0.94;
+    const change = this.portrait !== portrait;
+    this.portrait = portrait;
+    if (this.world && (change || force)) {
+      this.world.cave.rotation.y = portrait ? -1.37 : -0.18;
+      this.world.windmill.rotation.y = portrait ? -1.47 : -0.24;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    if (change || force) this.reset();
+    else this.fit();
+  }
+  rotate(dx: number, dy: number) {
+    this.yaw += dx;
+    this.pitch = T.MathUtils.clamp(this.pitch + dy, 0.62, 1.29);
+    this.fit();
+  }
+  private fit() {
+    const { width: w, height: h, yaw: a, pitch: b, camera: c } = this;
+    const sa = Math.sin(a),
+      ca = Math.cos(a);
+    const frame = this.area.getBoundingClientRect();
+    const x = frame.x + frame.width * 0.5,
+      y = frame.y + frame.height * 0.5;
+    const sx = Math.abs(sa),
+      cx = Math.abs(ca);
+    const size = (u: number, v: number) => ((16.75 * u) ** 2.5 + (12.2 * v) ** 2.5) ** 0.4;
+    this.scale = Math.min(
+      frame.width / (size(cx, sx) + 0.55),
+      frame.height / (size(sx, cx) * Math.sin(b) + 2.76 * Math.cos(b) + 0.45),
+    );
+    if (this.demo) this.scale *= 1.025;
+    const r = this.scale;
+    c.left = -x / r;
+    c.right = (w - x) / r;
+    c.top = y / r;
+    c.bottom = (y - h) / r;
+    c.position.set(sa * 35 * Math.cos(b), 0.87 + 35 * Math.sin(b), ca * 35 * Math.cos(b));
+    c.lookAt(0, 0.87, 0);
+    c.updateProjectionMatrix();
+    c.updateMatrixWorld();
+  }
+  project([x, z]: Point, y: number): Point {
+    const p = this.scratch.set(x, y, z).project(this.camera);
+    return [(p.x + 1) * this.width * 0.5, (1 - p.y) * this.height * 0.5];
+  }
+  center(i: number) {
+    const v = this.pads[i].group.position;
+    return this.project([v.x, v.z], this.plants[i] ? 0.91 : 0.4);
+  }
+  hit(x: number, y: number) {
+    let best = -1,
+      minimum = Math.max(23, this.scale * 1.08);
+    this.pads.forEach(({ group }, i) => {
+      for (const h of this.plants[i] ? [0.39, 0.96, 1.51] : [0.4]) {
+        const d = dist(this.project([group.position.x, group.position.z], h), [x, y]);
+        if (d < minimum) {
+          best = i;
+          minimum = d;
+        }
+      }
+    });
+    return best;
+  }
+  effect(event: Effect) {
+    if (event.type === "shot") {
+      const p = this.plants[event.plot];
+      if (p) {
+        p.recoil = 1;
+        p.angle = Math.atan2(
+          event.target[0] - p.group.position.x,
+          event.target[1] - p.group.position.z,
+        );
+      }
+    }
+    this.effects.push({
+      age: 0,
+      duration: event.type === "shot" ? 0.37 : event.type === "gust" ? 0.63 : 0.76,
+      event,
+    });
+  }
+  private sync(g: Garden, dt: number, selected: number, preview: Plant | null) {
+    const { time: t, yaw: a } = this;
+    this.world!.mill.rotation.z = t * 0.87 + 1.05;
+    this.glow.visible = selected !== -1;
+    const active = preview ?? g.state.beds[selected];
+    this.field.visible = this.range.visible = !!active;
+    if (selected !== -1) {
+      const [x, z] = g.map.plots[selected];
+      this.glow.position.set(x, 0.169, z);
+      this.glow.scale.setScalar(1.047 + 0.041 * Math.sin(t * 6));
+      if (active) {
+        for (const obj of [this.field, this.range]) {
+          obj.position.set(x, 0.108, z);
+          obj.scale.setScalar(stats(active).range);
+        }
+        this.field.material.color.setHex(accent[active.kind]);
+      }
+    }
+    g.state.beds.forEach((plant, i) => {
+      const { mark } = this.pads[i];
+      mark.visible = !plant;
+      mark.position.y = 0.054 * Math.sin(t * 3 + i);
+      mark.rotation.y = a;
+      let p = this.plants[i];
+      const key = plant ? plant.kind * 3 + plant.tier : -1;
+      if (p && p.key !== key) {
+        dispose(p.group);
+        p = this.plants[i] = null;
+      }
+      if (!plant) return;
+      if (!p) {
+        p = this.plants[i] = { ...flower(plant), key, recoil: 0, angle: a };
+        p.group.position.copy(this.pads[i].group.position);
+        this.scene.add(p.group);
+      }
+      p.recoil = Math.max(0, p.recoil - dt * 2.1);
+      const angle = p.recoil > 0 ? p.angle : a + Math.sin(i + t * 1.7) * 0.29;
+      const rot = p.face.rotation;
+      if (!p.group.userData.oriented) {
+        rot.y = a;
+        p.group.userData.oriented = true;
+      }
+      rot.y += Math.atan2(Math.sin(angle - rot.y), Math.cos(angle - rot.y)) * Math.min(1, dt * 16);
+      rot.x = -this.pitch * 0.67 + 0.19 * p.recoil;
+      rot.z = Math.sin(i * 4 + t * 2) * 0.115;
+      p.face.position.y = 1.48 + Math.sin(i + t * 3) * 0.064;
+      p.face.scale.setScalar((plant.tier ? 1.13 : 1) - 0.118 * p.recoil ** 7);
+    });
+    const activeIds = new Set(g.enemies.map((b) => b.id));
+    for (const [id, v] of this.bugs) {
+      if (activeIds.has(id)) continue;
+      this.bugs.delete(id);
+      v.group.visible = false;
+      this.pool[v.group.userData.kind as number].push(v);
+    }
+    for (const b of g.enemies) {
+      let v = this.bugs.get(b.id);
+      if (!v) {
+        v = this.pool[b.kind].pop();
+        if (!v) {
+          v = { ...enemy(b.kind), halo: new T.Mesh(this.halo, this.frost) };
+          v.halo.rotation.x = -pi / 2;
+          v.halo.position.y = 0.115;
+          v.group.add(v.halo);
+          v.group.userData.kind = b.kind;
+          this.scene.add(v.group);
+        }
+        this.bugs.set(b.id, v);
+      }
+      v.group.visible = true;
+      v.halo.visible = b.cold > 0;
+      const [x, z] = b.pos,
+        [X, Z] = g.trail.point(b.distance + 0.13);
+      v.group.position.set(x, 0.03, z);
+      v.group.rotation.y = Math.atan2(X - x, Z - z);
+      v.group.scale.setScalar(sizes[b.kind]);
+      v.body.rotation.z = 0.108 * Math.sin(b.distance * 11);
+      v.body.position.y = 0.045 * Math.abs(Math.sin(b.distance * 7));
+    }
+  }
+  draw(g: Garden, dt: number, selected: number, preview: Plant | null) {
+    this.time += dt;
+    this.sync(g, dt, selected, preview);
+    this.renderer.render(this.scene, this.camera);
+    const c = this.ctx,
+      u = this.scale;
+    c.clearRect(0, 0, this.width, this.height);
+    c.lineCap = "round";
+    const line = (from: Point, to: Point, width: number, color: string) => {
+      c.beginPath();
+      c.moveTo(...from);
+      c.lineTo(...to);
+      c.strokeStyle = color;
+      c.lineWidth = width;
+      c.stroke();
+    };
+    if (selected >= 0) {
+      const plant = preview ?? g.state.beds[selected];
+      const coord = g.map.plots[selected];
+      if (plant)
+        g.state.beds.forEach((other, i) => {
+          if (
+            i !== selected &&
+            other &&
+            plant.kind !== other.kind &&
+            dist(g.map.plots[i], coord) <= 4
+          ) {
+            c.setLineDash([u * 0.07, u * 0.14]);
+            line(
+              this.project(coord, 0.55),
+              this.project(g.map.plots[i], 0.55),
+              Math.max(2, u * 0.057),
+              "#fff579",
+            );
+            c.setLineDash([]);
+          }
+        });
+    }
+    for (const b of g.enemies) {
+      if (b.hp === b.max && b.kind !== 3) continue;
+      const [x, y] = this.project(b.pos, 1.16 * sizes[b.kind]);
+      const w = Math.max(15, u * sizes[b.kind] * 0.78);
+      const h = Math.max(3, u * 0.078);
+      line([x - w / 2, y], [x + w / 2, y], h + 3, "#34203d");
+      line(
+        [x - w / 2, y],
+        [x + w * (b.hp / b.max - 0.5), y],
+        h,
+        b.cold ? "#88faff" : b.hp < b.max * 0.25 ? "#ff665d" : "#b4ef52",
+      );
+    }
+    for (const fx of this.effects) {
+      const e = fx.event,
+        f = fx.age / fx.duration;
+      fx.age += dt;
+      c.globalAlpha = Math.min(1, 2 * (1 - f));
+      if (e.type === "shot") {
+        const [x, y] = this.project(g.map.plots[e.plot], 1.54);
+        const [X, Y] = this.project(e.target, 0.4);
+        const k = Math.min(f * 3.2, 1),
+          color = "#" + petal[e.kind].toString(16);
+        if (k < 1) {
+          const xy = (r: number): Point => [
+            x + (X - x) * r,
+            y + (Y - y) * r - Math.sin(r * pi) * u * 0.56,
+          ];
+          line(xy(Math.max(0, k - 0.23)), xy(k), u * 0.117, color);
+          line(xy(k), xy(k + 0.01), u * 0.245, "#fffad7");
+        } else {
+          c.strokeStyle = color;
+          c.lineWidth = u * 0.064 * (1 - f) + 0.76;
+          c.beginPath();
+          c.ellipse(
+            X,
+            Y,
+            u * (e.area || 0.34) * f,
+            u * (e.area || 0.34) * f * Math.sin(this.pitch),
+            0,
+            0,
+            2 * pi,
+          );
+          c.stroke();
+        }
+      } else if (e.type === "gust") {
+        for (let n = 0; n < 13; n++) {
+          const [x, y] = this.project(g.trail.point(Math.max(0, g.trail.length * (n / 12) - f * 4)), 1);
+          c.beginPath();
+          c.arc(x, y, u * f * 1.74, -f * 10, -f * 10 + 4);
+          c.strokeStyle = "#e9fffd";
+          c.lineWidth = 3;
+          c.stroke();
+        }
+      } else {
+        const [x, y] = this.project(e.point, 0.77);
+        const positive = e.type === "pop";
+        const color = positive ? "#ffed5c" : "#ff7b76";
+        c.fillStyle = color;
+        for (let i = 0; i < 7; i++) {
+          const a = i * tau7;
+          c.beginPath();
+          c.arc(
+            x + Math.sin(a) * u * f,
+            y + Math.cos(a) * u * f - u * 0.46 * f,
+            0.098 * u * (1 - f),
+            0,
+            pi * 2,
+          );
+          c.fill();
+        }
+        c.textAlign = "center";
+        c.font = Math.max(16, Math.min(27, u * 0.384)) + "px 'Changa One'";
+        c.strokeStyle = "#432535";
+        c.lineWidth = 3;
+        const text = (positive ? "+" : "−") + e.count;
+        c.strokeText(text, x, y - u * (f + 0.25));
+        c.fillText(text, x, y - u * (f + 0.25));
+      }
+    }
+    c.globalAlpha = 1;
+    this.effects = this.effects.filter((f) => f.age < f.duration);
+  }
+}
+const tau7 = (2 * Math.PI) / 7;

@@ -1,7 +1,7 @@
 import { build } from "esbuild";
 import { copyFileSync, globSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { library, readGame, type Game } from "./arcade/catalog.ts";
+import { shelves, library, readGame, type Game } from "./arcade/catalog.ts";
 import { metadata, origin, sitemap, sky } from "./arcade/discovery.ts";
 
 const read = (path: string) => readFileSync(path, "utf8");
@@ -11,7 +11,8 @@ const games = globSync("games/*/game.json")
     const slug = basename(dirname(path));
     return readGame(slug, JSON.parse(read(path)));
   });
-const catalog = [sky, ...games];
+const { latest, more } = shelves(games);
+const catalog = [sky, ...latest, ...more];
 const entries: Record<string, string> = {
   game: "src/main.ts",
   arcade: "arcade/main.ts",
@@ -26,11 +27,17 @@ for (const { slug } of games) {
 const bundle = await build({
   entryPoints: entries,
   bundle: true,
+  metafile: true,
   write: false,
   minify: true,
   target: "es2020",
   outdir: "dist",
-  loader: { ".woff2": "dataurl", ".svg": "dataurl", ".png": "dataurl", ".jpg": "dataurl" },
+  loader: {
+    ".woff2": "dataurl",
+    ".svg": "dataurl",
+    ".png": "dataurl",
+    ".jpg": "dataurl",
+  },
 });
 function asset(name: string) {
   const file = bundle.outputFiles.find((item) => item.path === resolve("dist", name));
@@ -38,14 +45,7 @@ function asset(name: string) {
   return file.text;
 }
 
-function page(
-  path: string,
-  markup: string,
-  css: string,
-  script: string,
-  licenses: string[],
-  game?: Game,
-) {
+function page(path: string, markup: string, css: string, script: string, game?: Game) {
   if (!markup.includes("<!--style-->") || !markup.includes("<!--script-->")) {
     throw new Error(`Missing style or script placeholder for ${path}`);
   }
@@ -55,6 +55,9 @@ function page(
       "<!--script-->",
       () => "<script>" + asset(script).replaceAll("</script", "<\\/script") + "</script>",
     );
+  const inputs = Object.keys(bundle.metafile.outputs[`dist/${script}`].inputs);
+  const usesThree = inputs.some((path) => path.includes("node_modules/three/"));
+  const licenses = usesThree ? ["three", ...fonts] : fonts;
   const credits = licenses.map((name) => read("node_modules/" + name + "/LICENSE")).join("\n");
   writeFileSync(path, html + "\n<!--\n" + credits.replaceAll("--", "- -") + "\n-->");
 }
@@ -71,7 +74,6 @@ for (const game of games) {
     read(`${source}/index.html`),
     `${slug}/styles.css`,
     `${slug}/main.js`,
-    fonts,
     game,
   );
 }
@@ -81,16 +83,8 @@ page(
   read("arcade/index.html").replace("<!--library-->", () => library(games)),
   "styles.css",
   "arcade.js",
-  fonts,
 );
-page(
-  "site/sky-rush/index.html",
-  read("src/index.html"),
-  "ui.css",
-  "game.js",
-  ["three", ...fonts],
-  sky,
-);
+page("site/sky-rush/index.html", read("src/index.html"), "ui.css", "game.js", sky);
 writeFileSync("site/sitemap.xml", sitemap(catalog));
 writeFileSync(
   "site/robots.txt",

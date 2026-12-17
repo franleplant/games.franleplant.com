@@ -31,7 +31,7 @@ export function metadata(games: Game[], game?: Game) {
     : "Franleplant Arcade | Free browser games for mobile and desktop";
   const description = game
     ? `${game.description} Play free on mobile or desktop.`
-    : "Pick a free browser game. Race a plane, solve pond puzzles, lead a fleet, dash across rooftops or invite a friend to a two-player raft duel.";
+    : "Play free browser games on mobile and desktop. Try 3D mini golf, garden tower defense, platform adventures, air racing, puzzles and two-player raft duels.";
   const schema = {
     "@context": "https://schema.org",
     name,

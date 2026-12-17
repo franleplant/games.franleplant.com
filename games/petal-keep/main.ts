@@ -1,5 +1,7 @@
+import { checkpoint as createCheckpoint } from "../../src/checkpoint.ts";
 import {
   Garden,
+  validPlan,
   stages,
   bugs,
   types,
@@ -126,10 +128,12 @@ function menu(index: number) {
       : action("locked", icon("lock") + " Clear " + stages[stage - 1].name, "primary", "disabled"));
   demo();
   view.load(game, true);
+  currentGarden.save();
 }
 function checkpoint() {
   book[stage].save = structuredClone(game.state);
   persist(stage);
+  currentGarden.save();
 }
 function launch(save?: Plan) {
   hideDialog();
@@ -436,6 +440,7 @@ function finishWave() {
   sound.chord(
     lost ? [330, 277, 220, 147] : won ? [392, 523, 659, 784, 1046, 1318] : [659, 784, 988],
   );
+  currentGarden.save();
   if (won || lost) popup(won ? "won" : "lost");
   else toast("Wave clear! +25 coins", 2100);
 }
@@ -912,6 +917,41 @@ function tick(stamp: number) {
   }
   view.draw(game, shopping && game.phase === "battle" ? 0 : dt, cursor, preview);
 }
+const currentGarden = createCheckpoint("petal-keep", () =>
+  atHome || !["plan", "battle"].includes(game.phase)
+    ? null
+    : {
+        garden: game.snapshot(),
+        speed,
+        history,
+        start: book[stage].save,
+      },
+);
+function resumeGarden() {
+  const data = currentGarden.initial;
+  if (!data) return false;
+  const restored = Garden.resume(data.garden);
+  if (
+    !restored ||
+    !Array.isArray(data.history) ||
+    !data.history.every((p) => validPlan(p) && p.stage === restored.state.stage) ||
+    JSON.stringify(data.start) !== JSON.stringify(book[restored.state.stage].save)
+  )
+    return false;
+  stage = restored.state.stage;
+  if (!unlocked()) return false;
+  atHome = false;
+  game = restored;
+  game.emit = effect;
+  document.body.className = "";
+  speed = data.speed === 2 ? 2 : 1;
+  history = data.history;
+  cancelShop();
+  view.load(game, false);
+  view.draw(game, 0, cursor, null);
+  if (game.phase === "battle") popup("pause");
+  return true;
+}
 drawAudio();
-menu(stage);
+if (!resumeGarden()) menu(stage);
 requestAnimationFrame(tick);

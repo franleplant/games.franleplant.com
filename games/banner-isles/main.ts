@@ -1,3 +1,4 @@
+import { checkpoint, fits, indexIn } from "../../src/checkpoint.ts";
 import { gameAudio, gameOutput, releaseGameAudio } from "../../src/audio-session.ts";
 import { shareButton } from "../../src/share.ts";
 import {
@@ -137,7 +138,48 @@ function guideMove(hover = -1) {
 function ships(n: number) {
   return n === 1 ? "1 ship" : n + " ships";
 }
+const match = checkpoint("banner-isles", () =>
+  busy
+    ? undefined
+    : winner(game) !== null
+      ? null
+      : { map: charts.indexOf(map), difficulty, game, previous, selected },
+);
+function restoreMatch() {
+  const data = match.initial;
+  if (!data || !indexIn(data.map, charts) || ![0, 1, 2].includes(data.difficulty)) return;
+  const chart = charts[data.map];
+  const valid = (p: Position) =>
+    fits(p, start(chart)) &&
+    p.side === 1 &&
+    p.islands.length === chart.initial.length &&
+    p.islands.every(
+      (i, j) =>
+        i?.kind === chart.initial[j].kind &&
+        [0, 1, 2].includes(i.owner) &&
+        Number.isSafeInteger(i.ships) &&
+        i.ships >= 0,
+    ) &&
+    p.used.every((i) => indexIn(i, p.islands)) &&
+    p.moves >= 0 &&
+    p.moves <= actions &&
+    p.round >= 1 &&
+    p.round <= rounds;
+  if (
+    !valid(data.game) ||
+    !Array.isArray(data.previous) ||
+    data.previous.length > actions ||
+    !data.previous.every(valid)
+  )
+    return;
+  map = chart;
+  difficulty = data.difficulty;
+  game = data.game;
+  previous = data.previous;
+  selected = indexIn(data.selected, game.islands) ? data.selected : -1;
+}
 function render() {
+  match.save();
   draw(map, game, selected, busy);
   const done = winner(game) !== null;
   get("blue").textContent = String(score(game, 1).count);
@@ -392,6 +434,7 @@ document.addEventListener("keydown", (e) => {
   else return;
   e.preventDefault();
 });
+restoreMatch();
 soundLabel();
 ocean();
 resize();

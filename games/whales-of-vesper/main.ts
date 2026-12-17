@@ -1,3 +1,4 @@
+import { checkpoint, fits } from "../../src/checkpoint.ts";
 import { Score } from "./audio.ts";
 import { Voyage, blank, clamp, loadSave, wrap, type Save, travelTime } from "./game.ts";
 import { renderer } from "./render.ts";
@@ -61,7 +62,9 @@ function settings() {
   el("scheme").title = lock ? "Switch to drag look" : "Switch to mouse lock";
   el("teaching").textContent = touch
     ? "Left thumb to walk   ·   Swipe to look   ·   Tap to use"
-    : "WASD to walk   ·   " + (lock ? "Mouse to look" : "Drag to look") + "   ·   Click or E to interact";
+    : "WASD to walk   ·   " +
+      (lock ? "Mouse to look" : "Drag to look") +
+      "   ·   Click or E to interact";
 }
 settings();
 function setMenu() {
@@ -141,7 +144,7 @@ function store(s: Save) {
   save = s;
   write("voyage", JSON.stringify(s));
 }
-function play(s?: Save) {
+function play(s?: Save, restoring = false) {
   Object.assign(game, new Voyage(s), {
     riding: undefined,
     dial: undefined,
@@ -151,14 +154,16 @@ function play(s?: Save) {
   });
   if (!s) store(game.snapshot());
   if (s && s.end < 0) game.notice("Checkpoint loaded  ·  open Log for the transcript", 3);
-  resume();
+  if (!restoring) resume();
 }
 start.onclick = () => play(save);
 el("new").onclick = () => panel("reset");
 el("journal").onclick = () => panel("journal");
 el("pause").onclick = () => panel("pause");
 function button(id: string, label: string, primary = false) {
-  return '<button id="' + id + '" ' + (primary ? 'class="primary"' : "") + ">" + label + "</button>";
+  return (
+    '<button id="' + id + '" ' + (primary ? 'class="primary"' : "") + ">" + label + "</button>"
+  );
 }
 const back = button("back", "Resume", true);
 function escapeHTML(t: string) {
@@ -175,7 +180,8 @@ function panel(which: Exclude<typeof screen, "play" | "menu">) {
   overlay.className = which === "end" ? "ending" : "";
   unlock();
   if (which !== "end") audio.stop();
-  const title = "<small>" + roman[game.chapter] + " &nbsp; / &nbsp; " + chapters[game.chapter] + "</small>";
+  const title =
+    "<small>" + roman[game.chapter] + " &nbsp; / &nbsp; " + chapters[game.chapter] + "</small>";
   const controls = touch
     ? "Left thumb to walk. Push fully to sprint. Swipe to look. Tap objects or use the centre reticle. Find turns toward the next objective."
     : "WASD move · Shift sprint · Space jump · Mouse or arrows look · E / click interact or fire · Q / right click reel · F face target · Tab skip line · J log · P pause · M sound · L mouse mode";
@@ -222,11 +228,19 @@ function panel(which: Exclude<typeof screen, "play" | "menu">) {
       ["East terrace", "Garden behind the east mirror", "North of the junction", "High west islet"]
         .map(
           (name, i) =>
-            "<p>" + (game.has("r" + i) ? "◆" : "◇") + " &nbsp; " + roman[i] + " &nbsp; " + name + "</p>",
+            "<p>" +
+            (game.has("r" + i) ? "◆" : "◇") +
+            " &nbsp; " +
+            roman[i] +
+            " &nbsp; " +
+            name +
+            "</p>",
         )
         .join("") +
       '</div><div class="logbook">' +
-      game.diary.map(([a, b]) => "<p><b>" + escapeHTML(a) + "</b><br>" + escapeHTML(b) + "</p>").join("") +
+      game.diary
+        .map(([a, b]) => "<p><b>" + escapeHTML(a) + "</b><br>" + escapeHTML(b) + "</p>")
+        .join("") +
       '</div></div><div class="buttons">' +
       back +
       button("settings", "Settings") +
@@ -361,7 +375,8 @@ function face() {
     game.notice("Aim at " + assist.name + "  ·  Aim assist in Pause", 1.25);
     assist = undefined;
   }
-  if (assist) game.notice(assist.name + "  ·  " + Math.ceil(distance(game.camera, assist)) + " m", 0.96);
+  if (assist)
+    game.notice(assist.name + "  ·  " + Math.ceil(distance(game.camera, assist)) + " m", 0.96);
 }
 function look(dx: number, dy: number) {
   if (game.dial) {
@@ -454,7 +469,12 @@ canvas.onpointerdown = (e) => {
     return;
   }
   canvas.setPointerCapture(e.pointerId);
-  if (touch && e.clientX < innerWidth * 0.39 && e.clientY > innerHeight * 0.52 && joystick.id === -1) {
+  if (
+    touch &&
+    e.clientX < innerWidth * 0.39 &&
+    e.clientY > innerHeight * 0.52 &&
+    joystick.id === -1
+  ) {
     joystick.id = e.pointerId;
     el("base").style.left = e.clientX - el("base").offsetWidth / 2 + "px";
     el("base").style.bottom = innerHeight - e.clientY - el("base").offsetHeight / 2 + "px";
@@ -564,7 +584,10 @@ function guide() {
     for (const q of game.island.props) {
       if (!game.active(q) || q === target) continue;
       const dist = distance(game.camera, q);
-      if (q.kind === "hook" && (dist > game.range(q) || Math.hypot(q.x - game.pos.x, q.z - game.pos.z) < 3))
+      if (
+        q.kind === "hook" &&
+        (dist > game.range(q) || Math.hypot(q.x - game.pos.x, q.z - game.pos.z) < 3)
+      )
         continue;
       const { x, y, front } = view.project(q);
       if (!front || x < 20 || x > innerWidth - 20 || y < 32 || y > innerHeight - 40) {
@@ -598,7 +621,8 @@ function guide() {
         text + (q === next && dist > 4 ? " · " + Math.ceil(dist) + " m" : ""),
       );
     }
-  for (let i = count; i < marks.children.length; i++) (marks.children[i] as HTMLElement).hidden = true;
+  for (let i = count; i < marks.children.length; i++)
+    (marks.children[i] as HTMLElement).hidden = true;
   el("reticle").hidden = !open;
   el("reticle").className = target ? "ready" : "";
   const action = el("action");
@@ -622,9 +646,13 @@ function guide() {
     const sc = el("scale");
     const err = wrap(d.angle - d.target);
     (sc.firstElementChild as HTMLElement).style.left = mirror ? "50%" : d.target + "%";
-    (sc.lastElementChild as HTMLElement).style.left = (mirror ? 50 + (err * 50) / Math.PI : d.angle) + "%";
+    (sc.lastElementChild as HTMLElement).style.left =
+      (mirror ? 50 + (err * 50) / Math.PI : d.angle) + "%";
     (sc.firstElementChild as HTMLElement).style.width = mirror ? "4.2%" : "10%";
-    label("guide", touch ? "Drag sideways to turn" : "Drag or use A / D  ·  Hold the needle in gold");
+    label(
+      "guide",
+      touch ? "Drag sideways to turn" : "Drag or use A / D  ·  Hold the needle in gold",
+    );
     el("lockBar").style.width = Math.min(100, d.lock * 157) + "%";
   }
   label("use", d ? "Back" : target?.kind === "hook" ? "Reel" : "Use");
@@ -652,7 +680,10 @@ function hud() {
           "</i>",
       )
       .join(" ");
-  if (game.island.props.some((q) => q.kind === "exit" && game.active(q)) && !game.has("r" + game.chapter))
+  if (
+    game.island.props.some((q) => q.kind === "exit" && game.active(q)) &&
+    !game.has("r" + game.chapter)
+  )
     s = "Sounding still here  ·  Open Log for a clue";
   if (game.chain.left > 0)
     s = "Pins  " + game.chain.next + " / 3 &nbsp; · &nbsp; " + game.chain.left.toFixed(1) + " s";
@@ -688,7 +719,11 @@ function controls() {
   const u = blank();
   u.forward = pressed("KeyW") - pressed("KeyS") - joystick.y;
   u.right = pressed("KeyD") - pressed("KeyA") + joystick.x;
-  u.run = !!(pressed("ShiftLeft") || pressed("ShiftRight") || Math.hypot(joystick.x, joystick.y) > 0.84);
+  u.run = !!(
+    pressed("ShiftLeft") ||
+    pressed("ShiftRight") ||
+    Math.hypot(joystick.x, joystick.y) > 0.84
+  );
   u.jump = jump;
   jump = false;
   u.turn = u.right + pressed("ArrowRight") - pressed("ArrowLeft");
@@ -755,5 +790,57 @@ function lookByKeys(dt: number) {
   game.yaw += x * dt * 2.08 * sensitivity;
   game.pitch = clamp(game.pitch + y * dt * 1.49 * sensitivity, -1.39, 1.39);
 }
-frame(performance.now());
+const voyage = checkpoint("whales-of-vesper", () => {
+  if (screen === "menu" || (screen === "reset" && fromMenu) || game.end >= 0) return null;
+  const state = game.snapshot();
+  if (game.grounded && !game.riding && !game.transit && (!game.stormOn || game.sheltered)) {
+    state.checkpoint = { ...game.pos };
+    state.yaw = game.yaw;
+    if (!loadSave(JSON.stringify(state))) return undefined;
+  }
+  return {
+    state,
+    pitch: game.pitch,
+    queue: game.queue,
+    remaining: game.speechTime,
+    song: game.song,
+    deaths: game.deaths,
+  };
+});
+function restoreVoyage() {
+  const d = voyage.initial;
+  if (
+    !d ||
+    !save ||
+    save.end >= 0 ||
+    !fits(d, { pitch: 0, queue: [], remaining: 0, song: 0, deaths: 0 })
+  )
+    return;
+  const state = loadSave(JSON.stringify(d.state));
+  if (
+    !state ||
+    save.chapter !== state.chapter ||
+    state.end >= 0 ||
+    !save.flags.every((flag) => state.flags.includes(flag))
+  )
+    return;
+  play(state, true);
+  game.pitch = clamp(d.pitch, -1.39, 1.39);
+  game.deaths = d.deaths;
+  game.song = clamp(Math.floor(d.song), 0, game.songNotes.length);
+  if (
+    d.queue.every(
+      (l) => Array.isArray(l) && l.length === 2 && l.every((s) => typeof s === "string"),
+    )
+  ) {
+    game.queue = d.queue;
+    game.speechTime = d.remaining;
+  }
+  // Recover still returns to the authored safe point, even after a mid-deck refresh.
+  game.checkpoint = { ...save.checkpoint };
+  game.face = save.yaw;
+  panel("pause");
+}
 setMenu();
+restoreVoyage();
+frame(performance.now());

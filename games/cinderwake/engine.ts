@@ -186,12 +186,16 @@ export const xpGoal = (s: Run) => 40 + s.level * 15;
 export const damageScale = (s: Run) =>
   1 + 0.067 * (s.level - 1) + 0.12 * s.power;
 export const stepTime = (s: Run) => 1.35 * 0.8 ** s.bag[6];
+export const drawReady = 0.96;
+export const drawReach = (s: Run) =>
+  weapons[s.weapon].reach + 1 + 0.5 * s.bag[12];
 export const drawTime = (s: Run) => 0.57 * 0.86 ** s.bag[4];
 export const shopCosts = [35, 60, 65, 65, 65];
 export const priceAt = (s: Run, index: number) =>
   shopCosts[index] + (index === 1 ? s.hones * 35 : 0);
 export type EventKind =
   | "cut"
+  | "ready"
   | "spark"
   | "number"
   | "flame"
@@ -1152,13 +1156,15 @@ export class Game {
     const was = p.draw;
     if (input.draw) p.draw = Math.min(1, p.draw + dt / drawTime(s));
     else p.draw = 0;
-    const charged = !input.draw && was >= 0.96;
+    if (was < drawReady && p.draw >= drawReady)
+      this.emit("ready", p, "", 0, 1.2);
+    const charged = !input.draw && was >= drawReady;
     const inReach = target && dist(p, target) <= w.reach + target.r;
     if (!input.draw && (charged || (p.swing <= 0 && inReach))) {
       if (p.chain <= 0) p.combo = 0;
       p.combo = charged ? 3 : (p.combo % 3) + 1;
       const finisher = p.combo === 3;
-      const radius = w.reach + (charged ? 1 + 0.5 * b[12] : 0),
+      const radius = charged ? drawReach(s) : w.reach,
         arc = charged ? pi : w.arc + (finisher ? 0.45 : 0);
       p.angle =
         target && dist(p, target) < radius + target.r

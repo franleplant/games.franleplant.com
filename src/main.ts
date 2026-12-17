@@ -1,9 +1,11 @@
+import { checkpoint, indexIn } from "./checkpoint.ts";
 import * as T from "three";
 import { V, clamp, lerp, damp } from "./mesh.ts";
 import { makePlane } from "./plane.ts";
 import { skies } from "./skies.ts";
 import { makeOcean } from "./ocean.ts";
 import { makeWorld } from "./islands.ts";
+import { placeGate } from "./courses.ts";
 import { createRace, raceArt, advance, courses } from "./race.ts";
 
 import * as audio from "./sound.ts";
@@ -34,7 +36,14 @@ const light = new T.DirectionalLight(0xfff1ce, 2.31),
   ambient = new T.HemisphereLight(0xfffcfe, 0x97c6ec, 1.84);
 light.castShadow = true;
 light.shadow.mapSize.set(2048, 2048);
-Object.assign(light.shadow.camera, { left: -76, right: 76, top: 76, bottom: -76, near: 2, far: 400 });
+Object.assign(light.shadow.camera, {
+  left: -76,
+  right: 76,
+  top: 76,
+  bottom: -76,
+  near: 2,
+  far: 400,
+});
 light.shadow.camera.updateProjectionMatrix();
 light.shadow.normalBias = 0.075;
 light.shadow.bias = -0.00018;
@@ -130,6 +139,7 @@ function show(name: Screen) {
   screen = name;
   input.reset();
   setScreen(screen, race);
+  flight.save();
   audio.audioUpdate(false, race);
 }
 function fresh() {
@@ -207,9 +217,101 @@ el("home").onclick = menu;
 find(".next").onclick = () => change(1);
 find(".previous").onclick = () => change(-1);
 updateSound();
+const flight = checkpoint("sky-rush", () => {
+  if (screen === "menu" || screen === "help") return { level, run: null };
+  if (screen === "finish") return null;
+  const {
+    elapsed,
+    penalty,
+    boost,
+    exhausted,
+    vx,
+    vy,
+    speed,
+    stage,
+    hits,
+    perfect,
+    streak,
+    longest,
+  } = race;
+  const { x, y, z } = race.pos;
+  return {
+    level,
+    run: {
+      elapsed,
+      penalty,
+      boost,
+      exhausted,
+      vx,
+      vy,
+      speed,
+      stage,
+      hits,
+      perfect,
+      streak,
+      longest,
+      x,
+      y,
+      z,
+      intro,
+    },
+  };
+});
+const prior = flight.initial;
 const initial = Number(new URLSearchParams(location.search).get("course")) - 1;
 el("arcade").hidden = location.protocol === "file:";
-changeCourse(Number.isInteger(initial) && courses[initial] ? initial : 0);
+changeCourse(
+  indexIn(initial, courses) ? initial : indexIn(prior?.level, courses) ? prior.level : 0,
+);
+restoreFlight();
+function restoreFlight() {
+  if (prior?.level === level && prior.run) {
+    const { x, y, z, intro: remaining, ...data } = prior.run;
+    if (
+      indexIn(data.stage, race.gates) &&
+      [
+        x,
+        y,
+        z,
+        remaining,
+        data.elapsed,
+        data.penalty,
+        data.boost,
+        data.vx,
+        data.vy,
+        data.speed,
+        data.hits,
+        data.perfect,
+        data.streak,
+        data.longest,
+      ].every(Number.isFinite) &&
+      typeof data.exhausted === "boolean" &&
+      z >= race.gates[data.stage].z &&
+      z <= 0
+    ) {
+      for (const key of [
+        "elapsed",
+        "penalty",
+        "boost",
+        "vx",
+        "vy",
+        "speed",
+        "stage",
+        "hits",
+        "perfect",
+        "streak",
+        "longest",
+      ] as const)
+        race[key] = data[key];
+      race.pos.set(x, y, z);
+      race.exhausted = data.exhausted;
+      intro = remaining;
+      if (race.course.motion)
+        race.gates.forEach((g, i) => placeGate(g, race.course, i, race.elapsed));
+      pause();
+    }
+  }
+}
 function crossing(event: Crossing) {
   art.flash(event);
   if (event.finished) {

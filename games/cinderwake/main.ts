@@ -3,6 +3,7 @@ import {
   journey,
   restore,
   stepTime,
+  drawReady,
   cost,
   type Mode,
   type Run,
@@ -146,6 +147,7 @@ function saveRecord() {
 }
 function wipe() {
   keys.clear();
+  game.s.p.draw = 0;
   drag = null;
   tapDirection = undefined;
   step = nova = mouseDraw = false;
@@ -273,6 +275,15 @@ function active() {
 }
 function go(next: Screen) {
   const was = homeScene();
+  if (
+    next === "pause" ||
+    next === "map" ||
+    next === "photo" ||
+    next === "guide"
+  ) {
+    sound.active = false;
+    sound.volume();
+  }
   screen = next;
   scene.photo = next === "photo";
   orbit = null;
@@ -280,6 +291,7 @@ function go(next: Screen) {
   lag = 0;
   frames.clear();
   if (was !== homeScene()) scene.first = true;
+  if (was && next === "play" && saved) write("exited", null);
   const html = menu();
   if (html) grace = performance.now() + 160;
   menus.innerHTML = html;
@@ -380,6 +392,7 @@ function command(a: string) {
       go("play");
       break;
     case "home":
+      if (saved && !homeScene()) write("exited", saved.seed);
       go("home");
       break;
     case "records":
@@ -716,8 +729,8 @@ function hint(s: Run) {
       : "Press Space as red fills to counter.";
   if (s.kills < 10)
     return touch
-      ? "Hold Draw to charge. Release to launch foes."
-      : "Hold Shift to charge Draw. Release to launch foes.";
+      ? "Hold Draw. Release on white to launch foes in the ring."
+      : "Hold Shift. Release on white to launch foes in the ring.";
   return "";
 }
 function update() {
@@ -727,7 +740,7 @@ function update() {
   for (const [id, r] of [
     ["step", 1 - p.step / stepTime(s)],
     ["sun", p.fire / cost(s)],
-    ["blade", p.draw],
+    ["blade", p.draw / drawReady],
   ] as const) {
     const node = $("#" + id);
     node.style.setProperty("--amount", Math.round(clamp(r, 0, 1) * 100) + "%");
@@ -889,29 +902,37 @@ function frame(now: number) {
       }
     }
   }
-  for (const f of game.fx.splice(0)) {
+  const effects = game.fx.splice(0);
+  for (const f of effects) {
     if (f.kind === "note" || f.kind === "boss") notify(f.value);
     if (f.kind === "hurt") {
       $("#pain").animate([{ opacity: 0.88 }, { opacity: 0 }], {
         duration: 480,
       });
     }
-    if (!title) scene.fx(f);
-    sound.fx(f);
   }
-  sound.tick(
-    title ? 0 : s.act,
-    active() && s.encounter >= 0,
-    active() && s.encounter === 6,
-  );
+  sound.playFrame(effects);
+  if (active() || title)
+    sound.tick(
+      title ? 0 : s.act,
+      active() && s.encounter >= 0,
+      active() && s.encounter === 6,
+    );
   scene.draw(
     title ? titleRun : active() ? frames.sample(s, lag * 60) : s,
     dt,
     title,
     !active() && !title,
+    effects,
   );
   if (active()) signs();
   requestAnimationFrame(frame);
 }
-go("home");
+go(
+  saved && saved.seed !== read("exited")
+    ? saved.panel
+      ? "play"
+      : "pause"
+    : "home",
+);
 requestAnimationFrame(frame);

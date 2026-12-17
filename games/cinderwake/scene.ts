@@ -27,9 +27,16 @@ import {
   type Vec,
   type World,
 } from "./world.ts";
-import { seals, type Run, type Enemy, type FX } from "./engine.ts";
+import {
+  drawReady,
+  drawReach,
+  seals,
+  type Run,
+  type Enemy,
+  type FX,
+} from "./engine.ts";
 
-import { Motion } from "./motion.ts";
+import { anticipation, Motion, strikePose } from "./motion.ts";
 const down = new T.Vector3(0, -1, 0),
   delta = new T.Vector3();
 function bone(mesh: T.Mesh, start: T.Vector3, end: T.Vector3) {
@@ -552,17 +559,17 @@ export class Scene {
     shadow.scale.setScalar(size * 0.74);
     halo.visible = !title && (!e || e.elite || k >= 5);
     halo.scale.setScalar(size * 0.82);
-    const angle = title ? -0.36 : p.angle;
+    const prepare = !e && !title ? anticipation(s) : undefined;
+    const angle = title ? -0.36 : (prepare?.angle ?? p.angle);
+    const wind = prepare?.lift ?? 0;
     a.advance(p, angle, size, dt);
     m.g.rotation.y = a.yaw;
     m.g.scale.setScalar(size);
     const stride = Math.hypot(a.forward, a.across);
     const cycle = a.travel * tau;
     const swing = Math.cos(cycle) * stride;
-    const progress = clamp(1 - p.anim / (e ? 0.31 : 0.27), 0, 1);
-    const cut = Math.sin(progress * pi) ** 2;
     const back = !e && s.p.combo === 2 ? -1 : 1;
-    const arc = Math.sin(progress * pi * 2) * Math.sin(progress * pi) * back;
+    const { extension: cut, arc } = strikePose(p.anim, e ? 0.31 : 0.27, back);
     const dash = a.dash;
     const breath = Math.sin(t * 3.55 + id);
     const lean =
@@ -578,7 +585,7 @@ export class Scene {
     m.body.position.set(0, height, 0);
     m.body.rotation.set(
       lean,
-      0.14 * swing + 0.71 * arc + 0.64 * a.pull,
+      0.14 * swing + 0.71 * arc + 0.64 * a.pull + 0.27 * wind,
       -0.12 * a.across - 0.105 * a.twist + 0.056 * swing,
       "YXZ",
     );
@@ -614,7 +621,7 @@ export class Scene {
     const hand = m.hands[1];
     hand.rotation.set(
       -0.08 + 0.39 * swing - 0.89 * a.pull - 0.47 * cut + 0.56 * dash,
-      0.62 * arc - 0.67 * cut,
+      0.62 * arc - 0.67 * cut + 0.32 * wind,
       0.065 + 0.29 * dash,
     );
     m.arm.position
@@ -622,7 +629,12 @@ export class Scene {
       .applyQuaternion(hand.quaternion)
       .add(hand.position);
     m.arm.rotation.set(
-      -0.24 - 0.92 * a.pull + 0.145 * swing + 0.19 * cut - 0.09 * dash,
+      -0.24 -
+        0.92 * a.pull -
+        0.24 * Math.abs(wind) +
+        0.145 * swing +
+        0.19 * cut -
+        0.09 * dash,
       (title ? 1.3 : 0.77 + 0.05 * breath + 0.33 * stride) * (1 - cut) +
         arc * 1.19 -
         0.37 * cut +
@@ -749,13 +761,34 @@ export class Scene {
     }
     for (const h of s.hazards) this.area(h, h.r, 1 - h.time / h.duration);
     const p = s.p;
+    if (p.draw > 0) {
+      const reach = drawReach(s),
+        ready = p.draw >= drawReady;
+      this.shape(
+        ring,
+        p,
+        0.16,
+        ready ? white : gold,
+        ready ? 0.84 : 0.22 + 0.33 * p.draw,
+      ).scale.setScalar(reach);
+      for (const e of s.enemies) {
+        if (e.hp > 0 && dist(p, e) <= reach + e.r)
+          this.shape(
+            ring,
+            e,
+            0.245,
+            ready ? white : gold,
+            ready ? 0.98 : 0.55,
+          ).scale.setScalar(e.r + 0.08);
+      }
+    }
     if (p.draw > 0 || p.parry > 0 || p.shield) {
       const c =
         p.parry > 0
           ? "#79ffff"
           : p.shield
             ? "#78ffbc"
-            : p.draw > 0.95
+            : p.draw >= drawReady
               ? white
               : gold;
       this.shape(ring, p, 0.17, c).scale.setScalar(1 + p.draw * 0.55);
@@ -855,7 +888,9 @@ export class Scene {
         this.flash(m, heavy ? 0.25 : 0.162, 0.16);
       }
     }
-    if (["wave", "boom", "counter", "step", "level", "break"].includes(k)) {
+    if (
+      ["wave", "boom", "counter", "step", "level", "break", "ready"].includes(k)
+    ) {
       const radius = n || 1.82,
         col =
           k === "counter" ? "#87ffff" : hostile || k === "boom" ? red : gold;
@@ -1003,8 +1038,11 @@ export class Scene {
     });
     c.globalAlpha = 1;
   }
-  draw(s: Run, dt: number, title = false, paused = false) {
+  draw(s: Run, dt: number, title = false, paused = false, effects: FX[] = []) {
     if (this.islands !== s.world) this.build(s);
+    // A fresh cut gets a full first frame even after a slow render.
+    this.particles(paused ? 0 : dt);
+    if (!title) for (const effect of effects) this.fx(effect);
     if (!paused) this.time += dt;
     const p = s.p,
       t = this.time,
@@ -1111,7 +1149,6 @@ export class Scene {
       if (id && !s.enemies.some((e) => e.id === id)) this.retire(id, tag);
     for (const e of s.enemies) this.animate(s, e, paused ? 0 : dt, title);
     this.danger(s);
-    this.particles(paused ? 0 : dt);
     this.r.render(this.scene, cam);
     this.ctx.clearRect(0, 0, this.width, this.height);
     if (!title && !this.photo) this.drawText(s, paused ? 0 : dt);

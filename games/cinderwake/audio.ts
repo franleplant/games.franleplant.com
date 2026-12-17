@@ -1,4 +1,8 @@
-import { gameAudio, releaseGameAudio } from "../../src/audio-session.ts";
+import {
+  gameAudio,
+  gameOutput,
+  releaseGameAudio,
+} from "../../src/audio-session.ts";
 import type { FX } from "./engine.ts";
 
 const scale = [0, 2, 3, 7, 9, 12, 14, 15, 19, 21];
@@ -19,20 +23,23 @@ export class Sound {
     try {
       const c = gameAudio();
       if (!c) return;
-      if (this.context !== c) {
+      if (!this.output || this.context !== c) {
         this.context = c;
         const out = (this.output = c.createGain());
         const limit = c.createDynamicsCompressor();
         out.gain.value = 0.48;
         out.connect(limit);
-        limit.connect(c.destination);
-        const buf = (this.noise = c.createBuffer(
-          1,
-          c.sampleRate * 0.55,
-          c.sampleRate,
-        ));
-        const data = buf.getChannelData(0);
-        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+        limit.connect(gameOutput(c));
+        if (!this.noise || this.noise.sampleRate !== c.sampleRate) {
+          const buf = (this.noise = c.createBuffer(
+            1,
+            c.sampleRate * 0.55,
+            c.sampleRate,
+          ));
+          const data = buf.getChannelData(0);
+          for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+        }
+        this.next = c.currentTime + 0.05;
         c.onstatechange = () => {
           if (c.state === "running") this.next = c.currentTime + 0.05;
         };
@@ -42,7 +49,10 @@ export class Sound {
     } catch {}
   }
   volume() {
-    if (!this.active || !this.enabled) releaseGameAudio();
+    if (!this.active || !this.enabled) {
+      releaseGameAudio();
+      this.output = undefined;
+    }
     if (this.context && this.output)
       this.output.gain.setTargetAtTime(
         this.enabled && this.active ? 0.48 : 0,
@@ -104,19 +114,72 @@ export class Sound {
     this.tone(f * 2.01, 0.46, v * 0.31, "sine", 0.99, d);
     this.tone(f * 3.003, 0.23, v * 0.21, "sine", 0.98, d);
   }
+  playFrame(events: FX[]) {
+    // Keep every visual, but play a single transient for simultaneous contacts.
+    const cues = new Map<string, FX>();
+    for (const f of events) {
+      if (["flame", "note", "number", "heal"].includes(f.kind)) continue;
+      const key = f.kind === "cut" && f.value === "foe" ? "hostile" : f.kind;
+      const prior = cues.get(key);
+      if (!prior || f.n > prior.n) cues.set(key, f);
+    }
+    for (const f of cues.values()) this.fx(f);
+  }
   fx(e: FX) {
-    if (!this.enabled || this.context?.state !== "running") return;
+    if (
+      !this.enabled ||
+      !this.active ||
+      !this.output ||
+      this.context?.state !== "running"
+    )
+      return;
     switch (e.kind) {
-      case "cut":
-        this.air(4700, 0.28, 0.55, 0.105);
-        this.tone(296, 0.17, 0.12, "triangle", 0.3);
+      case "ready":
+        this.tone(740, 0.22, 0.1, "sine", 1.18);
+        this.tone(1110, 0.27, 0.065, "sine", 1.05);
         break;
-      case "spark":
-        this.air(2800, 0.16, 0.48, 0.4);
-        this.tone(156, 0.18, 0.41, "sine", 0.36);
+      case "cut": {
+        const drawn = e.value === "draw",
+          end = e.value === "end",
+          reverse = e.value === "back";
+        const heavy = drawn || end;
+        this.air(
+          drawn ? 3100 : reverse ? 5500 : 4200,
+          heavy ? 0.32 : 0.18,
+          heavy ? 0.49 : 0.34,
+          0.14,
+        );
+        this.tone(
+          drawn ? 183 : end ? 234 : reverse ? 392 : 310,
+          heavy ? 0.23 : 0.13,
+          0.115,
+          "triangle",
+          0.34,
+        );
+        if (drawn) this.tone(987, 0.42, 0.105, "sine", 0.77);
+        break;
+      }
+      case "spark": {
+        const heavy = e.n > 8;
+        this.air(heavy ? 2900 : 3900, 0.11, 0.42, 0.32);
+        this.tone(
+          heavy ? 121 : 156,
+          heavy ? 0.25 : 0.14,
+          heavy ? 0.52 : 0.32,
+          "sine",
+          0.37,
+          0,
+          0.003,
+        );
+        this.tone(heavy ? 880 : 1190, 0.11, 0.075, "triangle", 0.82, 0, 0.002);
+        break;
+      }
+      case "fall":
+        this.air(920, 0.37, 0.28, 0.22);
+        this.tone(280, 0.4, 0.145, "triangle", 0.2);
         break;
       case "shot":
-        this.tone(564, 0.15, 0.074, "triangle", 0.51);
+        this.tone(e.n ? 784 : 512, 0.13, e.n ? 0.083 : 0.045, "triangle", 0.51);
         break;
       case "step":
         this.air(690, 0.33, 0.38, 4);
@@ -127,7 +190,7 @@ export class Sound {
       case "wave":
         this.tone(128, 0.55, 0.59, "sine", 0.19);
         this.air(830, 0.5, 0.79, 0.16);
-        if (e.kind === "wave") this.pluck(660, 0.13, 0.19);
+        if (e.kind === "wave") this.pluck(660, 0.025, 0.16);
         break;
       case "break":
       case "counter":
@@ -150,8 +213,9 @@ export class Sound {
   }
   tick(act: number, fight: boolean, boss: boolean) {
     const c = this.context;
-    if (!this.enabled || !this.active || c?.state !== "running") return;
-    if (this.next < c.currentTime - 0.3) this.next = c.currentTime + 0.04;
+    if (!this.enabled || !this.active || !this.output || c?.state !== "running")
+      return;
+    if (this.next < c.currentTime - 0.04) this.next = c.currentTime + 0.04;
     while (this.next < c.currentTime + 0.13) {
       const b = this.beat++,
         d = Math.max(0, this.next - c.currentTime);
@@ -163,8 +227,15 @@ export class Sound {
         this.tone(f * 1.501, 3.1, 0.048, "triangle", 0.998, d, 0.34);
       }
       if (b % 4 === 0 || (fight && [3, 6].includes(b % 8))) {
-        this.tone(b % 4 ? 143 : 96, 0.45, fight ? 0.24 : 0.11, "sine", 0.39, d);
-        this.air(484, 0.2, fight ? 0.17 : 0.065, 0.56, d);
+        this.tone(
+          b % 4 ? 143 : 96,
+          0.45,
+          fight ? 0.115 : 0.084,
+          "sine",
+          0.39,
+          d,
+        );
+        this.air(484, 0.2, fight ? 0.087 : 0.054, 0.56, d);
       }
       if (fight && b % 2) this.air(7500, 0.11, 0.071, 0.68, d);
       const deg = phrase[(b + act * 8) % 32];
@@ -172,7 +243,7 @@ export class Sound {
         this.pluck(
           root * 2 ** (scale[deg] / 12) * (b % 64 < 32 ? 2 : 1),
           d,
-          0.084,
+          fight ? 0.053 : 0.084,
         );
       else if (fight) this.pluck(f * (b % 2 ? 2 : 1), d, 0.058);
       this.next += boss ? 0.17 : fight ? 0.214 : 0.305;

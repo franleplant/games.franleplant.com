@@ -1,4 +1,4 @@
-import { clamp, dist, pi, turn, type Vec } from "./world.ts";
+import { bearing, clamp, dist, pi, turn, weapons, type Vec } from "./world.ts";
 import type { Enemy, Run, Shot } from "./engine.ts";
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -46,6 +46,46 @@ export class Frames {
   }
 }
 
+// Start turning and lifting the blade as the next target approaches reach.
+// This only changes the pose. Directional input and hit timing stay immediate.
+export function anticipation(s: Run) {
+  const p = s.p;
+  if (p.roll > 0 || p.anim > 0.1 || p.swing > 0.19) return;
+  let near: Enemy | undefined;
+  let gap = weapons[s.weapon].reach + 1.1;
+  for (const e of s.enemies) {
+    if (e.hp <= 0) continue;
+    const d = dist(p, e) - e.r;
+    if (d < gap) {
+      near = e;
+      gap = d;
+    }
+  }
+  if (!near) return;
+  const wind =
+    clamp((weapons[s.weapon].reach + 1.1 - gap) / 0.92, 0, 1) *
+    clamp((0.19 - p.swing) / 0.15, 0, 1);
+  return {
+    angle: p.angle + turn(p.angle, bearing(p, near)) * wind,
+    lift: p.draw ? 0 : wind * (p.chain > 0 && p.combo === 1 ? -1 : 1),
+  };
+}
+
+// Contact is the simulation event. The rest of the animation is follow-through.
+export function strikePose(
+  remaining: number,
+  duration: number,
+  direction: number,
+) {
+  const t = clamp(1 - remaining / duration, 0, 1);
+  const extension = (1 - t * t) ** 3;
+  const arc =
+    direction *
+    extension *
+    (0.22 - 1.15 * Math.sin((Math.min(t * 4, 1) * pi) / 2));
+  return { extension, arc };
+}
+
 export class Motion {
   x: number;
   z: number;
@@ -91,6 +131,7 @@ export class Motion {
         : p.attack
           ? 1 - p.attack.time / p.attack.duration
           : 0;
+    if (p.anim > 0 && !charge) this.pull = 0;
     this.pull += (charge - this.pull) * follow(dt, charge ? 19 : 32);
     this.slump +=
       (Number("stun" in p && p.stun > 0) - this.slump) * follow(dt, 16);

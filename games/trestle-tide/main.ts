@@ -1,3 +1,4 @@
+import { checkpoint, indexIn } from "../../src/checkpoint.ts";
 import {
   routes,
   regions,
@@ -1144,8 +1145,69 @@ function loop(now: number) {
     view.economize();
   requestAnimationFrame(loop);
 }
+const crossing = checkpoint("trestle-tide", () =>
+  mode === "cover"
+    ? null
+    : {
+        key,
+        tool,
+        heavy,
+        stress,
+        hints,
+        workshopConfig,
+        cursor,
+        time: mode === "run" && !train.finished ? train.time : null,
+        undo: design.undo.slice(-24),
+        redo: design.redo.slice(-24),
+      },
+);
+function restoreBridge() {
+  const d = crossing.initial;
+  if (
+    !d ||
+    typeof d.key !== "string" ||
+    !materials.includes(d.tool) ||
+    !Array.isArray(d.workshopConfig) ||
+    d.workshopConfig.length !== 4 ||
+    !d.workshopConfig.every(
+      (v, i) =>
+        Number.isInteger(v) && v >= [3, 0, 0, 0][i] && v <= [12, 2, 6, 3][i],
+    )
+  )
+    return false;
+  if (
+    d.key !== "lab" + d.workshopConfig.join("_") &&
+    d.key !== "day" + utcDay() &&
+    !(String(+d.key) === d.key && indexIn(+d.key, routes))
+  )
+    return false;
+  workshopConfig = d.workshopConfig;
+  start(d.key);
+  tool = d.tool;
+  heavy = d.heavy === true;
+  stress = d.stress === true;
+  hints = d.hints === true;
+  if (Number.isInteger(d.cursor) && validPoint(site, d.cursor))
+    cursor = d.cursor;
+  for (const k of ["undo", "redo"] as const) {
+    if (Array.isArray(d[k]) && d[k].every(Array.isArray))
+      design[k] = d[k].slice(-24).map((bars) => validDesign(site, bars));
+  }
+  reset();
+  if (typeof d.time === "number" && d.time >= 0 && d.time <= 60) {
+    for (let i = 0; i < Math.round(d.time / step) && !train.finished; i++)
+      train.tick();
+    train.impacts = [];
+    if (!train.finished) {
+      mode = "run";
+      dialog = "pause";
+    } else reset();
+  }
+  renderUI();
+  return true;
+}
 resize();
-title();
+if (!restoreBridge()) title();
 requestAnimationFrame(loop);
 
 function inspection() {

@@ -1,3 +1,4 @@
+import { checkpoint, fits } from "../../src/checkpoint.ts";
 import { Scene } from "./scene.ts";
 import { wordmark } from "./mark.ts";
 import { finalWave, Run, type Point, type Cue } from "./game.ts";
@@ -132,7 +133,51 @@ function resize() {
   }
 }
 
+function snapshot(g: Run) {
+  const { sound, queued, slash, effects, ...state } = g;
+  return {
+    ...state,
+    spawnTime: Number.isFinite(g.spawnTime) ? g.spawnTime : -1,
+  };
+}
+const session = checkpoint("moonfang", () =>
+  run && !run.outcome ? snapshot(run) : null,
+);
+function restoreRun() {
+  const d = session.initial;
+  const restored = new Run(320, 480, audio);
+  if (
+    !d ||
+    !fits(d, snapshot(restored)) ||
+    d.outcome ||
+    d.w <= 0 ||
+    d.h <= 91 ||
+    !Number.isInteger(d.wave) ||
+    d.wave < 1 ||
+    d.wave > finalWave ||
+    !Number.isInteger(d.group) ||
+    d.group < 0 ||
+    d.group > 6 ||
+    !d.enemies.every(
+      (e) =>
+        fits(e, restored.enemies[0]) &&
+        ["wisp", "mage", "lord", "guard"].includes(e.kind),
+    ) ||
+    !d.shots.every((q) => fits(q, { x: 0, y: 0, vx: 0, vy: 0 })) ||
+    !d.thorns.every((t) => fits(t, { x: 0, y: 0 }))
+  )
+    return false;
+  for (const k of Object.keys(snapshot(restored)))
+    Object.assign(restored, { [k]: d[k as keyof typeof d] });
+  if (d.spawnTime === -1) restored.spawnTime = Infinity;
+  restored.effects = [];
+  run = restored;
+  openPanel("pause");
+  resize();
+  return true;
+}
 function syncScreen() {
+  session.save();
   document.body.dataset.state = panel ? "panel" : run ? "play" : "menu";
   show("hud", !!run && !panel);
   show("overlay", !!panel);
@@ -391,5 +436,5 @@ function frame(ms: number) {
   }
   requestAnimationFrame(frame);
 }
-menu();
+if (!restoreRun()) menu();
 requestAnimationFrame(frame);

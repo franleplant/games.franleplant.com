@@ -1,3 +1,4 @@
+import { checkpoint, fits, indexIn } from "../../src/checkpoint.ts";
 import { Run, clamp, cooldown, seconds } from "./game.ts";
 import { gardens } from "./gardens.ts";
 import { View } from "./view.ts";
@@ -26,8 +27,52 @@ let notice = "",
   mapUpdate = 0;
 let view: View;
 
+function journey(g: Run) {
+  const { flight, ground, checkpoint, cues, queued, ...state } = g;
+  return {
+    ...state,
+    ground: ground.id,
+    checkpoint: checkpoint.id,
+    flight: flight ? { ...flight, to: flight.to.id } : undefined,
+  };
+}
+const session = checkpoint("bellbound", () =>
+  ["play", "pause", "restart", "exit"].includes(mode) && !run.won ? journey(run) : null,
+);
+function restoreGarden() {
+  const data = session.initial;
+  if (!data || !indexIn(data.level, gardens)) return false;
+  const g = new Run(data.level);
+  if (
+    !fits(data, journey(g)) ||
+    data.won ||
+    data.steps.length !== g.steps.length ||
+    !data.steps.every((s, i) => fits(s, g.steps[i]) && s.id === i && s.kind === g.steps[i].kind) ||
+    !indexIn(data.ground, g.steps) ||
+    !indexIn(data.checkpoint, g.steps) ||
+    (data.flight !== undefined &&
+      (!fits(data.flight, { x: 0, y: 0, z: 0, duration: 0, elapsed: 0 }) ||
+        !indexIn(data.flight.to, g.steps)))
+  )
+    return false;
+  const { ground, checkpoint, flight, ...state } = data;
+  for (const key of Object.keys(g))
+    if (Object.hasOwn(state, key)) Object.assign(g, { [key]: state[key as keyof typeof state] });
+  g.ground = g.steps[ground];
+  g.checkpoint = g.steps[checkpoint];
+  if (flight) g.flight = { ...flight, to: g.steps[flight.to] };
+  run = g;
+  view.load(run, costume(records));
+  view.enter(false, true);
+  change("play");
+  updateHud(0);
+  view.draw(run, 0, controls.get());
+  pause();
+  return true;
+}
 function change(to: Mode) {
   mode = to;
+  session.save();
   controls.clear();
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   document.body.dataset.mode = to;
@@ -390,7 +435,7 @@ function init() {
     pause();
   });
   canvas.addEventListener("webglcontextrestored", () => view.draw(run, 0, controls.get()));
-  title();
+  if (!restoreGarden()) title();
   requestAnimationFrame(frame);
 }
 function boot() {

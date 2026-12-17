@@ -1,4 +1,6 @@
+import { checkpoint as bookmark, indexIn } from "../../src/checkpoint.ts";
 import { Flight, clamp, neutral, fresh, restore, type Input } from "./sim.ts";
+import { flightState, recoverFlight } from "./flight-save.ts";
 import { chapters, ending, type Line, cast } from "./story.ts";
 import {
   button,
@@ -159,7 +161,7 @@ function pause() {
     panel(
       chapter(f.save),
       f.leg.name,
-      `<p>${f.order}</p><p>${f.easy ? "Story" : "Pilot"} &nbsp; / &nbsp; ${unavailable ? "Storage unavailable. This checkpoint lasts until you reload." : "Saved at encounter start."}</p>
+      `<p>${f.order}</p><p>${f.easy ? "Story" : "Pilot"} &nbsp; / &nbsp; ${unavailable ? "Storage unavailable. This checkpoint lasts until you reload." : "Refresh resumes here. Retry returns to the encounter start."}</p>
  ${row(button("resume", "Resume", true, "P"), act("manual", "Controls"), act("log", "Crew & log"))}
  <label>Aim assist radius <output>${Math.round(assist * 100)}%</output><input id="aim" type="range" min=".4" max="2" step=".1" value="${assist}"></label>
  ${row(act("retry", "Restart encounter"), act("home", "Title screen"))}`,
@@ -657,5 +659,63 @@ function run(now: number) {
   }
   requestAnimationFrame(run);
 }
-home();
+const flight = bookmark("far-choir", () => {
+  if (
+    !checkpoint ||
+    mode === "home" ||
+    mode === "new" ||
+    mode === "ending" ||
+    (mode === "help" && !fromPause)
+  )
+    return null;
+  const live = ["play", "pause", "log", "help"].includes(mode);
+  return {
+    checkpoint,
+    mode,
+    sceneIndex,
+    passage,
+    state: live ? flightState(f) : undefined,
+  };
+});
+function restoreFlight() {
+  const d = flight.initial;
+  if (
+    !d ||
+    !checkpoint ||
+    JSON.stringify(checkpoint) !== JSON.stringify(d.checkpoint)
+  )
+    return false;
+  if (d.state) {
+    const live = recoverFlight(d.state, checkpoint);
+    if (live) {
+      f = live;
+      view.clear();
+      view.render(f, 0, "play", 0, 0);
+      pause();
+      return true;
+    }
+  }
+  if (["choice", "kit"].includes(d.mode) && checkpoint.intermission) {
+    f = new Flight(checkpoint);
+    proceed();
+    return true;
+  }
+  if (d.mode === "scene" && ["intro", "out", "end"].includes(d.passage)) {
+    f = new Flight(checkpoint);
+    cinema(d.passage);
+    if (indexIn(d.sceneIndex, lines)) {
+      sceneIndex = d.sceneIndex;
+      frame();
+    }
+    return true;
+  }
+  if (!checkpoint.done && !checkpoint.intermission) {
+    f = new Flight(checkpoint);
+    view.render(f, 0, "play", 0, 0);
+    pause();
+    return true;
+  }
+  return false;
+}
+if (!restoreFlight()) home();
 requestAnimationFrame(run);

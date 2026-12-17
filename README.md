@@ -2,6 +2,12 @@
 
 [Play in the arcade](https://games.franleplant.com/). All games run in the browser with keyboard, pointer and touch controls. Bump Bay uses a separate Cloudflare Worker for multiplayer rooms. No player accounts are needed.
 
+## Pick up where you left off
+
+Refresh a game in the same browser to return to your run. Action games pause on return. Puzzles keep completed moves. During a risky crossing or a transition, the game may take you back to a nearby safe point. Retry and restart controls still work independently.
+
+Progress lives in this browser’s local storage. Clearing site data erases it, and blocking storage lets you play without saving. Bump Bay saves practice locally. In a live match, reload the same tab while the room is active to reclaim your seat and the server’s current turn.
+
 ## Inglés para chicos
 
 [El correo de Nube](https://games.franleplant.com/correo-de-nube/) invita a repartir regalos en seis rincones del bosque. Escuchá una palabra en inglés y tocá el dibujo. En el viaje de vuelta, probá reconocerla de oído. Podés repetir la palabra o pedir una pista en castellano. Con las seis estampillas se abre un vuelo sorpresa que mezcla las 18 palabras. El álbum se guarda en este navegador.
@@ -40,7 +46,7 @@ Both campaigns are designed for keyboard and mouse and also have touch controls.
 | Whales of Vesper | Move the mouse or drag to look, click to use or fire, right-click to reel. On touch, move with the left thumb, swipe to look and tap a target. | WASD to walk, Shift to sprint, Space to jump. E uses the key, Q reels, F faces the objective, J opens the log and L switches mouse modes. P opens settings. |
 | Far Choir | Aim with the mouse, hold left to fire, hold right to mark targets and release for a salvo. On touch, steer on the left and aim on the right. | WASD to fly, Shift to boost, Space to roll. Hold E to tow, Q to ping, X for Echo, F for assisted fire and R for salvo. P pauses. |
 | Wake Riot | Drag sideways to steer, pull down to brake or swipe up for turbo. | A/D or arrows steer, S brakes, Space fires turbo and P pauses. |
-| Cinderwake | Drag to move. Tap to Step, hold Draw to charge, and tap Nova or right-click to use fire. | WASD or arrows move. Space steps and counters. Hold Shift for Draw, Q uses Nova, Tab opens the map and P pauses. |
+| Cinderwake | Drag to move. Tap to Step, hold Draw and release when the ring turns white, and tap Nova or right-click to use fire. | WASD or arrows move. Space steps and counters. Hold Shift and release at the chime for Draw. Q uses Nova, Tab opens the map and P pauses. |
 | Trestle & Tide | Tap two joints or drag between them. Tap a beam to refund it. | WASD or arrows move the cursor. Enter selects. 1 to 3 pick materials. Z/Y undo and redo. H shows a hint, G toggles freight, Space dispatches and I inspects. |
 | Bellbound | Tap a nearby island or drag to steer. Tap Chime or right-click to ring a bell. | WASD or arrows hop. Space or E chimes. P opens the pause map and R restarts. |
 | Orbit Putt | Drag toward the target and release. Drag farther for power. Return to the starting point to cancel. | Arrows or WASD aim and adjust power. Hold Shift for fine adjustments. C toggles chip shots, Space shoots, P pauses and R restarts. |

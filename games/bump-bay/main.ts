@@ -1,3 +1,4 @@
+import { checkpoint, fits } from "../../src/checkpoint.ts";
 import {
   angle,
   length,
@@ -13,7 +14,7 @@ import {
   steps,
   vector,
 } from "./game.ts";
-import type { Point } from "./game.ts";
+import type { Match, Point } from "./game.ts";
 import type { Snapshot } from "./room.ts";
 import { Connection, invite, makeCode } from "./network.ts";
 import { backdrop, duo, logo } from "./bay.ts";
@@ -83,6 +84,7 @@ function menu(message = "") {
   quit.close();
   document.body.classList.remove("results");
   show("start");
+  session.save();
   el("notice").hidden = !message;
   el("notice").textContent = message;
 }
@@ -100,6 +102,7 @@ function receive(next: Snapshot) {
     show("waiting");
     return;
   }
+  const returning = !state && !practice && saved?.code === connection.code;
   const changed = state?.serial !== next.serial;
   state = next;
   sending = false;
@@ -122,6 +125,7 @@ function receive(next: Snapshot) {
     tone(170, 0.24, revealTime / 1000, 590);
   }
   if (changed && !replay) resetAim(next);
+  if (returning && saved.serial === next.serial && canAim()) restoreAim();
   render();
 }
 function resetAim(snapshot: Snapshot) {
@@ -234,7 +238,7 @@ function lock() {
     render();
   }
 }
-function beginPractice() {
+function beginPractice(match: Match = newRound()) {
   drawTip = false;
   practice = true;
   el("notice").hidden = true;
@@ -245,7 +249,7 @@ function beginPractice() {
     side: 0,
     ready: [false, false],
     serial: (state?.serial ?? 0) + 1,
-    match: newRound(),
+    match,
   });
 }
 function animate(now: number) {
@@ -340,7 +344,7 @@ code.oninput = () => {
   code.value = code.value.toUpperCase();
   el("notice").hidden = true;
 };
-el("practice").onclick = beginPractice;
+el("practice").onclick = () => beginPractice();
 el("copy").onclick = async () => {
   const url = invite(connection.code);
   if (navigator.share) {
@@ -391,4 +395,42 @@ void document.fonts
   .catch(() => {})
   .then(() => requestAnimationFrame(animate));
 const requested = new URL(location.href).searchParams.get("room");
+// A real seat belongs to the server. Only keep its public room code and local aim here.
+const session = checkpoint("bump-bay", () => {
+  if (screen === "connecting") return undefined;
+  if (!practice && connection.code)
+    return {
+      code: connection.code,
+      serial: state?.serial,
+      direction: replay ? null : direction,
+      power: Number(power.value),
+    };
+  if (!practice || !state || state.match.winner !== null) return null;
+  return { match: state.match, direction: replay ? null : direction, power: Number(power.value) };
+});
+const saved = session.initial;
+function restoreAim() {
+  if (saved && typeof saved.direction === "number" && saved.power >= 0 && saved.power <= 100)
+    aim(saved.direction, saved.power / 100);
+}
 if (requested) connect(requested.toUpperCase());
+else if (saved?.match) {
+  const m = saved.match;
+  if (
+    fits(m, newRound()) &&
+    m.winner === null &&
+    Number.isInteger(m.round) &&
+    m.round >= 1 &&
+    Number.isInteger(m.turn) &&
+    m.turn >= 0 &&
+    m.turn < rings.length &&
+    m.positions.length === 2 &&
+    m.positions.every((p) => fits(p, { x: 0, y: 0 })) &&
+    m.score.length === 2 &&
+    m.score.every((n) => Number.isInteger(n) && n >= 0 && n < 3)
+  ) {
+    beginPractice(m);
+    restoreAim();
+    render();
+  }
+}

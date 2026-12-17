@@ -1,3 +1,4 @@
+import { checkpoint, indexIn } from "../../src/checkpoint.ts";
 import {
   award,
   mergeProgress,
@@ -165,10 +166,10 @@ function toggleSound() {
     say(round().target);
   }
 }
-function showRound() {
+function showRound(restoring = false) {
   const { target, choices, flying } = round();
   busy = false;
-  reveal = false;
+  reveal = restoring;
   help = false;
   scene.classList.remove("sending", "delivered");
   document.body.classList.toggle("flying", flying);
@@ -197,7 +198,8 @@ function showRound() {
   el("read").textContent =
     task.textContent + " " + target + ". " + (step + 1) + " de 6.";
   home.toggleAttribute("disabled", flying);
-  if (started || step > 0)
+  if (!restoring) mail.save();
+  if (!restoring && (started || step > 0))
     say(
       target,
       "en",
@@ -514,6 +516,7 @@ async function choose(i: number, from: Point = { x: 0, y: 0 }) {
       save();
       header();
     }
+    mail.save();
     albumPage(true, completed);
   } else {
     step++;
@@ -687,4 +690,41 @@ try {
 } catch {
   /* no speech */
 }
-visit(progress.index);
+const mail = checkpoint("correo-de-nube", () =>
+  progress.index !== routes.indexOf(route) ||
+  (busy && step === rounds.length - 1 && album.open)
+    ? null
+    : { index: progress.index, rounds, step, bonus },
+);
+function restoreMail() {
+  const d = mail.initial;
+  if (
+    !d ||
+    d.index !== progress.index ||
+    !Array.isArray(d.rounds) ||
+    d.rounds.length !== 6 ||
+    !indexIn(d.step, d.rounds) ||
+    typeof d.bonus !== "boolean" ||
+    (d.bonus && progress.stamps.length !== routes.length) ||
+    !d.rounds.every(
+      (r, i) =>
+        r &&
+        r.flying === (d.bonus || i >= 3) &&
+        Array.isArray(r.choices) &&
+        r.choices.length === 3 &&
+        new Set(r.choices).size === 3 &&
+        r.choices.includes(r.target) &&
+        r.choices.every((w) => Object.hasOwn(spanish, w)),
+    )
+  )
+    return false;
+  rounds = d.rounds;
+  step = d.step;
+  bonus = d.bonus;
+  el("world").innerHTML = landscape(progress.index);
+  home.innerHTML = cottage(route, progress.index);
+  header();
+  showRound(true);
+  return true;
+}
+if (!restoreMail()) visit(progress.index);

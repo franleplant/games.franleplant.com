@@ -1,3 +1,4 @@
+import { checkpoint, fits, indexIn } from "../../src/checkpoint.ts";
 import { View } from "./view.ts";
 import { holes, sectors } from "./courses.ts";
 import { course, dt, launch, spawn, step } from "./physics.ts";
@@ -59,6 +60,38 @@ let active = false;
 let usingKeys = false;
 let lastPower = -1;
 
+const round = checkpoint("orbit-putt", () =>
+  mode === "play" ? { index, b, origin, shots, shot, wait, fast } : null,
+);
+function restoreHole() {
+  const d = round.initial;
+  if (
+    !d ||
+    !indexIn(d.index, holes) ||
+    !unlocked(d.index) ||
+    !fits(d.b, b) ||
+    !fits(d.origin, b) ||
+    !["ready", "rolling", "sunk", "lost"].includes(d.b.status) ||
+    d.origin.status !== "ready" ||
+    !Number.isSafeInteger(d.shots) ||
+    d.shots < 0 ||
+    !fits(d.shot, shot) ||
+    !Number.isFinite(d.wait)
+  )
+    return false;
+  start(d.index, false, true);
+  b = d.b;
+  origin = d.origin;
+  shots = d.shots;
+  shot = d.shot;
+  wait = d.wait;
+  fast = d.fast === true;
+  score();
+  tips();
+  guide();
+  pause();
+  return true;
+}
 function mute() {
   sound(!book.muted);
   const btn = $("#sound");
@@ -158,7 +191,7 @@ function closePanel() {
   if (document.activeElement instanceof HTMLElement)
     document.activeElement.blur();
 }
-function start(i: number, home = false) {
+function start(i: number, home = false, restoring = false) {
   closePanel();
   mode = home ? "home" : "play";
   document.body.dataset.mode = mode;
@@ -182,7 +215,10 @@ function start(i: number, home = false) {
   view.setHole(c, index, home);
   power.style.setProperty("--meter", $("#power div").clientWidth + "px");
   guide();
-  if (!home) chime([523, 784]);
+  if (!restoring) {
+    round.save();
+    if (!home) chime([523, 784]);
+  }
 }
 function drawStars(n: number) {
   return `<div class="stars" aria-label="${n} stars">${[1, 2, 3].map((i) => `<span class="${i <= n ? "won" : ""}">${icon("star")}</span>`).join("")}</div>`;
@@ -271,6 +307,7 @@ function pause() {
 }
 function win() {
   mode = "win";
+  round.save();
   const previous = total(book);
   const record = finish(book, index, shots, b.token);
   const n = total(book);
@@ -651,7 +688,7 @@ try {
   if (book.style) view.ballStyle(book.style);
   mute();
   bind();
-  start(0, true);
+  if (!restoreHole()) start(0, true);
   document.fonts.ready.then(resize);
   requestAnimationFrame(animate);
 } catch (e) {

@@ -1,5 +1,6 @@
+import { checkpoint, fits, indexIn } from "../../src/checkpoint.ts";
 import { courses, daily, today, Track, type Mode, clamp } from "./courses.ts";
-import { Race, step, type Input } from "./race.ts";
+import { Race, Boat, hulls, step, type Input } from "./race.ts";
 import {
   loadProfile,
   type Change,
@@ -96,6 +97,7 @@ function open(next: ui.Page) {
   if (next === "guide") guideBack = page;
   redraw = true;
   page = next;
+  heat.save();
   clear();
   document.body.dataset.page = next;
   el("hud").hidden = page !== "run";
@@ -563,7 +565,81 @@ el("streaks").innerHTML = Array.from(
     (i % 11) * 0.041 +
     's"></i>',
 ).join("");
-load();
-open("home");
+const heat = checkpoint("wake-riot", () => {
+  if (
+    !race ||
+    !(
+      page === "run" ||
+      page === "pause" ||
+      (page === "guide" && guideBack === "pause")
+    )
+  )
+    return null;
+  const { boats, tapes, frame, bestRank, highlight } = race;
+  return {
+    index,
+    day,
+    mode,
+    countdown,
+    frame,
+    boats,
+    tapes,
+    bestRank,
+    highlight,
+  };
+});
+function restoreRace() {
+  const data = heat.initial;
+  if (
+    !data ||
+    !indexIn(data.index, courses) ||
+    !["tour", "daily", "ghost"].includes(data.mode) ||
+    (data.mode === "daily" &&
+      (data.day !== today() || daily(data.day).index !== data.index)) ||
+    (data.mode === "tour" && lock(prefs, data.index)) ||
+    !Number.isSafeInteger(data.frame) ||
+    data.frame < 0 ||
+    ![data.countdown, data.bestRank, data.highlight].every(Number.isFinite) ||
+    !Array.isArray(data.boats) ||
+    data.boats.length !== (data.mode === "tour" ? 7 : 1) ||
+    !Array.isArray(data.tapes) ||
+    data.tapes.length !== data.boats.length
+  )
+    return false;
+  for (const [id, b] of data.boats.entries()) {
+    const tape = data.tapes[id];
+    if (
+      !fits(b, new Boat(id, 0)) ||
+      b.id !== id ||
+      !indexIn(b.hull, hulls) ||
+      !b.splits.every(Number.isFinite) ||
+      !b.trail.every((w) => fits(w, { x: 0, s: 0 })) ||
+      !Array.isArray(tape) ||
+      tape.length !== 1 + Math.floor(data.frame / 10) ||
+      !tape.every(
+        (p) => Array.isArray(p) && p.length === 7 && p.every(Number.isFinite),
+      )
+    )
+      return false;
+  }
+  if (data.boats[0].finish) return false;
+  index = data.index;
+  mode = data.mode;
+  page = "run";
+  load();
+  race.boats.forEach((b, i) => Object.assign(b, data.boats[i]));
+  race.tapes = data.tapes;
+  race.frame = data.frame;
+  race.time = clock = race.frame * step;
+  race.highlight = data.highlight;
+  race.bestRank = data.bestRank;
+  countdown = data.countdown;
+  open("pause");
+  return true;
+}
+if (!restoreRace()) {
+  load();
+  open("home");
+}
 void document.fonts.load("italic 900 32px Barlow");
 requestAnimationFrame(loop);

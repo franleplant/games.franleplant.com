@@ -345,6 +345,55 @@ export class Garden {
     this.cooldown = this.map.plots.map(() => 0);
     this.volleys = this.map.plots.map(() => 0);
   }
+  snapshot() {
+    const { state, phase, enemies, cooldown, volleys, ready, queue, spawnIn, serial, sent, total } =
+      this;
+    return { state, phase, enemies, cooldown, volleys, ready, queue, spawnIn, serial, sent, total };
+  }
+  static resume(d: ReturnType<Garden["snapshot"]>) {
+    if (
+      !d ||
+      !validPlan(d.state) ||
+      !["battle", "plan"].includes(d.phase) ||
+      typeof d.ready !== "boolean" ||
+      typeof d.queue !== "string" ||
+      !/^[ 0-3]*$/.test(d.queue) ||
+      ![d.spawnIn, d.serial, d.sent, d.total].every(Number.isFinite) ||
+      ![d.cooldown, d.volleys].every(
+        (a) => Array.isArray(a) && a.length === d.state.beds.length && a.every(Number.isFinite),
+      ) ||
+      !Array.isArray(d.enemies) ||
+      !d.enemies.every(
+        (e) =>
+          e &&
+          Number.isInteger(e.kind) &&
+          bugs[e.kind] &&
+          Array.isArray(e.pos) &&
+          e.pos.length === 2 &&
+          [
+            ...e.pos,
+            e.id,
+            e.hp,
+            e.max,
+            e.distance,
+            e.speed,
+            e.chill,
+            e.cold,
+            e.push,
+            e.ice,
+            e.frozen,
+            e.burn,
+            e.ember,
+            e.flash,
+          ].every(Number.isFinite),
+      )
+    )
+      return;
+    const garden = new Garden(d.state.stage, d.state);
+    for (const key of Object.keys(garden.snapshot()))
+      Object.assign(garden, { [key]: d[key as keyof typeof d] });
+    return garden;
+  }
   get map() {
     return stages[this.state.stage];
   }

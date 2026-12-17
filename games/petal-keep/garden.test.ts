@@ -2,6 +2,24 @@ import { strict as assert } from "node:assert";
 import test from "node:test";
 import { Garden, Trail, dist, stages, validPlan, type Kind, type Shot } from "./garden.ts";
 
+test("a mid-wave save keeps spawn timing, plant cooldowns, enemies and gusts", () => {
+  const g = new Garden();
+  assert.ok(g.buy(3, { kind: 0, tier: 0 }));
+  assert.ok(g.start());
+  for (let i = 0; i < 260; i++) g.step(1 / 60);
+  assert.ok(g.enemies.length > 0);
+  g.gust();
+  const data = JSON.parse(JSON.stringify(g.snapshot()));
+  const reloaded = Garden.resume(data);
+  assert.ok(reloaded);
+  for (let i = 0; i < 1900; i++) {
+    g.step(1 / 60);
+    reloaded.step(1 / 60);
+  }
+  assert.deepEqual(reloaded.snapshot(), g.snapshot());
+  assert.equal(Garden.resume({ ...data, queue: "!" }), undefined);
+});
+
 function wave(game: Garden, gustAt = Infinity) {
   assert.ok(game.start());
   let steps = 0;

@@ -2,7 +2,14 @@
 
 [Play in the arcade](https://games.franleplant.com/). All games run in the browser with keyboard, pointer and touch controls. Bump Bay uses a separate Cloudflare Worker for multiplayer rooms. No player accounts are needed.
 
-## New in 3D
+## Story campaigns
+
+- [Whales of Vesper](https://games.franleplant.com/whales-of-vesper/) starts with a radio transmission from your missing sister. Traverse a floating city in first person, tune its machinery and learn the signal bells across five chapters. Four optional recordings unlock a third ending.
+- [Far Choir](https://games.franleplant.com/far-choir/) puts you at the helm of the salvage tug Needle. Find a lost convoy across six chapters and 24 encounters. Rescue six specialists, choose refits, fight capital ships and decide how the voyage ends. Story gives you extra armor and more time. Pilot rewards manual aim and requires gates in timed races.
+
+Both campaigns are designed for keyboard and mouse and also have touch controls. Progress stays in this browser on this device.
+
+## Other 3D games
 
 - [Wake Riot](https://games.franleplant.com/wake-riot/) pits you against six powerboats on nine coastal circuits. Jump across a wake, fire turbo as your bow drops and replay the landing from three angles. Time Trial and Daily Tide save your best ghost.
 - [Cinderwake](https://games.franleplant.com/cinderwake/) follows a sword-wielding fox through three mountain regions. Break the seals, find the hidden foxes and choose your relics and vows. Pick Gentle for unlimited revivals or unlock Ascent by completing a pilgrimage.
@@ -12,7 +19,7 @@
 
 - [Bellbound](https://games.franleplant.com/bellbound/) takes you across six flooded gardens. Leap between islands, ring the bells and find hidden butterflies.
 - [Orbit Putt](https://games.franleplant.com/orbit-putt/) lets you bank shots, chip across gaps and collect stars on 12 floating mini golf courses.
-- [Petal Keep](https://games.franleplant.com/petal-keep/) challenges you to defend three gardens from beetles. Plant flowers, choose upgrades and see how long you last in endless mode.
+- [Petal Keep](https://games.franleplant.com/petal-keep/) challenges you to defend three gardens from beetles. Shatter Frostbell ice with Sunbuds or Poppies, upgrade your garden and see how long you last in endless mode.
 - [Banner Isles](https://games.franleplant.com/banner-isles/) lets you command a fleet against a rival captain.
 - [Bump Bay](https://games.franleplant.com/bump-bay/) lets two players share a room or one player practice against the computer.
 - [Lotus Leap](https://games.franleplant.com/lotus-leap/) has 24 ponds to solve.
@@ -23,6 +30,8 @@
 
 | Game | Touch and pointer | Keyboard |
 | --- | --- | --- |
+| Whales of Vesper | Move the mouse or drag to look, click to use or fire, right-click to reel. On touch, move with the left thumb, swipe to look and tap a target. | WASD to walk, Shift to sprint, Space to jump. E uses the key, Q reels, F faces the objective, J opens the log and L switches mouse modes. P opens settings. |
+| Far Choir | Aim with the mouse, hold left to fire, hold right to mark targets and release for a salvo. On touch, steer on the left and aim on the right. | WASD to fly, Shift to boost, Space to roll. Hold E to tow, Q to ping, X for Echo, F for assisted fire and R for salvo. P pauses. |
 | Wake Riot | Drag sideways to steer, pull down to brake or swipe up for turbo. | A/D or arrows steer, S brakes, Space fires turbo and P pauses. |
 | Cinderwake | Drag to move. Tap to Step, hold Draw to charge, and tap Nova or right-click to use fire. | WASD or arrows move. Space steps and counters. Hold Shift for Draw, Q uses Nova, Tab opens the map and P pauses. |
 | Trestle & Tide | Tap two joints or drag between them. Tap a beam to refund it. | WASD or arrows move the cursor. Enter selects. 1 to 3 pick materials. Z/Y undo and redo. H shows a hint, G toggles freight, Space dispatches and I inspects. |
@@ -66,7 +75,7 @@ Sky Rush lives in `src/`. Its routes and difficulty settings are in `src/courses
 3. Add `game.json` with three text fields, `name`, `genre` and `description`. The build generates the page title, search description, share preview, structured data and sitemap from this entry. Leave those tags out of the HTML template.
 4. Run `npm test` and `npm run build`. The arcade lists the game automatically and the bundled page is in `site/<slug>/index.html`. Check it with `npm run serve` and commit the source and generated files together.
 
-The featured row is set in `arcade/catalog.ts`. The order there also determines which games come first in the sitemap and structured data. The build includes the Three.js license in each page that bundles it.
+The story campaigns and featured row are set in `arcade/catalog.ts`. The order there also determines which games come first in the sitemap and structured data. The build includes the Three.js license in each page that bundles it.
 
 ## Deployment
 

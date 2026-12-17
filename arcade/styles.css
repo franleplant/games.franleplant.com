@@ -124,18 +124,25 @@ em {
 form h2 svg {
   color: var(--sun);
 }
+.stories,
 .featured {
   display: grid;
-  grid-template-columns: minmax(0, 1.68fr) minmax(0, 1fr);
   gap: var(--gap);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-top: clamp(22px, 3.5vh, 44px);
+}
+.featured {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: var(--gap);
+}
+.stories .cover:only-child {
+  grid-column: 1/-1;
 }
 .cover {
   isolation: isolate;
   display: flex;
   align-items: stretch;
-  grid-row: span 2;
-  min-height: clamp(440px, 39vw, 562px);
+  min-height: clamp(365px, 32vw, 475px);
   background: #10224b;
   position: relative;
   border-radius: 26px;
@@ -151,17 +158,17 @@ form h2 svg {
   z-index: -1;
 }
 .cover:before {
-  background: linear-gradient(156deg, #071330fa 1%, #071330c4 23%, transparent 58%);
+  background: linear-gradient(0deg, #041128fa 0%, #06112ecd 22%, #07133080 39%, transparent 66%);
 }
 .cover:after {
   border: 1px solid #fff3;
-  background: linear-gradient(0deg, #0316438a, transparent 25%);
+  background: linear-gradient(160deg, #061127bf, transparent 31%);
 }
 .cover img {
   position: absolute;
   z-index: -2;
   object-fit: cover;
-  object-position: 36% 50%;
+  object-position: center;
   width: 100%;
   height: 100%;
   top: 0;
@@ -172,7 +179,7 @@ form h2 svg {
   flex-direction: column;
   align-items: flex-start;
   width: 100%;
-  padding: clamp(24px, 3vw, 46px);
+  padding: clamp(20px, 2vw, 32px);
 }
 .genre {
   display: flex;
@@ -200,22 +207,38 @@ form h2 svg {
   );
 }
 .cover h2 {
-  font: clamp(41px, 6vw, 87px) / 0.98 Changa;
+  font: clamp(28px, 4.16vw, 60px) / 0.98 Changa;
   text-transform: uppercase;
   transform: skew(-9deg);
   letter-spacing: -0.026em;
   word-spacing: 0.07em;
-  margin: 0.15em 0 0.1em;
+  margin: auto 0 0.12em;
   text-shadow: 0 0.064em 0 #05122a75;
   white-space: nowrap;
 }
 .intro p {
   font-size: clamp(16px, 1.2vw, 20px);
-  max-width: 23em;
+  max-width: 32em;
   text-shadow: 0 1px 5px #06122f;
   line-height: 1.4;
   text-wrap: pretty;
   color: #ebf5ff;
+}
+.intro .genre {
+  text-shadow: 0 1px 5px #000;
+  margin-bottom: 55px;
+}
+.start {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 18px;
+}
+.devices {
+  color: #c2d3eb;
+  font-size: 14px;
+  line-height: 1.2;
+  text-wrap: balance;
 }
 .play {
   background: linear-gradient(#ffea61, #ffd325);
@@ -229,10 +252,10 @@ form h2 svg {
   color: #111e35;
   padding: 0.74em 1.6em;
   border-radius: 14px;
-  font: clamp(20px, 1.75vw, 25px) / 1 Changa;
+  font: clamp(16px, 1.42vw, 21px) / 1 Changa;
+  white-space: nowrap;
   transform: skew(-6deg);
   text-transform: uppercase;
-  margin-top: auto;
 }
 .play svg {
   font-size: 0.78em;
@@ -243,10 +266,8 @@ form h2 svg {
   gap: var(--gap);
   margin-top: clamp(18px, 3vh, 34px);
 }
-.featured .cover:only-child {
-  grid-column: 1 / -1;
-}
 .featured .card {
+  min-height: clamp(170px, 17vw, 246px);
   display: flex;
   align-items: end;
   isolation: isolate;
@@ -271,8 +292,20 @@ form h2 svg {
   width: 40px;
 }
 @media (max-width: 1000px) {
-  .featured {
-    grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr);
+  .featured .caption .genre {
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    padding: 0;
+  }
+  .devices {
+    font-size: 13px;
+  }
+  .start {
+    gap: 12px;
+  }
+  .play {
+    padding: 0.76em 1.05em;
+    gap: 9px;
   }
   .featured .caption {
     padding-inline: 13px;
@@ -286,22 +319,18 @@ form h2 svg {
   }
 }
 @media (max-width: 760px) {
-  .featured {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .stories {
+    grid-template-columns: 1fr;
   }
-  .featured .cover {
-    grid-column: 1 / -1;
+  .cover {
+    min-height: clamp(326px, 72vw, 410px);
     border-radius: 19px;
-    min-height: clamp(346px, 66vw, 420px);
   }
-  .featured .cover img {
-    object-position: 46% center;
-  }
-  .featured .cover h2 {
-    font-size: clamp(39px, 11vw, 72px);
+  .cover h2 {
+    font-size: clamp(25px, 8.9vw, 57px);
   }
   .featured .card {
-    min-height: clamp(155px, 39vw, 225px);
+    min-height: clamp(120px, 29vw, 215px);
   }
   .featured .caption h2 {
     margin: 0;
@@ -314,26 +343,15 @@ form h2 svg {
   .featured .caption .genre {
     display: none;
   }
-  .featured .new {
-    top: 9px;
-    left: 9px;
-    font-size: 10px;
-    padding: 4px 7px;
-  }
 }
-.new {
-  position: absolute;
-  top: 13px;
-  left: 13px;
-  padding: 5px 10px;
-  color: var(--night);
-  background: var(--sun);
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  border-radius: 7px;
-  box-shadow: 0 2px 6px #06153242;
+@media (max-width: 520px) {
+  .featured {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .featured .card:first-child {
+    grid-column: 1/-1;
+    min-height: 44vw;
+  }
 }
 .card {
   position: relative;
@@ -656,7 +674,7 @@ dialog p {
     height: 36px;
     gap: 6px;
   }
-  .featured {
+  .stories {
     margin-top: 18px;
   }
   .genre {
@@ -668,9 +686,8 @@ dialog p {
     line-height: 1.28;
   }
   .play {
-    width: 100%;
     justify-content: center;
-    font-size: 19px;
+    font-size: 16px;
     border-radius: 11px;
   }
   .rail-head {

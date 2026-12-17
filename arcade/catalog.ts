@@ -76,7 +76,6 @@ function card(game: Game, featured: boolean) {
   const title = escape(game.name);
   return `<a class="card" id="${game.slug}" href="${game.slug}/" aria-label="Play ${title}">
     <img src="${cover(game)}" alt=""${featured ? "" : ' loading="lazy"'}>
-    ${featured ? '<span class="new">New</span>' : ""}
     <div class="caption">
       <span class="launch"><svg><use href="#play"/></svg></span>
       <span class="genre">${escape(game.genre)}</span>
@@ -86,7 +85,8 @@ function card(game: Game, featured: boolean) {
   </a>`;
 }
 
-const featured = ["wake-riot", "cinderwake", "trestle-tide"];
+const stories = ["whales-of-vesper", "far-choir"];
+const featured = [...stories, "wake-riot", "cinderwake", "trestle-tide"];
 
 export function shelves(games: Game[]) {
   const latest = featured.flatMap((slug) => games.filter((game) => game.slug === slug));
@@ -103,20 +103,18 @@ function spotlight(game: Game) {
       <span class="genre"><i></i>${escape(game.genre)}</span>
       <h2>${heading}</h2>
       <p>${escape(game.description)}</p>
-      <strong class="play"><svg><use href="#play"/></svg>Play now</strong>
+      <span class="start"><strong class="play"><svg><use href="#play"/></svg>Play now</strong>
+      ${stories.includes(game.slug) ? '<span class="devices">Best with keyboard &amp; mouse</span>' : ""}</span>
     </div>
   </a>`;
 }
 
 export function library(games: Game[]) {
-  const {
-    latest: [lead, ...others],
-    more,
-  } = shelves(games);
-  return `<section class="featured" aria-label="Featured games">
-      ${spotlight(lead)}
-      ${others.map((game) => card(game, true)).join("")}
-    </section>
+  const { latest, more } = shelves(games);
+  const covers = latest.filter((game) => stories.includes(game.slug) || game === sky);
+  const picks = latest.filter((game) => !covers.includes(game));
+  return `${covers.length ? '<section class="stories" aria-label="Spotlight">' + covers.map(spotlight).join("") + "</section>" : ""}
+    ${picks.length ? '<section class="featured" aria-label="Featured games">' + picks.map((game) => card(game, true)).join("") + "</section>" : ""}
     ${more.length ? '<section class="shelf" aria-label="More games">' + more.map((game) => card(game, false)).join("") + "</section>" : ""}
     ${tracks()}`;
 }

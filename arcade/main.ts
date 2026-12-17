@@ -1,8 +1,16 @@
 import { el, find } from "../src/dom.ts";
 import { format } from "../src/time.ts";
 import { shareButton } from "../src/share.ts";
+import { measure } from "./metrics.ts";
+import { readStreak, utcDay } from "../games/lotus-leap/daily.ts";
 
-shareButton(el("share"), () => "Play free 3D games, puzzles and more on your phone or computer.");
+const count = measure("arcade");
+shareButton(
+  el("share"),
+  () => "Play free 3D games, puzzles and more on your phone or computer.",
+  "?utm_source=share",
+  () => count("share"),
+);
 
 for (const block of document.querySelectorAll(".tracks")) {
   const rail = find(".rail", block);
@@ -29,6 +37,13 @@ for (const block of document.querySelectorAll(".tracks")) {
 }
 
 window.addEventListener("pageshow", () => {
+  const streak = readStreak();
+  const challenge = document.querySelector(".daily");
+  if (challenge) {
+    const solved = streak?.day === utcDay();
+    find("small", challenge).textContent = solved ? `${streak.count}-day streak` : "Daily puzzle";
+    find("b span", challenge).textContent = solved ? "Your result" : "Play today";
+  }
   const rows = el("rows");
   rows.replaceChildren();
   let saved = false;

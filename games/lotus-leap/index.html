@@ -57,7 +57,7 @@
       </div>
       <button id="choose" aria-label="Choose level">
         <svg><use href="#grid" /></svg>
-        <span>Level <b id="number"></b></span>
+        <span><span id="kind">Level</span> <b id="number"></b></span>
         <small id="total"></small>
       </button>
       <div class="options">
@@ -107,11 +107,13 @@
         <p id="progress"></p>
       </form>
       <div id="levels"></div>
+      <a class="switch" href="../daily/">Play the daily puzzle</a>
     </dialog>
     <dialog id="won" aria-labelledby="success">
       <div id="wreath" aria-hidden="true"></div>
       <h2 id="success"></h2>
       <p id="score"></p>
+      <p id="tomorrow" hidden></p>
       <div class="actions">
         <button class="round" id="replay" aria-label="Play again" title="Play again">
           <svg><use href="#again" /></svg>
@@ -122,6 +124,7 @@
         </button>
       </div>
       <button id="share">Share progress</button>
+      <a class="switch" href="../daily/">Play the daily puzzle</a>
       <a href="../">Back to arcade</a>
     </dialog>
     <!--script-->

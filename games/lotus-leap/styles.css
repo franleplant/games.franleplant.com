@@ -946,3 +946,27 @@ p {
     transition: none !important;
   }
 }
+
+#picker .switch,
+#won .switch {
+  display: block;
+  font-weight: 800;
+  color: #00605d;
+  font-size: 18px;
+  margin-top: 24px;
+}
+#won .switch + a {
+  margin-top: 14px;
+}
+#tomorrow {
+  margin-top: -10px;
+  font-size: 16px;
+}
+.actions #share {
+  margin: 0;
+  min-width: 11em;
+}
+#levels[hidden],
+.actions [hidden] {
+  display: none;
+}

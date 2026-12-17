@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { gameUrl, metadata, sitemap, sky } from "./discovery.ts";
+import { daily, library, readGame } from "./catalog.ts";
+import { dailyFeed } from "./feed.ts";
+
+test("the daily feed rolls over at UTC midnight and only links to playable dates", () => {
+  const first = dailyFeed(Date.parse("2026-12-17T23:59:59Z"));
+  assert.equal(first.match(/<item>/g)?.length, 1);
+  assert.ok(!first.includes("2026-12-18"));
+  const week = dailyFeed(Date.parse("2027-01-01T00:00:00Z"));
+  assert.equal(week.match(/<item>/g)?.length, 7);
+  assert.ok(week.includes("2027-01-01&amp;utm_source=rss"));
+  assert.ok(week.includes("2026-12-26"));
+  assert.ok(metadata([daily], daily).includes("daily/feed.xml"));
+});
 
 const game = {
   slug: "puzzle",
@@ -9,6 +22,17 @@ const game = {
   genre: "Puzzle",
 };
 const games = [sky, game];
+
+test("the daily challenge is discoverable separately from the 24 campaign levels", () => {
+  const lotus = readGame("lotus-leap", game);
+  const meta = metadata([daily, lotus], daily);
+  assert.ok(meta.includes(`rel="canonical" href="${gameUrl("daily")}"`));
+  assert.ok(meta.includes(gameUrl("lotus-leap") + "cover.jpg"));
+  const html = library([lotus]);
+  assert.ok(html.includes('href="daily/"'));
+  assert.ok(html.includes('href="lotus-leap/"'));
+  assert.throws(() => readGame("daily", game), /reserved/);
+});
 
 test("Only canonical arcade and game URLs go in the sitemap", () => {
   const urls = Array.from(sitemap(games).matchAll(/<loc>(.*?)<\/loc>/g), ([, url]) => url);

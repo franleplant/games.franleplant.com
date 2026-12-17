@@ -16,6 +16,8 @@ import { View } from "./view.ts";
 import { Replay } from "./replay.ts";
 import { Sound } from "./audio.ts";
 import * as ui from "./ui.ts";
+import { measure } from "../../arcade/metrics.ts";
+const count = measure("wake-riot");
 const { el } = ui;
 const prefs = loadProfile();
 const audio = new Sound(prefs);
@@ -137,6 +139,7 @@ function open(next: ui.Page) {
   ui.soundIcon(prefs.mute);
 }
 function start() {
+  count("start");
   if (mode === "tour" && lock(prefs, index)) {
     index = prefs.index;
   }
@@ -438,6 +441,7 @@ function tick() {
         );
         break;
       case "finish":
+        count("finish");
         report = complete(prefs, race, index, day);
         write(race.mode);
         open("results");

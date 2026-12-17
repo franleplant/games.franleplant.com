@@ -14,9 +14,11 @@ import { makeWake } from "./wake.ts";
 import { getBest, setScreen, results, notify, hud, button } from "./ui.ts";
 
 import { el, find } from "./dom.ts";
+import { measure } from "../arcade/metrics.ts";
 import { format } from "./time.ts";
 import type { Screen } from "./ui.ts";
 import type { Race, Crossing } from "./race.ts";
+const count = measure("sky-rush");
 const canvas = find<HTMLCanvasElement>("#world");
 const gl = canvas.getContext("webgl2", {
   antialias: true,
@@ -153,6 +155,7 @@ function menu() {
   show("menu");
 }
 function start() {
+  count("start");
   audio.unlock();
   fresh();
   intro = 1;
@@ -316,7 +319,8 @@ function crossing(event: Crossing) {
   art.flash(event);
   if (event.finished) {
     show("finish");
-    results(race);
+    count("finish");
+    results(race, () => count("share"));
     audio.play("finished");
   } else if (event.hit) {
     const streak = race.streak > 1 ? " ×" + race.streak : "";

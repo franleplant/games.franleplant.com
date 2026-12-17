@@ -1,4 +1,4 @@
-import { cover, sky, escape, type Game } from "./catalog.ts";
+import { cover, daily, sky, escape, type Game } from "./catalog.ts";
 
 export const origin = "https://games.franleplant.com";
 export { sky };
@@ -23,12 +23,15 @@ export function metadata(games: Game[], game?: Game) {
   const imageAlt = spanish
     ? `Partida de ${name}`
     : `${game?.name ?? games[0]?.name ?? sky.name} gameplay`;
-  const title = game
-    ? `${name} | ${game.genre}${spanish ? "" : " browser game"}`
-    : "Franleplant Arcade | Free browser games for mobile and desktop";
+  const title =
+    game?.slug === daily.slug
+      ? "Lotus Leap Daily | Free daily logic puzzle"
+      : game
+        ? `${name} | ${game.genre}${spanish ? "" : " browser game"}`
+        : "Franleplant Arcade | Free browser games for mobile and desktop";
   const description = game
     ? `${game.description} ${spanish ? "Jugá gratis en celular o computadora." : "Play free on mobile or desktop."}`
-    : "Explore a city above the clouds, rescue a stranded space fleet or race powerboats. Play free browser games on desktop and mobile.";
+    : "Solve today's Lotus Leap puzzle, explore a city above the clouds or race powerboats. Play free browser games on desktop and mobile.";
   const schema = {
     "@context": "https://schema.org",
     name,
@@ -57,7 +60,11 @@ export function metadata(games: Game[], game?: Game) {
           },
         }),
   };
-  return `<title>${escape(title)}</title>
+  const feed =
+    !game || game.slug === daily.slug
+      ? `\n    <link rel="alternate" type="application/rss+xml" title="Lotus Leap Daily" href="${origin}/daily/feed.xml">`
+      : "";
+  return `<title>${escape(title)}</title>${feed}
     <meta name="description" content="${escape(description)}">
     <link rel="canonical" href="${url}">
     <meta property="og:type" content="website">

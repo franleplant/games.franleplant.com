@@ -1,7 +1,7 @@
 import { build } from "esbuild";
 import { copyFileSync, globSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { shelves, library, readGame, type Game } from "./arcade/catalog.ts";
+import { daily, shelves, library, readGame, type Game } from "./arcade/catalog.ts";
 import { metadata, origin, sitemap, sky } from "./arcade/discovery.ts";
 
 const read = (path: string) => readFileSync(path, "utf8");
@@ -12,7 +12,7 @@ const games = globSync("games/*/game.json")
     return readGame(slug, JSON.parse(read(path)));
   });
 const { latest, more } = shelves(games);
-const catalog = [...latest, ...more];
+const catalog = [daily, ...latest, ...more];
 const entries: Record<string, string> = {
   game: "src/main.ts",
   arcade: "arcade/main.ts",
@@ -78,6 +78,33 @@ for (const game of games) {
     game,
   );
 }
+mkdirSync("site/daily", { recursive: true });
+page(
+  "site/daily/index.html",
+  read("games/lotus-leap/index.html")
+    .replace("<body>", "<body data-daily>")
+    .replace(
+      '<p id="progress"></p>',
+      '<p id="progress">A new logic puzzle every day at midnight UTC. Sink every lily pad and reach the lotus last.</p><a href="feed.xml">Follow daily puzzles via RSS</a>',
+    )
+    .replaceAll(
+      'href="../daily/">Play the daily puzzle',
+      'href="../lotus-leap/">Play the 24 levels',
+    ),
+  "lotus-leap/styles.css",
+  "lotus-leap/main.js",
+  daily,
+);
+// The campaign also runs as a standalone itch.io upload in an iframe.
+// Keep the upload outside the published site, and open the arcade in a new tab.
+mkdirSync("launch", { recursive: true });
+writeFileSync(
+  "launch/lotus-leap.html",
+  read("site/lotus-leap/index.html").replaceAll(
+    /href="\.\.\/(daily\/)?"/g,
+    (_, path = "") => `href="${origin}/${path}?utm_source=itch" target="_blank" rel="noopener"`,
+  ),
+);
 mkdirSync("site/sky-rush", { recursive: true });
 copyFileSync("arcade/favicon.ico", "site/favicon.ico");
 copyFileSync("arcade/apple-touch-icon.png", "site/apple-touch-icon.png");

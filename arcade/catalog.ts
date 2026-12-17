@@ -8,7 +8,7 @@ export type Game = {
   description: string;
 };
 export function readGame(slug: string, data: unknown): Game {
-  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) || ["sky-rush", "covers"].includes(slug)) {
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) || ["sky-rush", "covers", "daily"].includes(slug)) {
     throw new Error(`Invalid or reserved game directory: ${slug}`);
   }
   function field(key: string) {
@@ -72,7 +72,16 @@ export const sky: Game = {
     "Fly a stunt plane through nine island courses. Chain boosts, chase gold medals and beat your best times.",
 };
 
+export const daily: Game = {
+  slug: "daily",
+  name: "Lotus Leap Daily",
+  genre: "Daily logic puzzle",
+  description:
+    "Hop across the lily pads and reach the lotus last. Everyone gets the same new puzzle at midnight UTC. Share your result without giving away the route.",
+};
+
 export function cover(game: Game) {
+  if (game.slug === daily.slug) return "lotus-leap/cover.jpg";
   return game.slug === sky.slug ? "covers/sky-rush.jpg" : game.slug + "/cover.jpg";
 }
 
@@ -122,7 +131,16 @@ export function library(games: Game[]) {
   const { latest, more } = shelves(games);
   const covers = latest.filter((game) => stories.includes(game.slug) || game === sky);
   const picks = latest.filter((game) => !covers.includes(game));
-  return `${covers.length ? '<section class="stories" aria-label="Spotlight">' + covers.map(spotlight).join("") + "</section>" : ""}
+  const challenge = games.some((game) => game.slug === "lotus-leap")
+    ? `<a class="daily" href="daily/">
+        <img src="${cover(daily)}" alt="">
+        <span><strong>Lotus Leap</strong><small>Daily puzzle</small></span>
+        <span class="goal">Sink every lily pad. Land on the lotus last.</span>
+        <b><span>Play today</span><svg><use href="#play"/></svg></b>
+      </a>`
+    : "";
+  return `${challenge}
+    ${covers.length ? '<section class="stories" aria-label="Spotlight">' + covers.map(spotlight).join("") + "</section>" : ""}
     ${picks.length ? '<section class="featured" aria-label="Featured games">' + picks.map((game) => card(game, true)).join("") + "</section>" : ""}
     ${more.length ? '<section class="shelf" aria-label="More games">' + more.map((game) => card(game, false)).join("") + "</section>" : ""}
     ${tracks()}`;

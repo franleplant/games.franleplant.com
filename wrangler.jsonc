@@ -1,12 +1,29 @@
 {
-  "name": "franleplant-arcade",
-  "compatibility_date": "2026-10-01",
-  "workers_dev": false,
-  "preview_urls": false,
-  "routes": [{ "pattern": "games.franleplant.com", "custom_domain": true }],
-  "assets": {
-    "directory": "./site",
-    "html_handling": "auto-trailing-slash",
-    "not_found_handling": "404-page",
-  },
+	"name": "franleplant-arcade",
+	"main": "arcade/worker.ts",
+	"d1_databases": [
+		{
+			"binding": "COUNTS",
+			"database_id": "cdf6e788-528c-44b4-b561-7e07542780fd"
+		}
+	],
+	"compatibility_date": "2026-10-01",
+	"workers_dev": false,
+	"preview_urls": false,
+	"routes": [
+		{
+			"pattern": "games.franleplant.com",
+			"custom_domain": true
+		}
+	],
+	"assets": {
+		"binding": "ASSETS",
+		"run_worker_first": [
+			"/count/*",
+			"/daily/feed.xml"
+		],
+		"directory": "./site",
+		"html_handling": "auto-trailing-slash",
+		"not_found_handling": "404-page",
+	},
 }

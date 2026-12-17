@@ -1,5 +1,7 @@
 # Franleplant Arcade
 
+[**Play today's Lotus Leap puzzle**](https://games.franleplant.com/daily/?utm_source=github) · Sink every lily pad and reach the flower last. The pond changes at midnight UTC. [Follow the daily feed](https://games.franleplant.com/daily/feed.xml) or try the [24 campaign levels](https://games.franleplant.com/lotus-leap/?utm_source=github).
+
 [Play in the arcade](https://games.franleplant.com/). All games run in the browser with keyboard, pointer and touch controls. Bump Bay uses a separate Cloudflare Worker for multiplayer rooms. No player accounts are needed.
 
 ## Pick up where you left off
@@ -88,10 +90,14 @@ Sky Rush lives in `src/`. Its routes and difficulty settings are in `src/courses
 3. Add `game.json` with three text fields, `name`, `genre` and `description`. The build generates the page title, search description, share preview, structured data and sitemap from this entry. Leave those tags out of the HTML template.
 4. Run `npm test` and `npm run build`. The arcade lists the game automatically and the bundled page is in `site/<slug>/index.html`. Check it with `npm run serve` and commit the source and generated files together.
 
-The story campaigns and featured row are set in `arcade/catalog.ts`. The order there also determines which games come first in the sitemap and structured data. The build includes the Three.js license in each page that bundles it.
+The daily challenge, story campaigns and featured row are set in `arcade/catalog.ts`. The order there also determines which games come first in the sitemap and structured data. The build includes the Three.js license in each page that bundles it.
 
 ## Deployment
 
-Push to `main` on GitHub. If the room backend has changed, [deploy it first](games/bump-bay/README.md#production). Run `npx wrangler@4 deploy` from the project root with the Cloudflare account that manages franleplant.com. The assets-only Worker configuration publishes just `site/` on games.franleplant.com.
+Push to `main` on GitHub. If the room backend has changed, [deploy it first](games/bump-bay/README.md#production). Run `npx wrangler@4 deploy` from the project root with the Cloudflare account that manages franleplant.com. The Worker publishes `site/` and handles play counts at `/count/*`. The first deployment uses [Wrangler's automatic provisioning](https://developers.cloudflare.com/workers/wrangler/configuration/#automatic-provisioning) to create the COUNTS D1 database. Keep the resulting binding ID in `wrangler.jsonc` for subsequent releases. The first event initializes the table.
 
 The public sitemap lives at [sitemap.xml](https://games.franleplant.com/sitemap.xml). Run `node indexnow.ts prepare` before deploying from a fresh checkout to create the local verification file. After deploying, run `node indexnow.ts submit` to notify IndexNow of changed pages. The verification file is served publicly for ownership checks and excluded from Git.
+
+## Play counts
+
+With Node 24, run `npx --package=wrangler@4 -- node arcade/report.ts --remote` from the repo root for the private 30-day report. Use `--local` to inspect a local D1 database after running `npx wrangler@4 dev --local`. The browser sends counts only on games.franleplant.com. Preview, offline and itch.io copies send none. The itch.io upload is rebuilt at `launch/lotus-leap.html`.

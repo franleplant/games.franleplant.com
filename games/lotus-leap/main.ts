@@ -1,10 +1,12 @@
 import { artwork, pad, svg } from "./art.ts";
 import { sound, toggleSound } from "./audio.ts";
 import { levels } from "./levels.ts";
+import { challengeDay, dailyMap, readStreak, recordWin, utcDay } from "./daily.ts";
 import { arrows, hint, hop, moves, pond, remaining } from "./puzzle.ts";
 import type { State } from "./puzzle.ts";
 import { paint, scenery } from "./scenery.ts";
 import { shareButton } from "../../src/share.ts";
+import { measure } from "../../arcade/metrics.ts";
 
 const node = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => node<HTMLButtonElement>(id);
@@ -17,8 +19,23 @@ const tip = node("tip");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const number = (n: number) => String(n + 1).padStart(2, "0");
 
+const day = document.body.hasAttribute("data-daily")
+  ? challengeDay(new URLSearchParams(location.search).get("day"))
+  : undefined;
+const daily = day ? dailyMap(day) : undefined;
+const countPlay = measure(day ? "daily" : "lotus-leap");
+const dateLabel =
+  day &&
+  new Date(day).toLocaleDateString("en", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+  });
+let streak = readStreak();
+let hints = 0;
+let retries = 0;
 let current = 0;
-let level = pond(levels[0]);
+let level = pond(daily ?? levels[0]);
 let state = level.start;
 let history: State[] = [];
 let solved = new Set<number>();
@@ -29,16 +46,23 @@ let flight: Animation | undefined;
 let queued: number | undefined;
 let messageTimer: number | undefined;
 let winTimer: number | undefined;
-const storageKey = "lotus-leap-v1";
+const storageKey = day ? "lotus-daily-v1" : "lotus-leap-v1";
 let portrait = false;
 const pitch = 0.88;
 
 function save() {
+  if (day && day !== utcDay()) return;
   try {
     const route = [...history, state].slice(1).map((s) => s.at);
     localStorage.setItem(
       storageKey,
-      JSON.stringify({ current, solved: [...solved], audible, route }),
+      JSON.stringify({
+        current,
+        solved: [...solved],
+        audible,
+        route,
+        ...(day && { day, hints, retries }),
+      }),
     );
   } catch {
     /* Saving is optional when browser storage is restricted. */
@@ -49,12 +73,17 @@ function restore() {
   try {
     const data = JSON.parse(localStorage.getItem(storageKey) || "null");
     if (!data || !Number.isInteger(data.current) || !levels[data.current]) return;
+    if (day && (day !== utcDay() || day !== data.day || data.current !== 0)) return;
+    if (day) {
+      if (Number.isSafeInteger(data.hints) && data.hints > 0) hints = data.hints;
+      if (Number.isSafeInteger(data.retries) && data.retries > 0) retries = data.retries;
+    }
     if (Array.isArray(data.solved)) {
       solved = new Set(data.solved.filter((i: number) => Number.isInteger(i) && levels[i]));
     }
     audible = data.audible !== false;
     current = data.current;
-    level = pond(levels[current]);
+    level = pond(daily ?? levels[current]);
     state = level.start;
     if (Array.isArray(data.route)) {
       for (const i of data.route) {
@@ -79,7 +108,19 @@ node("rules").innerHTML = [
   .map(([pic, rule]) => `<div class="rule"><div>${pic}</div><span>${rule}</span></div>`)
   .join("");
 node("wreath").innerHTML = svg("lotus");
-node("total").textContent = "/ " + levels.length;
+node("total").textContent = day ? "" : "/ " + levels.length;
+if (day) {
+  node("kind").textContent = "Daily";
+  node("which").textContent = "Lotus Leap Daily";
+  node("levels").hidden = true;
+  button("browse").hidden = true;
+  button("share").textContent = "Challenge a friend";
+  button("next").textContent = "Play today";
+  button("next").onclick = () => location.assign("../daily/");
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && won.open) dailyResult();
+  });
+}
 
 // Reflect the view across the diagonal on tall screens. Saved routes and the
 // solver always use the original pond coordinates.
@@ -175,10 +216,12 @@ function draw() {
   resize();
   clearTimeout(winTimer);
   document.body.dataset.chapter = String(Math.floor(current / 6));
-  node("number").textContent = number(current);
+  node("number").textContent = dateLabel || number(current);
   button("choose").setAttribute(
     "aria-label",
-    `Choose level. Level ${current + 1} of ${levels.length}`,
+    day
+      ? `Daily puzzle for ${dateLabel}. View details`
+      : `Choose level. Level ${current + 1} of ${levels.length}`,
   );
   button("undo").disabled = !history.length;
   button("reset").disabled = !history.length;
@@ -236,6 +279,12 @@ function draw() {
   position(board.querySelector(".shadow")!, state.at);
   instructions();
   if (complete) {
+    if (day && day === utcDay()) {
+      streak = recordWin(day, readStreak() ?? streak);
+      try {
+        localStorage.setItem("lotus-streak", JSON.stringify(streak));
+      } catch {}
+    }
     finishedSet = !solved.has(current) && solved.size === levels.length - 1;
     solved.add(current);
     winTimer = window.setTimeout(celebrate, reduced.matches ? 0 : 460);
@@ -305,6 +354,7 @@ function jump(dir: number) {
   }
   const dest = moves(level, state)[dir];
   if (dest === undefined) return blocked("Choose a glowing pad in a straight line.");
+  countPlay("start", day);
   const from = state.at;
   const dx = (coords(dest).x - coords(from).x) * step;
   const dy = (coords(dest).y - coords(from).y) * step * pitch;
@@ -344,8 +394,10 @@ function jump(dir: number) {
     state = hop(state, dest);
     draw();
     splash(from);
-    if (dest === level.goal) sound("win");
-    else sound("land");
+    if (dest === level.goal) {
+      countPlay("finish");
+      sound("win");
+    } else sound("land");
     const next = queued;
     queued = undefined;
     if (next !== undefined && !document.querySelector("dialog[open]")) jump(next);
@@ -361,6 +413,7 @@ function stop() {
 
 function undo() {
   if (!flight && !history.length) return;
+  retries++;
   if (!flight) state = history.pop()!;
   stop();
   sound("undo");
@@ -368,9 +421,10 @@ function undo() {
 }
 
 function start(i: number) {
+  if (day && history.length) retries++;
   stop();
   current = i;
-  level = pond(levels[i]);
+  level = pond(daily ?? levels[i]);
   state = level.start;
   history = [];
   draw();
@@ -379,6 +433,8 @@ function start(i: number) {
 
 function suggest() {
   if (flight || state.at === level.goal) return;
+  hints++;
+  if (day) save();
   const dest = hint(level, state);
   if (dest === undefined) {
     let n = 1;
@@ -395,6 +451,12 @@ function suggest() {
 
 function showLevels() {
   sound("button");
+  if (day) {
+    node("progress").textContent =
+      `One path through every pad. Everyone gets the same new pond at midnight UTC. ${day === utcDay() ? "Clear consecutive days to grow your streak in this browser." : "Past puzzles are for practice."}`;
+    picker.showModal();
+    return;
+  }
   node("progress").textContent = `${solved.size} of ${levels.length} ponds cleared`;
   node("levels").replaceChildren();
   levels.forEach((_, i) => {
@@ -413,8 +475,28 @@ function showLevels() {
   picker.querySelector<HTMLElement>("[aria-current]")!.focus();
 }
 
+function dailyResult() {
+  node("success").textContent = `${dateLabel} cleared!`;
+  node("score").textContent = result();
+  const today = day === utcDay();
+  button("next").hidden = today;
+  if (today) button("next").before(button("share"));
+  else node("won").querySelector(".actions")!.after(button("share"));
+  button("share").classList.toggle("sun", today);
+  button("share").autofocus = today;
+  node("tomorrow").hidden = false;
+  node("tomorrow").textContent = today
+    ? `${streak?.count ?? 1}-day streak · New pond at midnight UTC`
+    : "Past puzzle · Your streak is unchanged";
+}
+
 function celebrate() {
   if (picker.open || guide.open || won.open) return;
+  if (day) {
+    dailyResult();
+    won.showModal();
+    return;
+  }
   const last = current === levels.length - 1;
   const all = finishedSet || (last && solved.size === levels.length);
   node("success").textContent = all ? "All ponds cleared!" : `Level ${number(current)} clear!`;
@@ -497,10 +579,19 @@ document.addEventListener("keydown", (e) => {
   if (key === "m") button("audio").click();
   if (key === "?") button("help").click();
 });
+function result() {
+  return `${history.length} hops · ${hints} hint${hints === 1 ? "" : "s"} · ${retries} retr${retries === 1 ? "y" : "ies"}`;
+}
+
 restore();
 shareButton(
   button("share"),
-  () => `I cleared ${solved.size} of ${levels.length} ponds in Lotus Leap. Can you solve them all?`,
+  () =>
+    day
+      ? `🐸 Lotus Leap Daily · ${dateLabel}\n${result()}\nCan you find the only path to the lotus?\n`
+      : `I cleared ${solved.size} of ${levels.length} ponds in Lotus Leap. Can you solve them all?`,
+  day ? `?day=${day}&utm_source=share` : "?utm_source=share",
+  () => countPlay("share"),
 );
 updateAudio();
 draw();

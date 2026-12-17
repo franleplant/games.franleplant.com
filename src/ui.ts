@@ -44,12 +44,13 @@ export function setScreen(name: Screen, race: Race) {
         : "Blue rings move. Lead the target!";
   }
 }
-export function results(race: Race) {
+export function results(race: Race, shared: () => void) {
   const score = race.elapsed + race.penalty;
   shareButton(
     el("share"),
     () => `I flew ${race.course.name} in ${format(score)} in Sky Rush. Can you beat my time?`,
-    `?course=${race.index + 1}`,
+    `?course=${race.index + 1}&utm_source=share`,
+    shared,
   );
   const best = getBest(race.index),
     pb = !best || score < best;

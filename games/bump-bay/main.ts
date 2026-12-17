@@ -22,6 +22,9 @@ import { aimScale, paintBoard, playbackTime, revealTime, size, stepAt } from "./
 import type { Replay } from "./board.ts";
 import { mascot } from "./mascots.ts";
 import { enable, toggle, tone } from "./audio.ts";
+import { measure } from "../../arcade/metrics.ts";
+
+const countPlay = measure("bump-bay");
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
@@ -104,6 +107,7 @@ function receive(next: Snapshot) {
   }
   const returning = !state && !practice && saved?.code === connection.code;
   const changed = state?.serial !== next.serial;
+  if (next.match.winner !== null && next.shot) countPlay("finish");
   state = next;
   sending = false;
   if (screen !== "play") {
@@ -221,6 +225,7 @@ function render() {
 }
 function lock() {
   if (!state || !canAim()) return;
+  countPlay("start");
   pointer = undefined;
   if (practice) {
     const from = state.match;
@@ -350,6 +355,7 @@ el("copy").onclick = async () => {
   if (navigator.share) {
     try {
       await navigator.share({ title: "Bump Bay", text: "Join my raft duel in Bump Bay!", url });
+      countPlay("share");
       return;
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -357,6 +363,7 @@ el("copy").onclick = async () => {
   }
   try {
     await navigator.clipboard.writeText(url);
+    countPlay("share");
     el("copy").querySelector("span")!.textContent = "Link copied!";
   } catch {
     const input = el<HTMLInputElement>("invite");

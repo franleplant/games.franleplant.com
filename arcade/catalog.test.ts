@@ -24,19 +24,23 @@ test("The gallery links each game and keeps all Sky Rush course links and record
   }
 });
 
-test("New games appear first after Sky Rush and each game has one card", () => {
-  const games = ["puzzle", "bellbound", "petal-keep", "game-3", "orbit-putt"].map((slug) =>
+test("New games appear first and each game has one card", () => {
+  const games = ["puzzle", "cinderwake", "wake-riot", "game-3", "trestle-tide"].map((slug) =>
     readGame(slug, details),
   );
   const { latest, more } = shelves(games);
   assert.equal(latest.length, 3);
-  assert.equal(more.length, 2);
-  const links = Array.from(library(games).matchAll(/class="card" id="([^"]+)"/g), ([, id]) => id);
+  assert.equal(latest[0].slug, "wake-riot");
+  assert.equal(more[0].slug, "sky-rush");
+  const links = Array.from(
+    library(games).matchAll(/class="(?:card|cover)" id="([^"]+)"/g),
+    ([, id]) => id,
+  );
   assert.deepEqual(
     links,
     [...latest, ...more].map(({ slug }) => slug),
   );
-  assert.equal(new Set(links).size, games.length);
+  assert.equal(new Set(links).size, games.length + 1);
 });
 
 test("Only publishable game names and complete metadata are accepted", () => {

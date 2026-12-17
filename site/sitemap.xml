@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://games.franleplant.com/</loc></url>
+  <url><loc>https://games.franleplant.com/wake-riot/</loc></url>
+  <url><loc>https://games.franleplant.com/cinderwake/</loc></url>
+  <url><loc>https://games.franleplant.com/trestle-tide/</loc></url>
   <url><loc>https://games.franleplant.com/sky-rush/</loc></url>
-  <url><loc>https://games.franleplant.com/bellbound/</loc></url>
-  <url><loc>https://games.franleplant.com/orbit-putt/</loc></url>
-  <url><loc>https://games.franleplant.com/petal-keep/</loc></url>
   <url><loc>https://games.franleplant.com/banner-isles/</loc></url>
+  <url><loc>https://games.franleplant.com/bellbound/</loc></url>
   <url><loc>https://games.franleplant.com/bump-bay/</loc></url>
   <url><loc>https://games.franleplant.com/lotus-leap/</loc></url>
   <url><loc>https://games.franleplant.com/moonfang/</loc></url>
+  <url><loc>https://games.franleplant.com/orbit-putt/</loc></url>
+  <url><loc>https://games.franleplant.com/petal-keep/</loc></url>
 </urlset>

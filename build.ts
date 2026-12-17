@@ -12,7 +12,7 @@ const games = globSync("games/*/game.json")
     return readGame(slug, JSON.parse(read(path)));
   });
 const { latest, more } = shelves(games);
-const catalog = [sky, ...latest, ...more];
+const catalog = [...latest, ...more];
 const entries: Record<string, string> = {
   game: "src/main.ts",
   arcade: "arcade/main.ts",

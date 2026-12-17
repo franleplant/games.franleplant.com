@@ -60,49 +60,63 @@ export function escape(value: string) {
     .replaceAll('"', "&quot;");
 }
 
+export const sky: Game = {
+  slug: "sky-rush",
+  name: "Sky Rush",
+  genre: "3D air racing",
+  description:
+    "Fly a stunt plane through nine island courses. Chain boosts, chase gold medals and beat your best times.",
+};
+
+export function cover(game: Game) {
+  return game.slug === sky.slug ? "covers/sky-rush.jpg" : game.slug + "/cover.jpg";
+}
+
 function card(game: Game, featured: boolean) {
   const title = escape(game.name);
   return `<a class="card" id="${game.slug}" href="${game.slug}/" aria-label="Play ${title}">
-    <img src="${game.slug}/cover.jpg" alt=""${featured ? "" : ' loading="lazy"'}>
+    <img src="${cover(game)}" alt=""${featured ? "" : ' loading="lazy"'}>
     ${featured ? '<span class="new">New</span>' : ""}
     <div class="caption">
       <span class="launch"><svg><use href="#play"/></svg></span>
       <span class="genre">${escape(game.genre)}</span>
       <h2>${title}</h2>
-      <p>${escape(game.description)}</p>
+      ${featured ? "" : "<p>" + escape(game.description) + "</p>"}
     </div>
   </a>`;
 }
 
-const featured = new Set(["bellbound", "orbit-putt", "petal-keep"]);
+const featured = ["wake-riot", "cinderwake", "trestle-tide"];
 
 export function shelves(games: Game[]) {
-  const latest = games.filter((game) => featured.has(game.slug));
-  const more = games.filter((game) => !featured.has(game.slug));
-  return { latest, more };
+  const latest = featured.flatMap((slug) => games.filter((game) => game.slug === slug));
+  if (!latest.length) return { latest: [sky], more: games };
+  return { latest, more: [sky, ...games.filter((game) => !featured.includes(game.slug))] };
 }
 
-function shelf(games: Game[], isNew: boolean) {
-  if (!games.length) return "";
-  return `<section class="shelf${isNew ? " featured" : ""}" aria-label="${isNew ? "New games" : "More games"}">
-    ${games.map((game) => card(game, isNew)).join("")}
-  </section>`;
+function spotlight(game: Game) {
+  const title = escape(game.name);
+  const heading = title.replace(/ (\S+)$/, " <em>$1</em>");
+  return `<a class="cover" id="${game.slug}" href="${game.slug}/" aria-label="Play ${title}">
+    <img src="${cover(game)}" fetchpriority="high" alt="">
+    <div class="intro">
+      <span class="genre"><i></i>${escape(game.genre)}</span>
+      <h2>${heading}</h2>
+      <p>${escape(game.description)}</p>
+      <strong class="play"><svg><use href="#play"/></svg>Play now</strong>
+    </div>
+  </a>`;
 }
 
 export function library(games: Game[]) {
-  const { latest, more } = shelves(games);
-  return `<article class="game" id="sky-rush">
-      <a class="cover" href="sky-rush/" aria-label="Play Sky Rush">
-        <img src="covers/sky-rush.jpg" fetchpriority="high" width="1920" height="960" alt="">
-        <div class="intro">
-          <span class="genre"><i></i>Air racing</span>
-          <h2>Sky <em>Rush</em></h2>
-          <p>Fly through the rings, chain boosts and race the clock across nine island courses.</p>
-          <strong class="play"><svg><use href="#play"/></svg>Play now</strong>
-        </div>
-      </a>
-    </article>
-    ${shelf(latest, true)}
-    ${shelf(more, false)}
+  const {
+    latest: [lead, ...others],
+    more,
+  } = shelves(games);
+  return `<section class="featured" aria-label="Featured games">
+      ${spotlight(lead)}
+      ${others.map((game) => card(game, true)).join("")}
+    </section>
+    ${more.length ? '<section class="shelf" aria-label="More games">' + more.map((game) => card(game, false)).join("") + "</section>" : ""}
     ${tracks()}`;
 }

@@ -4,12 +4,15 @@
 
 ## New in 3D
 
-- [Bellbound](https://games.franleplant.com/bellbound/) takes you across six flooded gardens. Leap between islands, ring the bells and find hidden butterflies.
-- [Orbit Putt](https://games.franleplant.com/orbit-putt/) lets you bank shots, chip across gaps and collect stars on 12 floating mini golf courses.
-- [Petal Keep](https://games.franleplant.com/petal-keep/) challenges you to defend three gardens from beetles. Plant flowers, choose upgrades and see how long you last in endless mode.
+- [Wake Riot](https://games.franleplant.com/wake-riot/) pits you against six powerboats on nine coastal circuits. Jump across a wake, fire turbo as your bow drops and replay the landing from three angles. Time Trial and Daily Tide save your best ghost.
+- [Cinderwake](https://games.franleplant.com/cinderwake/) follows a sword-wielding fox through three mountain regions. Break the seals, find the hidden foxes and choose your relics and vows. Pick Gentle for unlimited revivals or unlock Ascent by completing a pilgrimage.
+- [Trestle & Tide](https://games.franleplant.com/trestle-tide/) has 16 railway crossings, a daily dispatch and a free-build workshop. Test your bridge with heavy freight, then scrub through the crossing to see which beam failed first.
 
 ## More games
 
+- [Bellbound](https://games.franleplant.com/bellbound/) takes you across six flooded gardens. Leap between islands, ring the bells and find hidden butterflies.
+- [Orbit Putt](https://games.franleplant.com/orbit-putt/) lets you bank shots, chip across gaps and collect stars on 12 floating mini golf courses.
+- [Petal Keep](https://games.franleplant.com/petal-keep/) challenges you to defend three gardens from beetles. Plant flowers, choose upgrades and see how long you last in endless mode.
 - [Banner Isles](https://games.franleplant.com/banner-isles/) lets you command a fleet against a rival captain.
 - [Bump Bay](https://games.franleplant.com/bump-bay/) lets two players share a room or one player practice against the computer.
 - [Lotus Leap](https://games.franleplant.com/lotus-leap/) has 24 ponds to solve.
@@ -20,6 +23,9 @@
 
 | Game | Touch and pointer | Keyboard |
 | --- | --- | --- |
+| Wake Riot | Drag sideways to steer, pull down to brake or swipe up for turbo. | A/D or arrows steer, S brakes, Space fires turbo and P pauses. |
+| Cinderwake | Drag to move. Tap to Step, hold Draw to charge, and tap Nova or right-click to use fire. | WASD or arrows move. Space steps and counters. Hold Shift for Draw, Q uses Nova, Tab opens the map and P pauses. |
+| Trestle & Tide | Tap two joints or drag between them. Tap a beam to refund it. | WASD or arrows move the cursor. Enter selects. 1 to 3 pick materials. Z/Y undo and redo. H shows a hint, G toggles freight, Space dispatches and I inspects. |
 | Bellbound | Tap a nearby island or drag to steer. Tap Chime or right-click to ring a bell. | WASD or arrows hop. Space or E chimes. P opens the pause map and R restarts. |
 | Orbit Putt | Drag toward the target and release. Drag farther for power. Return to the starting point to cancel. | Arrows or WASD aim and adjust power. Hold Shift for fine adjustments. C toggles chip shots, Space shoots, P pauses and R restarts. |
 | Petal Keep | Tap a plot to plant or upgrade. Drag to rotate the garden. | Arrows or WASD select plots. Enter opens a plot, 1 to 3 buy flowers, Space sends a wave, G triggers Gust and P pauses. |

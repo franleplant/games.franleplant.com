@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#07182f" />
+    <!--style-->
+  </head>
+  <body>
+    <canvas id="game" aria-label="Wake Riot offshore race"></canvas>
+    <div id="flare"></div>
+    <div id="streaks"></div>
+    <header>
+      <a id="arcade" href="../"
+        ><svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7" /></svg
+        >Arcade</a
+      >
+      <div class="tools">
+        <button data-action="mute" aria-label="Sound" id="mute"></button>
+        <button data-action="full" aria-label="Full screen" id="full">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6" />
+          </svg>
+        </button>
+      </div>
+    </header>
+    <main></main>
+    <section id="hud" hidden>
+      <div id="rank"></div>
+      <div id="laps"></div>
+      <div id="telemetry"></div>
+      <canvas id="map" width="288" height="260"></canvas>
+      <button data-action="pause" id="pause" aria-label="Pause">
+        <svg viewBox="0 0 24 24">
+          <path stroke-width="5" d="M8 4v16m8-16v16" />
+        </svg>
+      </button>
+      <div id="prompt"></div>
+      <div id="message"></div>
+      <div id="hint"></div>
+      <div id="pad"><i></i></div>
+      <div id="speed"></div>
+      <button id="turbo" data-action="turbo" aria-label="Turbo">
+        <div class="bolt">
+          <svg viewBox="0 0 24 24">
+            <path
+              stroke="none"
+              fill="currentColor"
+              d="M14 0 2 14h8L8 24l14-15h-9z"
+            /></svg
+          ><b>TURBO</b><em></em>
+        </div>
+        <div id="cells"><i></i><i></i></div>
+      </button>
+    </section>
+    <!--script-->
+  </body>
+</html>

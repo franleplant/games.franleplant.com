@@ -1,4 +1,5 @@
 import type { Race } from "./race.ts";
+import { gameAudio, releaseGameAudio } from "./audio-session.ts";
 let ctx: AudioContext | undefined,
   master: GainNode,
   hum: GainNode,
@@ -20,12 +21,10 @@ export function writeKey(key: string, value: number | boolean) {
 }
 export let muted = readKey("muted") === "true";
 export function unlock() {
-  if (!window.AudioContext) return;
-  if (ctx) {
-    if (ctx.state === "suspended") ctx.resume().catch(() => {});
-    return;
-  }
-  ctx = new AudioContext();
+  if (muted) return;
+  const next = gameAudio();
+  if (!next || next === ctx) return;
+  ctx = next;
   master = ctx.createGain();
   master.gain.value = muted ? 0 : 0.36;
   master.connect(ctx.destination);
@@ -51,8 +50,9 @@ export function unlock() {
   noise.start();
 }
 export function toggle() {
-  unlock();
   muted = !muted;
+  if (muted) releaseGameAudio();
+  else unlock();
   if (ctx) master.gain.setTargetAtTime(muted ? 0 : 0.36, ctx.currentTime, 0.02);
   writeKey("muted", muted);
   if (!muted) play("tick");

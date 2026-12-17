@@ -36,9 +36,12 @@ export function setScreen(name: Screen, race: Race) {
   if (name === "race") {
     el("total").textContent = "/ " + race.gates.length;
     el("hint").innerHTML = matchMedia("(pointer: coarse)").matches
-      ? "Drag down to climb &nbsp; • &nbsp; Hold ⚡ to boost"
+      ? "Pull down to climb &nbsp; • &nbsp; Double-tap to boost"
       : '<span class="keys">S ↓</span> Climb <span class="keys">W ↑</span> Dive <span class="keys">Space</span> Boost';
-    if (race.course.motion) el("hint").textContent = "Blue rings move. Lead the target!";
+    if (race.course.motion)
+      el("hint").textContent = matchMedia("(pointer: coarse)").matches
+        ? "Lead blue rings · Double-tap to boost"
+        : "Blue rings move. Lead the target!";
   }
 }
 export function results(race: Race) {
@@ -103,7 +106,7 @@ export function hud(race: Race, cam: PerspectiveCamera) {
   el("hits").textContent = String(race.hits);
   find("#charge b").style.transform = "scaleX(" + race.boost + ")";
   el("progress").style.transform = "scaleX(" + -race.pos.z / race.length + ")";
-  el("turbo").style.filter = race.boosting ? "brightness(1.45)" : "";
+  el("turbo").classList.toggle("boosting", race.boosting);
   el("hint").style.opacity = race.elapsed < 4 ? "1" : "0";
   const gate = race.gates[race.stage],
     pos = race.pos;

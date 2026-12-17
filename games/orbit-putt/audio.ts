@@ -1,17 +1,13 @@
+import { gameAudio, gameOutput, releaseGameAudio } from "../../src/audio-session.ts";
+
 let audio: AudioContext | undefined;
 let enabled = true;
 export function unlock() {
-  if (!enabled || typeof AudioContext === "undefined") return;
-  try {
-    audio ??= new AudioContext();
-    if (audio.state === "suspended") void audio.resume().catch(() => {});
-  } catch {
-    /* Audio is optional. */
-  }
+  if (enabled) audio = gameAudio();
 }
 export function sound(on: boolean) {
   enabled = on;
-  if (!on && audio?.state === "running") void audio.suspend().catch(() => {});
+  if (!enabled) releaseGameAudio();
 }
 export function tone(
   hz: number,
@@ -31,7 +27,7 @@ export function tone(
   gain.gain.setValueAtTime(0.0001, time);
   gain.gain.exponentialRampToValueAtTime(volume, time + 0.006);
   gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
-  gen.connect(gain).connect(audio.destination);
+  gen.connect(gain).connect(gameOutput(audio));
   gen.start(time);
   gen.stop(time + duration + 0.02);
 }

@@ -4,6 +4,7 @@ import { finalWave, Run, type Point, type Cue } from "./game.ts";
 import { paint } from "./render.ts";
 import { fighter, spirit, thorn } from "./spirits.ts";
 import { sound, unlock } from "./audio.ts";
+import { releaseGameAudio } from "../../src/audio-session.ts";
 import { DashKeys } from "./keyboard.ts";
 import { shareButton } from "../../src/share.ts";
 
@@ -71,7 +72,8 @@ function toggleSound() {
   muted = !muted;
   syncSound();
   save("muted", Number(muted));
-  if (!muted) {
+  if (muted) releaseGameAudio();
+  else {
     unlock();
     audio("click");
   }

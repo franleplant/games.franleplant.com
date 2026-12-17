@@ -1,3 +1,4 @@
+import { gameAudio, gameOutput, releaseGameAudio } from "../../src/audio-session.ts";
 import { shareButton } from "../../src/share.ts";
 import {
   actions,
@@ -48,7 +49,6 @@ let previous: Position[] = [];
 let selected = -1,
   busy = false,
   message = "";
-let audio: AudioContext | undefined;
 let muted = false;
 try {
   muted = localStorage.getItem("banner-isles-mute") === "yes";
@@ -61,9 +61,9 @@ function soundLabel() {
   sound.querySelector("use")!.setAttribute("href", muted ? "#muteIcon" : "#soundIcon");
 }
 function chime(...notes: number[]) {
-  if (muted || !window.AudioContext) return;
-  const ctx = (audio ??= new AudioContext());
-  if (ctx.state === "suspended") void ctx.resume();
+  if (muted) return;
+  const ctx = gameAudio();
+  if (!ctx) return;
   notes.forEach((note, i) => {
     const osc = ctx.createOscillator(),
       volume = ctx.createGain();
@@ -73,13 +73,14 @@ function chime(...notes: number[]) {
     volume.gain.setValueAtTime(0.001, t);
     volume.gain.exponentialRampToValueAtTime(0.17, t + 0.014);
     volume.gain.exponentialRampToValueAtTime(0.001, t + 0.31);
-    osc.connect(volume).connect(ctx.destination);
+    osc.connect(volume).connect(gameOutput(ctx));
     osc.start(t);
     osc.stop(t + 0.34);
   });
 }
 sound.onclick = () => {
   muted = !muted;
+  if (muted) releaseGameAudio();
   try {
     localStorage.setItem("banner-isles-mute", muted ? "yes" : "no");
   } catch {}

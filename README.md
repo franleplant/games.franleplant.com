@@ -37,7 +37,7 @@ Race through nine courses, from Palm Bay to Eclipse. Gold rings stay still and b
 | Turn            | A and D, left and right arrows or drag sideways |
 | Climb           | S, down arrow or drag down                      |
 | Dive            | W, up arrow or drag up                          |
-| Boost           | Hold Space or the lightning button              |
+| Boost           | Double-tap for a one-second burst. Hold and steer on the second tap to keep boosting. The lightning button and Space also work. |
 | Pause or resume | Escape or P                                     |
 | Restart         | R during a race                                 |
 | Mute            | M                                               |

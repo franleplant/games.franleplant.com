@@ -154,6 +154,7 @@ function pause() {
   show("pause");
 }
 function resume() {
+  audio.unlock();
   show("race");
   audio.play("tick");
 }
@@ -233,7 +234,7 @@ function tick(dt: number) {
     }
     return;
   }
-  const axes = input.read();
+  const axes = input.read(dt);
   const before = race.boosting;
   const steps = Math.ceil(dt * 120);
   for (let i = 0; i < steps && screen === "race"; i++) {

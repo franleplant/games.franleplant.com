@@ -195,7 +195,7 @@
           <svg><use href="#arrow" /></svg>
         </div>
         <div class="speed"><span id="speed"></span> <small>km/h</small></div>
-        <button id="turbo">
+        <button id="turbo" aria-label="Boost">
           <svg><use href="#bolt" /></svg><span id="charge"><b></b></span
           ><small id="boostkey">Space</small>
         </button>
@@ -212,22 +212,22 @@
           <div class="caption" id="subtitle"></div>
           <h2 id="heading"></h2>
           <div id="info">
-            <p>Race through the rings. Blue rings move. Each miss adds <b>3 seconds</b>.</p>
+            <p>Fly through the rings. Blue ones move. Each miss adds <b>3 seconds</b>.</p>
             <div class="lesson">
               <i class="hoop"></i
-              ><span>Hit rings to refill boost. Aim for the center to get extra charge.</span>
+              ><span>Rings refill boost. Hit the center for extra charge.</span>
             </div>
             <div class="lesson">
               <svg><use href="#pad" /></svg
               ><span
-                >Steer with <b>WASD</b>, the <b>arrow keys</b> or by dragging. Pull down to climb and
-                push up to dive.</span
+                >Drag<span class="desktop-tip"> or use <b>WASD</b> or <b>arrows</b></span> to steer.
+                Pull down to climb, up to dive.</span
               >
             </div>
             <div class="lesson">
               <svg><use href="#bolt" /></svg
               ><span
-                >Hold the lightning button or <b>Space</b> to boost. Tap pause or press <b>Esc</b>.</span
+                ><span class="touch-tip"><b>Double-tap</b> to boost. Hold and drag on the second tap to boost and steer.</span><span class="desktop-tip">Hold <b>Space</b> or the lightning button to boost.</span></span
               >
             </div>
           </div>

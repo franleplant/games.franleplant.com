@@ -1,14 +1,15 @@
-let audio: AudioContext | undefined;
+import { gameAudio, gameOutput, releaseGameAudio } from "../../src/audio-session.ts";
 let enabled = true;
 
 export function toggleSound(on: boolean) {
   enabled = on;
+  if (!enabled) releaseGameAudio();
 }
 
 function note(from: number, to: number, time: number, delay = 0, volume = 0.12) {
-  if (!enabled || !window.AudioContext) return;
-  audio ??= new AudioContext();
-  if (audio.state === "suspended") void audio.resume();
+  if (!enabled) return;
+  const audio = gameAudio();
+  if (!audio) return;
   const at = audio.currentTime + delay;
   const tone = audio.createOscillator();
   const envelope = audio.createGain();
@@ -18,7 +19,7 @@ function note(from: number, to: number, time: number, delay = 0, volume = 0.12) 
   envelope.gain.setValueAtTime(0.0001, at);
   envelope.gain.exponentialRampToValueAtTime(volume, at + 0.01);
   envelope.gain.exponentialRampToValueAtTime(0.0001, at + time);
-  tone.connect(envelope).connect(audio.destination);
+  tone.connect(envelope).connect(gameOutput(audio));
   tone.start(at);
   tone.stop(at + time);
 }

@@ -444,6 +444,11 @@ b {
   gap: 0.32em;
   font-size: clamp(23px, 3.3vmin, 37px);
 }
+#turbo.boosting {
+  background: #034d76;
+  box-shadow: 0 0 0 3px var(--gold), 0 0 22px #fff37ac4;
+  color: #fff476;
+}
 #boostkey {
   font-size: 0.5em;
   color: white;
@@ -573,7 +578,7 @@ b {
   }
   #hint {
     bottom: 18%;
-    font-size: 14px;
+    font-size: clamp(12px, 3.65vw, 14px);
   }
 }
 @media (pointer: coarse), (max-width: 760px) {
@@ -591,7 +596,40 @@ b {
     display: none;
   }
 }
+.touch-tip {
+  display: none;
+}
+@media (any-pointer: coarse) {
+  .desktop-tip {
+    display: none;
+  }
+  .touch-tip {
+    display: inline;
+  }
+}
+@media (max-height: 620px) {
+  [data-screen="help"] .dialog {
+    padding: 14px 18px;
+  }
+  [data-screen="help"] .caption {
+    display: none;
+  }
+  #info {
+    font-size: 16px;
+  }
+  #info p {
+    margin: 6px 0;
+  }
+  .lesson {
+    padding: 8px 0;
+    gap: 10px;
+  }
+}
 @media (max-height: 530px) and (orientation: landscape) {
+  [data-screen="help"] .dialog {
+    width: min(88vw, 560px);
+    padding: 8px 18px 11px;
+  }
   .actions {
     gap: 10px;
     margin-top: 5px;

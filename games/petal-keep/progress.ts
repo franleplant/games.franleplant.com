@@ -1,4 +1,5 @@
 import { validPlan, type Plan, stages } from "./garden.ts";
+import { gameAudio, gameOutput, releaseGameAudio } from "../../src/audio-session.ts";
 
 export type RecordBook = { stars: number; cleared: number; save: Plan | null };
 function read(stage: number): RecordBook {
@@ -56,22 +57,17 @@ export class Sound {
     try {
       localStorage.setItem("petal-keep-silent", this.muted ? "1" : "0");
     } catch {}
-    if (!this.muted) {
+    if (this.muted) releaseGameAudio();
+    else {
       this.unlock();
       this.tone(660, 0.14);
     }
   }
   unlock() {
-    if (this.muted || !window.AudioContext) return;
-    try {
-      this.ctx ??= new AudioContext();
-      if (this.ctx.state === "suspended") void this.ctx.resume().catch(() => {});
-    } catch {
-      /* Audio is optional. */
-    }
+    if (!this.muted) this.ctx = gameAudio();
   }
   tone(freq: number, duration = 0.09, volume = 0.037, delay = 0, end = freq * 1.06) {
-    if (this.muted || !this.ctx || this.ctx.state !== "running") return;
+    if (this.muted || !this.ctx || this.ctx.state === "closed") return;
     const t = this.ctx.currentTime + delay;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -81,7 +77,7 @@ export class Sound {
     gain.gain.setValueAtTime(0.0001, t);
     gain.gain.exponentialRampToValueAtTime(volume, t + 0.007);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
-    osc.connect(gain).connect(this.ctx.destination);
+    osc.connect(gain).connect(gameOutput(this.ctx));
     osc.start(t);
     osc.stop(t + duration + 0.01);
   }

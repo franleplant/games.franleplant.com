@@ -1,13 +1,9 @@
 import type { Cue } from "./game.ts";
+import { gameAudio, gameOutput } from "../../src/audio-session.ts";
 
 let ctx: AudioContext | undefined;
 export function unlock() {
-  try {
-    ctx ??= new AudioContext();
-    if (ctx.state === "suspended") void ctx.resume();
-  } catch {
-    /* Sound is optional on browsers without Web Audio. */
-  }
+  ctx = gameAudio();
 }
 export function sound(c: Cue | "go" | "click", n = 0) {
   const ac = ctx;
@@ -30,7 +26,7 @@ export function sound(c: Cue | "go" | "click", n = 0) {
     amp.gain.setValueAtTime(0.0001, now);
     amp.gain.exponentialRampToValueAtTime(volume, now + 0.008);
     amp.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-    osc.connect(amp).connect(ac.destination);
+    osc.connect(amp).connect(gameOutput(ac));
     osc.start(now);
     osc.stop(now + duration);
   }

@@ -1,4 +1,5 @@
 import type { Cue } from "./game.ts";
+import { gameAudio, releaseGameAudio } from "../../src/audio-session.ts";
 
 export class Sound {
   muted = false;
@@ -7,17 +8,19 @@ export class Sound {
   private next = 0;
   private beat = 0;
   enable() {
-    try {
-      if (!this.ctx) {
-        this.ctx = new AudioContext();
-        this.mix = this.ctx.createGain();
-        this.mix.connect(this.ctx.destination);
-      }
-      if (this.ctx.state === "suspended") void this.ctx.resume().catch(() => {});
-      this.mix!.gain.value = this.muted ? 0 : 0.48;
-    } catch {
-      /* Audio is optional on locked-down browsers. */
+    if (this.muted) {
+      if (this.mix) this.mix.gain.value = 0;
+      releaseGameAudio();
+      return;
     }
+    const next = gameAudio();
+    if (!next) return;
+    if (this.ctx !== next || !this.mix) {
+      this.ctx = next;
+      this.mix = next.createGain();
+      this.mix.connect(next.destination);
+    }
+    this.mix.gain.value = 0.48;
   }
   private note(
     hz: number,

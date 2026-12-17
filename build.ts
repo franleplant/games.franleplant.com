@@ -78,6 +78,9 @@ for (const game of games) {
   );
 }
 mkdirSync("site/sky-rush", { recursive: true });
+copyFileSync("arcade/favicon.ico", "site/favicon.ico");
+copyFileSync("arcade/apple-touch-icon.png", "site/apple-touch-icon.png");
+copyFileSync("arcade/apple-touch-icon.png", "site/apple-touch-icon-precomposed.png");
 page(
   "site/index.html",
   read("arcade/index.html").replace("<!--library-->", () => library(games)),

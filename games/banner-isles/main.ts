@@ -301,7 +301,7 @@ end.onclick = async () => {
 function resize() {
   const focus = nodes.indexOf(document.activeElement as SVGGElement);
   layout(map);
-  render();
+  draw(map, game, selected, busy);
   nodes[focus]?.focus({ preventScroll: true });
 }
 function restart() {
@@ -310,6 +310,7 @@ function restart() {
   previous = [];
   chime(392, 523, 659);
   resize();
+  render();
 }
 chart.innerHTML = charts.map((c, i) => `<option value="${i}">${c.name}</option>`).join("");
 chart.onchange = () => preview(charts[+chart.value]);
@@ -388,4 +389,5 @@ document.addEventListener("keydown", (e) => {
 soundLabel();
 ocean();
 resize();
-new ResizeObserver(resize).observe(playfield);
+render();
+new ResizeObserver(() => requestAnimationFrame(resize)).observe(playfield);

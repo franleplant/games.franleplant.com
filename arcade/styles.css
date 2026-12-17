@@ -231,7 +231,7 @@ form h2 svg {
 }
 .shelf {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--gap);
   margin-top: clamp(18px, 3vh, 34px);
 }
@@ -474,6 +474,9 @@ dialog p {
   }
 }
 @media (max-width: 1000px) {
+  .shelf {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .caption {
     padding: 18px 15px;
   }
@@ -641,5 +644,18 @@ dialog p {
   }
   #records svg {
     font-size: 16px;
+  }
+}
+@media (any-pointer: coarse) {
+  button,
+  .nav button,
+  #records {
+    min-height: 44px;
+    min-width: 44px;
+    touch-action: manipulation;
+  }
+  #rows a {
+    min-height: 46px;
+    align-items: center;
   }
 }

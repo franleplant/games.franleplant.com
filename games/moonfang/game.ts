@@ -156,6 +156,7 @@ export class Run {
     return { x: clamp(p.x, 15, this.w - 15), y: clamp(p.y, 45, this.floor) };
   }
   direction(dx: number, dy: number) {
+    if (this.intro && dx >= 0 && dy <= 0) return this.enemies[1];
     let best = Infinity,
       chosen: Enemy | undefined;
     const d = Math.hypot(dx, dy);
@@ -166,18 +167,36 @@ export class Run {
         ? ((e.x - this.player.x) * dx + (e.y - this.player.y) * dy) / (d * dist)
         : 1;
       if (cos < 0.65) continue;
-      const rank = dist + (1 - cos) * 450;
+      const unsafe = this.blocked(this.destination(e));
+      const rank = dist + (1 - cos) * 450 + (unsafe ? 2000 : 0);
       if (rank < best) {
         chosen = e;
         best = rank;
       }
     }
-    return chosen
-      ? pos(chosen)
-      : {
-          x: this.player.x + (dx || (!d ? this.face : 0)) * 175,
-          y: this.player.y + dy * 175,
-        };
+    return (
+      chosen ?? {
+        x: this.player.x + (dx || (!d ? this.face : 0)) * 175,
+        y: this.player.y + dy * 175,
+      }
+    );
+  }
+  pointerTarget(point: Point, tolerance: number) {
+    let target: Point = point;
+    let nearest = Infinity;
+    for (const enemy of this.enemies) {
+      if (enemy.kind === "lord" && this.shield) continue;
+      const d = distance(point, enemy);
+      if (d > enemy.radius + tolerance || d >= nearest) continue;
+      if (
+        this.blocked(this.destination(enemy)) &&
+        !this.blocked(this.destination(point))
+      )
+        continue;
+      nearest = d;
+      target = enemy;
+    }
+    return target;
   }
   // Continue on the far side of a target so a successful cut also gives the player room.
   destination(target: Point) {
@@ -196,7 +215,7 @@ export class Run {
   dash(target: Point) {
     if (this.between || this.outcome) return;
     if (!this.ready) {
-      if (this.cooldown < 0.22) this.queued = target;
+      this.queued = target;
       return;
     }
     this.intro = false;

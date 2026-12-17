@@ -88,13 +88,13 @@ function menuView(t: number) {
   const depth = portrait ? 10 : 11.45;
   const scale = 2 * depth * Math.tan((cam.fov * Math.PI) / 360);
   plane.position.set(
-    (portrait ? 0.045 : 0.175) * scale * aspect,
-    (portrait ? -0.15 : -0.075) * scale + Math.cos(t * 1.47) * 0.092,
+    (portrait ? 0.018 : 0.175) * scale * aspect,
+    (portrait ? -0.15 : -0.04) * scale + Math.cos(t * 1.47) * 0.092,
     -depth,
   );
   plane.position.applyQuaternion(cam.quaternion).add(cam.position);
   plane.scale.setScalar(
-    portrait ? Math.min(1.045, scale * aspect * 0.094) : Math.min(1.005, aspect * 0.565),
+    portrait ? Math.min(0.93, scale * aspect * 0.08) : Math.min(0.97, aspect * 0.565),
   );
   plane.rotation.set(
     0.099 + 0.037 * Math.sin(t),

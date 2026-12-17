@@ -717,7 +717,8 @@ label {
 }
 @media (max-height: 630px) and (orientation: landscape) {
   main {
-    padding: 6px max(10px, env(safe-area-inset-left)) 10px;
+    padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+      max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
   }
   header {
     display: grid;
@@ -888,6 +889,54 @@ label {
   }
   .keys {
     font-size: 12px;
+  }
+}
+@media (any-pointer: coarse) {
+  button,
+  a,
+  #undo,
+  .primary,
+  .close,
+  select {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  #map {
+    touch-action: manipulation;
+    -webkit-touch-callout: none;
+  }
+  .keys {
+    display: none;
+  }
+}
+@media (max-width: 355px) and (orientation: portrait) {
+  header {
+    column-gap: 3px;
+  }
+  .brand {
+    gap: 5px;
+  }
+  h1 {
+    font-size: 17px;
+  }
+  nav {
+    gap: 4px;
+  }
+}
+@media (max-width: 680px) and (orientation: landscape) {
+  h1 {
+    display: none;
+  }
+  .score {
+    width: 77px;
+    padding: 0 4px;
+  }
+  .panel {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .advice {
+    width: min(41vw, 210px);
   }
 }
 @media (prefers-reduced-motion: reduce) {

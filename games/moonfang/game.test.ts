@@ -1,10 +1,86 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Run, finalWave } from "./game.ts";
+import { DashKeys } from "./keyboard.ts";
 
 function arena() {
   return new Run(540, 310, () => {});
 }
+
+test("Direction taps and diagonal chords produce one dash without Space", () => {
+  const keys = new DashKeys();
+  keys.press("ArrowLeft");
+  assert.deepEqual(keys.release("ArrowLeft"), { x: -1, y: 0 });
+  keys.press("KeyW");
+  keys.press("KeyD");
+  assert.equal(keys.release("KeyW"), undefined);
+  assert.deepEqual(keys.release("KeyD"), { x: 1, y: -1 });
+  assert.equal(keys.release("KeyD"), undefined);
+});
+
+test("Space can aim alone or combine with movement without a second cut on release", () => {
+  const keys = new DashKeys();
+  keys.press("Space");
+  assert.deepEqual(keys.release("Space"), { x: 0, y: 0 });
+  keys.press("KeyW");
+  keys.press("Space");
+  assert.deepEqual(keys.release("Space"), { x: 0, y: -1 });
+  assert.equal(keys.release("KeyW"), undefined);
+  keys.press("KeyA");
+  keys.clear();
+  assert.equal(keys.release("KeyA"), undefined);
+});
+
+test("Mouse, touch and keyboard can take the opening double in either orientation", () => {
+  for (const [w, h] of [
+    [540, 310],
+    [310, 660],
+  ]) {
+    for (const input of ["mouse", "touch", "space", "up", "diagonal"]) {
+      const g = new Run(w, h, () => {});
+      const enemy = g.enemies[1];
+      const target =
+        input === "touch" || input === "mouse"
+          ? g.pointerTarget(
+              { x: enemy.x + (input === "touch" ? 26 : 19), y: enemy.y },
+              input === "touch" ? 18 : 9,
+            )
+          : g.direction(
+              input === "diagonal" ? 1 : 0,
+              input === "space" ? 0 : -1,
+            );
+      g.dash(target);
+      assert.equal(g.defeated, 2, input);
+    }
+  }
+});
+
+test("A buffered dash follows the selected spirit as it moves during cooldown", () => {
+  const g = arena();
+  g.intro = false;
+  g.cooldown = 0.25;
+  g.enemies = [g.make("wisp", { x: 225, y: 88 })];
+  g.dash(g.direction(0, -1));
+  g.enemies[0].x += 64;
+  for (let i = 0; i < 34; i++) g.step(1 / 120);
+  assert.equal(g.defeated, 1);
+  assert.equal(g.queued, undefined);
+});
+
+test("Keyboard targeting skips a blocked route and a shielded boss", () => {
+  const g = arena();
+  g.intro = false;
+  g.player = { x: 100, y: 100 };
+  const clear = g.make("wisp", { x: 390, y: 220 });
+  g.enemies = [
+    g.make("lord", { x: 155, y: 130 }),
+    g.make("mage", { x: 205, y: 100 }),
+    clear,
+  ];
+  g.thorns = [{ x: 165, y: 100 }];
+  assert.equal(g.direction(1, 0), clear);
+  assert.equal(g.direction(0, 0), clear);
+});
 
 test("Moonfang waits for the first cut and rewards the opening double", () => {
   const run = arena();

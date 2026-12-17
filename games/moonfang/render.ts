@@ -85,9 +85,10 @@ export function paint(
   t: number,
   aim: Point | undefined,
   hold: number,
+  focused = true,
 ) {
   const a = g.player;
-  if (aim) {
+  if (aim && focused) {
     rect(p, "#100a2c55", 0, 0, g.w, g.h);
   }
   if (g.shake > 0.1) {
@@ -161,7 +162,7 @@ export function paint(
   const shadow = clampShadow(g.floor - a.y);
   oval(p, "#160e27a0", a.x, g.floor + 16, shadow, 2);
   if (aim && end) {
-    const c = dangerPoint ? danger : aqua;
+    const c = dangerPoint ? danger : g.ready ? aqua : yellow;
     guide(p, a, end, t, c);
     ring(p, end, 9, c, 16, -t);
     if (dangerPoint) tag(p, end.x, end.y - 22, "THORNS", danger, 10);
@@ -176,7 +177,7 @@ export function paint(
     y = s.from.y + (s.to.y - s.from.y) * k;
   }
   if (g.immune > 0.24) ring(p, a, 20, cream, 17, t * 2);
-  if (aim && hold < 1.2)
+  if (aim && focused && hold < 1.2)
     ring(p, a, 23, aqua, 47, -Math.PI * 0.5, 1 - hold / 1.2);
   glow(p, "#43e9ff55", x, y, 31);
   fighter(p, x, y, t, aim ? (aim.x > x ? 1 : -1) : g.face, y < g.floor - 1);

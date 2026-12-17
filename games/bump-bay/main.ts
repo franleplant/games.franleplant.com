@@ -300,12 +300,14 @@ board.canvas.onpointerdown = (e) => {
   aimAt(e);
 };
 board.canvas.onpointermove = aimAt;
-board.canvas.onpointerup = board.canvas.onpointercancel = () => {
-  pointer = undefined;
+board.canvas.onlostpointercapture = board.canvas.onpointercancel = (event) => {
+  if (event.pointerId === pointer) pointer = undefined;
 };
+board.canvas.oncontextmenu = (event) => event.preventDefault();
 power.oninput = () => aim(direction, Number(power.value) / 100);
 window.onkeydown = (e) => {
   if (help.open || quit.open || !canAim() || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.target === power && e.key.startsWith("Arrow")) return;
   const d = e.shiftKey ? 0.012 : 0.075;
   switch (e.key) {
     case "ArrowLeft":

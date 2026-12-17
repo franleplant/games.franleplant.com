@@ -8,6 +8,15 @@
 - [Moonfang](https://games.franleplant.com/moonfang/) has five waves of rooftop action.
 - [Sky Rush](https://games.franleplant.com/sky-rush/) has nine island courses.
 
+## Controls
+
+| Game | Touch and pointer | Keyboard |
+| --- | --- | --- |
+| Moonfang | Click or tap a spirit. Hold to slow time, aim and release to dash. | Tap WASD or arrows to dash, combine for diagonals, hold to aim, or press Space to target a spirit. P pauses and R restarts. |
+| Lotus Leap | Tap a glowing pad or swipe across the pond. | WASD or arrows hop, Z undoes, H gives a hint and R restarts. |
+| Banner Isles | Select a blue island, then a highlighted destination. | Arrows focus an island, Enter selects it, U undoes and E ends the turn. |
+| Bump Bay | Aim on the raft, adjust power, then lock in. | Left and right turn, up and down adjust power, Shift fine-tunes and Space locks in. |
+
 ## Sky Rush
 
 Race through nine courses, from Palm Bay to Eclipse. Gold rings stay still and blue rings move. Each miss adds three seconds. Aim for the center to refill more boost. Your best times are saved in the current browser for this site.

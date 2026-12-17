@@ -45,10 +45,12 @@ export function controls(screen: () => Screen, actions: Actions) {
   });
   window.addEventListener("keyup", (e) => keys.delete(e.code));
   const canvas = el("world");
+  canvas.addEventListener("contextmenu", (event) => event.preventDefault());
   canvas.addEventListener("pointerdown", (e) => {
     if (screen() !== "race" || drag || e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
+    stick.style.transform = "";
     Object.assign(pad.style, { display: "block", left: e.clientX + "px", top: e.clientY + "px" });
   });
   canvas.addEventListener("pointermove", (e) => {
@@ -61,6 +63,7 @@ export function controls(screen: () => Screen, actions: Actions) {
     stick.style.transform = "translate(" + drag.dx * 40 + "px," + drag.dy * 40 + "px)";
   });
   const turbo = el("turbo");
+  turbo.addEventListener("contextmenu", (event) => event.preventDefault());
   turbo.addEventListener("pointerdown", (e) => {
     if (boostId != null) return;
     boostId = e.pointerId;

@@ -4,6 +4,7 @@ import { finalWave, Run, type Point, type Cue } from "./game.ts";
 import { paint } from "./render.ts";
 import { fighter, spirit, thorn } from "./spirits.ts";
 import { sound, unlock } from "./audio.ts";
+import { DashKeys } from "./keyboard.ts";
 
 const byId = (id: string) => document.getElementById(id)!;
 const canvas = (id: string) => byId(id) as HTMLCanvasElement;
@@ -52,7 +53,9 @@ let scene: Scene,
 type Panel = "guide" | "pause" | "lose" | "win";
 let panel: Panel | undefined;
 let resultAt = 0;
-const keys = new Set<string>();
+const keys = new DashKeys();
+let hover: Point | undefined;
+let touch = matchMedia("(pointer: coarse)").matches;
 let pointer: number | undefined,
   aim: Point | undefined,
   hold = 0;
@@ -91,6 +94,7 @@ document.addEventListener("fullscreenchange", () => {
 });
 show("full", document.fullscreenEnabled);
 function clearAim() {
+  hover = undefined;
   aim = undefined;
   pointer = undefined;
   hold = 0;
@@ -244,44 +248,42 @@ function coordinates(e: PointerEvent) {
   };
 }
 world.addEventListener("contextmenu", (e) => e.preventDefault());
+function aimAt(event: PointerEvent) {
+  return run!.pointerTarget(
+    coordinates(event),
+    event.pointerType === "touch" ? 18 : 9,
+  );
+}
 world.addEventListener("pointerdown", (e) => {
-  if (!run || panel || e.button !== 0 || aim || run.between) return;
+  if (!run || panel || e.button !== 0 || aim || run.between || !e.isPrimary)
+    return;
+  touch = e.pointerType === "touch";
+  hover = undefined;
   pointer = e.pointerId;
   world.setPointerCapture(pointer);
-  aim = coordinates(e);
+  aim = aimAt(e);
   hold = 0;
 });
 world.addEventListener("pointermove", (e) => {
-  if (pointer === e.pointerId) aim = coordinates(e);
+  if (!run || panel || run.between) return;
+  if (pointer === e.pointerId) aim = aimAt(e);
+  else if (!aim && e.pointerType === "mouse") hover = coordinates(e);
+});
+world.addEventListener("pointerleave", () => {
+  hover = undefined;
 });
 world.addEventListener("pointerup", (e) => {
   if (pointer !== e.pointerId) return;
-  if (!panel) run?.dash(coordinates(e));
+  if (!panel) run?.dash(aimAt(e));
   pointer = undefined;
   aim = undefined;
   hold = 0;
 });
-world.addEventListener("lostpointercapture", (e) => {
+function cancelPointer(e: PointerEvent) {
   if (pointer === e.pointerId) clearAim();
-});
-const arrows = [
-  "ArrowLeft",
-  "ArrowRight",
-  "ArrowUp",
-  "ArrowDown",
-  "KeyW",
-  "KeyA",
-  "KeyS",
-  "KeyD",
-];
-function keyAim() {
-  const down = (k: string, s: string) =>
-    Number(keys.has("Arrow" + k) || keys.has("Key" + s));
-  return run!.direction(
-    down("Right", "D") - down("Left", "A"),
-    down("Down", "S") - down("Up", "W"),
-  );
 }
+world.addEventListener("lostpointercapture", cancelPointer);
+world.addEventListener("pointercancel", cancelPointer);
 window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
   const key = e.code;
@@ -304,24 +306,25 @@ window.addEventListener("keydown", (e) => {
       action();
       return;
     }
-    if (key === "Space" && pointer === undefined && !run.between) {
-      keys.add(key);
-      aim = keyAim();
-      hold = 0;
-    }
+    if (key === "Enter") return;
   }
-  if (arrows.includes(key) && run && !panel) {
+  if (keys.accepts(key) && run && !panel) {
     e.preventDefault();
-    keys.add(key);
+    if (e.repeat || run.between || pointer !== undefined) return;
+    touch = false;
+    hover = undefined;
+    if (!keys.aim) hold = 0;
+    const direction = keys.press(key);
+    aim = run.direction(direction.x, direction.y);
   }
 });
 window.addEventListener("keyup", (e) => {
-  if (keys.has("Space") && e.code === "Space") {
-    if (run && !panel) run.dash(keyAim());
+  const shot = keys.release(e.code);
+  if (shot && run && !panel) {
+    run.dash(run.direction(shot.x, shot.y));
     aim = undefined;
     hold = 0;
   }
-  keys.delete(e.code);
 });
 
 const tips = [
@@ -344,7 +347,9 @@ function hud(g: Run) {
   );
   byId("lives").ariaLabel = g.hearts === 1 ? "1 heart" : g.hearts + " hearts";
   const tip = g.intro
-    ? tips[0]
+    ? touch
+      ? tips[0]
+      : "WASD / arrows to dash  ·  Space to target  ·  Click to strike"
     : g.wave > 1 && g.sinceWave < 5.5
       ? tips[g.wave - 1]
       : "";
@@ -360,7 +365,7 @@ function frame(ms: number) {
   if (!panel) {
     if (aim) {
       hold += dt;
-      if (keys.has("Space")) aim = keyAim();
+      if (keys.aim && run) aim = run.direction(keys.aim.x, keys.aim.y);
     }
     const delta = aim && hold < 1.2 ? dt * 0.23 : dt;
     clock += delta;
@@ -368,7 +373,9 @@ function frame(ms: number) {
     if (run) {
       for (let elapsed = 0; elapsed < delta; elapsed += 1 / 120)
         run.step(Math.min(1 / 120, delta - elapsed));
-      paint(p, run, clock, aim, hold);
+      const preview =
+        hover && !run.between ? run.pointerTarget(hover, 9) : undefined;
+      paint(p, run, clock, aim ?? preview ?? run.queued, hold, !!aim);
       hud(run);
       if (run.outcome) openPanel(run.outcome);
     }

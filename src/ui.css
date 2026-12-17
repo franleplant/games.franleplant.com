@@ -21,6 +21,10 @@
   --glass: #073663df;
   --gold: #ffda35;
   --edge: clamp(18px, 3.6vmin, 48px);
+  --left: max(var(--edge), env(safe-area-inset-left));
+  --right: max(var(--edge), env(safe-area-inset-right));
+  --top: max(var(--edge), env(safe-area-inset-top));
+  --bottom: max(var(--edge), env(safe-area-inset-bottom));
 }
 * {
   box-sizing: border-box;
@@ -98,8 +102,8 @@ svg:not(#logo) {
 .tools {
   position: absolute;
   z-index: 3;
-  right: var(--edge);
-  top: var(--edge);
+  right: var(--right);
+  top: var(--top);
   display: flex;
   gap: 12px;
 }
@@ -196,8 +200,9 @@ h1 {
 }
 .courses {
   position: absolute;
-  bottom: var(--edge);
-  right: var(--edge);
+  bottom: var(--bottom);
+  right: var(--right);
+  max-width: calc(100% - var(--left) - var(--right));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -244,6 +249,8 @@ h1 {
   font-size: 0.83em;
   height: 2.6em;
   width: 1.96em;
+  min-width: 44px;
+  min-height: 44px;
 }
 .previous svg {
   transform: rotate(180deg);
@@ -259,6 +266,12 @@ h1 {
   backdrop-filter: blur(7px);
   overflow: auto;
   touch-action: pan-y;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  overscroll-behavior: contain;
+}
+#overlay button {
+  touch-action: pan-y;
+  min-height: 44px;
 }
 .dialog {
   background: linear-gradient(152deg, #115688, #052a54);
@@ -338,8 +351,8 @@ b {
 .timer,
 #turbo {
   position: absolute;
-  top: var(--edge);
-  left: var(--edge);
+  top: var(--top);
+  left: var(--left);
   display: flex;
   align-items: center;
   gap: 0.31em;
@@ -378,7 +391,7 @@ b {
 }
 .race-line {
   position: absolute;
-  top: calc(var(--edge) + clamp(49px, 8vmin, 92px));
+  top: calc(var(--top) + clamp(49px, 8vmin, 92px));
   left: 50%;
   transform: translateX(-50%);
   width: min(24vw, 350px);
@@ -424,7 +437,7 @@ b {
 #turbo {
   pointer-events: auto;
   top: auto;
-  bottom: var(--edge);
+  bottom: var(--bottom);
   width: clamp(190px, 24vw, 342px);
   color: var(--gold);
   padding: 0.33em 0.56em;
@@ -449,8 +462,8 @@ b {
 }
 .speed {
   position: absolute;
-  left: calc(var(--edge) + 9px);
-  bottom: calc(var(--edge) + clamp(48px, 7vmin, 94px));
+  left: calc(var(--left) + 9px);
+  bottom: calc(var(--bottom) + clamp(48px, 7vmin, 94px));
   font: clamp(37px, 6.5vmin, 71px) Changa;
   transform: skewX(-9deg);
   text-shadow: 0 4px var(--ink);
@@ -539,7 +552,7 @@ b {
     gap: 7px;
   }
   .round {
-    width: 39px;
+    width: 44px;
     font-size: 17px;
   }
   .count,
@@ -548,12 +561,15 @@ b {
     padding: 0.39em;
   }
   .timer {
-    top: calc(var(--edge) + 51px);
+    top: calc(var(--top) + 51px);
     font-size: 19px;
   }
   .race-line {
-    top: calc(var(--edge) + 98px);
+    top: calc(var(--top) + 98px);
     width: 38vw;
+  }
+  #notice {
+    top: max(20%, calc(var(--top) + 108px));
   }
   #hint {
     bottom: 18%;
@@ -563,11 +579,13 @@ b {
 @media (pointer: coarse), (max-width: 760px) {
   #turbo {
     left: auto;
-    right: var(--edge);
-    width: 145px;
+    right: var(--right);
+    width: min(42vw, 155px);
+    min-height: 50px;
+    -webkit-touch-callout: none;
   }
   .speed {
-    bottom: var(--edge);
+    bottom: var(--bottom);
   }
   #boostkey {
     display: none;
@@ -582,7 +600,9 @@ b {
     font-size: 6.4vh;
   }
   .actions .secondary {
-    font-size: 3.6vh;
+    font-size: max(13px, 3.6dvh);
+    min-width: 142px;
+    min-height: 44px;
   }
   .dialog {
     padding: 18px;
@@ -603,8 +623,11 @@ b {
     margin: 5px auto;
   }
   #hint {
-    bottom: 20%;
+    bottom: max(20%, calc(var(--bottom) + 54px));
     font-size: 13px;
+  }
+  #notice {
+    top: calc(var(--top) + 52px);
   }
   .courses {
     font-size: 18px;
@@ -698,8 +721,10 @@ b {
 }
 #arcade {
   position: absolute;
-  left: var(--edge);
-  top: var(--edge);
+  z-index: 1;
+  left: var(--left);
+  top: var(--top);
+  min-height: 44px;
   border: 2px solid #ffffffba;
   border-radius: 24px;
   padding: 9px 15px 9px 10px;
@@ -723,21 +748,74 @@ b {
   background: var(--ink);
 }
 @media (max-aspect-ratio: 1/1) {
-  #arcade {
-    left: auto;
-    right: calc(var(--edge) + 93px);
-    font-size: 13px;
-  }
   .courses {
-    bottom: 2.6%;
+    bottom: max(2.6%, env(safe-area-inset-bottom));
   }
   .intro {
-    top: 30%;
+    top: max(30%, calc(var(--top) + 156px));
+    width: min(67vw, 37dvh);
+  }
+  .actions .secondary {
+    min-height: 44px;
+    min-width: 148px;
+  }
+  .actions .primary {
+    min-width: 152px;
+  }
+  .course-text {
+    min-width: 0;
+    width: 7.5em;
+  }
+  .course-text strong {
+    font-size: min(1em, 5.7vw);
   }
 }
-@media (max-height: 510px) and (orientation: landscape) {
+@media (max-height: 640px) and (orientation: portrait) {
+  :root {
+    --edge: 10px;
+  }
+  .intro {
+    top: calc(var(--top) + 53px);
+    transform: none;
+    width: min(60vw, 32dvh);
+  }
+  .actions {
+    margin-top: 7px;
+    gap: 10px;
+  }
+  .actions .primary {
+    font-size: 24px;
+  }
+  .course-text {
+    padding: 4px 0;
+  }
+  .courses {
+    font-size: 19px;
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  :root {
+    --edge: 10px;
+  }
   #arcade {
+    left: auto;
+    right: calc(var(--right) + 112px);
     font-size: 12px;
     padding: 6px 9px;
+  }
+  .intro {
+    left: max(6%, env(safe-area-inset-left));
+    width: min(42vw, 66dvh);
+  }
+  .actions .primary {
+    min-width: 148px;
+    min-height: 44px;
+  }
+  #hint {
+    bottom: calc(var(--bottom) + 54px);
+    padding: 7px 12px;
+  }
+  #notice {
+    margin-top: 6px;
   }
 }

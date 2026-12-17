@@ -70,7 +70,7 @@ function restore() {
 document.body.insertAdjacentHTML("afterbegin", artwork);
 node("surface").innerHTML = scenery();
 node("rules").innerHTML = [
-  [svg("frog"), "Tap a pad with a bright ring. Hop straight to the next pad, even across a gap."],
+  [svg("frog"), "Tap a glowing pad or swipe across the pond. Hop straight, even across gaps."],
   [svg("lotus"), "Pads sink when you leave. Clear them all before landing on the lotus."],
   [pad("2", 0, 2), "Gold pads need two visits. They turn green after the first."],
   [pad("→", 0, 1), "Leave a violet pad in the direction of its arrow."],
@@ -91,6 +91,34 @@ function coords(i: number) {
 function direction(d: number) {
   return portrait && d >= 0 ? 3 - d : d;
 }
+
+let startTouch: Touch | undefined;
+stage.addEventListener(
+  "touchstart",
+  (event) => {
+    startTouch = event.touches.length === 1 ? event.touches[0] : undefined;
+  },
+  { passive: true },
+);
+stage.addEventListener("touchcancel", () => {
+  startTouch = undefined;
+});
+stage.addEventListener(
+  "touchend",
+  (event) => {
+    const start = startTouch;
+    startTouch = undefined;
+    const end = event.changedTouches[0];
+    if (!start || start.identifier !== end.identifier || event.touches.length) return;
+    const dx = end.clientX - start.clientX;
+    const dy = end.clientY - start.clientY;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 28) return;
+    event.preventDefault();
+    const horizontal = Math.abs(dx) > Math.abs(dy);
+    jump(direction(horizontal ? (dx > 0 ? 1 : 3) : dy > 0 ? 2 : 0));
+  },
+  { passive: false },
+);
 
 function position(el: HTMLElement, i: number) {
   const { x, y } = coords(i);

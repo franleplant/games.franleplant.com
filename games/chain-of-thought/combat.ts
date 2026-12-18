@@ -269,6 +269,11 @@ export class Fight {
     this.random = j.seed ^ ((j.stage + 1) * 9337);
     this.bounds = bounds;
     this.hero.z = bounds.z * 0.42;
+    if (!j.stage && !j.endless && !j.memory && !j.duel) {
+      // Face the Fox in profile, with both sword hands visible from above.
+      this.hero.x = -Math.min(1.86, bounds.x * 0.22);
+      this.hero.z = bounds.z * 0.28;
+    }
     if (j.memory) {
       this.memory = new Memory(j.assist);
       this.hero.z = bounds.z * 0.64;
@@ -445,8 +450,14 @@ export class Fight {
         p.z *= -0.67;
       }
       if (this.wave === 1 && this.run.stage === 0 && !this.run.endless) {
-        p.x = (i - 1) * this.bounds.x * 0.58;
-        p.z = this.bounds.z * (i === 1 ? -0.35 : 0.07);
+        p.x = i === 1 ? Math.min(2.31, this.bounds.x * 0.34) : (i - 1) * this.bounds.x * 0.635;
+        p.z = this.bounds.z * (i === 0 ? -0.48 : i === 1 ? -0.31 : -0.08);
+        if (i === 1) this.hero.face = angle(this.hero, p);
+      }
+      if (this.run.duel && line === "Dbeb" && i > 0) {
+        // Keep the six-sword silhouette clear and spread the first targets.
+        p.x = this.bounds.x * [0, -0.66, 0.78, 0.56][i];
+        p.z = this.bounds.z * [0, -0.13, -0.37, 0.28][i];
       }
       if (char === "D") {
         p.x = 0;
@@ -642,7 +653,10 @@ export class Fight {
       if (!this.dash) this.hero.face = angle(this.hero, source);
       if (source.kind === "duelist") this.combo = this.comboTime = 0;
     }
-    this.effect("parry", this.hero, 2, this.hero.face);
+    const point = source
+      ? shift(this.hero, Math.min(1.12, dist(this.hero, source) * 0.55), this.hero.face)
+      : this.hero;
+    this.effect("parry", point, 2, this.hero.face);
     this.hitstop = 0.115;
     this.say(
       source?.kind === "duelist"
@@ -722,8 +736,15 @@ export class Fight {
   next() {
     this.marks = this.marks.filter((id) => this.units.some((u) => u.id === id));
     const target = this.units.find((u) => u.id === this.marks[0]);
-    if (target) this.go(pos(target), target.id);
-    else this.finish();
+    if (!target) {
+      this.finish();
+      return;
+    }
+    this.go(pos(target), target.id);
+    if (target.kind === "duelist" && this.marks.length === 1) {
+      const finisher = !this.strikes && this.combo === 2;
+      this.dash!.length = finisher ? 0.152 : 0.115;
+    }
   }
   finish() {
     this.dash = undefined;
@@ -898,13 +919,7 @@ export class Fight {
       this.hero.cut = 0.24;
       this.hitstop = this.combo === 3 ? 0.09 : u.hp > 0 ? 0.028 : last ? 0.06 : 0.035;
       if (last && u.kind === "duelist" && u.hp > 0) {
-        // Keep both fighters readable between blows, including at a wall.
-        const side = dist(d.from, u) > 0.2 ? angle(u, d.from) : u.face;
-        const back = this.limit(shift(u, 1.38, side));
-        Object.assign(
-          this.hero,
-          dist(back, u) > 0.85 ? back : this.limit(shift(u, 1.38, angle(u, origin))),
-        );
+        this.hitstop = 0.05;
         this.hero.face = angle(this.hero, u);
         if (u.wind > 0.27) {
           u.face = angle(u, this.hero);
@@ -1103,7 +1118,14 @@ export class Fight {
     const speed = rival ? 6.4 : boss ? 1.3 : eye ? 1.4 : guard ? 2.1 : 3.25;
     let dx = 0,
       dz = 0;
-    if (eye || distance > 1.32) {
+    const flank =
+      !this.run.endless &&
+      this.wave === 1 &&
+      this.run.stage === 0 &&
+      u.kind === "blade" &&
+      u.delay > 0 &&
+      !!this.rival;
+    if (eye || distance > (flank ? 3.65 : 1.32)) {
       const a = u.face + (eye ? (distance < 5 ? 2.25 : 1.07) : 0);
       dx = Math.sin(a) * speed;
       dz = Math.cos(a) * speed;
@@ -1178,8 +1200,21 @@ export class Fight {
       const d = this.dash;
       if (!d.time && d.id) {
         const target = this.units.find((u) => u.id === d.id);
-        if (target) d.to = pos(target);
-        h.face = angle(h, d.to);
+        if (target) {
+          d.to = pos(target);
+          h.face = angle(h, target);
+          if (target.kind === "duelist" && this.marks.length === 1) {
+            // Plant in sword range before the edge makes contact. Never
+            // teleport back after an impact, even on a cornered enemy.
+            const side = dist(h, target) > 0.2 ? angle(target, h) : target.face;
+            const back = this.limit(shift(target, 1.84, side));
+            d.to =
+              dist(back, target) > 1.14
+                ? back
+                : this.limit(shift(target, 1.84, angle(target, origin)));
+            h.face = angle(d.to, target);
+          }
+        }
       }
       d.time += dt;
       const progress = clamp(d.time / d.length, 0, 1);

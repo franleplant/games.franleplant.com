@@ -53,13 +53,13 @@ export class Ink {
       const tint = parry ? "#ffcb45" : "#ff3a16";
       const radius = Math.min(w, h) * 0.26;
       c.save();
-      if (!still && age < 0.27) {
+      if (!still && age < 0.215) {
         c.save();
         c.translate(x, z);
-        const t = Math.min(1, age / 0.27);
+        const t = Math.min(1, age / 0.215);
         c.globalAlpha = (1 - t) ** 1.25;
         c.rotate(parry ? 0.43 : -0.36);
-        brush(c, w * (0.65 + t * 0.17), 42, tint);
+        brush(c, w * (0.59 + t * 0.16), 26, tint);
         brush(c, w * 0.6, 8, "#ffffd9");
         for (let i = 0; i < 26; i++) {
           c.rotate(2.4);
@@ -75,12 +75,12 @@ export class Ink {
         c.restore();
       }
       if (parry || finish) {
-        const size = clamp(w * 0.046, 25, 54);
+        const size = clamp(w * 0.034, 22, 43) * (still ? 1 : 1 - 0.14 * clamp(age * 6, 0, 1));
         const expand = still ? 1 : 1 + 0.21 * Math.exp(-age * 14);
         c.globalAlpha = clamp((0.61 - age) * 5, 0, 1);
         c.translate(
-          clamp(x + Math.sign(w * 0.5 - x) * size * 2.2, size * 3.1, w - size * 3.1),
-          clamp(z - size * 1.67 - (still ? 0 : age * 53), h * 0.225, h * 0.69),
+          clamp(x + Math.sign(w * 0.5 - x) * size * 4.21, size * 3.1, w - size * 3.1),
+          clamp(z - size * 2.65 - (still ? 0 : age * 41), h * 0.222, h * 0.69),
         );
         c.rotate(-0.116);
         c.scale(expand, expand);

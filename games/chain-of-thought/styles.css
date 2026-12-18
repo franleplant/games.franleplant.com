@@ -181,7 +181,7 @@ nav button:before,
   background: var(--paint, #131416f5);
   mask: var(--stroke) center/100% 100% no-repeat;
   transition:
-    background-color 0.18s,
+    background-color var(--paint-speed, 0.18s),
     transform 0.22s;
 }
 .primary,
@@ -768,6 +768,7 @@ kbd {
   letter-spacing: 0.05em;
   text-shadow: none;
   --paint: #14161af5;
+  --paint-speed: 0s;
 }
 #hud button:before {
   transform: rotate(-1.4deg);
@@ -805,9 +806,6 @@ kbd {
   color: #26180c;
   transition: none;
   filter: drop-shadow(0 0 11px #ffa731c9);
-}
-#hud button.primed:before {
-  transition: none;
 }
 #parry.cooling {
   color: #b1a99d;

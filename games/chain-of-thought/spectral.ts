@@ -1,7 +1,8 @@
 import * as T from "three";
 import { clamp, dist, type Echo } from "./combat.ts";
 import { radius } from "./memory.ts";
-import { glow, model, pose } from "./models.ts";
+import { glow, model } from "./models.ts";
+import { pose } from "./poses.ts";
 
 type Vertex = [number, number, number];
 const gold = 0xffbb36,

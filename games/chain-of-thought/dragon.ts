@@ -876,8 +876,9 @@ export class Dragon {
     });
   }
 
-  update(storm: Storm, bounds: Bounds, reduce: boolean) {
-    const { head: h, age: t, charge, beam, collapse, exposed } = storm;
+  update(storm: Storm, bounds: Bounds, reduce: boolean, introTime = 0) {
+    const { head: h, charge, beam, collapse, exposed } = storm;
+    const t = storm.age + introTime;
     const dead = ease(collapse / 1.03),
       rage = Number(storm.rage);
     const stun = ease(exposed / 0.32),

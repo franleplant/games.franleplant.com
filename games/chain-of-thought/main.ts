@@ -185,6 +185,14 @@ function resume() {
   audio(enabled);
   last = performance.now();
 }
+const introductions = new Set<string>();
+function skipEntrance() {
+  if (mode !== "playing" || !view || view.opening === 1) return false;
+  view.opening = 1;
+  el("hud").hidden = false;
+  view.draw(f, 0);
+  return true;
+}
 function launch(j: Journey) {
   view ??= createGraphics(() => new View(canvas, over));
   saved = j;
@@ -214,6 +222,12 @@ function launch(j: Journey) {
     return;
   }
   resume();
+  const intro = j.duel ? "boss" + j.stage : f.rival && !j.stage && !j.endless ? "fox" : "";
+  if (!still && intro && !introductions.has(intro)) {
+    introductions.add(intro);
+    view.opening = 0;
+    el("hud").hidden = true;
+  }
   gong(false);
   el("level").textContent = title(j);
   render(0);
@@ -332,6 +346,7 @@ function pause() {
     return;
   }
   if (mode !== "playing") return;
+  skipEntrance();
   panel(
     "pause",
     title(f.run),
@@ -812,7 +827,8 @@ function combatHint(ready: boolean) {
   if (f.rival && !f.focus)
     return touch ? "Parry on gold, then tap the Fox" : "F on gold  ·  Tap Space to combo";
   if (f.rifts.some((r) => !r.fired)) return "Leave the gold X!";
-  if (f.boss?.wind && !f.shielded) return "Mark two, then the Architect last.";
+  if (f.boss && !f.shielded && (f.boss.wind || (j.duel && f.time < 4.5 && !f.focus)))
+    return "Mark two, then the Architect last.";
   if (threat) {
     if (f.canReverse(threat)) return touch ? "Tap Reverse now!" : "Press Shift now!";
     if (!f.inPath(threat, f.hero)) return "Return to the red trail!";
@@ -869,6 +885,7 @@ canvas.oncontextmenu = (e) => e.preventDefault();
 canvas.onpointerdown = (e) => {
   if (mode !== "playing") return;
   e.preventDefault();
+  if (skipEntrance()) return;
   if (e.button === 2) {
     burst();
     return;
@@ -927,6 +944,7 @@ window.addEventListener("keydown", (e) => {
   if (["Space", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(e.code))
     e.preventDefault();
   if (e.repeat) return;
+  if (skipEntrance()) return;
   pressed.add(e.code);
   if (e.code === "KeyE") burst();
   if (e.code === "KeyF") parry();
@@ -1042,7 +1060,7 @@ function weather(now: number) {
 function frame(now: number) {
   requestAnimationFrame(frame);
   if (document.hidden) return;
-  const dt = Math.min(0.085, Math.max(0, (now - last) / 1000));
+  let dt = Math.min(0.085, Math.max(0, (now - last) / 1000));
   last = now;
   weather(now);
   if (mode === "armory") {
@@ -1065,6 +1083,17 @@ function frame(now: number) {
     return;
   }
   if (mode !== "playing") return;
+  if (view!.opening < 1) {
+    const previous = view!.opening;
+    view!.opening = Math.min(1, previous + dt / 1.58);
+    if (previous < 0.455 && view!.opening >= 0.455)
+      sound({ kind: "guard", size: 1, angle: 0, x: 0, z: 0 });
+    render(dt);
+    if (view!.opening === 1) el("hud").hidden = false;
+    return;
+  }
+  view!.budget(dt);
+  if (!still) dt = view!.finalCut.step(f, dt);
   elapsed += dt;
   const dir = direction();
   if (keyboard && (autoTime -= dt) <= 0) {

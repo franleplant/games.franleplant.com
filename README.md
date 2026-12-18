@@ -6,7 +6,7 @@
 
 ## Ashen Vow
 
-[Play Ashen Vow](https://games.franleplant.com/ashen-vow/). Your knight holds the center of a ruined cathedral and fights automatically. Freeze the horde, call down meteors and time a healing ward to survive the Bone King. Pick a blessing each level or let the game choose. [Rust and WebAssembly development notes](games/ashen-vow/README.md).
+[Play Ashen Vow](https://games.franleplant.com/ashen-vow/). Run through mountain passes as a fox-masked swordsman. Your blade attacks automatically. Time a dash, interrupt a gatekeeper with Tide and follow with lightning. Choose upgrades whenever you like or let the game pick. [Rust and WebAssembly development notes](games/ashen-vow/README.md).
 
 ## Stormline
 
@@ -64,7 +64,7 @@ Redline Meridian’s conversations and radio calls and The Velvet Hour’s heist
 
 | Game | Touch and pointer | Keyboard |
 | --- | --- | --- |
-| Ashen Vow | Tap Meteor, Frost, Storm or Heal. Pick a blessing or enable Auto-pick. | 1–4 cast spells, 1–3 choose blessings, P or Escape pauses and M toggles sound. |
+| Ashen Vow | Tap Dash, Tide, Bolt or Bloom. Tap Upgrade to choose a perk or enable Auto-select. | 1–4 cast skills, U opens upgrades, 1–3 chooses one, P or Escape pauses and M toggles sound. |
 | Riftwing | Drag to steer. Tap Roll to dodge or Pulse to counter. Tap a refit to install it. | WASD or arrows steer, Shift rolls, Space triggers Pulse, 1–3 pick a refit, P pauses and M toggles sound. |
 | Chain of Thought | Hold and drag across enemies, then release to cut. Tap empty ground to dash. Tap Burst or right-click to blast nearby enemies and erase incoming fire and echoes. | Move with WASD or arrows. Hold Space to mark targets and release to cut. Shift dashes, E triggers Burst, P or Escape pauses and M toggles sound. |
 | Tiger Dojang | Tocá tu cinturón para ver todos los grados. En Parejas, elegí una palabra y su significado. | Flechas para elegir cinturón o ficha, 1–3 y Enter para el simulacro. Escape vuelve al menú. |

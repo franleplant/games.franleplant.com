@@ -3,7 +3,7 @@ import {
   gameOutput,
   releaseGameAudio,
 } from "../../src/audio-session.ts";
-import type { State } from "./sim.ts";
+import { fx, type State } from "./sim.ts";
 
 let context: AudioContext | undefined;
 let noise: AudioBuffer | undefined;
@@ -68,49 +68,61 @@ export function chime(win = true) {
   });
 }
 
+// A pentatonic plucked-string pulse over a low taiko beat.
 export function score(s: State) {
   if (!context) return;
-  if (s.tick % 60 === 1) {
-    const bar = Math.floor(s.tick / 60) % 8;
-    const root = [73.42, 73.42, 58.27, 65.41, 73.42, 87.31, 58.27, 55][bar];
-    for (const pitch of [1, 1.506, 2.003]) {
-      note(root * pitch, root * pitch * 0.996, 4.8, 0.044, 0, "triangle", 0.72);
+  const root = [1, 0.749, 1.125][(s.stage - 1) % 3];
+  if (s.tick % 10 === 1) {
+    const i = Math.floor(s.tick / 10) % 16;
+    const melody = [
+      294, 0, 330, 440, 0, 494, 0, 440, 392, 294, 0, 220, 0, 247, 294, 0,
+    ];
+    const f = melody[i] * root;
+    if (f) {
+      note(f * 1.015, f, 0.66, 0.047, 0, "triangle");
+      note(f * 2, f * 2, 0.19, 0.022);
+      note(f, f, 0.44, 0.014, 0.22);
     }
-    note(root * 4, root * 4, 3, 0.036, 0.38);
+    if (i % 4 === 0 || i === 11) note(153, 42, 0.52, 0.15);
+    if (i % 8 === 0)
+      note(110 * root, 110 * root, 2.6, 0.049, 0, "triangle", 0.14);
   }
-  if (s.tick % 30 === 0) note(110, 39, 0.55, 0.096);
   const seen = new Set<number>();
   for (const e of s.effects) {
     if (seen.has(e.kind)) continue;
     seen.add(e.kind);
     switch (e.kind) {
-      case 1:
-        note(5800, 340, 0.2, 0.17, 0, "noise", 0.034);
-        note(186, 52, 0.19, 0.105, 0.033);
-        if (e.value < 0) note(1340, 1280, 0.4, 0.049, 0.03);
+      case fx.cut:
+      case fx.finish:
+        note(3800, 435, 0.17, 0.19, 0, "noise", 0.027);
+        note(174, 62, 0.15, 0.08, 0.05);
+        if (e.damage < 0 || e.kind === fx.finish)
+          note(1240, 1040, 0.35, 0.03, 0.06);
         break;
-      case 3:
-        note(230, 64, 0.45, 0.24, 0, "triangle", 0.28);
+      case fx.dash:
+        note(130, 45, 0.48, 0.27);
+        note(4000, 145, 0.69, 0.4, 0, "noise");
         break;
-      case 4:
-        note(1300, 8000, 0.68, 0.19, 0, "noise", 0.15);
-        for (let i = 0; i < 6; i++)
-          note(950 + i * 255, 950 + i * 255, 0.6, 0.046, i * 0.05);
+      case fx.tide:
+        note(450, 5200, 0.85, 0.28, 0, "noise", 0.22);
         break;
-      case 5:
-        for (let i = 0; i < 4; i++)
-          note(9800, 160, 0.28, 0.42, i * 0.069, "noise");
-        note(135, 33, 0.9, 0.23);
+      case fx.bolt:
+        for (let i = 0; i < 3; i++)
+          note(8000, 168, 0.39, 0.46, i * 0.074, "noise");
+        note(137, 30, 0.72, 0.26);
         break;
-      case 6:
+      case fx.parry:
+        note(1850, 1780, 0.45, 0.08);
+        break;
+      case fx.ember:
+        note(880, 470, 0.16, 0.044);
+        break;
+      case fx.bloom:
+      case fx.gate:
         chime();
         break;
-      case 7:
-        note(170, 27, 0.82, 0.4);
-        note(1400, 60, 0.95, 0.54, 0, "noise");
-        break;
-      case 9:
-        note(95, 50, 0.19, 0.11);
+      case fx.hit:
+        note(80, 35, 0.26, 0.18);
         break;
     }
   }

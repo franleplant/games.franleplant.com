@@ -140,7 +140,7 @@ function card(game: Game, featured: boolean) {
 }
 
 const stories = new Map([
-  ["ashen-vow", "Endless survival"],
+  ["ashen-vow", "Endless run"],
   ["stormline", "Solo or 2 online"],
   ["redline-meridian", "6 chapters · 18 missions"],
   ["velvet-hour", "7 heists · 3 endings"],

@@ -1,86 +1,147 @@
 import bytes from "./engine.wasm";
-import logo from "./title.webp";
+import logo from "./nameplate.webp";
 import { checkpoint } from "../../src/checkpoint.ts";
-import { battle, fps, type Run } from "./sim.ts";
-import { scene, embers } from "./scene.ts";
-import * as audio from "./audio.ts";
+import { battle, fps, fx, gate, type Run } from "./sim.ts";
+import { scene } from "./scene.ts";
+import * as sound from "./audio.ts";
 
-const el = <T extends HTMLElement = HTMLElement>(id: string) =>
-  document.getElementById(id) as T;
-const button = (id: string) => el<HTMLButtonElement>(id);
-const text = (id: string, value: string) => {
-  const element = el(id);
-  if (element.textContent !== value) element.textContent = value;
-};
-const seconds = (tick: number) => Math.floor(tick / fps);
-function time(tick: number) {
-  const n = seconds(tick);
-  return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");
-}
 const spells = [
-  ["Meteor", "Three impacts blast groups of enemies.", "0 0", "#ff601378"],
   [
-    "Frost",
-    "Freeze all foes for 3s. Frozen foes take double damage.",
+    "Dash",
+    "Rush forward, cutting foes and dodging hits.",
+    "0 0",
+    "#ff511559",
+  ],
+  [
+    "Tide",
+    "Soak and repel foes. Counter a red warning to recharge Bolt faster.",
     "100% 0",
-    "#008dff70",
+    "#20c4ff59",
   ],
   [
-    "Storm",
-    "Lightning strikes up to eight strong foes.",
+    "Bolt",
+    "Hit the strongest foe and all wet foes. Double damage if both apply.",
     "0 100%",
-    "#b832ff77",
+    "#961bef59",
   ],
   [
-    "Heal",
-    "Restore 40% health and block all hits for 2s.",
+    "Bloom",
+    "Heal 40% and block all hits for two seconds.",
     "100% 100%",
-    "#ef001f72",
+    "#26eb9159",
   ],
 ];
-const blessings = [
+const upgrades = [
   [
-    "Sunsteel",
-    "+28% sword damage",
+    "Honed steel",
+    "+28% blade damage",
     "M4 20 19 5m-8 15-7-7m3 3 11-14h4v4L9 18M3 19l2 2",
   ],
-  ["Quickening", "Faster sword swings.", "M14 2 3 14h7l-1 8 12-13h-8z"],
+  ["Quickdraw", "Swing your katana faster", "M14 2 3 14h7l-1 8 12-13h-8z"],
   [
-    "Keen eye",
-    "+10% critical hit chance",
+    "Fox eyes",
+    "+10% critical chance",
     "M1 12q11-16 22 0-11 16-22 0M12 7l3 5-3 5-3-5z",
   ],
   [
-    "Wide sweep",
-    "Wider arc and one extra target.",
+    "Wind cut",
+    "Longer, stronger third strike",
     "M2 19Q8 3 22 3L10 8 6 14zM6 21q6-8 14-10M12 22l8-5",
   ],
   [
-    "Blood tithe",
-    "Heal 1 HP with every kill.",
+    "Soul drink",
+    "Heal 1 HP per kill",
     "M12 2C9 8 4 11 5 16a7 7 0 0 0 14 0c1-5-4-8-7-14M8 14q-1 4 4 5",
   ],
   [
     "Iron heart",
-    "+90 health and maximum health.",
+    "+74 max HP and heal 74",
     "M12 21C-7 9 6 0 12 7 18 0 31 9 12 21M9 12h6m-3-3v6",
   ],
   [
-    "Wrath",
-    "+40% Meteor and Storm damage.",
+    "Spirit arts",
+    "+40% skill damage",
     "M12 1l3 8 8 3-8 3-3 8-3-8-8-3 8-3zM4 4l3 3m10 10 3 3m-3-13 3-3M4 20l3-3",
   ],
   [
-    "Ritual",
-    "−7% base spell cooldowns.",
+    "Flow",
+    "−8% base cooldowns",
     "M4 2h16M4 22h16M6 2v4l6 6-6 6v4m12-20v4l-6 6 6 6v4M8 6h8m-8 13h8",
   ],
   [
-    "Bulwark",
-    "Block 10% more incoming damage.",
-    "M12 2 3 5c0 8 3 14 9 17 6-3 9-9 9-17zM12 3v17M4 8h16",
+    "Foxfire",
+    "A spirit attacks every 1.3s",
+    "M13 2c1 8-8 7-6 13l-3-3c-3 14 20 14 16 0l-3 3c2-9-4-13-4-13zM10 20l2-7 2 7",
   ],
 ];
+const areas = ["Maple Pass", "Lantern Ford", "Snow Keep"];
+const bosses = ["Red Oni", "River Spirit", "Ashen Lord"];
+const el = <T extends HTMLElement = HTMLElement>(id: string) =>
+  document.getElementById(id) as T;
+const btn = (id: string) => el<HTMLButtonElement>(id);
+function write(id: string, value: string) {
+  if (el(id).textContent !== value) el(id).textContent = value;
+}
+const sim = battle(bytes);
+let s = sim.read();
+const base = s.duration;
+let view: Awaited<ReturnType<typeof scene>>;
+const auto = el<HTMLInputElement>("auto"),
+  panel = el<HTMLDialogElement>("panel");
+type Screen =
+  | "loading"
+  | "title"
+  | "playing"
+  | "pause"
+  | "learn"
+  | "upgrade"
+  | "dead"
+  | "quit";
+let screen: Screen = "loading",
+  last = 0,
+  fraction = 0,
+  until = 0,
+  best = 0,
+  muted = false;
+const queue: number[] = [];
+const saved = checkpoint<Run>("ashen-vow-road", () =>
+  screen === "loading"
+    ? undefined
+    : screen === "title" || screen === "learn" || screen === "dead"
+      ? null
+      : sim.save(),
+);
+try {
+  muted = localStorage.getItem("ash:mute") === "1";
+  best = Number(localStorage.getItem("road:best")) || 0;
+  auto.checked = localStorage.getItem("road:auto") === "1";
+} catch {}
+function store() {
+  try {
+    localStorage.setItem(
+      "road:best",
+      String(Math.max(best, Number(localStorage.getItem("road:best")) || 0)),
+    );
+    localStorage.setItem("ash:mute", muted ? "1" : "0");
+    localStorage.setItem("road:auto", auto.checked ? "1" : "0");
+  } catch {}
+}
+auto.onchange = store;
+function label() {
+  btn("audio").setAttribute("aria-label", muted ? "Enable sound" : "Mute");
+  btn("audio")
+    .querySelector("use")!
+    .setAttribute("href", muted ? "#quiet" : "#volume");
+}
+function mute() {
+  muted = !muted;
+  label();
+  sound.enable(!muted);
+  if (!muted) sound.chime();
+  store();
+}
+label();
+el<HTMLImageElement>("logo").src = logo;
 function icon(i: number) {
   const [, , pos, light] = spells[i];
   return (
@@ -88,193 +149,108 @@ function icon(i: number) {
     pos +
     ";--light:" +
     light +
-    '"><i></i><b></b></span>'
+    '"><b></b></span>'
   );
 }
-
-const sim = battle(bytes);
-const field = scene(el("arena"));
-const fire = embers(el("embers"));
-const dialog = el<HTMLDialogElement>("popup");
-const auto = el<HTMLInputElement>("auto");
-let state = sim.read();
-const baseCooldowns = state.duration;
-type Screen = "home" | "play" | "pause" | "help" | "level" | "dead" | "abandon";
-let screen: Screen = "home";
-let muted = false,
-  best = 0;
-let last = 0,
-  acc = 0,
-  noticeUntil = 0,
-  hurt = 0;
-let pending: number[] = [];
-const progress = checkpoint<Run>("ashen-vow", () =>
-  screen === "home" || screen === "help" || screen === "dead"
-    ? null
-    : sim.save(),
-);
-try {
-  muted = localStorage.getItem("ash:mute") === "1";
-  auto.checked = localStorage.getItem("ash:auto") === "1";
-  best = Number(localStorage.getItem("ash:best")) || 0;
-} catch {}
-function store() {
-  try {
-    localStorage.setItem("ash:mute", muted ? "1" : "0");
-    localStorage.setItem("ash:auto", auto.checked ? "1" : "0");
-    localStorage.setItem("ash:best", String(best));
-  } catch {}
-}
-auto.onchange = store;
-function soundLabel() {
-  button("sound").setAttribute(
-    "aria-label",
-    muted ? "Enable sound" : "Mute sound",
-  );
-  button("sound")
-    .querySelector("use")!
-    .setAttribute("href", muted ? "#silent" : "#speaker");
-}
-function toggleSound() {
-  muted = !muted;
-  audio.enable(!muted);
-  soundLabel();
-  if (!muted) audio.chime();
-  store();
-}
-soundLabel();
-el<HTMLImageElement>("logo").src = logo;
-const skills = spells.map(([name, description], i) => {
-  const btn = document.createElement("button");
-  btn.className = "spell";
-  btn.innerHTML = icon(i) + name + "<kbd>" + (i + 1) + "</kbd>";
-  btn.setAttribute("aria-label", name);
-  btn.title = description;
-  btn.onclick = () => cast(i);
-  el("spells").append(btn);
-  return { btn, timer: btn.querySelector("b")! };
-});
-
 function cast(i: number) {
-  if (screen !== "play" || state.cooldown[i] > 0 || pending.includes(i)) return;
-  pending.push(i);
+  if (screen === "playing" && !s.cooldown[i] && !queue.includes(i))
+    queue.push(i);
 }
-function notice(message: string) {
-  text("notice", message);
-  noticeUntil = state.tick + fps * 2;
+const buttons = spells.map(([name, description], i) => {
+  const b = document.createElement("button");
+  b.className = "spell";
+  b.setAttribute("aria-label", name);
+  b.title = description;
+  b.innerHTML = icon(i) + name + "<kbd>" + (i + 1) + "</kbd>";
+  b.onclick = () => cast(i);
+  el("skills").append(b);
+  return { b, timer: b.querySelector("b")! };
+});
+function notice(msg: string, length = 1.65) {
+  write("cue", msg);
+  until = s.tick + fps * length;
 }
+const meters = () => Math.floor(s.distance / 20);
+const region = () => (s.stage - 1) % 3;
 function hud() {
-  const s = state;
-  text("level", "Lv " + s.level);
-  text("hp", s.hp + " / " + s.maxHp);
-  text("xp", "XP  " + s.xp + " / " + s.goal);
-  text("wave", "Wave " + s.wave);
-  text("clock", time(s.tick));
-  text("kills", String(s.kills));
-  const fill = (id: string, f: number) => {
-    el(id).parentElement!.querySelector("i")!.style.transform =
-      "scaleX(" + f + ")";
-  };
-  fill("hp", s.hp / s.maxHp);
-  fill("xp", Math.min(1, s.xp / s.goal));
-  const king = s.enemies.find((e) => e.kind === 5);
-  el("boss").hidden = !king;
-  if (king) {
-    el("boss").querySelector("i")!.style.transform =
-      "scaleX(" + king.hp / king.maxHp + ")";
-    el("boss").querySelector("span")!.textContent =
-      king.windup <= 30 && !king.ice
-        ? "King strikes in " + (king.windup / fps).toFixed(1)
-        : "Bone King";
+  write("level", String(s.level));
+  write("hp", s.hp + " / " + s.maxHp);
+  write("meters", meters() + " m");
+  write("kills", String(s.kills));
+  const boss = s.enemies.find((e) => e.kind === 6);
+  const r = region();
+  el("hud").classList.toggle("night", r === 1);
+  el("journey").classList.toggle("boss", !!boss);
+  write("area", boss ? bosses[r] : s.stage + " · " + areas[r]);
+  for (const [key, v] of [
+    ["life", s.hp / s.maxHp],
+    ["xp", s.xp / s.goal],
+    ["progress", boss ? boss.hp / boss.maxHp : s.travel / gate],
+  ] as const) {
+    el(key).style.transform = "scaleX(" + v + ")";
   }
-  skills.forEach(({ btn, timer }, i) => {
-    const left = s.cooldown[i];
-    const label = left ? String(Math.ceil(left / fps)) : "";
-    if (timer.textContent !== label) timer.textContent = label;
-    btn.classList.toggle("cool", !!left);
-    btn.setAttribute("aria-disabled", String(!!left));
-    if (left)
-      btn.style.setProperty("--sweep", (360 * left) / s.duration[i] + "deg");
+  if (boss?.tell)
+    notice("Strike in " + (boss.tell / fps).toFixed(1) + "s", 0.04);
+  if (s.tick >= until) write("cue", "");
+  btn("upgrade").hidden = !s.bank;
+  if (s.bank)
+    write("upgradeLabel", "Upgrade" + (s.bank > 1 ? " ×" + s.bank : ""));
+  buttons.forEach(({ b, timer }, i) => {
+    const cd = s.cooldown[i],
+      display = cd ? String(Math.ceil(cd / fps)) : "";
+    if (timer.textContent !== display) {
+      b.classList.toggle("cool", !!cd);
+      b.setAttribute("aria-disabled", String(!!cd));
+      timer.textContent = display;
+    }
+    if (cd) b.style.setProperty("--sweep", (360 * cd) / s.duration[i] + "deg");
   });
-  if (s.tick >= noticeUntil) text("notice", "");
-  hurt = Math.max(0, hurt - 0.09);
-  el("hurt").style.opacity = String(
-    Math.max(hurt, s.hp / s.maxHp < 0.24 ? 0.45 : 0),
-  );
 }
-
-function modal(
+function dialog(
   page: Screen,
-  caption: string,
   heading: string,
-  details: string,
-  confirm: string,
-  secondary = "",
+  sub: string,
+  ok: string,
+  cancel: string,
 ) {
   screen = page;
-  pending = [];
-  audio.enable(false);
-  text("caption", caption);
-  text("heading", heading);
-  el("details").innerHTML = details;
-  el("options").replaceChildren();
-  el("automatic").hidden = !(
-    page === "pause" ||
-    page === "level" ||
-    page === "help"
+  queue.length = 0;
+  sound.enable(false);
+  write("heading", heading);
+  write("sub", sub);
+  el("actions").replaceChildren();
+  el("autoLabel").hidden = !(
+    screen === "pause" ||
+    screen === "learn" ||
+    screen === "upgrade"
   );
-  button("confirm").hidden = !confirm;
-  button("confirm").querySelector("span")!.textContent = confirm;
-  button("secondary").hidden = !secondary;
-  text("secondary", secondary);
-  if (!dialog.open) dialog.showModal();
-  dialog.scrollTop = 0;
+  btn("ok").hidden = !ok;
+  write("ok", ok);
+  write("cancel", cancel);
+  if (!panel.open) panel.showModal();
+  panel.scrollTop = 0;
+  if (ok) btn("ok").focus({ preventScroll: true });
+  saved.save();
 }
-function stats() {
-  return (
-    "<b>Wave " +
-    state.wave +
-    " &nbsp;·&nbsp; Level " +
-    state.level +
-    " &nbsp;·&nbsp; " +
-    time(state.tick) +
-    "</b>"
-  );
-}
-function pause() {
-  if (screen !== "play") return;
-  const ranks = blessings.flatMap(([name], i) =>
-    state.ranks[i] ? [name + " " + state.ranks[i]] : [],
-  );
-  modal(
-    "pause",
-    "Ashen Vow",
-    "Paused",
-    stats() + "<p>" + state.kills + " slain</p>" + ranks.join(" · "),
-    "Resume",
-    "End run",
-  );
-  progress.save();
-}
-function play() {
-  screen = "play";
-  last = 0;
-  acc = 0;
-  if (dialog.open) dialog.close();
-  if (document.activeElement instanceof HTMLElement)
-    document.activeElement.blur();
-  audio.enable(!muted);
+function showTitle() {
+  screen = "title";
+  sound.enable(false);
+  panel.close();
+  el("hud").hidden = btn("pause").hidden = true;
+  el("title").hidden = false;
+  el("record").hidden = !best;
+  write("record", "Best distance  ·  " + best + " m");
+  saved.save();
 }
 function help() {
-  modal(
-    "help",
-    "Ashen Vow",
+  dialog(
+    "learn",
     "How to play",
-    "Stand your ground. Your knight attacks automatically. Tap spells as they recharge and pick a blessing each level. Watch for the Bone King every third wave.",
-    "Enter battle",
+    "You run and fight automatically. Every third cut sweeps the pack. Tap Upgrade to spend your levels.",
+    "Start run",
     "Back",
   );
-  el("options").innerHTML = spells
+  el("actions").innerHTML = spells
     .map(
       ([name, desc], i) =>
         '<div class="row">' +
@@ -282,223 +258,227 @@ function help() {
         "<div><strong>" +
         name +
         " · " +
-        baseCooldowns[i] / fps +
+        base[i] / fps +
         "s</strong>" +
         desc +
         "</div></div>",
     )
     .join("");
 }
-function pick(i: number) {
-  if (screen !== "level") return;
-  const n = state.choices[i];
+function stats() {
+  return meters() + " m · " + s.kills + " slain · Level " + s.level;
+}
+function pause() {
+  if (screen !== "playing" && screen !== "quit") return;
+  const build = upgrades.flatMap(([name], i) =>
+    s.ranks[i] ? [name + " " + s.ranks[i]] : [],
+  );
+  dialog("pause", "Paused", stats(), "Resume", "End run");
+  if (build.length) el("actions").textContent = build.join(" · ");
+}
+function apply(i: number) {
+  const name = upgrades[s.choices[i]][0];
   sim.choose(i);
-  state = sim.read();
-  notice(blessings[n][0] + "  ·  Rank " + state.ranks[n]);
-  play();
-  audio.chime();
-  progress.save();
+  s = sim.read();
+  notice("↑ " + name);
 }
-function level(restored = false) {
-  if (!restored && auto.checked) {
-    sim.choose(0);
-    const name = blessings[state.choices[0]][0];
-    state = sim.read();
-    notice("Level " + state.level + "  ·  " + name);
+function resume() {
+  while (auto.checked && s.bank && s.hp) apply(0);
+  screen = "playing";
+  panel.close();
+  last = 0;
+  fraction = 0;
+  if (document.activeElement instanceof HTMLElement)
+    document.activeElement.blur();
+  sound.enable(!muted);
+  hud();
+  saved.save();
+}
+function start(restore = false) {
+  if (!restore) sim.reset(Math.floor(Math.random() * 0x100000000));
+  s = sim.read();
+  queue.length = 0;
+  until = 0;
+  view.reset();
+  el("title").hidden = true;
+  el("hud").hidden = btn("pause").hidden = false;
+  hud();
+  view.paint(s, 0, 0);
+  if (restore) {
+    screen = "playing";
+    pause();
   } else {
-    modal(
-      "level",
-      "Level " + state.level,
-      "Choose a blessing",
-      "Your sword grows stronger. Gain 15 max HP.",
-      "",
-    );
-    state.choices.forEach((n, i) => {
-      const btn = document.createElement("button");
-      const [name, desc, path] = blessings[n];
-      const detail =
-        n === 1
-          ? "Attack every " + ((11 - state.ranks[n]) / fps).toFixed(2) + "s."
-          : desc;
-      btn.className = "blessing";
-      btn.innerHTML =
-        '<span class="sigil"><svg viewBox="0 0 24 24"><path d="' +
-        path +
-        '"/></svg></span><span><strong>' +
-        name +
-        "</strong>" +
-        detail +
-        "</span><small>Rank " +
-        (state.ranks[n] + 1) +
-        "</small>";
-      btn.onclick = () => pick(i);
-      el("options").append(btn);
-    });
-    el("options").querySelector("button")!.focus({ preventScroll: true });
-    progress.save();
+    resume();
+    sound.chime();
   }
-  audio.enable(!muted);
-  audio.chime();
 }
-function died() {
-  const record = state.kills > best;
-  best = Math.max(best, state.kills);
+function pick(i: number) {
+  if (screen !== "upgrade" || !s.bank) return;
+  apply(i);
+  resume();
+  sound.chime();
+}
+function choose() {
+  if (screen !== "playing" || !s.bank) return;
+  dialog(
+    "upgrade",
+    "Level " + s.level,
+    "Choose an upgrade for this run" +
+      (s.bank > 1 ? " · " + s.bank + " available" : ""),
+    "",
+    "Decide later",
+  );
+  s.choices.forEach((n, i) => {
+    const [name, desc, path] = upgrades[n];
+    const b = document.createElement("button");
+    b.className = "choice";
+    const detail = n === 8 && s.ranks[n] ? "Stronger spirit attacks" : desc;
+    b.innerHTML =
+      '<svg viewBox="0 0 24 24"><path d="' +
+      path +
+      '"/></svg><span><strong>' +
+      name +
+      " <em>Rank " +
+      (s.ranks[n] + 1) +
+      "</em></strong>" +
+      detail +
+      "</span>";
+    b.onclick = () => pick(i);
+    el("actions").append(b);
+  });
+  el("actions").querySelector("button")!.focus({ preventScroll: true });
+}
+function finish() {
+  const record = meters() > best;
+  best = Math.max(best, meters());
   store();
-  modal(
+  dialog(
     "dead",
-    record ? "New record" : "Vigil ended",
-    "You have fallen",
-    stats() +
-      "<p>" +
-      state.kills +
-      " slain &nbsp;·&nbsp; Best " +
-      best +
-      "</p>",
-    "Fight again",
+    record ? "New record" : "Run ended",
+    stats(),
+    "Run again",
     "Main menu",
   );
-  audio.enable(!muted);
-  audio.chime(false);
-  progress.save();
+  el("actions").textContent = "Best distance · " + best + " m";
+  sound.enable(!muted);
+  sound.chime(false);
 }
-function home() {
-  screen = "home";
-  if (dialog.open) dialog.close();
-  audio.enable(false);
-  el("home").hidden = false;
-  el("fight").hidden = button("pause").hidden = true;
-  el("record").hidden = !best;
-  text("record", "Best  ·  " + best + " slain");
-  progress.save();
-}
-function start(restored = false) {
-  pending = [];
-  if (!restored) sim.reset(Math.floor(Math.random() * 0x100000000));
-  state = sim.read();
-  hurt = 0;
-  noticeUntil = 0;
-  el("fight").hidden = button("pause").hidden = false;
-  el("home").hidden = true;
-  field.clear();
-  field.resize();
-  hud();
-  field.paint(state, 0, 0);
-  play();
-  if (restored) {
-    if (state.choices[0] >= 0) level(true);
-    else pause();
-  } else {
-    audio.chime();
-    progress.save();
+function back() {
+  switch (screen) {
+    case "playing":
+    case "quit":
+      pause();
+      break;
+    case "pause":
+    case "upgrade":
+      resume();
+      break;
+    case "learn":
+    case "dead":
+      showTitle();
+      break;
   }
 }
 function confirm() {
-  if (screen === "pause" || screen === "abandon") play();
-  else if (
-    screen === "dead" ||
-    screen === "help" ||
-    (screen === "home" && !button("enter").disabled)
-  )
+  if (screen === "pause" || screen === "quit") resume();
+  else if (screen === "title" || screen === "dead" || screen === "learn")
     start();
 }
-function back() {
-  if (screen === "play") pause();
-  else if (screen === "pause") play();
-  else if (screen === "help" || screen === "dead") home();
-  else if (screen === "abandon") {
-    play();
-    pause();
-  }
-}
-button("enter").onclick = confirm;
-button("sound").onclick = toggleSound;
-button("help").disabled = true;
-button("help").onclick = help;
-button("pause").onclick = pause;
-button("confirm").onclick = confirm;
-button("secondary").onclick = () => {
+btn("cancel").onclick = () => {
   if (screen === "pause")
-    modal(
-      "abandon",
-      "Ashen Vow",
+    dialog(
+      "quit",
       "End this run?",
-      "Your current blessings and level will be lost.",
-      "Keep fighting",
+      "You will lose your current upgrades.",
+      "Keep running",
       "End run",
     );
-  else home();
+  else if (screen === "upgrade") resume();
+  else showTitle();
 };
-dialog.oncancel = (event) => {
-  event.preventDefault();
+btn("audio").onclick = mute;
+btn("ok").onclick = btn("begin").onclick = confirm;
+btn("pause").onclick = pause;
+btn("help").onclick = help;
+btn("upgrade").onclick = choose;
+panel.oncancel = (e) => {
+  e.preventDefault();
   back();
 };
 window.addEventListener("keydown", (e) => {
-  if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
   const key = e.key.toLowerCase();
   if (key === "p" || key === "escape") {
     e.preventDefault();
     back();
   }
-  if (key === "m") toggleSound();
-  if (key === "enter" && !document.activeElement?.matches("a, button, input"))
+  if (key === "m") mute();
+  if (key === "u") choose();
+  if (key === "enter" && !document.activeElement?.matches("button,a,input"))
     confirm();
   if (/^[1-4]$/.test(key)) {
-    const index = Number(key) - 1;
-    if (screen === "level" && index < 3) pick(index);
-    else cast(index);
+    const i = Number(key) - 1;
+    if (screen === "upgrade" && i < 3) pick(i);
+    else cast(i);
   }
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
-    pause();
-    audio.enable(false);
+    if (screen === "playing") pause();
+    sound.enable(false);
   }
 });
-window.addEventListener("pagehide", pause);
+window.addEventListener("pagehide", () => {
+  if (screen === "playing") pause();
+});
 window.addEventListener("resize", () => {
-  fire.resize();
-  if (!el("fight").hidden) {
-    field.resize();
-    field.paint(state, 0, 0);
-  }
+  if (!view) return;
+  view.resize();
+  if (!el("hud").hidden) view.paint(s, 0, 0);
 });
 function tick() {
-  sim.advance(pending.shift());
-  const wave = state.wave;
-  state = sim.read();
-  field.update(state);
-  audio.score(state);
-  if (state.wave !== wave)
-    notice(state.wave % 3 === 0 ? "The Bone King rises" : "Wave " + state.wave);
-  if (state.effects.some((e) => e.target === -5)) notice("Bone King slain");
-  if (state.effects.some((e) => e.kind === 9 && e.value > 0)) hurt = 1;
+  const previous = s;
+  const skill = queue.shift();
+  sim.advance(skill);
+  s = sim.read();
+  view.update(s, previous);
+  sound.score(s);
+  if (skill !== undefined && !s.cooldown[skill])
+    notice("No target in range", 0.8);
+  if (s.effects.some((e) => e.kind === fx.gate))
+    notice("Gate cleared  ·  +25% HP");
+  if (s.effects.some((e) => e.kind === fx.parry))
+    notice("Parry  ·  Bolt recharges");
+  if (s.level > previous.level) {
+    if (auto.checked) apply(0);
+    else notice("Level " + s.level + "!");
+    sound.chime();
+  }
   hud();
-  if (!state.hp) died();
-  else if (state.choices[0] >= 0) level();
+  if (!s.hp) finish();
 }
 function frame(ms: number) {
-  const dt = last ? Math.min((ms - last) / 1000, 0.15) : 0;
+  const dt = last ? Math.min(0.13, (ms - last) / 1000) : 0;
   last = ms;
-  if (screen === "play") {
-    acc += dt * fps;
-    while (acc >= 1 && screen === "play") {
-      acc--;
+  if (screen === "playing") {
+    fraction += dt * fps;
+    while (fraction >= 1 && screen === "playing") {
+      fraction--;
       tick();
     }
-    field.paint(state, acc, dt);
-  }
-  if (!document.hidden && !dialog.open) fire.paint(ms / 1000);
+    view.paint(s, fraction, dt);
+  } else if (screen === "title" || screen === "learn") view.title(ms / 1000);
   requestAnimationFrame(frame);
 }
-fire.resize();
-field.ready
-  .then(() => {
-    button("help").disabled = button("enter").disabled = false;
-    if (sim.restore(progress.initial)) start(true);
-    else home();
+scene(el("world"))
+  .then((renderer) => {
+    view = renderer;
+    btn("begin").disabled = btn("help").disabled = false;
+    if (sim.restore(saved.initial)) start(true);
+    else showTitle();
     requestAnimationFrame(frame);
   })
   .catch(() => {
     el("record").hidden = false;
-    text("record", "Artwork could not load. Reload to retry.");
+    write("record", "Unable to load the road. Reload to retry.");
   });

@@ -500,6 +500,30 @@
         "pointerAndTouch": "Tap a plot to plant or upgrade. Drag to rotate the garden. Tap Gust to push beetles back once per wave."
       },
       "tip": "Mix nearby flowers for bonus damage. Crown an upgraded flower from wave six in later gardens. Clear Starfall Peak to unlock Moonrise. In Endless, select a Crown to keep raising Power or Speed. Each flower starts at 120 coins and costs 30 more per upgrade."
+    },
+    {
+      "slug": "tiger-dojang",
+      "name": "Tiger Dojang",
+      "genre": "Taekwondo · ES / EN",
+      "description": "Prepará tu examen de taekwondo en español o inglés. Elegí tu cinturón, escuchá las palabras en coreano y ganá estrellas con el tigre.",
+      "language": "es",
+      "url": "https://games.franleplant.com/tiger-dojang/",
+      "guide": "https://games.franleplant.com/guides/#tiger-dojang",
+      "markdown": "https://games.franleplant.com/tiger-dojang/index.md",
+      "image": "https://games.franleplant.com/tiger-dojang/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": false,
+      "start": "Elegí ITF o Kukkiwon, buscá tu cinturón actual y tocá Aprender. Cambiá entre ES y EN cuando quieras.",
+      "controls": {
+        "keyboard": "Flechas para cambiar de cinturón o ficha. En el examen usá 1, 2 o 3 y Enter. Tab y Enter activan los botones. Escape vuelve al menú.",
+        "pointerAndTouch": "Tocá el cinturón para ver todos los grados. En Parejas, uní cada palabra coreana con su significado. Tocá el altavoz para escucharla."
+      },
+      "tip": "El simulacro mezcla preguntas de tu grado y de los anteriores. Ganá la estrella con 8 de 10 y repasá los errores. Confirmá el temario con tu profe."
     }
   ]
 }

@@ -1,0 +1,10 @@
+{
+  "name": "Tiger Dojang",
+  "lang": "es",
+  "genre": "Taekwondo · ES / EN",
+  "description": "Prepará tu examen de taekwondo en español o inglés. Elegí tu cinturón, escuchá las palabras en coreano y ganá estrellas con el tigre.",
+  "start": "Elegí ITF o Kukkiwon, buscá tu cinturón actual y tocá Aprender. Cambiá entre ES y EN cuando quieras.",
+  "keyboard": "Flechas para cambiar de cinturón o ficha. En el examen usá 1, 2 o 3 y Enter. Tab y Enter activan los botones. Escape vuelve al menú.",
+  "pointer": "Tocá el cinturón para ver todos los grados. En Parejas, uní cada palabra coreana con su significado. Tocá el altavoz para escucharla.",
+  "tip": "El simulacro mezcla preguntas de tu grado y de los anteriores. Ganá la estrella con 8 de 10 y repasá los errores. Confirmá el temario con tu profe."
+}

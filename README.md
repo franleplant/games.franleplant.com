@@ -10,6 +10,12 @@ Refresh a game in the same browser to return to your run. Action games pause on 
 
 Progress lives in this browser’s local storage. Clearing site data erases it, and blocking storage lets you play without saving. Bump Bay saves practice locally. In a live match, reload the same tab while the room is active to reclaim your seat and the server’s current turn.
 
+## Taekwondo para chicos
+
+[Tiger Dojang en español](https://games.franleplant.com/tiger-dojang/?lang=es) · [Play in English](https://games.franleplant.com/tiger-dojang/?lang=en)
+
+Elegí tu cinturón actual en ITF o Kukkiwon. Repasá la teoría, escuchá palabras en coreano, español e inglés y practicá con un simulacro de diez preguntas. El [programa de estudio](games/tiger-dojang/README.md) es orientativo. Confirmá los contenidos con tu profe.
+
 ## Inglés para chicos
 
 [El correo de Nube](https://games.franleplant.com/correo-de-nube/) invita a repartir regalos en seis rincones del bosque. Escuchá una palabra en inglés y tocá el dibujo. En el viaje de vuelta, probá reconocerla de oído. Podés repetir la palabra o pedir una pista en castellano. Con las seis estampillas se abre un vuelo sorpresa que mezcla las 18 palabras. El álbum se guarda en este navegador.
@@ -48,6 +54,7 @@ All four campaigns support keyboard, pointer and touch controls. Progress stays 
 | Game | Touch and pointer | Keyboard |
 | --- | --- | --- |
 | Chain of Thought | Tap a word per layer, then Run model. In Glitch Run, tap a replacement and choose Check fix. | Use arrows and Space or 1–3 for the next empty campaign layer. Enter checks, Z undoes, H gives a campaign hint, R resets choices and M toggles sound. |
+| Tiger Dojang | Tocá tu cinturón para ver todos los grados. En Parejas, elegí una palabra y su significado. | Flechas para elegir cinturón o ficha, 1–3 y Enter para el simulacro. Escape vuelve al menú. |
 | El correo de Nube | Tocá un dibujo o arrastrá el avión en el vuelo de vuelta. Tocá a Nube para repetir la palabra. | 1, 2 o 3 para elegir, o flechas y Enter. R para repetir, H para una pista y M para el sonido. |
 | Redline Meridian | Drag sideways to steer, up to accelerate or down in a turn to drift. Hold to shoot, right-click for boost and middle-click for a pulse. On touch, use Boost, Pulse and Auto. | WASD or arrows drive. Hold Space to fire or Shift to boost. E triggers a pulse, F toggles auto-fire, M mutes and P pauses. |
 | The Velvet Hour | Pick a portrait or skill. Hover or hold a lit tile to preview the move, then tap to commit. Next previews patrols. End beat moves the watch and refreshes your actions. | 1–3 select a thief. WASD or arrows move the cursor and Enter confirms. Q selects a skill, R uses a tool, F previews patrols, E ends the beat, Z undoes and J opens the Casebook. |

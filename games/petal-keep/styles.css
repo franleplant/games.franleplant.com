@@ -1307,8 +1307,8 @@ dialog .actions .subtle {
 }
 .atlas[open] {
   width: min(94vw, 570px);
-  gap: 14px;
-  padding: 20px;
+  gap: 11px;
+  padding: 15px;
   overflow-y: auto;
 }
 .atlasHead,
@@ -1408,7 +1408,7 @@ dialog .actions .subtle {
 }
 .tile .mini {
   width: 100%;
-  height: clamp(41px, 9vh, 73px);
+  height: clamp(38px, calc(20vh - 105px), 73px);
   stroke: none;
   stroke-width: 1;
 }
@@ -1593,6 +1593,134 @@ dialog .actions .blessing {
   position: absolute;
   inset: 0 32% 0 34%;
   border-inline: 2px solid #392035;
+}
+.bossTrack.thief i {
+  background: linear-gradient(to right, #ff9025, #fff574);
+}
+.bossTrack.thief::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 50%;
+  border-left: 2px solid #392035;
+}
+.huntButton {
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 74px;
+  background: linear-gradient(#724068, #462644);
+  color: #ffeb8d;
+  font: 19px var(--display);
+}
+.huntButton span,
+.huntButton small,
+.bounty,
+.bounty span {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+}
+.huntButton small {
+  font:
+    700 15px Barlow,
+    sans-serif;
+  color: var(--cream);
+}
+.huntButton small svg {
+  width: 17px;
+  height: 17px;
+}
+.bounty {
+  color: var(--gold);
+  font: 23px var(--display);
+  gap: 16px;
+  padding: 14px;
+  background: #112d30;
+  border-radius: 16px;
+}
+.bounty > svg {
+  width: 40px;
+  height: 40px;
+}
+.bounty span:last-child {
+  color: #ff9c92;
+}
+@media (max-width: 820px) {
+  #dock:has(.huntButton) .pack {
+    display: none;
+  }
+  .huntButton {
+    padding: 0 8px;
+    min-height: 68px;
+    font-size: 17px;
+  }
+  .huntButton span svg {
+    display: none;
+  }
+}
+@media (max-width: 530px) and (max-aspect-ratio: 1/1) {
+  #dock:has(.huntButton) {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+  #dock:has(.huntButton) .hint {
+    order: -1;
+    flex-basis: 100%;
+    min-height: 0;
+    padding: 6px 9px;
+    text-align: center;
+  }
+  #dock:has(.huntButton) .hint div {
+    display: block;
+  }
+  #dock:has(.huntButton) .hint b {
+    font-size: 14px;
+    margin-right: 6px;
+  }
+  body:has(.huntButton) #note {
+    bottom: calc(var(--base) + 145px);
+  }
+  body:has(.huntButton) #arena {
+    bottom: calc(var(--base) + 154px);
+  }
+}
+@media (max-width: 374px), (max-height: 570px) and (min-aspect-ratio: 1/1) {
+  .huntButton small {
+    gap: 2px;
+    font-size: 13px;
+  }
+  .huntButton {
+    padding: 0 3px;
+  }
+}
+@media (max-height: 570px) and (min-aspect-ratio: 1/1) {
+  .huntButton {
+    font-size: 16px;
+    width: 100%;
+    min-height: 48px;
+    padding: 0 2px;
+    gap: 1px;
+  }
+  .huntButton span svg {
+    display: none;
+  }
+  #dock:has(.huntButton) .hint small {
+    display: none;
+  }
+}
+@media (max-height: 390px) and (min-aspect-ratio: 1/1) {
+  #dock:has(.huntButton) .hint {
+    display: none;
+  }
+  .bounty {
+    padding: 5px;
+    font-size: 19px;
+  }
+  .bounty > svg {
+    width: 26px;
+    height: 26px;
+  }
 }
 #dock > .blooming:disabled {
   background: linear-gradient(#fff1b0, #ffb535);

@@ -1,5 +1,5 @@
 import * as T from "three";
-import { type Stage, type Point, type Plant, type Trail, dist } from "./garden.ts";
+import { type Stage, type Point, type Plant, type Trail, dist, sunThief } from "./garden.ts";
 
 export const themes = [
   {
@@ -100,6 +100,39 @@ export const themes = [
     water: 0x565295,
     rock: 0x4a4279,
     light: 0xffe8ef,
+  },
+  {
+    grass: 0x55b395,
+    edge: 0x27877c,
+    leaf: 0xff693e,
+    tip: 0xffdf67,
+    deep: 0x155361,
+    sea: 0x15495e,
+    water: 0x45b3a0,
+    rock: 0x48637a,
+    light: 0xffe2b7,
+  },
+  {
+    grass: 0xffc89c,
+    edge: 0xe98677,
+    leaf: 0xff536c,
+    tip: 0xffed9e,
+    deep: 0x953766,
+    sea: 0x279ec3,
+    water: 0x77f6e8,
+    rock: 0xae5978,
+    light: 0xffe5df,
+  },
+  {
+    grass: 0x92c5e8,
+    edge: 0x5974b9,
+    leaf: 0x6950af,
+    tip: 0x79ffde,
+    deep: 0x37316a,
+    sea: 0x2c3064,
+    water: 0x6191d2,
+    rock: 0x6156a2,
+    light: 0xdffbff,
   },
 ];
 export const petal = [0xffb20e, 0x4ce7ff, 0xff4461];
@@ -213,7 +246,8 @@ function random(seed: number) {
 const tau = 2 * Math.PI;
 const wood = 0x7e402b,
   cream = 0xfff1bc;
-export function island(map: Stage, trail: Trail, index: number, golden: boolean) {
+export type Sails = "plain" | "gold" | "prism";
+export function island(map: Stage, trail: Trail, index: number, sails: Sails) {
   const theme = themes[index],
     rand = random(391 + index);
   const pick = (items: number[]) => items[Math.floor(rand() * items.length)];
@@ -336,6 +370,50 @@ export function island(map: Stage, trail: Trail, index: number, golden: boolean)
   function tree(x: number, z: number, h: number) {
     shadeMap.shadow(x, 0.012, z, h * 0.64, h * 0.5, 0.56);
     trees.tube([x, h * 0.24, z], h * 0.049, h * 0.086, h * 0.48, wood, 7);
+    if (index === 9) {
+      // Ribbed paper lanterns on dark wooden posts.
+      trees.ball([x, h * 0.68, z], [h * 0.28, h * 0.32, h * 0.28], theme.leaf);
+      for (const k of [-1, 0, 1]) {
+        const r = h * (k ? 0.246 : 0.28);
+        trees.tube([x, h * (0.68 + 0.155 * k), z], r, r, h * 0.047, theme.tip, 10);
+      }
+      trees.tube([x, h * 0.99, z], h * 0.09, h * 0.24, h * 0.14, theme.deep, 8);
+      trees.stone([x, h * 1.09, z], [h * 0.07, h * 0.1, h * 0.07], theme.tip);
+      return;
+    }
+    if (index === 10) {
+      // Staghorn coral, each branch tipped with a pearl.
+      trees.tube([x, h * 0.47, z], h * 0.06, h * 0.13, h * 0.94, theme.leaf, 7);
+      for (const k of [-1, 0, 1]) {
+        const dx = k * h * 0.27;
+        if (k) {
+          trees.tube([x + dx / 2, h * 0.42, z], h * 0.066, h * 0.084, h * 0.39, theme.leaf, 6, [
+            0,
+            0,
+            -k * 0.85,
+          ]);
+          trees.tube([x + dx, h * 0.65, z], h * 0.05, h * 0.072, h * 0.29, theme.leaf, 6);
+        }
+        trees.ball([x + dx, h * (k ? 0.8 : 0.96), z], [h * 0.084, h * 0.1, h * 0.084], theme.tip);
+      }
+      return;
+    }
+    if (index === 11) {
+      for (let layer = 0; layer < 3; layer++) {
+        const r = h * (0.36 - layer * 0.07);
+        const y = h * (0.45 + 0.24 * layer);
+        trees.tube([x, y, z], 0, r, h * 0.53, theme.leaf, 7);
+        trees.tube(
+          [x, y + h * 0.07, z],
+          0,
+          r * 0.82,
+          h * 0.42,
+          layer === 2 ? 0xf2faff : theme.tip,
+          7,
+        );
+      }
+      return;
+    }
     if (index === 4) {
       trees.tube([x, h * 0.43, z], h * 0.118, h * 0.185, h * 0.8, cream, 7);
       trees.tube([x, h * 0.79, z], h * 0.12, h * 0.45, h * 0.42, theme.leaf, 9);
@@ -531,17 +609,21 @@ export function island(map: Stage, trail: Trail, index: number, golden: boolean)
     blades.block(
       [1.09 * Math.cos(a) - 0.14 * Math.sin(a), 1.09 * Math.sin(a) + 0.14 * Math.cos(a), 0.014],
       [1.1, 0.32, 0.055],
-      golden ? 0xffd039 : cream,
+      sails === "prism"
+        ? [0x56f5ff, 0xfd94fb, 0xffdb38, 0x75ff97][i]
+        : sails === "gold"
+          ? 0xffd039
+          : cream,
       [0, 0, a],
     );
     blades.block(
       [1.49 * Math.cos(a) - 0.14 * Math.sin(a), 1.49 * Math.sin(a) + 0.14 * Math.cos(a), 0.05],
       [0.14, 0.32, 0.056],
-      golden ? 0xfff7a5 : 0xe74932,
+      sails === "plain" ? 0xe74932 : 0xfff7a5,
       [0, 0, a],
     );
   }
-  if (golden)
+  if (sails !== "plain")
     for (let j = 0; j < 12; j++) {
       const a = (tau * j) / 12;
       blades.stone(
@@ -698,7 +780,9 @@ export function flower(p: Plant) {
 
 export function enemy(kind: number) {
   const m = new Model();
-  const shell = [0xef3449, 0xa646f2, 0x5162bb, 0x69245b, 0x17c984, 0xe56b19, 0x472d8d][kind],
+  const shell = [0xef3449, 0xa646f2, 0x5162bb, 0x69245b, 0x17c984, 0xe56b19, 0x472d8d, 0xffac18][
+      kind
+    ],
     black = 0x241b43;
   m.ball([0, 0.29, 0], [0.426, 0.277, 0.55], black);
   m.ball([0, 0.408, -0.067], [0.452, 0.365, 0.513], shell);
@@ -738,6 +822,23 @@ export function enemy(kind: number) {
       m.tube([side * 0.27, 0.72, 0.44], 0.047, 0.125, 0.62, 0xffe98a, 6, [0.56, 0, -side * 0.38]);
       m.tube([side * 0.32, 0.828, 0.51], 0, 0.076, 0.32, 0xffefa6, 5, [0.42, 0, side * 0.56]);
     }
+  }
+  if (kind === sunThief) {
+    for (const side of [-1, 1]) {
+      m.stone([side * 0.5, 0.58, -0.24], [0.36, 0.07, 0.17], 0xffed76, [
+        0,
+        side * 0.58,
+        side * 0.36,
+      ]);
+      m.stone([side * 0.47, 0.53, 0.06], [0.26, 0.06, 0.12], 0xff9023, [
+        0,
+        side * 0.2,
+        side * 0.29,
+      ]);
+    }
+    m.tube([0, 0.78, -0.06], 0.36, 0.34, 0.12, 0xffbd24, 12);
+    m.tube([0, 0.85, -0.06], 0.28, 0.28, 0.035, 0xffee7c, 12);
+    m.stone([0, 0.9, -0.06], [0.13, 0.12, 0.2], 0xff6725);
   }
   if (kind === 6)
     for (const side of [-1, 1]) {

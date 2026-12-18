@@ -230,6 +230,84 @@ export const stages: Stage[] = [
       [2.55, -5.25],
     ],
   },
+  {
+    name: "Lantern Fen",
+    waves: 10,
+    waypoints: [
+      [-6.8, -3.75],
+      [-3.1, -3.75],
+      [-3.1, 0],
+      [2.7, 0],
+      [2.7, -3.75],
+      [6.1, -3.75],
+      [6.1, 3.75],
+      [-5.25, 3.75],
+      [-5.25, 0.9],
+    ],
+    plots: [
+      [-4.68, -2.25],
+      [-1.46, -1.8],
+      [0.96, -3.4],
+      [4.42, -1.72],
+      [4.29, 1.79],
+      [1.47, 1.86],
+      [-1.28, 1.85],
+      [-3.64, 2.1],
+      [7.55, -0.35],
+      [0.63, 5.22],
+    ],
+  },
+  {
+    name: "Coral Crown",
+    waves: 10,
+    waypoints: [
+      [-6.9, 2.6],
+      [-5.55, -3.85],
+      [-2.7, 0.48],
+      [0, -4.12],
+      [2.74, 0.48],
+      [5.55, -3.85],
+      [6.2, 3.74],
+      [-1.24, 3.74],
+    ],
+    plots: [
+      [-4.5, 0.6],
+      [-2.77, -2.9],
+      [-0.26, -0.28],
+      [1.02, 1.98],
+      [2.77, -2.99],
+      [4.25, 1.07],
+      [7.28, -0.65],
+      [3.15, 5.2],
+      [-3.1, 2.13],
+      [-7.42, -2.08],
+    ],
+  },
+  {
+    name: "Aurora Vale",
+    waves: 11,
+    waypoints: [
+      [-6.8, -3.45],
+      [1.4, -3.45],
+      [5.94, 0.65],
+      [2.91, 3.86],
+      [-5.84, 3.86],
+      [-5.84, 0.1],
+      [1.4, 0.1],
+    ],
+    plots: [
+      [-5.34, -1.74],
+      [-2.62, -1.65],
+      [0.04, -1.69],
+      [3.7, -3.67],
+      [3.78, 0.73],
+      [1.3, 2.06],
+      [-1.18, 2.04],
+      [-3.92, 1.98],
+      [-7.36, 1.23],
+      [6.85, 2.56],
+    ],
+  },
 ];
 export const dist = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 function mix(a: Point, b: Point, t: number): Point {
@@ -436,6 +514,7 @@ export const refund = (p: Plant) =>
       0.8,
   );
 
+export const sunThief = 7;
 export const bugs = [
   { name: "Beetles", hp: 1, speed: 1.64, harm: 1, coins: 5 },
   { name: "Sprinters", hp: 0.64, speed: 2.85, harm: 1, coins: 4 },
@@ -444,6 +523,7 @@ export const bugs = [
   { name: "Menders", hp: 1.32, speed: 1.56, harm: 1, coins: 8 },
   { name: "Stags", hp: 1.44, speed: 1.48, harm: 2, coins: 8 },
   { name: "Empress", hp: 10.2, speed: 1.04, harm: 8, coins: 48 },
+  { name: "Sun thief", hp: 5.5, speed: 1.65, harm: 3, coins: 120 },
 ];
 export type Bug = {
   id: number;
@@ -480,7 +560,7 @@ export type Shot = Plant & {
 export type Effect =
   | Shot
   | { type: "bloom"; plot: number; kind: Kind; links: number[] }
-  | { type: "pop" | "leak"; point: Point; count: number }
+  | { type: "pop" | "leak"; kind: number; point: Point; count: number }
   | { type: "gust" }
   | { type: "heal" | "charge" | "hatch"; point: Point; targets: Point[] };
 export type Plan = {
@@ -529,7 +609,7 @@ export function validPlan(value: unknown): value is Plan {
 
 export const roster = (stage: number, wave: number, night = false) =>
   lineup(stage, wave, stages[stage].waves, night);
-export const boss = (kind: number) => kind === 3 || kind === 6;
+export const boss = (kind: number) => kind === 3 || kind === 6 || kind === sunThief;
 
 export class Garden {
   state: Plan;
@@ -600,7 +680,7 @@ export class Garden {
       (d.bloomTime !== undefined &&
         (!Number.isFinite(d.bloomTime) || d.bloomTime < -1 || d.bloomTime > 4)) ||
       typeof d.queue !== "string" ||
-      !/^[ 0-6]*$/.test(d.queue) ||
+      !/^[ 0-7]*$/.test(d.queue) ||
       ![d.spawnIn, d.serial, d.sent, d.total].every(Number.isFinite) ||
       ![d.cooldown, d.volleys].every(
         (a) => Array.isArray(a) && a.length === d.state.beds.length && a.every(Number.isFinite),
@@ -673,10 +753,10 @@ export class Garden {
   bonus(id: number) {
     return this.state.gifts?.reduce((n, i) => n + Number(i === id), 0) ?? 0;
   }
-  range(plant: Plant) {
-    return (
-      flowers[plant.kind][plant.tier].range + 0.6 * this.bonus(2) - (this.trial === 7 ? 0.45 : 0)
-    );
+  range(plant: Plant, plot: number) {
+    const base = flowers[plant.kind][plant.tier].range + 0.6 * this.bonus(2);
+    if (this.trial === 9) return base + (this.linked(plot, plant.kind) ? 1 : -0.7);
+    return base - (this.trial === 7 ? 0.45 : 0);
   }
   period(plant: Plant) {
     return firePeriod(plant) / (1 + 0.2 * this.bonus(3));
@@ -763,9 +843,11 @@ export class Garden {
     this.state.beds[i] = null;
     return true;
   }
-  start() {
+  start(hunt = false) {
+    if (hunt && !this.endless) return false;
     if (this.phase !== "plan" || this.draft.length || !this.state.beds.some(Boolean)) return false;
-    this.queue = this.lineup;
+    // Send the thief with the second pack. The queue also captures the hunt on reload.
+    this.queue = hunt ? this.lineup.replace(" ", " " + sunThief) : this.lineup;
     this.bloomTime = -1;
     this.spawnIn = 0;
     this.cooldown.fill(0);
@@ -789,11 +871,16 @@ export class Garden {
     if (this.phase !== "battle" || !this.ready || !this.enemies.length) return false;
     this.ready = false;
     for (const b of this.enemies) {
+      if (this.trial === 10) {
+        this.hurt(b, b.max * 0.3);
+        continue;
+      }
       b.push = this.trial === 0 ? 1.1 : 0.55;
       if (this.trial === 6) b.frozen = 2.55;
       if (b.kind === 5) b.pulse = 0;
       if (this.bonus(1)) b.frozen = 0.55 + 2 * this.bonus(1);
     }
+    if (this.trial === 10) this.enemies = this.enemies.filter((b) => b.hp > 0);
     this.emit({ type: "gust" });
     return true;
   }
@@ -817,7 +904,7 @@ export class Garden {
         (1 + stage * 0.032) *
         (this.trial === 1 ? 1.2 : 1)
       : base *
-        (stage === 8 && wave >= 9 ? 0.87 : 1) *
+        (stage >= 8 && wave >= 9 ? 0.87 : 1) *
         (stage === 5 || stage === 7 ? 1 + Math.min(age, 6) * 0.022 : 1) *
         1.105 ** Math.max(0, wave - this.goal);
     const hp = Math.round(
@@ -903,7 +990,7 @@ export class Garden {
     }
     const count = bugs[b.kind].coins;
     this.state.cash += count;
-    this.emit({ type: "pop", point: b.pos, count });
+    this.emit({ type: "pop", kind: b.kind, point: b.pos, count });
   }
   private attack(plot: number, plant: Plant, target: Bug) {
     const { kind, tier } = plant;
@@ -959,7 +1046,7 @@ export class Garden {
           b !== target &&
           b.hp > 0 &&
           (!second || b.distance > second.distance) &&
-          dist(origin, b.pos) <= this.range(plant)
+          dist(origin, b.pos) <= this.range(plant, plot)
         )
           second = b;
       }
@@ -967,7 +1054,7 @@ export class Garden {
       hit(target, second ? s.power : 2 * s.power);
       if (second) hit(second, s.power);
     } else if (kind === 0 && tier === 2) {
-      const reach = this.range(plant) + 1.5;
+      const reach = this.range(plant, plot) + 1.5;
       const d = dist(origin, target.pos);
       const dx = (target.pos[0] - origin[0]) / d,
         dz = (target.pos[1] - origin[1]) / d;
@@ -1030,13 +1117,15 @@ export class Garden {
       } else if (!b.frozen) {
         if (b.kind >= 4) this.special(b, dt);
         const charge = b.kind === 5 && (b.pulse ?? 0) >= 3.6;
-        b.distance += dt * b.speed * (charge ? 3.05 : 1) * (1 - (b.cold ? b.chill : 0));
+        const sprint = b.kind === sunThief && b.hp <= b.max / 2;
+        b.distance +=
+          dt * b.speed * (charge ? 3.05 : sprint ? 2 : 1) * (1 - (b.cold ? b.chill : 0));
       }
       b.pos = this.trail.point(b.distance);
       if (b.distance >= this.trail.length) {
         b.hp = 0;
         this.state.health = Math.max(0, this.state.health - bugs[b.kind].harm);
-        this.emit({ type: "leak", point: b.pos, count: bugs[b.kind].harm });
+        this.emit({ type: "leak", kind: b.kind, point: b.pos, count: bugs[b.kind].harm });
       }
     }
     const elapsed = dt * (this.bloomTime > 0 ? 2 : 1);
@@ -1044,7 +1133,7 @@ export class Garden {
       this.cooldown[i] -= elapsed;
       const p = beds[i];
       if (!p || this.cooldown[i] > 0) continue;
-      const range = this.range(p);
+      const range = this.range(p, i);
       const period = this.period(p);
       // Quick bloom and Speed can combine to fire multiple times in one simulation tick.
       // Bound work on malformed saves and never bank shots while a lane is empty.

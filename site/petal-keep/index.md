@@ -2,7 +2,7 @@
 
 [Play Petal Keep](https://games.franleplant.com/petal-keep/) · 3D tower defense · 1 player
 
-Defend nine gardens, fight the Empress and take on nine Moonrise trials. Build a new set of blessings in Endless.
+Defend 12 gardens and face 12 Moonrise trials. In Endless, hunt a Sun thief for 120 coins or risk three hearts.
 
 Free in a browser with JavaScript. No account required. WebGL 2 required.
 
@@ -12,14 +12,14 @@ Choose Play garden, select a plot marked + and plant a flower. Add a second type
 
 ## Keyboard
 
-Use arrows or WASD to move and Enter to select. Keys 1 to 3 buy flowers. Space sends the wave, G triggers Gust, B activates Bloom in Endless and P pauses.
+Use arrows or WASD to move and Enter to select. Keys 1 to 3 buy flowers. Space sends the wave, G triggers Gust, P pauses and M toggles sound. In Endless, H opens Gold hunt and B activates Bloom.
 
 ## Mouse and touch
 
-Tap a plot to plant or upgrade. Drag to rotate the garden. Tap Gust to push beetles back once per wave.
+Tap a plot to plant or upgrade. Drag to rotate the garden. Use Gust once per wave. In Endless, choose Gold hunt before a wave to lure a Sun thief.
 
 ## Tip
 
-Mix nearby flowers for bonus damage. Crown an upgraded flower from wave six in later gardens. Clear Starfall Peak to unlock Moonrise. In Endless, select a Crown to keep raising Power or Speed. Each flower starts at 120 coins and costs 30 more per upgrade.
+Mix nearby flowers for bonus damage. Clear Starfall Peak to unlock Moonrise and Lantern Fen. Save Gust for when a Sun thief doubles its speed at half health. In Endless, select a Crown to raise Power or Speed. Upgrades start at 120 coins and rise by 30 per purchase on that flower.
 
 [Franleplant Arcade](https://games.franleplant.com/) · [Game guide](https://games.franleplant.com/guides/#petal-keep)

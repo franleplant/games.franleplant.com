@@ -50,12 +50,12 @@ export function atlas(
   const cleared = records.filter((r) => r.stars).length;
   const caption = previewNight
     ? moonOpen()
-      ? cleared === 9
-        ? "All nine moon trials won!"
-        : "Five waves, five hearts and a new rule in each garden."
-      : "Defend Starfall Peak to open all nine moon trials."
+      ? cleared === stages.length
+        ? "All trials won! Your mills now fly prism sails."
+        : "Win nine trials for golden sails. Win them all for prism sails."
+      : "Defend Starfall Peak to open all Moonrise trials."
     : "Clear a garden to open the next. Keep every heart for three stars.";
-  return `<div class="atlasHead"><h2 id="modal-title">Gardens</h2><span><svg><use href="#star"/></svg>${total} / 27</span><button class="round" data-action="dismiss" aria-label="Close gardens"><svg><use href="#close"/></svg></button></div>
+  return `<div class="atlasHead"><h2 id="modal-title">Gardens</h2><span><svg><use href="#star"/></svg>${total} / ${3 * records.length}</span><button class="round" data-action="dismiss" aria-label="Close gardens"><svg><use href="#close"/></svg></button></div>
  <div class="switch"><button data-action="day" aria-pressed="${!previewNight}"><svg><use href="#sun"/></svg>Campaign</button><button data-action="night" aria-pressed="${previewNight}"><svg><use href="#moon"/></svg>Moonrise</button></div>
  <div class="tiles">${grid}</div><p>${caption}</p>`;
 }

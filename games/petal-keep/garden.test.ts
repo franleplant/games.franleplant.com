@@ -9,6 +9,7 @@ import {
   nextPrice,
   refund,
   validPlan,
+  sunThief,
   type Kind,
   type Shot,
 } from "./garden.ts";
@@ -294,6 +295,9 @@ const dayRoutes = [
   "4052/31/44/5400/3320/04/7224/6111/746482",
   "1031/52/14/3360/5421/64/422390/8144/9402/8304",
   "1200/61/14/0450/6342/5431/4480/2233/8491/2493",
+  "6051/64/53/3234/40/441113/657074/55/3545/000420",
+  "5041/54/43/2224/1014/3133/556064/4580/8415/2535",
+  "2071/24/73/6264/4044/1113/254502/0475/5054/6505/558084",
 ];
 const moonRoutes = [
   "50613254632034/0124/720310/4174/14",
@@ -305,6 +309,9 @@ const moonRoutes = [
   "02403104442033/5224/7154/106273/1481",
   "20511224543013/4134/0243/608103/649283",
   "11004113046244/3064/5034/228054/2391",
+  "60516453323440/4411/13/657074/55",
+  "50415443222410/1431/33/5560/6445",
+  "60116413707420/24525441/4365/75150004/2545",
 ];
 function clear(stage: number, night: boolean, route: string) {
   const g = new Garden(stage, undefined, night);
@@ -334,7 +341,7 @@ function clear(stage: number, night: boolean, route: string) {
   assert.equal(g.stars, 3, g.map.name);
   return g;
 }
-test("all six new paths and nine Moonrise trials have a perfect clear from the opening budget", () => {
+test("every later garden and Moonrise trial has a perfect clear from the opening budget", () => {
   assert.equal(dayRoutes.length + 3, stages.length);
   assert.equal(moonRoutes.length, stages.length);
   dayRoutes.forEach((route, i) => clear(i + 3, false, route));
@@ -343,6 +350,68 @@ test("all six new paths and nine Moonrise trials have a perfect clear from the o
     g.continue();
     assert.equal(g.phase, "won");
   });
+});
+test("Gold hunt adds one Sun thief to the second pack and survives a mid-wave reload", () => {
+  const g = new Garden();
+  assert.ok(g.buy(0, { kind: 0, tier: 0 }));
+  assert.ok(!g.start(true));
+  g.state.wave = g.goal + 1;
+  assert.ok(!g.start(true));
+  assert.ok(g.choose(0));
+  const normal = new Garden(0, g.state);
+  assert.ok(normal.start());
+  assert.ok(g.start(true));
+  assert.equal(g.total, normal.total + 1);
+  const resumed = Garden.resume(JSON.parse(JSON.stringify(g.snapshot())))!;
+  assert.equal(resumed.snapshot().queue, normal.lineup.replace(" ", " 7"));
+  for (let i = 0; i < 300 && !resumed.enemies.some((b) => b.kind === sunThief); i++)
+    resumed.step(1 / 60);
+  const thief = resumed.enemies.find((b) => b.kind === sunThief)!;
+  assert.ok(thief);
+  thief.hp = thief.max / 2;
+  const start = thief.distance;
+  resumed.step(1 / 60);
+  assert.ok(Math.abs(thief.distance - start - (2 * thief.speed) / 60) < 1e-8);
+  thief.distance = resumed.trail.length - 0.001;
+  resumed.step(1 / 60);
+  assert.equal(resumed.state.health, 7);
+});
+
+test("a slain Sun thief pays the bounty once", () => {
+  const { game, bug, fire } = practice(0, 0);
+  Object.assign(bug, { kind: sunThief, hp: 1 });
+  const cash = game.state.cash;
+  fire();
+  game.step(1 / 60);
+  assert.equal(game.state.cash, cash + 120);
+  assert.ok(!game.enemies.includes(bug));
+});
+
+test("Lantern light rewards links, Riptide hits all bugs, and Midnight sun sends a thief every wave", () => {
+  const lantern = new Garden(9, undefined, true);
+  const plant = { kind: 0, tier: 0 } as const;
+  lantern.buy(0, plant);
+  const alone = lantern.range(plant, 0);
+  lantern.buy(1, { kind: 1, tier: 0 });
+  assert.ok(Math.abs(lantern.range(plant, 0) - alone - 1.7) < 1e-8);
+  const reef = new Garden(10, undefined, true);
+  reef.buy(7, plant);
+  reef.start();
+  for (let i = 0; i < 90; i++) reef.step(1 / 60);
+  assert.ok(reef.enemies.length >= 2);
+  reef.enemies[0].hp = 1;
+  const count = reef.enemies.length;
+  assert.ok(reef.gust());
+  assert.equal(reef.enemies.length, count - 1);
+  for (const b of reef.enemies) {
+    assert.equal(b.push, 0);
+    assert.ok(Math.abs(b.hp / b.max - 0.7) < 1e-8);
+  }
+  const aurora = new Garden(11, undefined, true);
+  for (let wave = 1; wave <= aurora.goal; wave++) {
+    aurora.state.wave = wave;
+    assert.equal(aurora.lineup.split("7").length, 2);
+  }
 });
 test("endless drafts persist exactly once, rotate waves and stack across milestones", () => {
   const g = clear(4, false, dayRoutes[1]);

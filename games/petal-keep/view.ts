@@ -9,12 +9,13 @@ import {
   type Plant,
   bugs,
   boss,
+  sunThief,
 } from "./garden.ts";
 import { paintShot, paintStatus, bloom } from "./effects.ts";
-import { island, bed, flower, enemy, themes, accent } from "./models.ts";
+import { island, bed, flower, enemy, themes, accent, type Sails } from "./models.ts";
 
 const pi = Math.PI;
-const sizes = [0.9, 0.78, 1.16, 1.57, 1.02, 1.07, 1.82];
+const sizes = [0.9, 0.78, 1.16, 1.57, 1.02, 1.07, 1.82, 1.38];
 function dispose(root: T.Object3D) {
   root.traverse((m) => {
     if (m instanceof T.Mesh) m.geometry.dispose();
@@ -74,7 +75,7 @@ export class View {
   private dpr = 1;
   private low = false;
   private stage = -1;
-  private golden = false;
+  private sails: Sails = "plain";
   private scratch = new T.Vector3();
   scale = 1;
   yaw = 0;
@@ -114,14 +115,14 @@ export class View {
     }
     this.sea.position.y = -1.9;
   }
-  load(g: Garden, demo: boolean, golden: boolean) {
+  load(g: Garden, demo: boolean, sails: Sails) {
     this.clearFX();
     this.demo = demo;
-    if (g.state.stage !== this.stage || golden !== this.golden) {
-      this.golden = golden;
+    if (g.state.stage !== this.stage || sails !== this.sails) {
+      this.sails = sails;
       if (this.world) dispose(this.world.group);
       this.stage = g.state.stage;
-      this.world = island(g.map, g.trail, this.stage, golden);
+      this.world = island(g.map, g.trail, this.stage, sails);
       this.scene.add(this.world.group);
       this.renderer.shadowMap.needsUpdate = true;
       this.pads.forEach((p) => dispose(p.group));
@@ -273,7 +274,7 @@ export class View {
       if (active) {
         for (const obj of [this.field, this.range]) {
           obj.position.set(x, 0.108, z);
-          obj.scale.setScalar(g.range(active));
+          obj.scale.setScalar(g.range(active, selected));
         }
         this.field.material.color.setHex(accent[active.kind]);
       }
@@ -369,10 +370,23 @@ export class View {
     c.clearRect(0, 0, this.width, this.height);
     c.lineCap = "round";
     if (g.state.night || this.stage >= 3) {
-      const dots = ["", "", "", "#ffe6fa", "#fff492", "#fffaff", "#fffbd1", "#ffb55a", "#b8fff5"];
+      const dots = [
+        "",
+        "",
+        "",
+        "#ffe6fa",
+        "#fff492",
+        "#fffaff",
+        "#fffbd1",
+        "#ffb55a",
+        "#b8fff5",
+        "#ffe25a",
+        "#fff4da",
+        "#9cfff7",
+      ];
       const now = this.time;
       c.fillStyle = g.state.night ? "#ffee89" : dots[this.stage];
-      const drifting = this.stage === 3 || this.stage === 5;
+      const drifting = this.stage === 3 || this.stage === 5 || this.stage === 11;
       for (let i = 0; i < (g.state.night ? 46 : 28); i++) {
         const t = now * 0.36 + i * 5.77;
         const [x, y] = this.project(
@@ -462,6 +476,25 @@ export class View {
             this.project(g.trail.point(Math.max(0, b.distance - 1.1)), 0.17),
             Math.max(2, 0.09 * u),
             "#ff972b",
+          );
+      }
+      if (b.kind === sunThief) {
+        const sprinting = b.hp <= b.max / 2;
+        const [x, y] = this.project(b.pos, 0.13);
+        c.strokeStyle = sprinting ? "#ff9b23" : "#fff393";
+        c.lineWidth = Math.max(2, u * 0.06);
+        for (let k = 0; k < 3; k++) {
+          const a = this.time * (sprinting ? 9 : 3) + (k * 2 * pi) / 3;
+          c.beginPath();
+          c.ellipse(x, y, u, u * Math.sin(this.pitch), 0, a, a + 1.48);
+          c.stroke();
+        }
+        if (sprinting)
+          line(
+            [x, y],
+            this.project(g.trail.point(Math.max(0, b.distance - 1.9)), 0.18),
+            Math.max(2, 0.11 * u),
+            "#ffe461",
           );
       }
       if (b.hp === b.max && !boss(b.kind)) continue;

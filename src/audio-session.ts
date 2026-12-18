@@ -63,3 +63,9 @@ export function releaseGameAudio() {
   output = undefined;
   route("auto");
 }
+
+export function closeGameAudio() {
+  releaseGameAudio();
+  if (context && context.state !== "closed") void context.close().catch(() => {});
+  context = undefined;
+}

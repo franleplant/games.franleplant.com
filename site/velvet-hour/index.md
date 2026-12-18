@@ -12,7 +12,7 @@ Choose Begin the heist, then Enter the quay. Use Teo’s Snare on the watchman. 
 
 ## Keyboard
 
-1–3 pick thieves. Arrows or WASD move the cursor. Enter confirms. Q selects a skill, R uses a tool, F previews patrols, E ends the beat, Z undoes and J opens the Casebook.
+1–3 pick thieves. Arrows or WASD move the cursor. Enter confirms. Q selects a skill, X opens Duet, R uses a tool, F previews patrols, E ends the beat, Z undoes and J opens the Casebook.
 
 ## Mouse and touch
 

@@ -93,7 +93,7 @@ for (const story of [false, true]) {
           if (j % 3 === 2) {
             assert.equal(d.phase, "choice");
             assert(conversation(d).length >= 3);
-            const wallet = d.money;
+            const wallet: number = d.money;
             if (j === 17) {
               coalition(d);
               if (pick === 1) {
@@ -141,16 +141,24 @@ test("driving straight while firing loses tanker missions and misses relays", ()
     d.index = index;
     const r = new Road(d);
     for (let i = 0; i < 7000 && r.result === "live"; i++)
-      r.step(dt, { ...idle(), fire: true });
+      r.step(dt, { ...idle(), fire: true, throttle: true });
     assert.equal(r.result, "lost", r.leg.name);
   }
 });
 
-test("drifting stores a free turbo, a ramp launches and gives another on landing", () => {
+test("drifting stores a free turbo and keeping the brakes down cancels it", () => {
   const r = new Road(fresh());
   for (let n = 0; n < 41; n++) r.step(dt, { ...idle(), turn: 1, brake: true });
   r.step(dt, idle());
   assert(r.airBoost > 0);
+  for (let n = 0; n < 400; n++) {
+    r.step(dt, { ...idle(), turn: 1, brake: true });
+    assert(!r.boosted);
+  }
+  assert.equal(r.speed, 0);
+});
+test("a ramp launches the car and gives turbo on landing", () => {
+  const r = new Road(fresh());
   r.collect(r.props.find((p) => p.kind === "ramp")!);
   for (let n = 0; n < 40; n++) r.step(dt, idle());
   assert(r.y > 3);
@@ -220,4 +228,171 @@ test("the coalition needs four votes and both ordinary endings remain available"
   d.choices[1] = 0;
   coalition(d);
   assert.equal(d.ending, 2);
+});
+
+test("the roll-in stops without throttle and straight-line firing cannot clear Driver", () => {
+  for (const story of [false, true]) {
+    const r = new Road(fresh(story));
+    for (let n = 0; n < 900; n++) r.step(dt, idle());
+    assert.equal(r.engaged, false);
+    assert.equal(r.speed, 0);
+    assert(r.s < 260);
+  }
+  const r = new Road(fresh());
+  for (let n = 0; n < 3600 && r.result === "live"; n++)
+    r.step(dt, { ...idle(), throttle: r.t > 1.7, fire: r.t > 1.7 });
+  assert.equal(r.result, "lost");
+});
+test("both opening routes beat the roadblock and charge a Deadeye in the first six seconds", () => {
+  for (const lane of [-5, 5]) {
+    const r = new Road(fresh());
+    for (let n = 0; n < 600 && r.s < 258; n++) {
+      r.step(
+        dt,
+        r.t < 1.7
+          ? idle()
+          : {
+              ...idle(),
+              turn: clamp((lane - r.x) * 0.42, -1, 1),
+              fire: true,
+              throttle: true,
+            },
+      );
+    }
+    assert(r.s >= 258 && r.speed > 50);
+    assert.equal(r.shots, 1);
+    assert.equal(r.jumps, lane === -5 ? 1 : 0);
+    assert.equal(r.boosted, lane === 5);
+  }
+});
+test("a hit on a barricade seam slows the car only once", () => {
+  const r = new Road(fresh());
+  r.x = 2.4;
+  r.s = 252.92;
+  r.speed = 50;
+  r.t = 6;
+  r.step(dt, { ...idle(), throttle: true });
+  assert(r.speed > 26 && r.speed < 28);
+  assert.equal(r.events.filter((e) => e.action === "boom").length, 1);
+});
+test("a last-second pulse reverses a shot without charge, but premature taps lock the counter", () => {
+  const r = new Road(fresh());
+  r.spawn("bailiff", 0, true);
+  const a = r.actors[0];
+  a.s = 31;
+  r.charge = 0;
+  a.fire = 0.51;
+  assert(!r.counter);
+  r.firePulse();
+  assert.equal(a.hp, a.max);
+  a.fire = 0.32;
+  assert(!r.counter);
+  r.parryCooldown = 0;
+  assert(r.counter);
+  r.firePulse();
+  assert.equal(r.counters, 1);
+  assert(a.stun > 0 && a.hp < a.max);
+  assert(r.charge > 0 && r.focusTime > 0);
+});
+test("drafting stores a piercing shot that hits every car in the lane", () => {
+  const r = new Road(fresh());
+  for (const [x, s] of [
+    [0, 26],
+    [0.6, 42],
+    [6, 31],
+  ]) {
+    r.spawn("miner", x, false);
+    r.actors.at(-1)!.s = s;
+  }
+  r.speed = 44;
+  for (let n = 0; n < 100; n++) r.weapons(dt, idle());
+  assert.equal(r.draft, 1);
+  r.weapons(dt, { ...idle(), fire: true });
+  assert.equal(r.kills, 2);
+  assert.equal(r.draft, 0);
+  assert.equal(r.actors.at(-1)!.hp, r.actors.at(-1)!.max);
+  assert(r.events.some((e) => e.action === "pierce"));
+});
+test("boost cuts the guns, closes the gap and rams a hunter", () => {
+  const r = new Road({ ...fresh(), index: 1 });
+  r.x = 6;
+  r.speed = 47;
+  r.t = 4;
+  r.spawn("torch", 6, false);
+  r.wave = 1;
+  const a = r.actors[0];
+  a.s = 24;
+  for (let n = 0; n < 90 && a.hp > 0; n++) {
+    r.step(dt, {
+      ...idle(),
+      boost: true,
+      fire: true,
+      turn: clamp((a.x - r.x) * 0.44, -1, 1),
+    });
+    assert.equal(r.heat, 0);
+  }
+  assert.equal(r.rams, 1);
+  assert.equal(a.hp, 0);
+});
+test("Rescue patches both cars and the Pursuit tune boosts top speed at the cost of heat", () => {
+  const kit = new Road({ ...fresh(), tune: 2 });
+  kit.charge = 100;
+  kit.hp = kit.tank = 16;
+  kit.firePulse();
+  assert(kit.hp > 16 && kit.tank > 16);
+  const [stock, pursuit] = [0, 1].map((tune) => {
+    const r = new Road({ ...fresh(), tune });
+    r.t = 3;
+    r.speed = 54;
+    r.spawn("bailiff", 0, true);
+    r.actors[0].s = 32;
+    for (let n = 0; n < 31; n++) {
+      r.pilot(dt, { ...idle(), throttle: true });
+      r.weapons(dt, { ...idle(), fire: true });
+    }
+    return r;
+  });
+  assert(pursuit.speed > stock.speed);
+  assert(pursuit.heat > stock.heat);
+  assert(!valid({ ...fresh(), tune: 27 }));
+});
+
+test("each boss changes the rules of engagement", () => {
+  const patrol = (index: number) => {
+    const r = new Road({ ...fresh(), index });
+    r.spawn(r.leg.boss!, 0, true);
+    const a = r.actors[0];
+    a.s = 28;
+    a.age = 4;
+    a.fire = 0.001;
+    return { r, a };
+  };
+  const bailiff = patrol(2);
+  for (let n = 0; n < 104; n++) {
+    bailiff.r.s += dt * bailiff.r.speed;
+    bailiff.r.advanceAI(dt, bailiff.a);
+  }
+  assert(bailiff.a.ram > 0, "Bailiff closes for a brake check after firing");
+  const crawler = patrol(8);
+  crawler.r.props = [];
+  assert(crawler.r.shield(crawler.a));
+  crawler.r.x = 5;
+  assert(!crawler.r.shield(crawler.a));
+  crawler.a.hp = crawler.a.max * 0.54;
+  crawler.r.advanceAI(dt, crawler.a);
+  assert.equal(crawler.r.props.filter((p) => p.kind === "mine").length, 3);
+  const kite = patrol(14);
+  assert(kite.r.shield(kite.a));
+  for (let n = 0; n < 32; n++) kite.r.advanceAI(dt, kite.a);
+  assert(!kite.r.shield(kite.a), "High Kite comes down after its attack");
+  const ash = patrol(17);
+  assert(ash.r.shield(ash.a));
+  ash.a.hp = ash.a.max * 0.48;
+  ash.r.events = [];
+  for (let n = 0; n < 165; n++) ash.r.advanceAI(dt, ash.a);
+  assert(!ash.r.shield(ash.a));
+  assert.equal(ash.r.events.filter((e) => e.action === "shot").length, 3);
+  ash.a.hp = ash.a.max * 0.2;
+  ash.r.advanceAI(dt, ash.a);
+  assert.equal(ash.r.stagePhase, 2);
 });

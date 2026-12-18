@@ -82,7 +82,11 @@ export function restore(
     if (save.who >= b.crew.length) return;
     history.push(b);
     for (const a of save.actions) {
-      if (!a || !["move", "skill", "kit", "end"].includes(a.kind)) return;
+      if (
+        !a ||
+        !["move", "skill", "kit", "end", "encore", "smoke"].includes(a.kind)
+      )
+        return;
       if (a.kind !== "end" && !bounded(a.who, b.crew.length)) return;
       const next = apply(s, b, a);
       if (!next) return;

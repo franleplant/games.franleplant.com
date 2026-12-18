@@ -8,18 +8,18 @@ Free in a browser with JavaScript. No account required. WebGL 2 required.
 
 ## Getting started
 
-Choose New campaign, then Driver or Story. Advance the radio scene with Enter. Steer through the gold salvage and line up behind raiders to hit harder.
+Choose New campaign, then Driver or Story. Advance the radio scene with Enter. Hold W or drag to drive. Take the left ramp or boost through the roadblock.
 
 ## Keyboard
 
-A/D or arrows steer. W accelerates, S drifts. Hold Space to shoot and Shift to boost. E pulses, F toggles auto-fire, P pauses and M mutes.
+Hold W or ↑ to drive. A/D steer. Brake with S in a turn to drift, then release for turbo. Space shoots, Shift boosts, E pulses or counters, F toggles auto-fire, P pauses and M mutes.
 
 ## Mouse and touch
 
-Drag sideways to steer, up for speed or down to drift. Hold to shoot. Right-click to boost and middle-click to pulse. On touch, use Boost, Pulse and Auto.
+Hold to drive and fire, drag sideways to steer and pull down to brake. Right-click boosts and middle-click pulses. On touch, use Boost, Pulse and Auto.
 
 ## Tip
 
-Line up behind hunters to break their armor. Pulse to stun cars and repair Saint Agnes. Follow the purple tape cue and hold your line when it turns cyan.
+Tail a rival at speed for a piercing Deadeye shot. Counter just before a hit for a free pulse. Follow the purple tape cue to collect a recording.
 
 [Franleplant Arcade](https://games.franleplant.com/) · [Game guide](https://games.franleplant.com/guides/#redline-meridian)

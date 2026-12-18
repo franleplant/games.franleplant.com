@@ -6,7 +6,15 @@ import {
   type Line,
   type Voice,
 } from "./story.ts";
-import { costs, stage, upgrades, votes, type Save, type Road } from "./road.ts";
+import {
+  costs,
+  stage,
+  tunes,
+  upgrades,
+  votes,
+  type Save,
+  type Road,
+} from "./road.ts";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const clock = (n: number) =>
@@ -59,8 +67,8 @@ export function modes(saved: boolean) {
     panel(
       "Redline Meridian",
       "Take the wheel",
-      `<p>${saved ? "Starting over will replace your saved campaign. " : ""}Auto acceleration is on. Steer, shoot and keep your tanker safe.</p>
-    <div class="choices">${option("driver", 1, "Driver", "Full damage. Tight deadlines. Line up to punch through armor.", "Standard campaign")}${option("story", 2, "Story", "Extra armor, stronger guns, more time and lower mission targets.", "Automatic fire starts on")}</div>` +
+      `<p>${saved ? "Starting over will replace your saved campaign. " : ""}Hold W or drag to drive. Two raiders will box you in. Take the left ramp or boost through the barricade.</p>
+    <div class="choices">${option("driver", 1, "Driver", "Counter incoming fire, ram hunters and manage gun heat.", "Standard campaign")}${option("story", 2, "Story", "Extra armor, easier cornering and longer counter windows.", "Automatic fire starts on")}</div>` +
         row(button("home", "Back")),
     ),
   );
@@ -72,10 +80,10 @@ export function guide(touch: boolean) {
       "Controls",
       row(button("back", "Back", true)) +
         `<div class="cols">
-    <div><h3>Handling</h3><p>${touch ? "Drag left or right to steer. Push up for speed or pull down while turning to drift." : "A / D or arrows steer. Hold W for speed. Hold S in a turn for a drift. You can also drag sideways to steer, up for speed or down to drift."} Release a drift after a moment for free turbo.</p><p>${touch ? "Hold Boost" : "Hold Shift or right-click"} to ram enemies or smash through barriers. Blue ramps launch the car and give landing turbo.</p></div>
-    <div><h3>Combat</h3><p>${touch ? "Drag to drive and fire. Tap Auto to switch automatic fire on or off." : "Hold Space or the mouse to shoot. F toggles automatic fire."} The guns track targets. Line up behind hunters to pierce armor. Release to cool the barrel.</p><p>Steer clear of red firing lanes. Drift to charge a pulse. ${touch ? "Tap Pulse" : "Press E or middle-click"} to stun attackers, clear mines and repair the tanker.</p></div>
+    <div><h3>Take the corner</h3><p>${touch ? "Hold to drive and fire. Drag sideways to steer. Pull down to brake." : "Hold W or ↑ for gas. A / D or arrows steer. S or ↓ brakes. You can also hold and drag to drive and fire, then pull down to brake."} Brake while turning for a drift. Release after about a second for a perfect turbo.</p><p>${touch ? "Hold Boost" : "Hold Shift or right-click"} to ram enemies and smash barriers. Boost cuts the guns and cools them. Blue ramps launch the car and give landing turbo.</p></div>
+    <div><h3>Deadeye</h3><p>${touch ? "Tap Auto to toggle automatic fire." : "Hold Space to shoot. F toggles automatic fire."} Trail an enemy closely at speed to charge Deadeye. Line up and fire to pierce every car in that lane.</p><h3>Pulse and counter</h3><p>Drift to recharge. ${touch ? "Tap Pulse" : "Press E or middle-click"} with a full charge to stun, clear mines and repair the tanker. Trigger it just before a hit for a free counter, even with an empty charge.</p></div>
     <div><h3>Salvage</h3><p>Gold brings scrap for the garage. Green repairs the car and cyan refills boost. Link pickups, landings and wrecks to earn extra scrap.</p><p>The purple diamond marks a tape on each leg. Follow the lane cue and hold your line when it turns cyan. Finish the leg to read the tape in the Archive.</p></div>
-    <div><h3>Campaign</h3><p>Each leg starts with a full repair. P pauses, M mutes. You can switch to Story after a loss. Your decisions can earn votes for a shared spring.</p></div></div>` +
+    <div><h3>Controller</h3><p>Use the D-pad and A in menus. Left stick steers, RT accelerates, LT brakes. X fires, A boosts, Y pulses and Start pauses.</p><h3>Campaign</h3><p>Each leg starts with a full repair. P pauses, M mutes. Switch to Story after a loss. Earn four town votes for a shared spring.</p></div></div>` +
         row(button("back", "Back")),
       true,
     ),
@@ -83,10 +91,7 @@ export function guide(touch: boolean) {
 }
 const portrait = (voice: Voice) => `<span class="portrait ${voice}"></span>`;
 export function comms(voice: Voice, line: string) {
-  return `${portrait(voice)}<div><b style="color:${crew[voice][2]}">${crew[voice][0]}</b> <span></span></div>`.replace(
-    "<span></span>",
-    `<span>${line.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</span>`,
-  );
+  return `${portrait(voice)}<div><b style="color:${crew[voice][2]}">${crew[voice][0]}</b> <span>${line.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</span></div>`;
 }
 export function conversation(d: Save): Line[] {
   const c = chapter(d);
@@ -103,7 +108,7 @@ export function conversation(d: Save): Line[] {
   if (d.phase === "end") return resolutions[d.ending].lines;
   return c.out;
 }
-export function scene(d: Save, j: number) {
+export function scene(d: Save, j: number, tracking: boolean) {
   const c = chapter(d),
     lines = conversation(d),
     [voice, line] = lines[j];
@@ -118,7 +123,7 @@ export function scene(d: Save, j: number) {
         : d.phase === "end"
           ? "Finish"
           : "Choose";
-  return `${art(d)}<div class="cinema"></div><div class="screen">
+  return `${tracking ? "" : art(d)}<div class="cinema"></div><div class="screen">
     <header><div class="kicker">${label}</div><h2>${title}</h2></header>
     <section class="dialog">
       ${portrait(voice)}
@@ -177,12 +182,13 @@ export function garage(d: Save) {
     panel(
       kicker(d) + " &nbsp; / &nbsp; Leg " + ((d.index % 3) + 1) + " complete",
       stage(d.index).name,
-      `<div class="stats">${clock(report.time)} &nbsp; · &nbsp; ${report.kills} wrecks &nbsp; · &nbsp; ${report.jumps} jumps &nbsp; · &nbsp; Chain ×${report.chain} &nbsp; · &nbsp; +${report.money} scrap</div>
+      `<div class="stats">${clock(report.time)} &nbsp; · &nbsp; ${report.kills} wrecks &nbsp; · &nbsp; ${report.rams ?? 0} rams &nbsp; · &nbsp; ${report.counters ?? 0} counters &nbsp; · &nbsp; ${report.shots ?? 0} Deadeye &nbsp; · &nbsp; +${report.money} scrap</div>
     ${route(d)}
     ${
       d.index < 17
         ? `<div class="money"><h3>Garage</h3><strong>◆ ${d.money} scrap</strong></div>
-    <div class="mods">${upgrades.map(([title], i) => item(title, i)).join("")}</div>`
+    <div class="mods">${upgrades.map(([title], i) => item(title, i)).join("")}</div>
+    <div class="tuning">${tunes.map(([name, description], i) => `<button data-act="tune${i}" aria-pressed="${(d.tune ?? 0) === i}"><b>${name}</b><small>${description}</small></button>`).join("")}</div>`
         : ""
     }
     ${end ? "" : `<p class="next"><b>Next &nbsp; / &nbsp; ${next.name}</b> &nbsp; ${next.tip}</p>`}
@@ -233,6 +239,7 @@ export function stopped(r: Road, lost: boolean, safe: boolean, auto: boolean) {
       lost ? r.reason : "Paused",
       `
     <h3>${r.leg.name} &nbsp; · &nbsp; ${r.objective}</h3>
+    <p class="tune-label">Jackal / ${tunes[d.tune ?? 0][0]} &nbsp; · &nbsp; ${tunes[d.tune ?? 0][1]}</p>
     <p>${r.leg.tip}</p>
     ${!safe ? "<p>Storage unavailable. Progress lasts until this page closes.</p>" : ""}
     ${row(lost ? button("restart", "Retry leg", true) : button("resume", "Resume", true), lost && !d.story ? button("ease", "Switch to Story") : button("auto", auto ? "Auto-fire on" : "Auto-fire off"), button("manual", "Controls"))}

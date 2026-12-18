@@ -52,12 +52,12 @@
         "single-player"
       ],
       "requiresWebGL2": true,
-      "start": "Choose New campaign, then Driver or Story. Advance the radio scene with Enter. Steer through the gold salvage and line up behind raiders to hit harder.",
+      "start": "Choose New campaign, then Driver or Story. Advance the radio scene with Enter. Hold W or drag to drive. Take the left ramp or boost through the roadblock.",
       "controls": {
-        "keyboard": "A/D or arrows steer. W accelerates, S drifts. Hold Space to shoot and Shift to boost. E pulses, F toggles auto-fire, P pauses and M mutes.",
-        "pointerAndTouch": "Drag sideways to steer, up for speed or down to drift. Hold to shoot. Right-click to boost and middle-click to pulse. On touch, use Boost, Pulse and Auto."
+        "keyboard": "Hold W or ↑ to drive. A/D steer. Brake with S in a turn to drift, then release for turbo. Space shoots, Shift boosts, E pulses or counters, F toggles auto-fire, P pauses and M mutes.",
+        "pointerAndTouch": "Hold to drive and fire, drag sideways to steer and pull down to brake. Right-click boosts and middle-click pulses. On touch, use Boost, Pulse and Auto."
       },
-      "tip": "Line up behind hunters to break their armor. Pulse to stun cars and repair Saint Agnes. Follow the purple tape cue and hold your line when it turns cyan."
+      "tip": "Tail a rival at speed for a piercing Deadeye shot. Counter just before a hit for a free pulse. Follow the purple tape cue to collect a recording."
     },
     {
       "slug": "velvet-hour",
@@ -78,7 +78,7 @@
       "requiresWebGL2": false,
       "start": "Choose Begin the heist, then Enter the quay. Use Teo’s Snare on the watchman. Take the gold star and send either thief to the boat. Continue loads your last move.",
       "controls": {
-        "keyboard": "1–3 pick thieves. Arrows or WASD move the cursor. Enter confirms. Q selects a skill, R uses a tool, F previews patrols, E ends the beat, Z undoes and J opens the Casebook.",
+        "keyboard": "1–3 pick thieves. Arrows or WASD move the cursor. Enter confirms. Q selects a skill, X opens Duet, R uses a tool, F previews patrols, E ends the beat, Z undoes and J opens the Casebook.",
         "pointerAndTouch": "Pick a portrait or skill. Hover or hold a lit tile to preview the move, then tap to commit. Next shows the patrol. End beat refreshes the crew."
       },
       "tip": "Orange dots mark the next patrol. Hide on moon tiles. Collect five letters and earn two trust with both friends to open a third ending."

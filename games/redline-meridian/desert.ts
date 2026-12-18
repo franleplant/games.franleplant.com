@@ -5,33 +5,79 @@ import { scenery } from "./landmarks.ts";
 
 const tones = [
   // zenith, horizon, disc, key light, fill light, rock, sand, road, sun azimuth
-  [0x105376, 0xffb672, 0xffdf94, 0xffb568, 0xffdcc3, 0xbe5938, 0xec8c43, 0x544454, -0.17],
-  [0x24285f, 0xff94a4, 0xffceb7, 0xff9898, 0xead4ff, 0x704e85, 0xffd9cf, 0x424459, 0.1],
-  [0x100f2d, 0x9760a6, 0xfdd5f6, 0xfd757d, 0xabb4ff, 0x563a65, 0x4a4471, 0x38334f, -0.3],
-  [0x070a21, 0x156186, 0xdef8ff, 0x45deff, 0x7690da, 0x253552, 0x243355, 0x343953, 0.4],
-  [0x1d2856, 0x83a2c7, 0xe5f0ff, 0x93c9ff, 0xbbdcff, 0x8b90b0, 0xf5fcff, 0x464255, -0.29],
-  [0x2993a9, 0xffd6a8, 0xffeda4, 0xffcf9d, 0xf9ece1, 0xd59577, 0xecc9a3, 0x695568, 0.01],
+  [
+    0x105376, 0xffb672, 0xffdf94, 0xffb568, 0xffdcc3, 0xbe5938, 0xec8c43,
+    0x544454, -0.17,
+  ],
+  [
+    0x24285f, 0xff94a4, 0xffceb7, 0xff9898, 0xead4ff, 0x704e85, 0xffd9cf,
+    0x424459, 0.1,
+  ],
+  [
+    0x100f2d, 0x9760a6, 0xfdd5f6, 0xfd757d, 0xabb4ff, 0x563a65, 0x4a4471,
+    0x38334f, -0.3,
+  ],
+  [
+    0x070a21, 0x156186, 0xdef8ff, 0x45deff, 0x7690da, 0x253552, 0x243355,
+    0x343953, 0.4,
+  ],
+  [
+    0x1d2856, 0x83a2c7, 0xe5f0ff, 0x93c9ff, 0xbbdcff, 0x8b90b0, 0xf5fcff,
+    0x464255, -0.29,
+  ],
+  [
+    0x2993a9, 0xffd6a8, 0xffeda4, 0xffcf9d, 0xf9ece1, 0xd59577, 0xecc9a3,
+    0x695568, 0.01,
+  ],
 ];
 const worldVertex = `
-varying vec3 vN, vP;
+varying vec3 vN, vP, vLocal;
 varying vec4 vF;
 attribute vec4 finish;
 void main(){
   vec4 p=modelMatrix*vec4(position,1.);
-  vP=p.xyz; vN=mat3(modelMatrix)*normal;vF=finish;
+  vP=p.xyz; vN=mat3(modelMatrix)*normal;vF=finish;vLocal=position;
   gl_Position=projectionMatrix*viewMatrix*p;
 }
 `;
 const uniforms = `
 uniform vec3 zen, haz, disc, sun, key, fill, stone, soil, tar, eye;
 uniform float phase, clock;
-uniform sampler2D noiseMap;
-varying vec3 vN,vP;
+uniform sampler2D noiseMap, rockMap, asphalt, panorama;
+uniform highp sampler2DShadow occlusion;
+uniform mat4 lightVP;
+uniform vec3 illumination;
+uniform float pulse,throttle,heading;
+varying vec3 vN,vP,vLocal;
 varying vec4 vF;
 float noise2(vec2 p){return texture2D(noiseMap,p).r;}
+float visibility(vec3 n) {
+  vec3 p=(lightVP*vec4(vP+n*.047,1.)).xyz*.5+.5;
+  float edge=max(abs(p.x-.5),abs(p.y-.5));
+  if(edge>=.5)return 1.;
+  float lit=0.;
+  vec2 texel=1./vec2(textureSize(occlusion,0));
+  for(int i=0;i<4;i++){
+    vec2 q=vec2(float(i%2),float(i/2))-.5;
+    lit+=texture(occlusion,vec3(p.xy+texel*1.36*q,p.z-.00032));
+  }
+  return mix(.25*lit,1.,smoothstep(.385,.498,edge));
+}
+vec3 clouds(vec3 dir){
+  float a=atan(dir.x,-dir.z);
+  float h=asin(clamp(dir.y,-1.,1.));
+  float x=.294+(a-atan(sun.x,-sun.z))*.36;
+  float y=.173+(h-asin(sun.y))*1.24;
+  vec3 sky=texture2D(panorama,vec2(x,y)).rgb;
+  float lum=dot(sky,vec3(.299,.587,.114));
+  if(phase==1.) sky=mix(sky,lum*vec3(1.4,.45,1.15),.63);
+  else if(phase>=2. && phase<=4.)sky=lum*(phase==4.?vec3(.64,.87,1.):phase==2.?vec3(.33,.16,.53):vec3(.04,.23,.42));
+  else if(phase==5.)sky=mix(sky,lum*vec3(.8,1.28,1.38),.54);
+  return mix(sky,zen,smoothstep(.7,1.1,y));
+}
 vec3 fogged(vec3 c,float d,vec3 dir){
-  vec3 sky=haz+disc*pow(max(0.,dot(dir,sun)),12.)*.38;
-  float haze=1.-exp(-.000011*d*d-.001*d);
+  vec3 sky=haz*.77+disc*pow(max(0.,dot(dir,sun)),12.)*.17;
+  float haze=1.-exp(-.000009*d*d-.00039*d);
   return mix(c,sky,haze);
 }
 `;
@@ -47,10 +93,11 @@ void main(){
   float d=length(v);v=normalize(v);
   vec3 n=normalize(vN);
   if(!gl_FrontFacing)n=-n;
-  vec3 l=normalize(sun+vec3(.23,.47,.18));
+  vec3 l=illumination;
+  float lit=visibility(n);
   float s=max(0.,dot(l,n));
   float m=vF.a;
-  vec3 c=vF.rgb*(fill*(.44+.43*n.y)+key*1.18*s+vec3(.12,.12,.16));
+  vec3 c=vF.rgb*(fill*(.21+.25*n.y)+key*1.67*s*lit+vec3(.045,.07,.12));
   // Negative finishes mark the landscape. Sample in world space so strata
   // and shoreline ripples continue across streamed sections of the road.
   if(m<-.5) {
@@ -58,7 +105,8 @@ void main(){
     if(m< -1.5){
       float h=vP.y+noise2(vP.xz*.001)*5.+grit*.24;
       float strata=noise2(vec2(.13,h*.0019));
-      c*=.46+.51*strata+.22*grit;
+      vec3 rock=texture2D(rockMap,vec2(vP.x*.031+vP.z*.026,h*.036)).rgb;
+      c*=(.24+.48*strata+.24*grit)*mix(vec3(.47),rock*3.,.9);
       c*=.76+.24*smoothstep(.04,.15,fract(h*.27));
       c*=.46+.54*smoothstep(-3.,25.,vP.y);
     } else if(phase==1.||phase==5.) {
@@ -68,18 +116,23 @@ void main(){
       c=mix(water,mix(haz,zen,clamp(r.y,0.,1.)),.78-.72*smoothstep(.0,.33,v.y));
       c+=disc*pow(max(0.,dot(r,sun)),220.)*1.26;
     } else {
-      c*=.41+.28*grit+.44*noise2(vP.xz*.003);
+      c*=(.25+.36*grit+.54*noise2(vP.xz*.003))*(.12+texture2D(rockMap,vP.xz*.037).r*1.4);
     }
   }
   else if(m>1.5) c=vF.rgb*1.4;
   else if (m>.02) {
     vec3 r=reflect(-v,n);
     float edge=pow(1.-max(0.,dot(n,v)),3.);
-    float h=smoothstep(-.14,.22,r.y);
-    vec3 env=mix(soil*.24,mix(haz,zen,clamp(r.y*1.7,0.,1.)),h);
+    float h=smoothstep(-.01,.17,r.y);
+    vec3 env=mix(soil*.12,clouds(r)*(.35+.65*lit),h);
+    float fleck=noise2((vLocal.xz+vLocal.y*.48)*.235);
+    float dust=1.-smoothstep(.04,.72,vLocal.y-.2*fleck);
+    if(length(vP-eye)<4.) c=mix(c,soil*.099,dust*.22);
     float glint=pow(max(0.,dot(r,sun)),41.);
-    c+=env*m*(.12+.69*edge)+key*glint*1.5*m;
-    c+=key*m*pow(max(0.,dot(r,l)),65.);
+    c+=env*m*(.095+.8*edge)+key*glint*.72*m*lit;
+    c+=key*m*pow(max(0.,dot(r,l)),65.)*lit;
+    c*=.91+.18*fleck;
+    c+=vec3(.03,.64,1.)*pulse*(.11+edge)*max(0.,1.-length(vP-eye)*.17);
   }
   gl_FragColor=vec4(fogged(c,d,-v),1.);
 ` +
@@ -97,22 +150,18 @@ void main(){
   float h=dir.y;
   float alignment=max(0.,dot(dir,sun));
   float r=distance(dir,sun);
-  vec3 c=mix(haz,zen,pow(clamp(h*2.,0.,1.),.75));
-  c+=disc*(pow(alignment,9.)*.22+pow(alignment,125.)*.75);
-  float radius=(phase==0.||phase==5.)?.075:.045;
+  vec3 c=clouds(dir);
+  c+=disc*(pow(alignment,9.)*.045+pow(alignment,165.)*.44);
+  float radius=(phase==0.||phase==5.)?.019:.013;
   c=mix(c,disc*1.68,1.-smoothstep(radius-.001,radius,r));
   if(phase>=2.&&phase<=4.){
     float star=texture2D(noiseMap, (floor(vec2(a,h)*314.)+.5)/256.).g;
     c+=vec3(smoothstep(.993,1.,star)*.81*smoothstep(.08,.36,h));
   }
-  float y=max(.0,h);
-  vec2 p=vec2(a*.083+clock*.00051,y*.364);
-  float cloud=noise2(p)*.53+noise2(p*2.05)*.28+noise2(p*4.2)*.13+noise2(p*9.)*.06;
-  vec3 cloudColor=mix(haz*.88,zen*.65,smoothstep(.50,.89,cloud))+key*pow(alignment,4.)*.22;
-  c=mix(c,cloudColor,smoothstep(.53,.72,cloud)*smoothstep(.044,.132,y)*.82);
-  float top=(phase==4.?2.2:1.)*mountain(a,.135)+.036;
-  if(h<top)c=mix(c,stone*.48,clamp(.19+3.*h,0.,.61));
-  if(h<mountain(a,.732)-.012)c=mix(haz,stone*.46,.55);
+  float top=(phase==4.?2.2:.8)*mountain(a,.135);
+  if(h<top)c=mix(c,stone*.48,clamp(.28+3.*h,0.,.8));
+  if(h<mountain(a,.732)-.02)c=mix(haz,stone*.46,.62);
+  c=mix(c,haz,.27*(1.-smoothstep(.0,.18,h)));
   gl_FragColor=vec4(c,1.);
 ` +
   out;
@@ -133,7 +182,8 @@ void main(){
   float variation=noise2(p*.0018);
   float noise=grain*.22+erode*.18+variation*.25;
   float streak=noise2(vec2(p.x*.038,p.y*.00024));
-  vec3 c=tar*(.36+1.34*noise+.51*streak);
+  float stoneGrain=texture2D(asphalt,p*vec2(.124,.102)).r;
+  vec3 c=tar*(.2+1.2*noise+.51*streak)*(.18+2.16*stoneGrain);
   float traffic=abs(mod(p.x+3.,6.)-3.);
   c*=1.-stripe(traffic-1.18,.47)*streak*.43;
   c*=1.-stripe(traffic-1.2,.17)*.16;
@@ -148,24 +198,40 @@ void main(){
   c*=1.-smoothstep(11.2,12.9,x)*.73;
   float bar=smoothstep(.87,.89,fract((p.y+1.5)*.1));
   c*=1.-smoothstep(9.3,11.8,x)*bar*.28;
-  c*=fill*.66+key*.44;
+  float lit=visibility(vec3(0.,1.,0.));
+  c*=fill*.28+key*.78*lit;
   vec3 normalRoad=normalize(vN+vec3((grain-.5)*.15,0.,streak*.022+grain*.034));
   vec3 r=reflect(-v,normalRoad);
-  c+=haz*(.36+.34*variation)*pow(max(0.,1.-v.y),5.);
-  c+=disc*pow(max(0.,dot(r,sun)),64.)*(.07+.29*streak);
+  c+=haz*(.058+.115*variation)*pow(max(0.,1.-v.y),5.)*lit;
+  c+=disc*pow(max(0.,dot(r,sun)),82.)*(.04+.34*streak)*lit*(.38+stoneGrain);
+  vec2 car=vP.xz-eye.xz;
+  float spill=max(0.,1.-length(vec2(abs(car.x)-.83,car.y-2.7)*vec2(1.03,.64)));
+  c+=mix(vec3(.105,.005,.001),vec3(.04,.32,.77),throttle)*spill*spill;
   float period=phase==5.?72.:216.;
   float crossing=mod(p.y+12.+sun.x*p.x,period);
   float shade=1.-smoothstep(0.,2.5,abs(crossing-(phase==5.?32.:107.))-(phase==5.?3.5:.62));
   c*=mix(vec3(1.),vec3(.41,.45,.62),shade);
-  float light=length(vec2((eye.x-vP.x)*1.6,(eye.z-vP.z)-5.));
-  c+=vec3(.24,.118,.031)*max(0.,1.-light*.135);
+  float light=length(vec2((eye.x-vP.x)*1.6,(eye.z-vP.z)-6.));
+  c+=vec3(.15,.095,.038)*pow(max(0.,1.-light*.135),2.);
+  // Contact darkening fades as the chassis leaves the surface.
+  vec2 local=vec2(car.x+car.y*heading,car.y);
+  float contact=1.-smoothstep(.45,1.4,length(local*vec2(.55,.33)));
+  c*=1.-contact*.88*(1.-smoothstep(.03,1.3,eye.y-vP.y));
   gl_FragColor=vec4(fogged(c,d,-v),1.);
 ` +
   out;
 
-export function materials() {
+export function materials(
+  panorama: T.Texture,
+  asphalt: T.Texture,
+  rockMap: T.Texture,
+  lightVP: T.Matrix4,
+  occlusion: T.Texture,
+) {
   const roll = rng(263);
-  const data = Uint8Array.from({ length: 256 * 256 * 4 }, () => Math.floor(roll() * 256));
+  const data = Uint8Array.from({ length: 256 * 256 * 4 }, () =>
+    Math.floor(roll() * 256),
+  );
   const texture = new T.DataTexture(data, 256, 256);
   texture.wrapS = texture.wrapT = T.RepeatWrapping;
   texture.generateMipmaps = true;
@@ -173,6 +239,15 @@ export function materials() {
   texture.minFilter = T.LinearMipmapLinearFilter;
   texture.needsUpdate = true;
   const u = {
+    lightVP: { value: lightVP },
+    occlusion: { value: occlusion },
+    illumination: { value: new T.Vector3() },
+    panorama: { value: panorama },
+    asphalt: { value: asphalt },
+    rockMap: { value: rockMap },
+    pulse: { value: 0 },
+    throttle: { value: 0 },
+    heading: { value: 0 },
     zen: { value: new T.Color() },
     haz: { value: new T.Color() },
     disc: { value: new T.Color() },
@@ -188,7 +263,12 @@ export function materials() {
     noiseMap: { value: texture },
   };
   const shader = (fragmentShader: string, vertexShader = worldVertex) =>
-    new T.ShaderMaterial({ uniforms: u, vertexShader, fragmentShader, side: T.DoubleSide });
+    new T.ShaderMaterial({
+      uniforms: u,
+      vertexShader,
+      fragmentShader,
+      side: T.DoubleSide,
+    });
   const shell = shader(skyscape);
   shell.depthWrite = false;
   const sky = new T.Mesh(new T.SphereGeometry(670, 36, 22), shell);
@@ -205,10 +285,15 @@ export function materials() {
     u,
     set(region: number) {
       const row = tones[region];
-      [u.zen, u.haz, u.disc, u.key, u.fill, u.stone, u.soil, u.tar].forEach((v, i) =>
-        v.value.setHex(row[i]),
+      [u.zen, u.haz, u.disc, u.key, u.fill, u.stone, u.soil, u.tar].forEach(
+        (v, i) => v.value.setHex(row[i]),
       );
-      u.sun.value.set(row[8], [0.169, 0.091, 0.208, 0.349, 0.26, 0.14][region], -1).normalize();
+      u.sun.value
+        .set(row[8], [0.18, 0.115, 0.194, 0.199, 0.2, 0.144][region], -1)
+        .normalize();
+      u.illumination.value
+        .set(row[8] < 0 ? -0.82 : 0.82, 0.56, -0.71)
+        .normalize();
       u.phase.value = region;
     },
   };
@@ -245,7 +330,10 @@ function mesa(
   ];
   for (const [j, [level, width]] of bands.entries()) {
     const ring = cuts.map((a, k) => [
-      x + r * (Math.cos(angle + (k * 2 * Math.PI) / n) * a * width + drift * level * 0.81),
+      x +
+        r *
+          (Math.cos(angle + (k * 2 * Math.PI) / n) * a * width +
+            drift * level * 0.81),
       y + h * (level - 0.014 * a),
       z + r * Math.sin(angle + (k * 2 * Math.PI) / n) * a * width,
     ]);
@@ -258,13 +346,27 @@ function mesa(
             (0.42 + level * 0.57 + roll() * 0.17) *
               ([3, 5, 7].includes(j) ? 0.68 : j === 6 ? 1.16 : 1),
           );
-        f.quad(prev[k], ring[k], ring[l], prev[l], snow && j > 6 ? 0xfff4e7 : tone.getHex(), -2);
+        f.quad(
+          prev[k],
+          ring[k],
+          ring[l],
+          prev[l],
+          snow && j > 6 ? 0xfff4e7 : tone.getHex(),
+          -2,
+        );
       }
     }
     prev = ring;
   }
 }
-function tower(f: Forge, x: number, y: number, z: number, n: number, region: number) {
+function tower(
+  f: Forge,
+  x: number,
+  y: number,
+  z: number,
+  n: number,
+  region: number,
+) {
   const dark = 0x353247,
     light = region === 3 ? 0x00eafa : 0xffc868;
   if (region === 2) {
@@ -316,7 +418,16 @@ function tower(f: Forge, x: number, y: number, z: number, n: number, region: num
     f.rod(x, y + n + 2, z, 3.1, 3.2, 0x317176, 0.58);
     f.rod(x, y + n + 6, z, 0.21, 6, 0xdab253, 0.71);
     for (const side of [-1, 1])
-      f.box(x + 2.27 * side, y + n * 0.49, z + 3.76, 0.78, n * 0.96, 0.3, 0x14b4bd, 0.26);
+      f.box(
+        x + 2.27 * side,
+        y + n * 0.49,
+        z + 3.76,
+        0.78,
+        n * 0.96,
+        0.3,
+        0x14b4bd,
+        0.26,
+      );
   } else {
     // Fresnel receiver with a fan of mirrored heat shields.
     f.rod(x, y + n / 2, z, 0.71, n, 0x7b615c, 0.69);
@@ -355,7 +466,11 @@ function tower(f: Forge, x: number, y: number, z: number, n: number, region: num
 }
 
 export const length = 72;
-export function segment(route: Route, id: number, m: ReturnType<typeof materials>) {
+export function segment(
+  route: Route,
+  id: number,
+  m: ReturnType<typeof materials>,
+) {
   const s0 = id * length;
   const roll = rng(id * 17391 + 395);
   const region = route.region,
@@ -380,9 +495,14 @@ export function segment(route: Route, id: number, m: ReturnType<typeof materials
     if (j) idx.push(k - 2, k - 1, k + 1, k - 2, k + 1, k);
     if (j % 2 === 0) {
       const rand = rng(s * 745);
-      const points = [-520, -130, -61, -31, -19, -11, 11, 19, 31, 61, 130, 520].map((u) => {
+      const points = [
+        -520, -130, -61, -31, -19, -11, 11, 19, 31, 61, 130, 520,
+      ].map((u) => {
         const shore = Math.max(0, Math.abs(u) - 12);
-        const lift = salt || region === 5 ? 0 : rand() * Math.min(7, shore * shore * 0.009);
+        const lift =
+          salt || region === 5
+            ? 0
+            : rand() * Math.min(7, shore * shore * 0.009);
         const drop = region === 2 || region === 5 ? 6 : salt ? 0.65 : 0.38;
         return [x + u, y - drop + lift, -s];
       });
@@ -438,7 +558,16 @@ export function segment(route: Route, id: number, m: ReturnType<typeof materials
       }
       if (j % 3 === 0 && j < 18) {
         f.box(outside, y + 0.669, -s, 0.328, 1.62, 0.369, 0x302536, 0.41);
-        f.box(outside, y + 1.323, -s, 0.343, 0.279, 0.396, region === 3 ? 0x02f6ec : 0xffb329, 2);
+        f.box(
+          outside,
+          y + 1.323,
+          -s,
+          0.343,
+          0.279,
+          0.396,
+          region === 3 ? 0x02f6ec : 0xffb329,
+          2,
+        );
         const offset = sign * (17 + roll() * 9);
         const rock = 0.37 + roll() * 1.361;
         if (!salt && region !== 2 && region !== 5)
@@ -468,7 +597,9 @@ export function segment(route: Route, id: number, m: ReturnType<typeof materials
     for (let j = 0; j < (salt ? 1 : 3); j++) {
       const s = s0 + roll() * length;
       const width = 9 + roll() * 20;
-      const x = route.x(s) + sign * (width * 1.48 + 24 + j * 44 + (salt || region === 5 ? 66 : 0));
+      const x =
+        route.x(s) +
+        sign * (width * 1.48 + 24 + j * 44 + (salt || region === 5 ? 66 : 0));
       const height = (snow ? 58 : region === 2 ? 16 : 34) + roll() * 39;
       mesa(f, x, route.y(s) - 16, -s, width, height, roll, row[5], snow);
     }
@@ -520,7 +651,17 @@ export function segment(route: Route, id: number, m: ReturnType<typeof materials
         0.42,
       );
       f.box(x + 14 * sign, y + 7.24, -s + 0.5, 0.146, 8, 0.18, 0xffb138, 2);
-      f.beam(x + 14 * sign, y + 7, -s, x + 9 * sign, y + 11.5, -s, 0.352, 0x715a55, 0.32);
+      f.beam(
+        x + 14 * sign,
+        y + 7,
+        -s,
+        x + 9 * sign,
+        y + 11.5,
+        -s,
+        0.352,
+        0x715a55,
+        0.32,
+      );
     }
     f.box(
       x,
@@ -533,8 +674,18 @@ export function segment(route: Route, id: number, m: ReturnType<typeof materials
       0.27,
     );
     for (let j = -1; j < 2; j++) {
-      f.box(x + 7 * j, y + 11.8, -s + 0.536, 6, 0.201, 0.24, region === 3 ? 0x23ffff : 0xffbe42, 2);
-      if (region === 5) f.box(x + 9 * j, y + 14, -s, 8.94, 0.325, 5.35, 0x37ffe8, 2);
+      f.box(
+        x + 7 * j,
+        y + 11.8,
+        -s + 0.536,
+        6,
+        0.201,
+        0.24,
+        region === 3 ? 0x23ffff : 0xffbe42,
+        2,
+      );
+      if (region === 5)
+        f.box(x + 9 * j, y + 14, -s, 8.94, 0.325, 5.35, 0x37ffe8, 2);
     }
   }
   const deck = new T.BufferGeometry();

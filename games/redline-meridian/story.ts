@@ -41,6 +41,8 @@ type Chapter = {
   legs: [Leg, Leg, Leg];
 };
 
+export const pilotSafe: Line = ["inez", "Pilot’s out. I see his chute."];
+
 // Wave scores are read from left to right, one letter per car.
 // B = buggy, M = minelayer, R = ranger, T = tanker hunter, X = headliner.
 export const book: Chapter[] = [
@@ -61,10 +63,14 @@ export const book: Chapter[] = [
         name: "The getaway",
         job: "run",
         length: 1220,
-        tip: "Steer through gold salvage. Line up with red cars to hit them harder.",
+        target: 3,
+        tip: "Take down the raiders before the exit. Aim for the ramp on the left or boost straight through the barricade.",
         waves: [
-          [320, "B"],
-          [690, "BB"],
+          [1, "BB"],
+          [333, "M"],
+          [590, "BB"],
+          [830, "R"],
+          [966, "B"],
         ],
         comms: [
           [
@@ -85,7 +91,7 @@ export const book: Chapter[] = [
         name: "Saint Agnes",
         job: "guard",
         length: 1610,
-        tip: "Line up behind the hunters to break their armor. Pulse to repair the tank.",
+        tip: "Tail a hunter at speed to charge Deadeye. Time a pulse just before it shoots for a free counter and tanker repair.",
         waves: [
           [70, "T"],
           [450, "TB"],
@@ -116,7 +122,7 @@ export const book: Chapter[] = [
         job: "boss",
         length: 1390,
         boss: "bailiff",
-        tip: "The Bailiff fires down your lane. Change lanes when the red warning stripe appears. A pulse interrupts the shot.",
+        tip: "The Bailiff slams the brakes after firing. Evade the red lane or meet him head-on with boost.",
         waves: [
           [10, "B"],
           [240, "X"],
@@ -680,7 +686,7 @@ export const book: Chapter[] = [
         job: "boss",
         length: 2080,
         boss: "marshal",
-        tip: "Ash alternates a rear shield with sweeping fire. Flank her, pulse and boost into the gap.",
+        tip: "Shoot past Ash’s shield from the side. Save your pulse for her triple salvo, then ram when she closes in.",
         waves: [
           [30, "R"],
           [250, "X"],

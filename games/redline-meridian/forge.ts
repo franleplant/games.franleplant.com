@@ -168,85 +168,242 @@ const carbon = 0x171923,
 
 export function wheel() {
   const f = new Forge();
-  f.rod(0, 0, 0, 0.495, 0.49, tire, 0, 0, half, 20);
-  f.rod(0, 0, 0, 0.405, 0.505, 0x363339, 0, 0, half, 20);
-  f.rod(0, 0, 0, 0.327, 0.52, metal, 0.9, 0, half, 16);
-  f.rod(0, 0, 0, 0.28, 0.53, black, 0.15, 0, half, 16);
-  f.rod(0, 0, 0, 0.128, 0.57, amber, 0.6, 0, half);
-  for (let i = 0; i < 18; i++) {
-    const t = (i * Math.PI) / 9;
-    f.box(
-      0,
-      0.485 * Math.cos(t),
-      0.485 * Math.sin(t),
-      0.5,
-      0.049,
-      0.102,
-      0x232129,
-      0,
-      t,
-    );
-    if (i % 3 === 0)
+  f.rod(0, 0, 0, 0.505, 0.49, tire, 0.08, 0, half, 40);
+  f.rod(0, 0, 0, 0.465, 0.525, 0x221f25, 0.09, 0, half, 40);
+  f.rod(0, 0, 0, 0.37, 0.54, 0x1b1718, 0.28, 0, half, 36);
+  f.rod(0, 0, 0, 0.341, 0.55, steel, 0.81, 0, half, 36);
+  f.rod(0, 0, 0, 0.314, 0.565, carbon, 0.57, 0, half, 36);
+  f.rod(0, 0, 0, 0.26, 0.572, metal, 0.61, 0, half, 36);
+  f.rod(0, 0, 0, 0.23, 0.578, black, 0.13, 0, half, 36);
+  f.rod(0, 0, 0, 0.119, 0.61, 0xce5c1c, 0.75, 0, half, 20);
+  f.rod(0, 0, 0, 0.072, 0.64, black, 0.34, 0, half, 8);
+  for (let j = 0; j < 40; j++) {
+    const a = (j * Math.PI) / 20,
+      cos = Math.cos(a),
+      sin = Math.sin(a);
+    for (const side of [-1, 1])
+      f.box(
+        side * 0.135,
+        cos * 0.496,
+        sin * 0.496,
+        0.235,
+        0.029,
+        0.041,
+        0x211e1e,
+        0.06,
+        a,
+        0.28 * side,
+      );
+    if (j % 5 === 0) {
       f.box(
         0,
-        0.171 * Math.cos(t),
-        0.171 * Math.sin(t),
-        0.546,
-        0.2,
-        0.054,
-        steel,
-        0.76,
-        t,
+        cos * 0.197,
+        sin * 0.197,
+        0.593,
+        0.246,
+        0.046,
+        0xaca092,
+        0.92,
+        a + 0.21,
       );
+      f.rod(0, cos * 0.098, sin * 0.098, 0.017, 0.643, steel, 0.88, 0, half, 6);
+    }
   }
   return f.bake();
 }
 
 export function jackal() {
   const f = new Forge();
-  // Long black undertray, shoulders and stepped rockers.
-  f.box(0, 0.51, 0.04, 2.22, 0.51, 4.35, carbon);
-  f.box(0, 0.87, 0.02, 2.48, 0.57, 4.81, blue, 0.58);
-  f.box(0, 1.14, 0.02, 2.38, 0.12, 4.65, 0x1864e6, 0.63);
-  f.box(0, 1.21, 0.02, 0.49, 0.02, 4.65, cream, 0.42);
-  f.box(0, 1.42, 0.22, 1.94, 0.48, 1.43, glass, 0.9);
-  f.box(0, 1.68, 0.23, 1.91, 0.097, 1.45, blue, 0.7);
-  f.box(0, 1.737, 0.23, 0.49, 0.02, 1.46, cream, 0.44);
+  // Each station describes a transverse section of the fastback. The wide
+  // quarters taper toward the grille and wrap around the rear lamp recess.
+  const stations = [
+    [-2.46, 0.98, 0.99],
+    [-2.37, 1.145, 1.123],
+    [-2.14, 1.2, 1.175],
+    [-1.59, 1.235, 1.22],
+    [-1.11, 1.172, 1.202],
+    [-0.89, 1.161, 1.186],
+    [-0.36, 1.172, 1.176],
+    [0.57, 1.176, 1.176],
+    [0.97, 1.217, 1.21],
+    [1.53, 1.261, 1.257],
+    [2.05, 1.238, 1.245],
+    [2.34, 1.204, 1.208],
+    [2.433, 1.151, 1.147],
+  ];
+  f.box(0, 0.448, 0.01, 1.67, 0.46, 4.63, carbon, 0.26);
   for (const side of [-1, 1]) {
-    // Sloped, braced windows.
-    const a = side === 1 ? 0.89 : 0.78;
-    const z = side === 1 ? 1.34 : -0.84;
-    f.box(0, 1.442, z, 1.99, 0.047, a, glass, 0.8, side * 0.62);
-    for (const x of [-1, 1]) {
-      f.box(x * 0.98, 1.45, z, 0.11, 0.085, a + 0.064, blue, 0.7, side * 0.62);
-      f.box(x * 0.291, 1.741, 0.23, 0.025, 0.021, 1.46, cream);
-      f.box(x * 0.291, 1.215, 0.02, 0.025, 0.021, 4.65, cream);
+    let previous: number[][] = [];
+    for (const [z, w, h] of stations) {
+      const section = [
+        [0, h + 0.019, z],
+        [0.224 * side, h + 0.016, z],
+        [0.252 * side, h + 0.016, z],
+        [0.283 * side, h + 0.014, z],
+        [side * w * 0.73, h, z],
+        [side * w * 0.87, h + 0.038, z],
+        [side * w * 0.965, h + 0.012, z],
+        [side * w, h - 0.042, z],
+        [side * w, h - 0.145, z],
+        [side * w * 0.984, h - 0.18, z],
+        [side * w * 0.945, 0.68, z],
+        [side * w * 0.871, 0.43, z],
+        [side * 0.7, 0.347, z],
+        [0, 0.347, z],
+      ];
+      const panels = [
+        cream,
+        blue,
+        cream,
+        blue,
+        blue,
+        0x1e75ef,
+        blue,
+        blue,
+        0x2879fa,
+        blue,
+        0x07317e,
+        carbon,
+        black,
+      ];
+      if (previous.length)
+        for (let i = 0; i < panels.length; i++)
+          f.quad(
+            previous[i],
+            previous[i + 1],
+            section[i + 1],
+            section[i],
+            panels[i],
+            i >= 11 ? 0.22 : 0.55,
+          );
+      previous = section;
     }
-    f.box(side * 0.99, 1.44, 0.54, 0.052, 0.5, 0.11, carbon, 0.25);
-    f.box(side * 1.21, 1.02, 0.02, 0.12, 0.1, 4.74, 0x3887f7, 0.78);
-    f.box(side * 1.24, 0.58, 0, 0.076, 0.16, 2.59, carbon);
-    f.box(side * 1.26, 0.77, 0, 0.05, 0.063, 2.05, cream, 0.4);
-    f.box(side * 1.17, 1.27, -0.65, 0.42, 0.098, 0.17, carbon, 0.45);
-    f.box(side * 1.32, 1.32, -0.65, 0.24, 0.14, 0.16, blue, 0.85);
-    f.box(side * 0.95, 1.15, 2, 0.12, 0.34, 0.15, black);
-    // Riveted arches, armored quarters and exposed side guns.
+    // Unbroken window line from the A-pillar to the sail panel.
+    const a = [side * 1.069, 1.201, -1.115],
+      b = [side * 0.871, 1.713, -0.417],
+      c = [side * 0.876, 1.711, 0.743],
+      d = [side * 1.076, 1.247, 1.623];
+    f.quad(a, b, c, d, 0x0f1926, 0.86);
+    f.quad(
+      c,
+      d,
+      [side * 1.12, 1.24, 1.84],
+      [side * 0.91, 1.68, 0.78],
+      blue,
+      0.72,
+    );
+    f.beam(
+      side * 1.07,
+      1.206,
+      -1.115,
+      side * 0.877,
+      1.72,
+      -0.417,
+      0.051,
+      blue,
+      0.62,
+    );
+    f.beam(
+      side * 0.877,
+      1.72,
+      -0.417,
+      side * 0.882,
+      1.712,
+      0.753,
+      0.048,
+      blue,
+      0.66,
+    );
+    f.beam(
+      side * 0.882,
+      1.712,
+      0.753,
+      side * 1.08,
+      1.241,
+      1.648,
+      0.071,
+      blue,
+      0.63,
+    );
+    f.beam(
+      side * 0.893,
+      1.694,
+      0.361,
+      side * 1.085,
+      1.191,
+      0.561,
+      0.046,
+      carbon,
+      0.55,
+    );
+    f.beam(
+      side * 1.092,
+      1.209,
+      -1.123,
+      side * 1.107,
+      1.25,
+      1.65,
+      0.026,
+      steel,
+      0.78,
+    );
+    f.box(side * 1.158, 1.058, 0.536, 0.056, 0.051, 0.239, steel, 0.93);
+    f.box(side * 1.195, 0.493, 0.03, 0.113, 0.1, 1.905, black, 0.38);
+    for (const y of [0.574, 0.726])
+      f.beam(side * 1.182, y, -0.85, side * 1.182, y, 0.91, 0.035, metal, 0.8);
+    f.beam(
+      side * 1.02,
+      1.253,
+      -0.727,
+      side * 1.287,
+      1.346,
+      -0.748,
+      0.036,
+      metal,
+      0.73,
+    );
+    f.box(side * 1.297, 1.357, -0.76, 0.259, 0.146, 0.134, blue, 0.76);
+    f.box(side * 1.297, 1.357, -0.687, 0.238, 0.119, 0.014, steel, 0.99);
     for (const rear of [-1, 1]) {
-      const t = 1.54 * rear;
-      f.box(side * 1.235, 0.84, t, 0.16, 0.59, 1.16, carbon);
-      f.box(side * 1.26, 1.09, t, 0.244, 0.128, 1.16, blue, 0.62);
-      for (const x of [-1, 1]) {
-        f.box(
-          side * 1.24,
-          0.885,
-          t + x * 0.604,
-          0.188,
-          0.45,
-          0.125,
+      // Segmented fender flares with an inner dark lip and visible fasteners.
+      const axle = 1.525 * rear;
+      for (let j = 0; j < 16; j++) {
+        const a = ((j - 8) * Math.PI) / 16,
+          b = ((j - 7) * Math.PI) / 16;
+        const p = (angle: number, r: number, width: number) => [
+          side * width,
+          0.509 + Math.cos(angle) * r,
+          axle + Math.sin(angle) * r,
+        ];
+        f.quad(
+          p(a, 0.55, 1.366),
+          p(b, 0.55, 1.366),
+          p(b, 0.72, 1.366),
+          p(a, 0.72, 1.366),
           carbon,
-          0.45,
-          x * 0.39,
+          0.19,
         );
-        f.box(side * 1.366, 1.086, t + x * 0.365, 0.03, 0.04, 0.04, cream, 0.9);
+        f.quad(
+          p(a, 0.72, 1.367),
+          p(b, 0.72, 1.367),
+          p(b, 0.746, 1.13),
+          p(a, 0.746, 1.13),
+          blue,
+          0.61,
+        );
+        if (j % 3 === 1)
+          f.rod(
+            side * 1.372,
+            0.51 + Math.cos(a) * 0.655,
+            axle + Math.sin(a) * 0.655,
+            0.021,
+            0.016,
+            steel,
+            0.86,
+            0,
+            half,
+            6,
+          );
       }
     }
     const gun = side * 1.15;
@@ -269,30 +426,64 @@ export function jackal() {
     }
     f.rod(gun, 1.27, -2.48, 0.113, 0.127, black, 0.8, half);
     f.rod(gun, 1.27, -2.565, 0.123, 0.056, steel, 0.84, half);
+    f.rod(gun, 1.27, -2.606, 0.095, 0.036, black, 0, half, 0, 16);
   }
-  for (let j = 0; j < 5; j++)
+  f.quad(
+    [-1.07, 1.2, -1.115],
+    [1.07, 1.2, -1.115],
+    [0.871, 1.711, -0.417],
+    [-0.871, 1.711, -0.417],
+    0x12253a,
+    0.795,
+  );
+  f.quad(
+    [-0.876, 1.711, 0.743],
+    [0.876, 1.711, 0.743],
+    [1.076, 1.249, 1.637],
+    [-1.076, 1.249, 1.637],
+    0x0a1626,
+    0.87,
+  );
+  f.box(0, 1.715, 0.162, 1.757, 0.062, 1.194, blue, 0.62);
+  f.box(0, 1.751, 0.162, 0.455, 0.013, 1.194, cream, 0.43);
+  for (const side of [-1, 1])
+    f.box(side * 0.269, 1.751, 0.162, 0.032, 0.013, 1.194, cream, 0.43);
+  for (let j = 0; j < 6; j++) {
+    const z = 1.65 - j * 0.151;
     f.box(
       0,
-      1.29 + j * 0.082,
-      1.65 - j * 0.128,
-      1.93,
-      0.048,
-      0.16,
+      1.296 + j * 0.078,
+      z,
+      2.083 - j * 0.057,
+      0.035,
+      0.146,
       carbon,
-      0.66,
-      0.2,
+      0.56,
+      0.197,
     );
+    for (const x of [-0.5, 0.5])
+      f.box(x, 1.31 + j * 0.078, z, 0.049, 0.041, 0.144, metal, 0.64, 0.197);
+  }
   // Blower and front brush bar.
-  f.box(0, 1.34, -1.68, 0.63, 0.26, 0.76, carbon, 0.44);
-  f.box(0, 1.55, -1.68, 0.74, 0.22, 0.6, steel, 0.82);
-  for (const i of [-1, 0, 1])
-    f.rod(i * 0.212, 1.56, -1.99, 0.093, 0.04, black, 0.4, half);
-  f.box(0, 0.9, -2.413, 2.36, 0.414, 0.06, black);
-  f.box(0, 0.53, -2.447, 2.28, 0.184, 0.16, metal, 0.85);
+  f.box(0, 1.32, -1.68, 0.63, 0.261, 0.76, carbon, 0.44);
+  f.box(0, 1.55, -1.68, 0.75, 0.228, 0.601, metal, 0.72);
+  for (const j of [-1, 0, 1]) {
+    f.rod(j * 0.225, 1.56, -1.99, 0.108, 0.145, steel, 0.92, half, 0, 24);
+    f.rod(j * 0.225, 1.56, -2.068, 0.087, 0.01, black, 0.1, half, 0, 24);
+    f.box(j * 0.225, 1.56, -2.081, 0.164, 0.017, 0.03, metal, 0.85);
+  }
+  f.box(0, 0.781, -2.372, 2.235, 0.734, 0.179, blue, 0.61);
+  f.box(0, 0.879, -2.471, 2.324, 0.417, 0.044, black, 0.06);
+  for (let i = 0; i < 7; i++)
+    f.box(0, 0.719 + 0.049 * i, -2.515, 0.99, 0.02, 0.08, metal, 0.68);
+  f.box(0, 0.56, -2.459, 2.365, 0.174, 0.181, carbon, 0.83);
+  f.box(0, 0.385, -2.413, 2.42, 0.112, 0.323, carbon, 0.34);
+  for (let n = -4; n <= 4; n++)
+    f.box(n * 0.248, 0.566, -2.559, 0.129, 0.054, 0.023, black);
   for (const side of [-1, 1]) {
     for (const x of [0.67, 1]) {
-      f.rod(side * x, 0.9, -2.46, 0.17, 0.09, steel, 0.8, half);
-      f.rod(side * x, 0.9, -2.514, 0.141, 0.064, amber, 2, half);
+      f.rod(side * x, 0.9, -2.487, 0.17, 0.09, steel, 0.8, half, 0, 28);
+      f.rod(side * x, 0.9, -2.542, 0.141, 0.064, amber, 2, half, 0, 28);
     }
     f.beam(
       side * 0.67,
@@ -308,6 +499,11 @@ export function jackal() {
   }
   f.rod(0, 0.87, -2.63, 0.053, 1, steel, 0.72, 0, half);
   // Recessed tail panel, triple light housings, registration plate.
+  f.box(0, 0.696, 2.364, 2.221, 0.683, 0.144, blue, 0.62);
+  f.box(0, 0.392, 2.307, 2.281, 0.211, 0.393, black, 0.3);
+  for (let i = -3; i <= 3; i++)
+    f.box(0.172 * i, 0.32, 2.358, 0.03, 0.215, 0.32, carbon, 0.47, -0.24);
+  f.box(0, 1.146, 2.404, 2.297, 0.051, 0.113, blue, 0.62);
   f.box(0, 0.924, 2.439, 2.32, 0.43, 0.071, black, 0.4);
   f.box(0, 0.589, 2.435, 2.31, 0.18, 0.14, metal, 0.9);
   f.box(0, 0.789, 2.49, 0.518, 0.228, 0.042, cream, 0.25);
@@ -348,6 +544,13 @@ export function tanker() {
   f.box(0, 1.97, -4.95, 3, 0.98, 3.7, cream, 0.26);
   f.box(0, 2.87, -4.75, 2.91, 1.17, 2.81, glass, 0.72);
   f.box(0, 3.53, -4.75, 3, 0.23, 2.93, cream, 0.4);
+  f.box(0, 1.08, -6.61, 3.1, 0.48, 0.56, steel, 0.68);
+  f.box(0, 1.81, -6.83, 1.94, 1.34, 0.12, carbon);
+  f.box(0, 2.92, -6.19, 0.07, 1.1, 0.11, cream, 0.42);
+  for (let j = 0; j < 8; j++)
+    f.box(0, 1.32 + j * 0.15, -6.91, 1.8, 0.056, 0.09, metal, 0.81);
+  for (let j = -2; j <= 2; j++)
+    f.box(j * 0.58, 3.65, -6, 0.18, 0.12, 0.28, 0xffad40, 2);
   f.rod(0, 2.5, 1.87, 1.46, 8.96, 0xe8ded6, 0.45, half, 0, 18);
   for (const z of [-1.65, 4.91])
     f.rod(0, 2.5, z, 1.49, 1.08, 0x19b5ab, 0.5, half, 0, 18);
@@ -358,6 +561,11 @@ export function tanker() {
   f.rod(0, 2.5, 6.51, 0.43, 0.105, carbon, 0.34, half);
   f.rod(0, 2.5, 6.58, 0.15, 0.168, cyan, 2, half);
   for (const side of [-1, 1]) {
+    f.box(side * 1.22, 1.88, -6.84, 0.4, 0.24, 0.11, 0xfff6be, 2);
+    f.box(side * 1.49, 2.87, -3.48, 0.14, 1.18, 0.25, cream, 0.36);
+    f.box(side * 1.51, 2.06, -4.81, 0.06, 0.28, 3.12, 0x19b5ab, 0.44);
+    f.box(side * 1.73, 2.96, -5.9, 0.58, 0.08, 0.1, steel, 0.6);
+    f.box(side * 1.97, 2.93, -5.9, 0.27, 0.7, 0.13, carbon);
     f.rod(1.58 * side, 2.96, -3.3, 0.116, 3.64, steel, 0.9);
     f.box(side * 0.65, 4.41, 1.89, 0.08, 0.08, 8, steel, 0.65);
     for (const z of [-2, 0.46, 2.9, 5.8])

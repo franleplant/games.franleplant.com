@@ -815,3 +815,103 @@ body.play nav {
     transition: none !important;
   }
 }
+.play.sweep #hud,
+.play.sweep nav,
+.play.sweep #drive {
+  visibility: hidden;
+}
+#coach.urgent,
+#drive button.urgent {
+  background: var(--aqua);
+  color: var(--ink);
+  border-color: var(--aqua);
+  box-shadow: 0 0 24px #24999099;
+}
+#coach.ignition {
+  left: 50%;
+  top: 58%;
+  bottom: auto;
+  transform: translate(-50%, -50%) skewX(-7deg);
+  background: var(--sun);
+  padding: 12px 22px;
+  font:
+    italic 900 clamp(17px, 2vw, 28px) Barlow,
+    sans-serif;
+  text-transform: uppercase;
+  color: var(--ink);
+  box-shadow:
+    0 3px 0 #1d171a,
+    0 6px 23px #0a0d2155;
+}
+#drive #pulse {
+  min-width: 89px;
+  justify-content: center;
+}
+.tuning {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 14px;
+}
+.tuning button {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 10px 13px;
+}
+.tuning button b {
+  font-style: italic;
+  font-weight: 900;
+  font-size: 17px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.tuning button[aria-pressed="true"] {
+  background: var(--aqua);
+  color: var(--ink);
+  border-color: var(--aqua);
+}
+.tuning button[aria-pressed="true"]:focus-visible {
+  outline: 2px solid var(--sun);
+  outline-offset: 2px;
+}
+.sheet .tune-label {
+  font-size: 15px;
+  color: var(--aqua);
+  margin-top: 4px;
+}
+.garage .sheet > .row {
+  position: sticky;
+  bottom: 0;
+  background: var(--ink);
+  padding: 10px 0;
+}
+.garage .sheet.wide {
+  padding: clamp(20px, 2.8vw, 37px);
+}
+@media (max-width: 650px) {
+  .tuning {
+    grid-template-columns: 1fr;
+  }
+  .tuning button {
+    display: grid;
+    grid-template-columns: 86px auto;
+    align-items: center;
+  }
+  .tuning button b {
+    font-size: 15px;
+  }
+}
+@media (max-width: 360px) {
+  #drive {
+    gap: 4px;
+  }
+  #drive #pulse {
+    min-width: 74px;
+  }
+  #drive button {
+    padding: 8px;
+    font-size: 13px;
+  }
+}

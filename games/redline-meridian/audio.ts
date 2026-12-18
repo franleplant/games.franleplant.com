@@ -4,6 +4,7 @@ import {
   releaseGameAudio,
 } from "../../src/audio-session.ts";
 import type { FX, Road } from "./road.ts";
+import { Dialogue } from "./dialogue.ts";
 
 type Voice = { o: OscillatorNode; g: GainNode };
 const notes = [38, 38, 41, 36, 31, 34];
@@ -17,6 +18,20 @@ export class Mixer {
   beat = 0;
   next = 0;
   muted = false;
+  private voice = new Dialogue();
+  silence() {
+    this.voice.stop();
+    if (this.master && this.ctx)
+      this.master.gain.setTargetAtTime(0.53, this.ctx.currentTime, 0.14);
+  }
+  speak(line: string, done?: () => void) {
+    if (this.muted || !this.master || !this.ctx || !line) return;
+    this.master.gain.setTargetAtTime(0.25, this.ctx.currentTime, 0.04);
+    void this.voice.play(line, () => {
+      this.silence();
+      done?.();
+    });
+  }
   on() {
     if (this.muted || this.ctx) return;
     const c = gameAudio();
@@ -33,12 +48,17 @@ export class Mixer {
     this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate);
     const x = this.noise.getChannelData(0);
     for (let j = 0; j < x.length; j++) x[j] = Math.random() * 2 - 1;
-    for (const kind of ["sawtooth", "triangle", "sine"] as OscillatorType[]) {
+    for (const kind of [
+      "sawtooth",
+      "triangle",
+      "sine",
+      "sawtooth",
+    ] as OscillatorType[]) {
       const o = c.createOscillator(),
         g = c.createGain(),
         low = c.createBiquadFilter();
       o.type = kind;
-      low.frequency.value = 300;
+      low.frequency.value = this.engine.length === 3 ? 148 : 290;
       g.gain.value = 0;
       o.connect(low);
       low.connect(g);
@@ -49,6 +69,7 @@ export class Mixer {
     this.next = c.currentTime;
   }
   off() {
+    this.silence();
     this.engine.forEach((v) => v.o.stop());
     this.engine = [];
     this.master?.disconnect();
@@ -98,6 +119,23 @@ export class Mixer {
     const beep = (f: number, delay = 0) =>
       this.sound("sine", f, f, 0.235, 0.113, delay);
     switch (k) {
+      case "pierce":
+      case "counter":
+      case "ram": {
+        // Bass transient and ringing metal, with the octave rising on a reversal.
+        this.sound("sine", 151, 28, 0.62, 0.59);
+        this.sound("noise", 3700, 110, 0.47, 0.54);
+        this.sound("noise", 790, 45, 0.83, 0.29, 0.084);
+        if (k === "counter") {
+          this.sound("triangle", 177, 716, 0.26, 0.18);
+          beep(1432, 0.13);
+        } else if (k === "pierce") {
+          this.sound("sawtooth", 1220, 44, 0.34, 0.17);
+        } else {
+          this.sound("noise", 1530, 2750, 0.32, 0.24, 0.11);
+        }
+        break;
+      }
       case "select":
         this.sound("triangle", 650, 990, 0.127, 0.12);
         break;
@@ -157,9 +195,21 @@ export class Mixer {
     if (!c) return;
     const t = c.currentTime;
     this.engine.forEach(({ o, g }, i) => {
-      const rpm = r ? 44 + ((r.speed * 1.6) % 32) + r.speed * 0.48 : 45;
-      o.frequency.setTargetAtTime(rpm * [1.006, 2, 1][i], t, 0.087);
-      g.gain.setTargetAtTime(r ? (r.boosted ? 0.115 : 0.077) : 0, t, 0.093);
+      const gear = r ? Math.min(5, Math.floor(r.speed / 13)) : 0;
+      const rpm = r
+        ? 33 + 4 * gear + (r.speed - 13 * gear) * 2.65 + Math.sin(t * 41) * 0.87
+        : 33;
+      o.frequency.setTargetAtTime(rpm * [1.006, 2, 0.5, 0.981][i], t, 0.063);
+      const volume = r
+        ? r.boosted
+          ? 0.12
+          : r.t < 1.65
+            ? 0.21
+            : r.sliding
+              ? 0.105
+              : 0.076
+        : 0;
+      g.gain.setTargetAtTime(volume * [0.86, 0.58, 1.32, 0.68][i], t, 0.082);
     });
     if (t < this.next - 0.06) return;
     const beat = this.beat++,

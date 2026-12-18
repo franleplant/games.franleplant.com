@@ -1,4 +1,5 @@
 import { Art, project, half, rise, hues, gold } from "./art.ts";
+import { Stage } from "./troupe.ts";
 import {
   post,
   plate,
@@ -23,161 +24,6 @@ type Transition = {
 const ease = (v: number) => v * v * (3 - 2 * v);
 const night = "#091324";
 
-class Stage extends Art {
-  actor(
-    id: number,
-    t: number,
-    walk: number,
-    turn: number,
-    active: boolean,
-    energy: number,
-    hidden: boolean,
-  ) {
-    const c = this.c;
-    const guard = id > 2;
-    const primary = ["#ce2851", "#119991", "#9355c8", "#574962", "#bc7338"][id];
-    const silk = ["#750f39", "#055759", "#55257e", "#221e38", "#7a4026"][id];
-    const trim = id === 3 ? "#aabbcf" : gold;
-    const skin = id === 2 ? "#995139" : "#ffbe8d";
-    const sway = Math.sin(t * 2.7 + id) * 1.8,
-      step = Math.sin(walk);
-    const scale = guard ? 0.88 : 1;
-    c.save();
-    if (hidden) c.globalAlpha = 0.66;
-    c.scale(scale, scale);
-    if (turn > 0) c.scale(-1, 1);
-    const cape = sway + step * 3;
-    // Two boots, split doublet, embroidered capes.
-    for (let sign = -1; sign <= 1; sign += 2) {
-      this.line(
-        night,
-        7,
-        sign * 5,
-        -20,
-        sign * 7 + step * sign * 4,
-        -2 - Math.abs(step) * (sign === Math.sign(step) ? 5 : 0),
-      );
-      this.line("#906860", 2, sign * 7, -5, sign * 7 + 2, -6);
-    }
-    c.translate(0, sway * 0.4 - Math.abs(step) * 3);
-    this.poly(night, -14, -37, 11, -38, 24 + cape, -9, 1, -4, -21, -8);
-    this.poly(silk, -13, -37, 10, -37, 22 + cape, -10, 1, -6, -20, -9);
-    this.poly(primary, 0, -38, 11, -36, 22 + cape, -10, 6, -8);
-    this.line(trim, 1.6, 7, -10, 21 + cape, -12);
-    this.poly(
-      this.grad(-34, -6, primary, silk, night),
-      -10,
-      -37,
-      10,
-      -37,
-      9,
-      -21,
-      15,
-      -10,
-      1,
-      -6,
-      -15,
-      -10,
-      -8,
-      -23,
-    );
-    this.poly("#fff0d5", -8, -36, 6, -36, -2, -22);
-    this.line(trim, 1.5, -10, -35, -1, -23, -1, -11);
-    this.rect(night, -10, -22, 19, 5);
-    this.gem(trim, -2, -20, 3);
-    this.line(primary, 8, -10, -34, -14, -25, -12 - step * 4, -22);
-    this.line(primary, 8, 10, -34, 16, -24, 12 + step * 4, -20);
-    this.oval(night, 12 + step * 4, -20, 4);
-    this.oval(night, -12 - step * 4, -21, 4);
-    this.line(trim, 2, 10, -37, 14, -35, 17, -31);
-    if (guard) {
-      this.line("#754634", 4, 16, -5, 22, -52);
-      this.line(trim, 1.2, 14, -7, 20, -50);
-      this.gem(trim, 22, -52, 4, 10);
-      this.gem("#ff4b48", 22, -52, 2, 6);
-    }
-    const hair = ["#161324", "#ae4826", "#efe3df", night, night][id];
-    this.oval(night, 0, -49, 16, 16);
-    this.oval(hair, 1, -49, 15, 15);
-    this.oval(guard ? trim : skin, -3, -46, 12, 12);
-    if (guard) {
-      this.poly(night, -16, -46, -13, -54, 14, -54, 8, -45, -3, -49);
-      this.line("#ff452e", 3, -11, -46, -7, -45);
-      this.line("#ff452e", 3, 2, -45, 6, -47);
-      this.poly(trim, -8, -44, 3, -44, -6, -35);
-      this.poly(primary, -22, -51, 0, -55, 18, -53, 12, -63, -8, -67);
-      this.line(trim, 1.8, -22, -51, -6, -55, 18, -53);
-      this.poly("#e94448", 3, -57, 5, -72, 20 + sway, -77, 9, -67);
-    } else {
-      if (id !== 1) {
-        this.poly(
-          id === 0 ? "#fff7df" : "#632b79",
-          -17,
-          -54,
-          -6,
-          -49,
-          12,
-          -54,
-          6,
-          -42,
-          -4,
-          -39,
-          -13,
-          -43,
-        );
-        this.line(trim, 1.4, -17, -54, -5, -50, 12, -54, 8, -45);
-      }
-      for (const x of [-10, 1]) {
-        this.line(night, 3.6, x, -46, x + 3, -45.5);
-        this.oval("#fff6db", x + 1, -46, 1);
-      }
-      this.line("#ae3b3c", 1.2, -6, -39, -3, -39);
-      if (id === 0) {
-        this.oval(hair, 4, -66, 9, 10);
-        this.ring(trim, 1, 5, -66, 9, 5);
-        this.poly(hair, -14, -56, 1, -63, 13, -53, 10, -35, 5, -54);
-        this.gem(trim, 6, -62, 3);
-      } else if (id === 1) {
-        for (let j = 0; j < 8; j++) {
-          this.oval(
-            j % 2 ? "#a84927" : "#e37436",
-            Math.cos(j * 0.43) * 13,
-            -59 - Math.sin(j * 0.43) * 4,
-            5,
-          );
-        }
-        for (const x of [-9, 4]) {
-          this.oval(night, x, -56, 6);
-          this.ring(gold, 2, x, -56, 5);
-          this.line("#8ee7e7", 1.7, x - 2, -56, x, -58);
-        }
-      } else {
-        for (let j = 0; j < 7; j++)
-          this.oval(
-            hair,
-            Math.cos(j * 0.49) * 13,
-            -56 - Math.sin(j * 0.48) * 6,
-            6,
-          );
-        this.poly(primary, 6, -51, 11, -72, 20 + sway, -77, 18, -62);
-        this.line(trim, 1.5, 7, -52, 15 + sway, -70);
-        this.gem(trim, 8, -53, 4);
-      }
-    }
-    c.restore();
-    if (!guard) {
-      for (let j = 0; j < Math.max(2, energy); j++) {
-        const x = (j - (Math.max(2, energy) - 1) / 2) * 12;
-        this.gem(night, x, 7, 7);
-        this.gem(j < energy ? hues[id] : "#52495b", x, 7, 4.7);
-      }
-      if (active) {
-        this.poly(hues[id], -9, -88 + sway, 9, -88 + sway, 0, -77 + sway);
-        this.line("#fffbec", 2, -9, -91 + sway, 0, -87 + sway, 9, -91 + sway);
-      }
-    }
-  }
-}
 export class View {
   canvas: HTMLCanvasElement;
   city = document.createElement("canvas");
@@ -201,6 +47,9 @@ export class View {
   private highlight = -1;
   private options = new Map<number, Route>();
   private next?: Board;
+  private reveal = 0;
+  private base = 1;
+  private reduce = matchMedia("(prefers-reduced-motion: reduce)");
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.art = new Stage(canvas.getContext("2d")!);
@@ -208,42 +57,72 @@ export class View {
   centre() {
     this.zoom = 1;
     this.ox = this.oy = 0;
+    this.reveal = 0;
+  }
+  enter() {
+    this.centre();
+    if (!this.reduce.matches) this.reveal = performance.now();
   }
   private layout(s: Scene) {
     const w = this.canvas.clientWidth,
       h = this.canvas.clientHeight;
     if (!w || !h) return;
     const ratio = Math.min(devicePixelRatio || 1, 2);
-    const key = [w, h, ratio, s.index, this.zoom, this.ox, this.oy].join(",");
+    const key = [w, h, ratio, s.index].join(",");
     if (this.key === key) return;
     this.key = key;
-    this.canvas.width = this.city.width = Math.round(w * ratio);
-    this.canvas.height = this.city.height = Math.round(h * ratio);
+    this.canvas.width = Math.round(w * ratio);
+    this.canvas.height = Math.round(h * ratio);
     // Raise the camera in portrait so each diamond has a larger touch target.
-    this.tilt = Math.min(1.38, Math.max(1, h / w));
-    this.scale =
-      Math.min(
-        w / (half * 2 * s.size + 26),
-        h / (rise * 2 * s.size + 120) / this.tilt,
-      ) * this.zoom;
-    this.cx = w / 2 + this.ox;
-    this.cy = h / 2 + this.scale * 21 * this.tilt + this.oy;
+    this.tilt = Math.min(1.55, Math.max(1, (h / w) * 1.23));
+    this.base = Math.min(
+      w / (half * 2 * s.size + 24),
+      h / (rise * 2 * s.size + 98) / this.tilt,
+    );
+    // A single supersampled platform supports both the establishing shot
+    // and manual zoom. Dragging never rebuilds the static terrain.
+    this.city.width = 2 * (s.size * half + 160) * 2;
+    this.city.height = 2 * (s.size * rise + 165) * 2;
     const painter = this.city.getContext("2d")!;
-    painter.setTransform(
-      this.scale * ratio,
-      0,
-      0,
-      this.scale * this.tilt * ratio,
-      this.cx * ratio,
-      this.cy * ratio,
-    );
-    new Art(painter).city(
-      s,
-      (w + Math.abs(this.ox) * 2) / this.scale,
-      (h + Math.abs(this.oy) * 2) / this.scale + 120,
-    );
+    painter.setTransform(2, 0, 0, 2, this.city.width / 2, this.city.height / 2);
+    new Art(painter).city(s);
+  }
+  private camera(s: Scene, b: Board, now: number) {
+    const anim = this.animation;
+    const progress = anim
+      ? Math.max(0, Math.min(1, (now - anim.time) / anim.duration))
+      : 1;
+    const opening = this.reveal
+      ? Math.max(0, Math.min(1, (now - this.reveal) / 1670))
+      : 1;
+    const first = 1 - ease(opening);
+    const target = anim && "dest" in anim.action ? anim.action.dest : b.crew[0];
+    const [u, v] = project(s, b.won ? s.boat : target);
+    const [x, y] = project(s, s.targets[0]);
+    let focus = 0;
+    if (anim && !this.reduce.matches) {
+      if (b.won) focus = ease(progress) * 0.84;
+      else if (anim.action.kind === "skill")
+        focus = 0.085 * Math.sin(progress * Math.PI);
+    }
+    const exit = b.won ? ease(progress) : 0;
+    this.scale =
+      this.base *
+      (this.zoom + (1 - this.zoom) * exit) *
+      (1 + first * 0.96 + focus);
+    this.cx =
+      this.canvas.clientWidth / 2 +
+      this.ox * (1 - exit) -
+      this.base * (first * 1.46 * x + focus * u * (b.won ? 2.18 : 1.35));
+    this.cy =
+      this.canvas.clientHeight / 2 +
+      this.oy * (1 - exit) +
+      this.tilt *
+        (22 * this.scale -
+          this.base * (first * 1.32 * y + focus * v * (b.won ? 2.18 : 1.35)));
   }
   toggleZoom(s: Scene, i: number) {
+    this.reveal = 0;
     if (this.zoom !== 1) {
       this.centre();
       return;
@@ -270,7 +149,17 @@ export class View {
       col >= 0 && col < s.size && row >= 0 && row < s.size
         ? row * s.size + col
         : -1;
-    if (!skill || this.active === 1) {
+    if (skill && this.active === 1) {
+      for (const i of this.options.keys()) {
+        const [gx, gy] = project(s, i);
+        if (
+          Math.abs(dx - gx) < 32 * Math.sqrt(this.tilt) &&
+          dy > gy - 93 / Math.sqrt(this.tilt) &&
+          dy < gy + 12
+        )
+          return i;
+      }
+    } else if (!skill) {
       for (const i of [
         ...b.crew,
         ...b.guards.map((_, g) => post(s, b, g).at),
@@ -282,16 +171,22 @@ export class View {
     return index;
   }
   animate(old: Board, action: Action, path: number[]) {
+    this.reveal = 0;
     this.animation = {
       old,
       action,
       path,
       time: performance.now(),
-      duration: action.kind === "move" ? Math.max(210, path.length * 155) : 540,
+      duration: this.reduce.matches
+        ? 100
+        : action.kind === "move"
+          ? Math.max(335, path.length * 197)
+          : 765,
     };
   }
   stop() {
     this.animation = undefined;
+    this.reveal = 0;
   }
   draw(
     s: Scene,
@@ -304,6 +199,7 @@ export class View {
     plan?: Board,
   ) {
     this.layout(s);
+    this.camera(s, b, now);
     if (!this.canvas.width || !this.canvas.height) return;
     if (
       this.state !== b ||
@@ -333,7 +229,7 @@ export class View {
     const t = now / 1000,
       throb = 0.5 + Math.sin(t * 4) * 0.5;
     c.resetTransform();
-    c.drawImage(this.city, 0, 0);
+    c.clearRect(0, 0, this.canvas.width, this.canvas.height);
     const sc = this.canvas.width / this.canvas.clientWidth;
     c.setTransform(
       sc * this.scale,
@@ -343,11 +239,18 @@ export class View {
       this.cx * sc,
       this.cy * sc,
     );
+    c.drawImage(
+      this.city,
+      -this.city.width / 4,
+      -this.city.height / 4,
+      this.city.width / 2,
+      this.city.height / 2,
+    );
     const anim = this.animation;
     const progress = anim
       ? Math.max(0, Math.min(1, (now - anim.time) / anim.duration))
       : 1;
-    if (progress === 1) this.stop();
+    if (anim && progress === 1 && !b.won) this.animation = undefined;
     const selected = this.options.get(hover);
     const danger = look ? this.future : this.danger;
     for (let i = 0; i < s.tile.length; i++) {
@@ -372,8 +275,8 @@ export class View {
           hot ||
           (look && this.risks.includes(i));
         if (red) {
-          a.gem(hot ? "#ff742396" : "#f220438a", 0, 0, 62, 39);
-          a.diamond(hot ? "#ffb462" : "#ff6b66", 1.7, 0.965);
+          a.gem(hot ? "#ff742396" : "#db173594", 0, 0, 62, 33);
+          a.diamond(hot ? "#ffb462" : "#ff7763", 1.35, 0.965);
           if (hot) a.line("#fff470", 4, -13, -10, 3, -5, -7, 2, 18, 10);
           else a.line("#ff9893", 2.5, -7, 19, 0, 13, 7, 19);
         }
@@ -394,8 +297,8 @@ export class View {
                 ? gold
                 : hues[who]
               : "#83efdf";
-          a.gem(color + "36", 0, 0, 56, 35);
-          a.diamond(color, 2.1, 0.88);
+          a.gem(color + "31", 0, 0, 56, 29);
+          a.diamond(color, 1.65, 0.9);
           if (!red) a.oval(color, 0, 0, 4, 2.5);
         }
         if (i === hover) a.diamond("#fffce5", 3.7, 0.95);
@@ -453,7 +356,7 @@ export class View {
       if (!inactive) {
         const dx = [1, -1, -1, 1][face],
           dy = [1, 1, -1, -1][face];
-        a.at(x + dx * 35, y + dy * 21, () => {
+        a.at(x + dx * 33, y + dy * 19, () => {
           c.rotate(Math.atan2(dy * rise, dx * half));
           a.poly(night, -8, -11, 14, 0, -8, 11);
           a.poly(
@@ -474,15 +377,41 @@ export class View {
         index: j,
       });
     });
+    const offsets = cast.map(({ at }) => {
+      // Offset figures in the same screen column so neither face hides the
+      // other thief’s feet. Their tile centres and action pips stay aligned.
+      const overlap = cast.find(
+        (other) =>
+          other.at !== at &&
+          Math.abs(other.at.x - at.x) < 4 &&
+          Math.abs(other.at.y - at.y) <= rise * 2,
+      );
+      return overlap ? (at.y < overlap.at.y ? -1 : 1) * 14 : 0;
+    });
+    cast.forEach(({ at }, i) => (at.x += offsets[i]));
     for (const { at, id } of cast) {
-      a.oval("#06142a66", at.x + 4, at.y, 25, 11);
-      if (id < 3) a.ring(hues[id], 2.5, at.x, at.y, 24, 12);
+      a.oval("#06142a77", at.x + 4, at.y, 32, 14);
+      a.oval("#040915a1", at.x, at.y, 24, 8);
+      if (id < 3) a.ring(hues[id], 1.9, at.x, at.y, 26, 11);
     }
     const layer: { y: number; draw: () => void }[] = [];
     for (let i = 0; i < s.tile.length; i++) {
       const [x, y] = project(s, i);
       if ("#|$*>+".includes(s.tile[i]))
-        layer.push({ y, draw: () => a.at(x, y, () => a.prop(s, b, i, t)) });
+        layer.push({
+          y,
+          draw: () => a.at(x, y, () => a.object(s, b, i, t, this.tilt)),
+        });
+      if (
+        s.tile[i] !== "~" &&
+        (i % s.size === 0 || i < s.size) &&
+        ((i % s.size) + Math.floor(i / s.size)) % 2 === 0
+      )
+        layer.push({
+          y: y - 32,
+          draw: () =>
+            a.beacon(x + (i === 0 ? 0 : i < s.size ? 29 : -29), y - 26, t),
+        });
     }
     for (const { at, id, index } of cast) {
       layer.push({
@@ -504,9 +433,10 @@ export class View {
               id === who,
               guard ? 0 : b.energy[id],
               inactive || (id === 0 && b.veiled),
+              guard && this.highlight === index,
             );
             if (inactive)
-              a.text("×" + shown.guards[index].stunned, 0, -69, 19, "#75f4ec");
+              a.text("×" + shown.guards[index].stunned, 0, -65, 20, "#75f4ec");
             else if (guard && shown.guards[index].song)
               a.text("♪", 0, -74, 26, "#f1caff");
             else if (id === 0 && b.veiled) a.ring("#ffcfb9", 2, 0, -28, 28, 43);
@@ -514,6 +444,49 @@ export class View {
       });
     }
     layer.sort((a, b) => a.y - b.y).forEach((layer) => layer.draw());
+    if (skill && who === 1 && !look) {
+      for (const target of this.options.keys()) {
+        const [x, y] = project(s, target);
+        a.at(x, y - 38, () => {
+          c.scale(1, 1 / this.tilt);
+          const radius = 34 + throb * 5;
+          for (let i = 0; i < 4; i++) {
+            c.rotate(Math.PI / 2);
+            a.line(
+              night,
+              5,
+              -radius,
+              -radius + 15,
+              -radius,
+              -radius,
+              -radius + 15,
+              -radius,
+            );
+            a.line(
+              "#99ffeb",
+              3,
+              -radius,
+              -radius + 15,
+              -radius,
+              -radius,
+              -radius + 15,
+              -radius,
+            );
+            a.gem("#8affdd", 0, radius - 2, 3.5);
+          }
+        });
+      }
+    }
+    if (anim) a.flourish(s, anim.old, b, anim.action, progress, t);
+    if (b.mist)
+      for (let i = 0; i < 12; i++) {
+        a.glow(
+          Math.cos(i + t * 0.42) * s.size * 36,
+          Math.sin(i * 3 + t * 0.33) * s.size * 19,
+          146,
+          "#80b7e22a",
+        );
+      }
     if (anim && "dest" in anim.action) {
       a.at(...project(s, anim.action.dest), () => {
         const color = "who" in anim.action ? hues[anim.action.who] : gold;

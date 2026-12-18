@@ -22,6 +22,7 @@ export class Music {
   step = 0;
   context?: AudioContext;
   master?: GainNode;
+  private air?: AudioBuffer;
   unlock() {
     if (this.muted || this.active || document.hidden) return;
     const ctx = gameAudio();
@@ -42,6 +43,62 @@ export class Music {
     this.master = master;
     this.active = true;
     this.next = ctx.currentTime + 0.05;
+  }
+  duck(talking: boolean) {
+    if (!this.active || !this.context || !this.master) return;
+    this.master.gain.setTargetAtTime(
+      talking ? 0.26 : 0.65,
+      this.context.currentTime,
+      0.16,
+    );
+  }
+  // Filtered noise supplies a short exhalation for silk, locks and boots.
+  private sweep(
+    pitch: number,
+    fall: number,
+    when: number,
+    duration: number,
+    volume: number,
+  ) {
+    const ctx = this.context;
+    if (!ctx || !this.active || !this.master) return;
+    if (!this.air) {
+      this.air = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+      const samples = this.air.getChannelData(0);
+      for (let n = 0; n < samples.length; n++)
+        samples[n] = Math.random() * 2 - 1;
+    }
+    const at = ctx.currentTime + when;
+    const source = ctx.createBufferSource(),
+      band = ctx.createBiquadFilter(),
+      gain = ctx.createGain();
+    source.buffer = this.air;
+    band.type = "bandpass";
+    band.frequency.setValueAtTime(pitch, at);
+    band.frequency.exponentialRampToValueAtTime(fall, at + duration);
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(volume, at + duration * 0.18);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+    source.connect(band).connect(gain).connect(this.master);
+    source.start(at);
+    source.stop(at + duration);
+  }
+  caper(who: number) {
+    if (who === 1) {
+      this.sweep(1200, 4700, 0, 0.22, 0.28);
+      for (const delay of [0.24, 0.31, 0.34, 0.39]) {
+        this.sweep(6600, 430, delay, 0.105, 0.3);
+        this.note(86 - delay * 24, delay, 0.25, 0.09, "bell");
+      }
+    } else if (who === 0) {
+      this.sweep(460, 4000, 0, 0.62, 0.28);
+      this.sweep(5400, 90, 0.28, 0.48, 0.31);
+      this.note(38, 0.39, 1.1, 0.18, "bass");
+    } else {
+      [65, 69, 74, 77].forEach((p, i) =>
+        this.note(p, 0.05 * i, 1.8, 0.11, "bow"),
+      );
+    }
   }
   stop() {
     this.active = false;
@@ -129,6 +186,8 @@ export class Music {
         this.note(74, 0, 0.19, 0.07, "bell");
         break;
       case "step":
+        this.sweep(1300, 180, 0, 0.16, 0.18);
+        this.sweep(1600, 230, 0.14, 0.14, 0.15);
         this.note(49, 0, 0.13, 0.09);
         this.note(55, 0.093, 0.16, 0.06);
         break;
@@ -138,6 +197,7 @@ export class Music {
         );
         break;
       case "alarm":
+        this.sweep(4000, 140, 0.03, 0.55, 0.24);
         this.note(46, 0, 0.72, 0.18, "bell");
         this.note(40, 0.14, 0.66, 0.2, "bell");
         break;

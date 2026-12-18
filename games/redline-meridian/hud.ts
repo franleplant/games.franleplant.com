@@ -11,7 +11,7 @@ type Flare = Spot & {
   color: string;
   size: number;
 };
-type Shot = { end: Spot; age: number; start?: Spot };
+type Shot = { end: Spot; age: number; start?: Spot; special?: boolean };
 const gold = "#ffdb54",
   cyan = "#7ffff3",
   red = "#ff643f",
@@ -41,6 +41,13 @@ export class Hud {
     const rand = Math.random;
     if (e.action === "gun")
       this.shots.push({ end: { ...e, y: e.y + 1.21 }, age: 0.111 });
+    const special = e.action === "counter" || e.action === "pierce";
+    if (special)
+      this.shots.push({
+        end: { ...e, y: e.y + 1.3 },
+        age: 0.234,
+        special: true,
+      });
     if (e.action === "shot") {
       const a = r.actors.find((a) => a.s === e.s);
       const end =
@@ -49,17 +56,19 @@ export class Hud {
           : { s: r.s - 3, y: 0.74, x: a?.aim ?? r.x };
       this.shots.push({ start: { ...e, y: e.y + 1.89 }, end, age: 0.17 });
     }
-    const fire = e.action === "boom";
+    const fire = e.action === "boom" || e.action === "ram";
     const pickup = ["fuel", "tape", "heal", "gate"].includes(e.action);
     const n = fire
       ? 42
-      : pickup
-        ? 7
-        : e.action === "hit" || e.action === "land"
-          ? 18
-          : e.action === "gun"
-            ? 4
-            : 0;
+      : special
+        ? 24
+        : pickup
+          ? 7
+          : e.action === "hit" || e.action === "land"
+            ? 18
+            : e.action === "gun"
+              ? 4
+              : 0;
     for (let j = 0; j < n; j++) {
       const life = (0.36 + rand() * 0.6) * (fire ? 1 : 0.47);
       this.sparks.push({
@@ -70,13 +79,17 @@ export class Hud {
         dx: (rand() - 0.5) * 16,
         dy: rand() * 12 - 1,
         ds: (rand() - 0.5) * 19,
-        color: pickup
-          ? gold
-          : j % 4 === 1
-            ? white
-            : j % 4 === 0
-              ? red
-              : "#ff9c32",
+        color: special
+          ? j % 2
+            ? cyan
+            : "#29caff"
+          : pickup
+            ? gold
+            : j % 4 === 1
+              ? white
+              : j % 4 === 0
+                ? red
+                : "#ff9c32",
         size: fire ? 0.38 + rand() * 1.12 : 0.043 + rand() * 0.119,
       });
     }
@@ -179,9 +192,10 @@ export class Hud {
     for (const a of r.actors) {
       if (a.fire > 1.42 || a.stun || a.type === "torch" || a.type === "miner")
         continue;
-      c.fillStyle = "#ff221f62";
-      c.strokeStyle = "#ffdd87aa";
-      c.lineWidth = 2;
+      const counter = r.counter && r.counterable(a);
+      c.fillStyle = counter ? "#5ffff84a" : "#ff201f35";
+      c.strokeStyle = counter ? cyan : "#ff593ae6";
+      c.lineWidth = counter ? 3 : 1.5;
       c.beginPath();
       for (const side of [-1, 1]) {
         for (let j = 0; j <= 9; j++) {
@@ -189,7 +203,7 @@ export class Hud {
           const p = v.screen({
             x: a.aim + side * (a.boss ? 3.4 : 2.6),
             y: 0.19,
-            s: r.s - 2 + t * (a.s - r.s + 2),
+            s: r.s + 3 + t * (a.s - r.s - 3),
           });
           c.lineTo(p.x, p.y);
         }
@@ -197,6 +211,17 @@ export class Hud {
       c.closePath();
       c.fill();
       c.stroke();
+      for (let j = 0; j < 4; j++) {
+        const s = r.s + 3 + (a.s - r.s - 3) * ((j + 1 - ((r.t * 2) % 1)) / 4);
+        const centre = v.screen({ x: a.aim, y: 0.2, s: s - 1.2 });
+        c.beginPath();
+        for (const side of [-1, 1]) {
+          const tip = v.screen({ x: a.aim + side * 1.25, y: 0.2, s });
+          c.moveTo(tip.x, tip.y);
+          c.lineTo(centre.x, centre.y);
+        }
+        c.stroke();
+      }
     }
     c.save();
     c.globalCompositeOperation = "lighter";
@@ -249,19 +274,19 @@ export class Hud {
       const p = t.start
         ? v.screen(t.start)
         : v.carPoint((Math.random() > 0.5 ? 1 : -1) * 1.19, 1.247, -2.56);
-      const color = gun ? "#ffad44" : "#ff2d11";
+      const color = t.special ? cyan : gun ? "#ffad44" : "#ff2d11";
       c.globalAlpha = Math.min(1, t.age * 10);
       c.strokeStyle = color;
       c.beginPath();
       c.moveTo(p.x, p.y);
       c.lineTo(end.x, end.y);
-      c.lineWidth = gun ? 3 : 6;
+      c.lineWidth = t.special ? 9 : gun ? 3 : 6;
       c.stroke();
       c.lineWidth = 1;
       c.strokeStyle = white;
       c.stroke();
-      this.glow(p.x, p.y, m * 0.32, color);
-      this.glow(end.x, end.y, m * 0.45, color);
+      this.glow(p.x, p.y, m * (t.special ? 0.88 : 0.32), color);
+      this.glow(end.x, end.y, m * (t.special ? 1.19 : 0.45), color);
       t.age -= dt;
     }
     this.shots = this.shots.filter((t) => t.age > 0);
@@ -295,17 +320,19 @@ export class Hud {
       );
       const x = point.x - width * 0.5,
         y = point.y;
-      const color = a.stun
-        ? cyan
-        : r.shield(a)
-          ? "#ad98ff"
-          : a.hit
-            ? white
-            : red;
+      const counter = r.counter && r.counterable(a);
+      const color =
+        a.stun || counter
+          ? cyan
+          : r.shield(a)
+            ? "#ad98ff"
+            : a.hit
+              ? white
+              : red;
       if (point.z < 0 || point.z >= 1) continue;
       if (target === a) {
         const ret = v.screen(a, large ? 2.42 : 1.29);
-        c.strokeStyle = gold;
+        c.strokeStyle = counter || r.draft >= 1 ? cyan : gold;
         c.lineWidth = 2;
         const dim = clamp((2 * sceneScale) / (offset + 8), 14, 58);
         c.beginPath();
@@ -318,6 +345,35 @@ export class Hud {
           c.arc(ret.x, ret.y, dim, theta + 0.28, theta + 1.27);
         }
         c.stroke();
+        if (r.draft > 0) {
+          c.lineWidth = 4;
+          c.strokeStyle = ink + "c0";
+          c.beginPath();
+          c.arc(ret.x, ret.y, dim + 5, 0, Math.PI * 2);
+          c.stroke();
+          c.strokeStyle = cyan;
+          c.beginPath();
+          c.arc(
+            ret.x,
+            ret.y,
+            dim + 5,
+            -Math.PI / 2,
+            Math.PI * (2 * r.draft - 0.5),
+          );
+          c.stroke();
+          if (r.draft >= 1) {
+            this.box(ret.x - 38, ret.y + dim + 6, 76, 19, ink + "e8");
+            this.text(
+              "DEADEYE",
+              ret.x,
+              ret.y + dim + 15,
+              11,
+              cyan,
+              "center",
+              800,
+            );
+          }
+        }
       }
       if (large || a.type === "torch") {
         const name = a.stun
@@ -336,10 +392,8 @@ export class Hud {
         this.box(point.x - 59, y - 21, 118, 21, ink + "de");
         this.text(name, point.x, y - 11, 11.7, color);
       }
-      c.fillStyle = ink;
-      c.fillRect(x - 2, y - 2, width + 4, 9);
-      c.fillStyle = color;
-      c.fillRect(x, y, (width * a.hp) / a.max, 5);
+      this.box(x - 3, y - 2, width + 7, 9, ink + "e7");
+      this.box(x, y, Math.max(5, (width * a.hp) / a.max), 5, color);
     }
     if (r.escort) {
       const p = v.screen(r.truck, 5.7);
@@ -533,16 +587,52 @@ export class Hud {
       c.save();
       c.shadowColor = ink;
       c.shadowBlur = 8;
-      this.text(
-        Math.round(r.speed * 3.6) + "",
-        w - pad - 51,
-        by - 2 * dy - 20,
-        compact ? 33 : 48,
-        white,
-        "right",
-        800,
-      );
-      this.text("KM/H", w - pad, by - 2 * dy - 13, 14, white, "right", 800);
+      if (!compact) {
+        const cx = w - pad - 90,
+          cy = by - 2 * dy - 6;
+        const gear = Math.min(6, 1 + Math.floor(r.speed / 13));
+        const rev = Math.min(
+          1,
+          0.44 + (0.56 * (r.speed - 13 * (gear - 1))) / 13,
+        );
+        c.lineWidth = 5;
+        for (let j = 0; j < 36; j++) {
+          const angle = Math.PI * (1 + (0.99 * j) / 36);
+          c.beginPath();
+          c.arc(cx, cy, 89, angle, angle + 0.057);
+          c.strokeStyle =
+            j / 36 < rev
+              ? j > 28
+                ? red
+                : r.boosted
+                  ? cyan
+                  : white
+              : "#c1b9c052";
+          c.stroke();
+        }
+        this.text("G" + gear, cx, cy - 56, 16, gold, "center", 800);
+        this.text(
+          String(Math.round(r.speed * 3.6)),
+          cx,
+          cy - 23,
+          47,
+          white,
+          "center",
+          800,
+        );
+        this.text("KM/H", cx, cy + 9, 12, white, "center", 800);
+      } else {
+        this.text(
+          Math.round(r.speed * 3.6) + "",
+          w - pad - 51,
+          by - 2 * dy - 20,
+          compact ? 33 : 48,
+          white,
+          "right",
+          800,
+        );
+        this.text("KM/H", w - pad, by - 2 * dy - 13, 14, white, "right", 800);
+      }
       c.restore();
     }
     const status =
@@ -555,8 +645,12 @@ export class Hud {
             : "";
     if (status) {
       const y = h * (compact ? 0.536 : 0.557);
-      this.box(w / 2 - 93, y - 15, 186, 30, ink + "db");
-      this.text(status.toUpperCase(), w / 2, y, 14, gold);
+      const special = r.deadeye > 0 || r.focusTime > 0;
+      const color = special ? cyan : gold;
+      const width = Math.max(164, status.length * 9.2 + 22);
+      this.box(w / 2 - width / 2, y - 15, width, 30, ink + "db");
+      this.box(w / 2 - width / 2, y - 15, 7, 30, color);
+      this.text(status.toUpperCase(), w / 2, y, 14, color);
     }
   }
 }

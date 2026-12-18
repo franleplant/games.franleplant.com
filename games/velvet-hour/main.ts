@@ -8,6 +8,7 @@ import {
   post,
   routes,
   scene,
+  skills,
   type Action,
   type Board,
   type Scene,
@@ -15,6 +16,8 @@ import {
 import { jobs } from "./jobs.ts";
 import { fresh, restore, rewind, type Save } from "./progress.ts";
 import { Music } from "./music.ts";
+import { Dialogue } from "./dialogue.ts";
+import { acts } from "./story.ts";
 import { View } from "./view.ts";
 import {
   ability,
@@ -30,6 +33,8 @@ import {
   planLabel,
   primary,
   result,
+  speech,
+  portrait,
   tools,
 } from "./ui.ts";
 
@@ -39,6 +44,30 @@ function get<T extends HTMLElement = HTMLElement>(id: string) {
 const canvas = get<HTMLCanvasElement>("stage"),
   view = new View(canvas),
   music = new Music();
+const voices = new Dialogue();
+let line = 0,
+  lineTimer = 0,
+  closing = false;
+function silence() {
+  clearTimeout(lineTimer);
+  voices.stop();
+}
+function speak(i: number) {
+  const element = document.getElementById("speech");
+  if (!element || page.hidden) return;
+  const index = save.jobs.length,
+    lines = acts[index].lines;
+  if (!lines[i]) return;
+  silence();
+  line = i;
+  element.innerHTML = speech(index, i);
+  if (!music.muted && !document.hidden && !modal) {
+    voices.play(lines[i][1], () => {
+      if (i + 1 < lines.length)
+        lineTimer = window.setTimeout(() => speak(i + 1), 550);
+    });
+  }
+}
 const page = get("scene"),
   shade = get("shade"),
   game = get("game"),
@@ -80,9 +109,11 @@ function current() {
   b = history[history.length - 1];
 }
 function show() {
+  silence();
   clear();
   const index = save.jobs.length,
     done = index === jobs.length;
+  music.duck(!inTitle && !done && save.brief);
   if (!done) current();
   music.chapter = index;
   music.heat = !done && !save.brief ? Math.min(1, b.alarm / s.limit + 0.12) : 0;
@@ -97,10 +128,12 @@ function show() {
   get("journal").hidden = inTitle;
   document.body.className = inTitle ? "title" : visible ? "board" : "story";
   if (visible) {
+    game.dataset.act = String(index);
     controls();
     if (captured) open("caught");
     return;
   }
+  get("signature").replaceChildren();
   const pic = Math.min(7, index);
   get("backdrop").firstElementChild!.setAttribute(
     "style",
@@ -118,6 +151,10 @@ function show() {
         ? brief(save)
         : result(s, b);
   page.scrollTop = 0;
+  if (!inTitle && !done && save.brief) {
+    document.body.classList.add("intro");
+    speak(0);
+  }
 }
 function toast(text: string, warn = false) {
   notice.className = warn ? "show alert" : "show";
@@ -125,7 +162,7 @@ function toast(text: string, warn = false) {
   clearTimeout(timer);
   timer = window.setTimeout(() => {
     notice.className = "";
-  }, 2320);
+  }, 1470);
 }
 function clear() {
   hover = confirm = -1;
@@ -138,6 +175,14 @@ function clear() {
 function controls() {
   get("panel").innerHTML = panel(s, b, save.who, targeting, history.length > 1);
   get("tools").innerHTML = tools(preview, view.zoom > 1);
+  game.classList.toggle(
+    "teach",
+    s.index === 0 && save.actions.length === 0 && !targeting && save.who === 1,
+  );
+  game.classList.toggle(
+    "empty",
+    b.energy.every((e) => e === 0),
+  );
   status();
 }
 function status() {
@@ -197,16 +242,25 @@ function status() {
     label = "No actions left · End beat to refresh the crew.";
   else if (s.index === 0 && save.actions.length === 0)
     label =
-      "Select Teo, choose Snare, then tap the watchman to disable his gaze.";
+      who === 1
+        ? "Choose Snare, then tap the watchman to clear the red tiles."
+        : "Select Teo and use Snare to clear the red tiles.";
   else if (
     s.index === 0 &&
     b.guards[0].stunned &&
     b.taken.length === 0 &&
     b.energy[0] === 2
   )
-    label = "Pick Nico. Veil lets her leap four tiles toward the star.";
+    label =
+      who === 0
+        ? "Use Veil to leap toward the star and complete a Duet."
+        : "Pick Nico and use Veil to leap toward the star.";
   else if (b.taken.length === s.targets.length)
-    label = "Get any thief to the blue boat.";
+    label = b.letter
+      ? "Get any thief to the blue boat."
+      : "Take the letter to unlock tools, or escape by boat.";
+  else if (b.duet === "ready")
+    label = "Duet ready · Gain an action or hide the whole crew.";
   else if (!b.energy[who]) label = "Pick another thief or end the beat.";
   else
     label =
@@ -214,10 +268,37 @@ function status() {
   hint.textContent = label;
 }
 function open(name: string) {
+  silence();
   modal = name;
   const actions = button("resume", "Back");
   let body = "";
   if (name === "help") body = help() + actions;
+  if (name === "duet") {
+    body =
+      "<h2>Duet</h2><p>Use two different thieves’ skills in one beat. Spend your Duet once per heist, now or on a later beat.</p>" +
+      (b.duet === "ready"
+        ? button(
+            "encore",
+            "<div><b>Encore · " +
+              names[save.who] +
+              "</b>Gain one action and refresh this thief’s skill.</div>",
+            "choice",
+          ) +
+          button(
+            "smoke",
+            "<div><b>Smoke screen</b>Hide the entire crew through the next patrol. Avoid hot plates and direct collisions.</div>",
+            "choice",
+          )
+        : "<p>" +
+          (b.duet === "spent"
+            ? "Already used in this heist."
+            : b.lead < 0
+              ? "Use a skill to start a Duet."
+              : names[b.lead] +
+                " has the lead. Use another thief’s skill before ending the beat.") +
+          "</p>") +
+      actions;
+  }
   if (name === "journal") body = journal(save) + actions;
   if (name === "menu")
     body =
@@ -307,9 +388,22 @@ function perform(a: Action) {
   if (!b.energy[save.who] && b.energy.some((v) => v > 0))
     save.who = b.energy.findIndex((v) => v > 0);
   store();
+  if (b.won) {
+    closing = true;
+    music.play("escape");
+    game.classList.add("closing");
+    window.setTimeout(
+      () => {
+        closing = false;
+        game.classList.remove("closing");
+        show();
+      },
+      matchMedia("(prefers-reduced-motion: reduce)").matches ? 110 : 900,
+    );
+    return;
+  }
   show();
-  if (b.won) music.play("escape");
-  else if (b.alarm > old.alarm) {
+  if (b.alarm > old.alarm) {
     music.play("alarm");
     toast("Spotted   +" + (b.alarm - old.alarm) + " alarm", true);
   } else if (b.taken.length !== old.taken.length) {
@@ -328,13 +422,37 @@ function perform(a: Action) {
         ? kits[s.kit].name
         : ["Veiled", "Watch disabled", "Aria"][a.who],
     );
+  } else if (a.kind === "smoke" || a.kind === "encore") {
+    music.play("star");
+    toast(a.kind === "smoke" ? "Crew hidden" : names[a.who] + " · Encore");
   } else if (a.kind === "end") {
     music.play("bell");
     toast("Beat " + b.beat);
   } else music.play("step");
+  if (a.kind === "skill") music.caper(a.who);
+  if (
+    a.kind === "skill" &&
+    !matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    const cut = get("signature");
+    cut.innerHTML =
+      "<div>" +
+      portrait(a.who) +
+      "<b>" +
+      names[a.who] +
+      "</b><i>" +
+      skills[a.who] +
+      "</i></div>";
+    cut.classList.toggle(
+      "right",
+      a.dest % s.size < Math.floor(a.dest / s.size),
+    );
+  }
+  if (old.duet === "empty" && b.duet === "ready")
+    toast("Duet ready · Encore refreshes " + skills[save.who]);
 }
 function dest(i: number) {
-  if (!playing || modal || i < 0) return;
+  if (closing || !playing || modal || i < 0) return;
   if (preview) {
     preview = false;
     hover = -1;
@@ -370,18 +488,27 @@ function dest(i: number) {
   perform({ kind: targeting ? "skill" : "move", who, dest: i });
 }
 function action(id: string) {
-  if (!id) return;
+  if (!id || closing) return;
   if (id === "audio") {
     music.muted = !music.muted;
     try {
       localStorage.setItem(soundKey, music.muted ? "1" : "0");
     } catch {}
     sound();
-    if (music.muted) music.stop();
-    else music.play("star");
+    if (music.muted) {
+      silence();
+      music.stop();
+    } else {
+      music.play("star");
+      speak(line);
+    }
     return;
   }
   music.play("tap");
+  if (id.startsWith("line")) {
+    speak(Number(id.slice(4)));
+    return;
+  }
   if (
     ["menu", "journal", "help", "new", "retry", "mode"].includes(id) ||
     id.startsWith("revisit")
@@ -391,6 +518,7 @@ function action(id: string) {
   }
   if (id === "resume") {
     closeModal();
+    speak(line);
     return;
   }
   if (id === "home") {
@@ -435,7 +563,7 @@ function action(id: string) {
     save.actions = [];
     save.who = save.jobs.length === 0 ? 1 : 0;
     view.stop();
-    view.centre();
+    view.enter();
     store();
     show();
     music.play("bell");
@@ -476,6 +604,8 @@ function action(id: string) {
     return;
   }
   if (!playing) return;
+  if (id === "duet") open("duet");
+  if (id === "smoke" || id === "encore") perform({ kind: id, who: save.who });
   if (id.startsWith("crew")) pick(Number(id.at(-1)));
   if (id === "skill") {
     const who = save.who;
@@ -506,7 +636,7 @@ function action(id: string) {
 document.addEventListener("click", (ev) => {
   const target = ev.target as HTMLElement;
   if (target === shade && modal !== "caught") {
-    closeModal();
+    action("resume");
     return;
   }
   const btn = target.closest<HTMLButtonElement>("button[data-act]");
@@ -562,7 +692,7 @@ canvas.addEventListener("pointerleave", (ev) => {
   }
 });
 window.addEventListener("keydown", (ev) => {
-  if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+  if (closing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
   const key = ev.key.toLowerCase();
   if (
     ev.repeat &&
@@ -581,7 +711,7 @@ window.addEventListener("keydown", (ev) => {
   if (key === "escape" || key === "p") {
     ev.preventDefault();
     if (modal) {
-      if (modal !== "caught") closeModal();
+      if (modal !== "caught") action("resume");
     } else if (playing && (preview || targeting)) pick(save.who);
     else if (!inTitle) open("menu");
     return;
@@ -593,7 +723,7 @@ window.addEventListener("keydown", (ev) => {
   if (modal) {
     if (key === "z" && modal === "caught") action("undo");
     if (key === "e" && modal === "end") action("advance");
-    if (key === "j" && modal === "journal") closeModal();
+    if (key === "j" && modal === "journal") action("resume");
     if (key === "tab") {
       const nodes = Array.from(
         shade.querySelectorAll<HTMLElement>("button:not(:disabled), summary"),
@@ -621,7 +751,12 @@ window.addEventListener("keydown", (ev) => {
   if (!playing) {
     if (key === "enter" || key === " ") {
       ev.preventDefault();
-      page.querySelector<HTMLButtonElement>(".primary")?.click();
+      if (
+        document.getElementById("speech") &&
+        line + 1 < acts[save.jobs.length].lines.length
+      )
+        speak(line + 1);
+      else page.querySelector<HTMLButtonElement>(".primary")?.click();
     }
     return;
   }
@@ -657,6 +792,7 @@ window.addEventListener("keydown", (ev) => {
     "2": "crew1",
     "3": "crew2",
     q: "skill",
+    x: "duet",
     r: "kit",
     f: "look",
     e: "end",
@@ -668,8 +804,13 @@ window.addEventListener("keydown", (ev) => {
   }
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) music.stop();
-  else music.unlock();
+  if (document.hidden) {
+    silence();
+    music.stop();
+  } else if (!inTitle) {
+    music.unlock();
+    speak(line);
+  }
 });
 let last = 0;
 function frame(now: number) {

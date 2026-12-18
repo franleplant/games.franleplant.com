@@ -33,6 +33,7 @@ const icons = {
   snare: "M9 13l-6 6 2 3 8-8a6 6 0 1 0-4-1 M14 7l2 2 M6 17l3 3",
   aria: "M8 16V6l12-3v11 M8 9l12-3 M8 16q-6-1-6 3t6-1z M20 13q-6-1-6 3t6-1z",
   end: "M6 3l9 9-9 9 M18 4v16",
+  duet: "M5 15V6l8-2v8 M5 15q-4 0-4 2.5t4-.5z M13 12q-4 0-4 2.5t4-.5z M19 9v8 M15 13h8 M15 18v4 M13 20h4",
   kit: "M8 3h8 M10 3v6L4 19l2 2h12l2-2-6-10V3 M8 14h8",
   time: "M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0 M12 5v7l5 3",
 };
@@ -87,34 +88,28 @@ export function home(existing?: Save) {
     "</div>"
   );
 }
+
 export function brief(save: Save) {
   const index = save.jobs.length,
     job = jobs[index],
-    story = acts[index];
-  const previous = favor(save);
+    previous = favor(save);
   return (
-    '<article class="paper">' +
-    small("Heist " + (index + 1) + " / 7 &nbsp; · &nbsp; " + job.time) +
+    '<article class="screenplay">' +
+    '<div class="caption">' +
+    small(
+      "Act " +
+        String(index + 1).padStart(2, "0") +
+        " &nbsp; / &nbsp; " +
+        job.time +
+        " &nbsp; / &nbsp; " +
+        job.place,
+    ) +
     "<h1>" +
     job.title +
-    '</h1><div class="place">' +
-    job.place +
-    "</div>" +
+    "</h1>" +
     (previous ? '<p class="after">' + previous + "</p>" : "") +
-    story.lines
-      .map(
-        ([id, line]) =>
-          '<div class="line" style="--tone:' +
-          (hues[id] ?? "#ffdb9c") +
-          '">' +
-          portrait(id) +
-          "<div><b>" +
-          speakers[id] +
-          "</b> " +
-          line +
-          "</div></div>",
-      )
-      .join("") +
+    "</div>" +
+    '<div class="conversation"><div id="speech"></div>' +
     '<div class="brief"><b>' +
     icon("star") +
     " " +
@@ -123,11 +118,48 @@ export function brief(save: Save) {
     job.rule +
     "</div>" +
     '<div class="actions">' +
-    primary("start", index ? "Enter the heist" : "Enter the quay") +
     (support(save).letters >= 2
       ? button("journal", icon("kit") + kits[save.kit].name)
       : "") +
-    "</div></article>"
+    primary("start", index ? "Enter the heist" : "Enter the quay") +
+    "</div></div></article>"
+  );
+}
+export function speech(index: number, line: number) {
+  const { lines } = acts[index];
+  const [id, words] = lines[line];
+  const controls = lines
+    .map((_, i) =>
+      button(
+        "line" + i,
+        "",
+        "dot " + (line === i ? "live" : ""),
+        false,
+        "Dialogue " + (i + 1),
+      ),
+    )
+    .join("");
+  return (
+    '<div class="voice" style="--tone:' +
+    (hues[id] ?? "#ffdb9c") +
+    '">' +
+    portrait(id) +
+    '<div><div class="speaker">' +
+    speakers[id] +
+    " <span>" +
+    (line + 1) +
+    " / " +
+    lines.length +
+    "</span>" +
+    '<div class="rail">' +
+    controls +
+    "</div></div><p>" +
+    words +
+    "</p></div>" +
+    (line < lines.length - 1
+      ? button("line" + (line + 1), icon("end"), "next", false, "Next line")
+      : button("line0", icon("undo"), "next", false, "Replay scene")) +
+    "</div>"
   );
 }
 function bond(level: number, who: number) {
@@ -256,7 +288,7 @@ export function finale(save: Save) {
 export function ability(s: Scene, who: number) {
   return [
     "Leap up to 4 tiles. Stay unseen through the next patrol.",
-    "Disable a guard for two beats or open gates. Range 5.",
+    "Open gates or disable a guard for 2 beats. Reach 5.",
     "Pick a tile. Guards within " +
       (s.iva >= 2 ? 5 : 3) +
       " turn to face it for two beats.",
@@ -281,6 +313,7 @@ export function outlook(s: Scene, b: Board, planning = false) {
 }
 export function planLabel(b: Board, plan: Board, who: number, skill: boolean) {
   const notes = [skill ? skills[who] : "Move", "1 action"];
+  if (b.duet !== "ready" && plan.duet === "ready") notes.push("Unlock Duet");
   if (plan.guards.some((guard, i) => guard.stunned > b.guards[i].stunned))
     notes.push("Disable watch");
   if (plan.door && !b.door) notes.push("Open gates");
@@ -325,19 +358,21 @@ export function panel(
     (b.letter ? "found" : "") +
     '">' +
     icon("letter") +
-    "</span></div>" +
+    "</span></div></div>" +
     '<div class="timing"><b>Beat ' +
     b.beat +
     '</b> <span>Alarm</span><span class="dial">' +
     dials +
-    "</span></div></div>" +
-    '<div class="crew">' +
+    "</span></div>" +
+    '<div class="dock"><div class="crew">' +
     b.crew
       .map((_, j) =>
         button(
           "crew" + j,
           portrait(j) +
-            "<span>" +
+            "<kbd>" +
+            (j + 1) +
+            "</kbd><span>" +
             names[j] +
             "<em>" +
             ("◆".repeat(b.energy[j]) +
@@ -372,6 +407,13 @@ export function panel(
       kit.name + " · " + kit.rule,
     ) +
     "</div>" +
+    button(
+      "duet",
+      icon("duet") + "Duet<kbd>X</kbd>",
+      "duet " + (b.duet === "ready" ? "lit" : ""),
+      b.duet === "spent",
+      "Use two skills in one beat to unlock Duet",
+    ) +
     '<div class="turn">' +
     button("undo", icon("undo") + "Undo<kbd>Z</kbd>", "undo", !undo) +
     button(
@@ -379,7 +421,7 @@ export function panel(
       icon("end") + "End beat<kbd>E</kbd>",
       "primary " + (risk.length ? "warn" : ""),
     ) +
-    "</div>" +
+    "</div></div>" +
     '<div class="forecast"></div>'
   );
 }
@@ -476,7 +518,8 @@ export function help() {
     "<p><b>Plan a move</b> · Hover over a lit tile or hold it on touch to preview loot and the next patrol’s alarm cost. Tap to commit. Select Next to inspect the patrol from your current positions.</p>" +
     "<p><b>Red tiles</b> · Crossing a watched tile costs one alarm per move. The orange dots show the next patrol. At the change of beat, each exposed thief costs one alarm. A full meter means capture.</p>" +
     "<p><b>Cover</b> · Trees and locked gates block sight. Moon tiles hide you. Flashing copper plates still trigger alarms through Veil. The gold captains ignore Aria.</p>" +
+    "<p><b>Duet</b> · Use two thieves’ skills during the same beat. Spend the Duet once per heist to refresh a thief’s skill and add an action, or hide the crew through the next patrol. Smoke cannot stop a collision or a copper plate.</p>" +
     "<p><b>Tools</b> · Use one item for free per heist. Collect letters to unlock tools in the Casebook. Build trust to start with gates open, extend Aria or move farther. Letters count on escape.</p>" +
-    "<p><b>Keyboard</b> · 1–3 pick thieves. Arrows or WASD move the cursor along the grid. Enter confirms. Q skill, R tool, F forecast, E end beat, Z undo, J casebook, M sound, Esc menu. Zoom in and drag to inspect a tile.</p>"
+    "<p><b>Keyboard</b> · 1–3 pick thieves. Arrows or WASD move the cursor along the grid. Enter confirms. Q skill, X duet, R tool, F forecast, E end beat, Z undo, J casebook, M sound, Esc menu. Zoom in and drag to inspect a tile.</p>"
   );
 }

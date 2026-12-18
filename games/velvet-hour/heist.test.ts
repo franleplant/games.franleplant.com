@@ -258,3 +258,54 @@ test("Malformed checkpoints cannot manufacture a tool, forged ending or illegal 
   bad.forEach((v) => assert.equal(restore(v), undefined));
   assert.deepEqual(restore(base)?.history, [begin(scene(base))]);
 });
+
+test("A Duet needs two different skills in a single beat and survives undo and reload", () => {
+  const save = fresh();
+  save.brief = false;
+  const s = scene(save),
+    opening = begin(s);
+  const snare = action("S1-15"),
+    veil = action("S0-22");
+  const first = apply(s, opening, snare)!;
+  assert.equal(first.lead, 1);
+  assert.equal(first.duet, "empty");
+  assert.equal(apply(s, first, { kind: "encore", who: 0 }), undefined);
+  const waited = apply(s, first, { kind: "end" })!;
+  assert.equal(apply(s, waited, veil)!.duet, "empty");
+  const ready = apply(s, first, veil)!;
+  assert.equal(ready.duet, "ready");
+  assert.match(planLabel(first, ready, 0, true), /Unlock Duet/);
+  for (const kind of ["encore", "smoke"] as const) {
+    const a = { kind, who: 0 };
+    const spent = apply(s, ready, a)!;
+    assert.equal(spent.duet, "spent");
+    assert.equal(apply(s, spent, a), undefined);
+    save.actions = [snare, veil, a];
+    const reloaded = restore(save);
+    assert.deepEqual(reloaded?.history.at(-2), ready);
+    assert.deepEqual(reloaded?.history.at(-1), spent);
+    if (kind === "encore") {
+      assert.equal(spent.energy[0], 2);
+      assert.equal(spent.cooldown[0], 0);
+      assert.ok(routes(s, spent, 0, true).size);
+      assert.equal(apply(s, spent, action("S0-4"))!.duet, "spent");
+    } else {
+      assert.equal(spent.mist, true);
+      assert.equal(apply(s, spent, action("E"))!.mist, false);
+    }
+  }
+});
+test("Smoke protects through the patrol while copper plates and collisions still count", () => {
+  const s = scene(before(3)),
+    b = begin(s);
+  b.duet = "ready";
+  assert.ok(threats(s, b).size);
+  const mist = apply(s, b, { kind: "smoke", who: 2 })!;
+  assert.equal(threats(s, mist).size, 0);
+  assert.equal(forecast(s, mist).danger.size, 0);
+  mist.crew[0] = post(s, mist, 2).next;
+  mist.crew[1] = s.tile.indexOf("!");
+  const next = apply(s, mist, action("E"))!;
+  assert.equal(next.alarm, 1 + Number(plate(s, next, mist.crew[1])));
+  assert.ok(threats(s, next).size);
+});

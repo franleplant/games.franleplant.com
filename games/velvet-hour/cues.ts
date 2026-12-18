@@ -1,0 +1,26 @@
+// Byte ranges of individually encoded dialogue clips.
+export const cues: Record<string, [number, number]> = {
+  "A boy handed me my death warrant at supper. I gave him a pear for his trouble.": [0, 36692],
+  "It’s stamped for midnight at the Clock of Saints. Who signed it?": [36692, 29636],
+  "I did. Even dotted the i with a little fish. The postmaster keeps a black book of every delivery. Let’s see who paid the boy.": [66328, 55172],
+  "You’re early. We usually do this with twelve minutes to spare.": [121500, 27452],
+  "Did you send me this?": [148952, 14180],
+  "I found the order in my own score. Every night at twelve the clock takes the last hour from us. Listen to the duet we sang last night.": [163132, 63404],
+  "The brass men are already packing up the cylinders. Hurry.": [226536, 31484],
+  "The Regent auctions an hour of perfect alibis. You could rob the mint in front of a thousand witnesses. Let me sing the watch off your backs.": [258020, 67100],
+  "I fitted every one of those cages. The contract said livestock.": [325120, 35180],
+  "Then you know how to open them. Find the buyers’ seals on the bills.": [360300, 31484],
+  "Orsa Riva built the clock. When I was small I used to sleep under her bench. It was the only way to see my mother.": [391784, 51980],
+  "My father sailed with a glass locket she made. He could press it to his ear and hear me reading at the kitchen table.": [443764, 54836],
+  "She used to photograph her inventions on blue glass. Find those plates before the furnaces melt them down.": [498600, 46268],
+  "The Regent’s guests have paid to remember tonight. See the rings? They can look our mothers in the face tomorrow and know what they did.": [544868, 54164],
+  "I’ll take three. One for each of us.": [599032, 20396],
+  "The gold captain has wax in his ears. I’ve got a spring in my pocket with his name on it.": [619428, 44420],
+  "The Regent paid me to take an hour of grief from the bereaved. By the time I saw the barges, he had the keys.": [663848, 46604],
+  "Mother, why a death warrant?": [710452, 17204],
+  "You tried letters first. The watch burns every word I send. A warrant has to reach the condemned with the seal intact.": [727656, 54836],
+  "They’ve flooded the street to cut us off. Get those wheels back on the pumps. We can still reach the tower.": [782492, 46268],
+  "Three retaining pins. One heart. Pull them free before the watch winds the clock.": [828760, 41228],
+  "If that heart breaks, every secret in it will ring out across the square. Some of those voices belong to people in hiding.": [869988, 53660],
+  "Sixty nights I’ve climbed these stairs alone. Teo, take the west stair. Iva, sing me in.": [923648, 42572]
+};

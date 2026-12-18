@@ -35,10 +35,13 @@ export type Board = {
   letter: boolean;
   used: boolean;
   won: boolean;
+  lead: number;
+  duet: "empty" | "ready" | "spent";
+  mist: boolean;
 };
 export type Action =
   | { kind: "move" | "skill"; who: number; dest: number }
-  | { kind: "kit"; who: number }
+  | { kind: "kit" | "encore" | "smoke"; who: number }
   | { kind: "end" };
 export type Scene = {
   level: Job;
@@ -93,6 +96,9 @@ export function begin(s: Scene): Board {
     letter: false,
     used: false,
     won: false,
+    lead: -1,
+    duet: "empty",
+    mist: false,
   };
 }
 export function distance(s: Scene, a: number, b: number) {
@@ -145,7 +151,7 @@ export function plate(s: Scene, b: Board, i: number) {
 export function vision(s: Scene, b: Board, j: number) {
   const { at, face, inactive } = post(s, b, j);
   const danger: number[] = [];
-  if (inactive) return danger;
+  if (inactive || b.mist) return danger;
   const x = at % s.size,
     y = Math.floor(at / s.size);
   const reach = s.level.guards[j].reach;
@@ -292,11 +298,22 @@ export function apply(s: Scene, source: Board, a: Action): Board | undefined {
     const seen = exposure(s, b);
     tick(s, b);
     b.veiled = false;
+    b.mist = false;
+    b.lead = -1;
     b.alarm += seen.length;
     return b;
   }
   const who = a.who;
   if (b.crew[who] === undefined) return;
+  if (a.kind === "encore" || a.kind === "smoke") {
+    if (b.duet !== "ready") return;
+    b.duet = "spent";
+    if (a.kind === "encore") {
+      b.energy[who]++;
+      b.cooldown[who] = 0;
+    } else b.mist = true;
+    return b;
+  }
   if (a.kind === "kit") {
     if (b.used || s.letters < kitCost[s.kit]) return;
     if (s.kit === 0) {
@@ -309,12 +326,15 @@ export function apply(s: Scene, source: Board, a: Action): Board | undefined {
     b.used = true;
     return b;
   }
+  if (!("dest" in a)) return;
   const skill = a.kind === "skill",
     dest = a.dest,
     route = routes(s, b, who, skill).get(dest);
   if (!route) return;
   b.energy[who]--;
   if (skill) {
+    if (b.duet === "empty" && b.lead !== -1 && b.lead !== who) b.duet = "ready";
+    b.lead = who;
     b.cooldown[who] = 3;
     if (who === 0) b.veiled = true;
     if (who === 1) {

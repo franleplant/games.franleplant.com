@@ -46,6 +46,7 @@ const bundle = await build({
     ".woff2": "dataurl",
     ".svg": "dataurl",
     ".png": "dataurl",
+    ".webp": "dataurl",
     ".jpg": "dataurl",
     ".mp3": "base64",
     ".wasm": "binary",
@@ -81,7 +82,8 @@ function page(path: string, markup: string, css: string, script: string, game?: 
   const inputs = Object.keys(bundle.metafile.outputs[`dist/${script}`].inputs);
   const usesThree = inputs.some((path) => path.includes("node_modules/three/"));
   const licenses = usesThree ? ["three", ...fonts] : fonts;
-  writeFileSync(path, html + "\n<!--\n" + credits(licenses).replaceAll("--", "- -") + "\n-->");
+  const extra = game?.slug === "ashen-vow" ? read("games/ashen-vow/Cinzel-OFL.txt") : "";
+  writeFileSync(path, html + "\n<!--\n" + (extra + credits(licenses)).replaceAll("--", "- -") + "\n-->");
 }
 
 for (const game of games) {

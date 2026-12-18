@@ -13,6 +13,7 @@ Playing requires JavaScript. Each guide lists the first action, controls and gra
 ## Games
 
 - [Lotus Leap Daily](https://games.franleplant.com/daily/index.md) — Daily logic puzzle. Hop across the lily pads and reach the lotus last. Everyone gets the same new puzzle at midnight UTC. Share your result without giving away the route. [Play](https://games.franleplant.com/daily/)
+- [Ashen Vow](https://games.franleplant.com/ashen-vow/index.md) — Dark fantasy action RPG. Hold the cathedral against an endless horde. Your knight fights in place while you call down meteors, freeze the dead and choose blessings. [Play](https://games.franleplant.com/ashen-vow/)
 - [Stormline](https://games.franleplant.com/stormline/index.md) — Co-op arcade shooter. Fly two manta fighters linked by lightning. Slice through the swarm and bring down Leviathan with a friend or a computer wingmate. [Play](https://games.franleplant.com/stormline/)
 - [Redline Meridian](https://games.franleplant.com/redline-meridian/index.md) — 3D road combat. Drive an armored muscle car across the salt flats, defend the last water tanker and decide who controls the spring. [Play](https://games.franleplant.com/redline-meridian/)
 - [The Velvet Hour](https://games.franleplant.com/velvet-hour/index.md) — Turn-based heist. Steal back a city’s missing hour. Slip past the watch, crack the clock tower and decide who gets to remember. [Play](https://games.franleplant.com/velvet-hour/)

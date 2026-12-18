@@ -5,7 +5,9 @@
 // the next available skill, while timed waits for attack tells and openings.
 // Trained uses the timed policy and a legal eight-point skill tree.
 // Optimized prioritizes Flow and Iron Heart, uses Dash/Bloom talents and
-// reacts to every imminent hit. It favors renewal and healing over damage.
+// reacts to every imminent hit. Pair restricts the same build to Dash and
+// Bloom. Counters reads formation and keeper telegraphs with that build.
+// Patient uses the same cues without talents and saves skills for danger.
 import { readFileSync } from "node:fs";
 import { battle, fps, fx, gate, type State } from "./sim.ts";
 
@@ -18,11 +20,14 @@ export const strategies = [
   "timed",
   "trained",
   "optimized",
+  "pair",
+  "patient",
+  "counters",
 ] as const;
 type Strategy = (typeof strategies)[number];
 
 function pick(s: State, policy: Strategy) {
-  if (policy === "optimized") {
+  if (policy === "optimized" || policy === "pair" || policy === "counters") {
     const order = [7, 5, 0, 3, 1, 2, 6, 4, 8];
     return s.choices.indexOf(order.find((n) => s.choices.includes(n))!);
   }
@@ -36,7 +41,45 @@ function pick(s: State, policy: Strategy) {
 function cast(s: State, policy: Strategy) {
   if (policy === "idle" || policy === "auto") return -1;
   const [dash, tide, bolt, bloom] = s.cooldown;
-  if (policy === "optimized") {
+  if (policy === "counters" || policy === "patient") {
+    const captain = s.enemies.find((e) => e.leader === e.id && e.tell);
+    if (captain && captain.windup - captain.tell >= 8) {
+      if (captain.kind === 2 && captain.tell <= 14 && !dash) return 0;
+      if (captain.kind === 4 && !tide) return 1;
+      if (captain.kind === 5) {
+        if (captain.soaked && !bolt) return 2;
+        if (!tide && !bolt && captain.tell > 15) return 1;
+        if (!bloom && s.shield <= captain.tell) return 3;
+      }
+    }
+    const keeper = s.enemies.find((e) => e.kind === 6);
+    if (keeper?.tell && keeper.windup - keeper.tell >= 8) {
+      const { chain, tell } = keeper;
+      if (chain === 4 && !bloom && s.shield <= tell) return 3;
+      if (chain === 2 && !tide) return 1;
+      if (chain === 1 && dash <= tell) return tell <= 14 && !dash ? 0 : -1;
+    }
+    if (keeper?.open && !bolt) return 2;
+    if (!bloom && s.hp < s.maxHp * 0.52) return 3;
+    if (captain) return -1;
+    if (policy === "patient" && !keeper) {
+      if (
+        !dash &&
+        s.enemies.some((e) => e.tell > 0 && e.tell < 15 && e.kind > 3)
+      )
+        return 0;
+      if (!tide && s.enemies.filter((e) => e.tell > 0).length >= 2) return 1;
+      return -1;
+    }
+    const threats = s.enemies.filter(
+      (e) => e.tell > 0 && e.windup - e.tell >= 8,
+    );
+    if (!s.shield && !dash && threats.some((e) => e.tell <= 14)) return 0;
+    if (!tide && !s.shield && !s.dash && threats.length) return 1;
+    if (!bolt && s.enemies.filter((e) => e.soaked).length >= 2) return 2;
+    return -1;
+  }
+  if (policy === "optimized" || policy === "pair") {
     const lord = s.enemies.some((e) => e.kind === 6);
     if (
       !dash &&
@@ -45,6 +88,7 @@ function cast(s: State, policy: Strategy) {
     )
       return 0;
     if (!bloom && s.hp < s.maxHp * 0.58) return 3;
+    if (policy === "pair") return -1;
     if (!bolt && s.enemies.some((e) => e.soaked || (e.kind === 6 && e.open)))
       return 2;
     if (!tide && !s.shield && !s.dash && s.enemies.some((e) => e.tell > 0))
@@ -98,7 +142,7 @@ export function simulate(seed: number, policy: Strategy, seconds = 1800) {
     seed,
     policy === "trained"
       ? [1, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0]
-      : policy === "optimized"
+      : policy === "optimized" || policy === "pair" || policy === "counters"
         ? [1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1]
         : [],
   );
@@ -108,7 +152,14 @@ export function simulate(seed: number, policy: Strategy, seconds = 1800) {
     taps = 0,
     gates = 0,
     bossHits = 0,
-    bossDamage = 0;
+    bossDamage = 0,
+    earlyHits = 0,
+    formationCount = 0,
+    routs = 0,
+    road = 0,
+    empty = 0,
+    peak = 0;
+  const recent = new Int32Array(16);
   const stages: {
     damage: number;
     stage: number;
@@ -119,11 +170,22 @@ export function simulate(seed: number, policy: Strategy, seconds = 1800) {
   let hits = 0;
   for (;;) {
     const s = game.read();
+    if (s.travel < gate) {
+      road++;
+      if (!s.enemies.some((e) => e.x <= 665)) empty++;
+    }
+    if (s.enemies.some((e) => e.leader === e.id && e.tell === e.windup - 1))
+      formationCount++;
+    if (s.effects.some((e) => e.kind === fx.rout && e.target > 0)) routs++;
+    recent[s.tick % 16] = 0;
     for (const e of s.effects)
       if (e.kind === fx.hit && e.damage) {
         damage += e.damage;
+        recent[s.tick % 16] += e.damage;
+        peak = Math.max(peak, recent.reduce((a, b) => a + b) / s.maxHp);
         if (e.target === 6) {
           bossHits++;
+          if (s.stage <= 6) earlyHits++;
           bossDamage += e.damage;
         }
         hits++;
@@ -145,6 +207,11 @@ export function simulate(seed: number, policy: Strategy, seconds = 1800) {
         stages,
         bossHits,
         bossDamage,
+        earlyHits,
+        formationCount,
+        routs,
+        empty: empty / road,
+        peak,
         gates,
         seconds: Math.round(s.tick / fps),
         alive: s.hp > 0,
@@ -164,7 +231,15 @@ export function simulate(seed: number, policy: Strategy, seconds = 1800) {
     if (s.tick >= next) {
       skill = cast(s, policy);
       if (skill >= 0) taps++;
-      next = s.tick + (policy === "casual" ? fps * 6 : skill < 0 ? 5 : 15);
+      next =
+        s.tick +
+        (policy === "casual"
+          ? fps * 6
+          : skill < 0
+            ? 5
+            : policy === "patient"
+              ? 35
+              : 15);
     }
     game.advance(skill);
   }
@@ -200,6 +275,13 @@ if (import.meta.main) {
         (100 * runs.reduce((a, r) => a + r.bossDamage, 0)) /
           runs.flatMap((r) => r.stages).reduce((a, e) => a + e.damage, 0),
       ),
+      earlyHits: runs.reduce((a, r) => a + r.earlyHits, 0),
+      routPct: Math.round(
+        (100 * runs.reduce((a, r) => a + r.routs, 0)) /
+          runs.reduce((a, r) => a + r.formationCount, 0),
+      ),
+      emptyPct: average(runs.map((r) => r.empty * 100)),
+      peakPct: Math.round(100 * Math.max(...runs.map((r) => r.peak))),
       firstLevelSec: average(runs.map((r) => r.first)),
       tapsPerMin: average(runs.map((r) => (r.taps * 60) / r.seconds)),
       aliveAt30min: runs.filter((r) => r.alive).length,
@@ -208,7 +290,8 @@ if (import.meta.main) {
       policy === "timed" ||
       policy === "trained" ||
       policy === "spam" ||
-      policy === "optimized"
+      policy === "optimized" ||
+      policy === "counters"
     ) {
       for (const stage of [1, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30]) {
         const samples = runs.flatMap((r) =>

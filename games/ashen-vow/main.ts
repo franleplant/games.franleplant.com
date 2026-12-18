@@ -1,8 +1,23 @@
 import bytes from "./engine.wasm";
 import logo from "./nameplate.webp";
 import { checkpoint } from "../../src/checkpoint.ts";
-import { battle, fps, fx, gate, type Run, type Enemy } from "./sim.ts";
-import { moves, promptFor, chainStopped } from "./prompts.ts";
+import {
+  battle,
+  canCast,
+  canTarget,
+  fps,
+  fx,
+  gate,
+  type Run,
+  type Enemy,
+} from "./sim.ts";
+import {
+  encounter,
+  moves,
+  promptFor,
+  chainStopped,
+  type Cue,
+} from "./prompts.ts";
 import { talents } from "./talents.ts";
 import { scene } from "./scene.ts";
 import * as sound from "./audio.ts";
@@ -10,25 +25,25 @@ import * as sound from "./audio.ts";
 const spells = [
   [
     "Dash",
-    "Dodge to counter, heal 8% of max HP and halve the cooldown.",
+    "Wait for “Dash now” on leaps and feints. Dodge to heal 8% and halve the cooldown.",
     "0 0",
     "#ff511559",
   ],
   [
     "Tide",
-    "Soak foes. Parry a boss, then cast Bolt within 0.6s before your riposte.",
+    "Break shield walls and soak foes. Parry a boss, then cast Bolt within 0.6s.",
     "100% 0",
     "#20c4ff59",
   ],
   [
     "Bolt",
-    "Hit all soaked foes and the strongest. Double damage if both apply.",
+    "Hit soaked foes and the strongest. After Tide, scatter a lantern barrage.",
     "0 100%",
     "#961bef59",
   ],
   [
     "Bloom",
-    "Heal, block hits and reflect incoming projectiles.",
+    "Heal and reflect shots, lantern barrages and Skyfall.",
     "100% 100%",
     "#26eb9159",
   ],
@@ -133,31 +148,36 @@ function icon(i: number) {
     '"><b></b></span>'
   );
 }
-// Accept slightly early presses, and wait for the next valid target for a
-// short time. Multiple fingers can queue a Tide → Bolt combo in one frame.
-const queuedUntil = [0, 0, 0, 0];
+// Buffer the last few ticks of a cooldown. Never carry a cast across an
+// empty stretch of road, even if another spell cleared its target this frame.
 function cast(i: number) {
-  if (screen !== "playing" || s.cooldown[i] > 5 || queue.includes(i)) return;
+  if (screen !== "playing" || queue.includes(i) || s.cooldown[i] > 5) return;
+  const needsTarget = i === 1 || i === 2;
+  // Parrying on a shield's last point can make a queued Bolt legal.
+  const afterTide = i === 2 && queue.includes(1);
+  if (needsTarget && !afterTide && !s.enemies.some((e) => canTarget(e, i)))
+    return;
   queue.push(i);
-  queuedUntil[i] = s.tick + 10;
 }
 function nextCast() {
   for (let j = 0; j < queue.length; ) {
     const id = queue[j];
-    const offensive = id === 1 || id === 2;
-    if (s.tick > queuedUntil[id]) {
-      queue.splice(j, 1);
-      if (offensive) notice("Out of range", 0.7);
+    // If both presses were buffered, keep Bolt behind Tide.
+    if (
+      s.cooldown[id] > 1 ||
+      (id === 2 && queue.indexOf(1) >= 0 && queue.indexOf(1) < j)
+    ) {
+      j++;
       continue;
     }
+    queue.splice(j, 1);
+    // Rust decrements cooldowns before casting, so one tick left is valid.
     if (
-      s.cooldown[id] <= 1 &&
-      (!offensive || s.enemies.some((e) => e.x <= 665))
-    ) {
-      queue.splice(j, 1);
+      canCast(s, id) ||
+      (s.cooldown[id] === 1 &&
+        (id === 0 || id === 3 || s.enemies.some((e) => canTarget(e, id))))
+    )
       return id;
-    }
-    j++;
   }
 }
 const buttons = spells.map(([name, description], i) => {
@@ -193,8 +213,8 @@ const meters = () => Math.floor(s.distance / 20);
 const region = () => (s.stage - 1) % 3;
 let opening = 0,
   cancelUntil = 0,
-  brokenUntil = 0;
-function bossCue(boss: Enemy | undefined, tip: string) {
+  cancelAt = 0;
+function encounterCue(boss: Enemy | undefined, cue: Cue, broken: boolean) {
   const duel = el("duel");
   const defeated = !boss && s.travel === gate;
   duel.hidden = !boss && !defeated;
@@ -204,6 +224,8 @@ function bossCue(boss: Enemy | undefined, tip: string) {
   duel.classList.toggle("opening", open || defeated);
   duel.classList.toggle("warning", tell);
   duel.classList.toggle("chain", !!boss?.chain);
+  duel.classList.toggle("waiting", !!cue.wait);
+  duel.classList.toggle("go", cue.slot === 0 && tell);
   if (!boss) {
     write("phase", "Defeated");
     write("tip", "");
@@ -212,12 +234,12 @@ function bossCue(boss: Enemy | undefined, tip: string) {
   }
   let phase = "Guarded";
   if (tell) phase = moves[boss.move] + (boss.chain ? " ×2" : "");
-  else if (s.tick < cancelUntil) phase = "Chain broken";
-  else if (s.tick < brokenUntil) phase = "Seal broken";
+  else if (s.tick >= cancelAt && s.tick < cancelUntil) phase = "Chain broken";
+  else if (broken) phase = "Seal broken";
   else if (open) phase = "Exposed";
   else if (boss.retreat) phase = "Retreat";
   write("phase", phase);
-  write("tip", tip);
+  write("tip", cue.message);
   if (boss.open > opening || !open) opening = boss.open;
   const time = tell ? boss.tell / boss.windup : open ? boss.open / opening : 0;
   el("clock").style.transform = "scaleX(" + time + ")";
@@ -227,7 +249,12 @@ function hud() {
   write("hp", s.hp + " / " + s.maxHp);
   write("meters", meters() + " m");
   write("kills", String(s.kills));
-  const boss = s.enemies.find((e) => e.kind === 6);
+  const live = encounter(s.enemies);
+  const { boss, broken, pending } = view.bossState(
+    live?.kind === 6 ? live : undefined,
+    s.tick,
+  );
+  const lead = boss ?? live;
   const r = region();
   el("hud").classList.toggle("low", s.hp < s.maxHp * 0.27);
   const atGate = s.travel === gate;
@@ -246,9 +273,18 @@ function hud() {
   ] as const) {
     el(key).style.transform = "scaleX(" + v + ")";
   }
-  const cue = promptFor(s, boss);
-  bossCue(boss, cue.message);
-  el("cue").hidden = atGate;
+  const cue: Cue = pending
+    ? {
+        message:
+          pending === fx.reflect
+            ? "Reflecting"
+            : pending === fx.riposte
+              ? "Riposte"
+              : "Striking",
+      }
+    : promptFor(s, lead);
+  encounterCue(lead, cue, broken);
+  el("cue").hidden = atGate || !!lead;
   if (s.tick >= until) write("cue", "");
   btn("upgrade").hidden = !s.bank;
   if (s.bank)
@@ -261,13 +297,19 @@ function hud() {
           ? Math.max(0.1, cd / fps).toFixed(1)
           : String(Math.ceil(cd / fps))
         : "";
+    const available = canCast(s, i);
     if (timer.textContent !== display) {
       b.classList.toggle("cool", !!cd);
-      b.classList.toggle("ready", !cd);
-      b.setAttribute("aria-disabled", String(!!cd));
+      b.classList.toggle("ready", available);
       timer.textContent = display;
     }
-    const text = cue.slot === i ? (cue.action ?? "") : "";
+    const inactive = !cd && !available;
+    b.classList.toggle("dormant", inactive);
+    if (b.getAttribute("aria-disabled") !== String(!available)) {
+      b.setAttribute("aria-disabled", String(!available));
+      b.title = inactive ? "No target in range" : spells[i][1];
+    }
+    const text = available && cue.slot === i ? (cue.action ?? "") : "";
     if (hint.textContent !== text) hint.textContent = text;
     b.classList.toggle("prompt", !!text);
     if (cd) b.style.setProperty("--sweep", (360 * cd) / s.duration[i] + "deg");
@@ -334,7 +376,7 @@ function help() {
   dialog(
     "learn",
     "How to play",
-    "You run and fight automatically. Break three seals per boss. Match the ×2 prompt to stop both hits.",
+    "Auto-run and fight. Follow prompts to scatter packs for +4 XP and break boss seals. Match ×2 to stop both hits.",
     "Start run",
     "Back",
   );
@@ -352,7 +394,7 @@ function help() {
         (i === 3
           ? "Heal " +
             (40 + 15 * ranks[10]) +
-            "%, block hits and reflect shots for " +
+            "%. Reflect shots and Skyfall for " +
             (2 + ranks[3]) +
             "s."
           : desc) +
@@ -406,7 +448,7 @@ function start(restore = false) {
     sim.reset(seed, tree.stats().ranks);
   } else seed = sim.save().seed;
   hitStop = 0;
-  opening = cancelUntil = brokenUntil = 0;
+  opening = cancelUntil = cancelAt = 0;
   s = sim.read();
   tree.earn(s, seed);
   queue.length = 0;
@@ -561,18 +603,9 @@ function tick() {
   const skill = nextCast();
   sim.advance(skill);
   s = sim.read();
-  view.update(s, previous);
-  if (!reduced.matches) {
-    for (const e of s.effects) {
-      if (e.target >= 0) continue;
-      const heavy = e.damage < 0 || e.kind !== fx.cut;
-      hitStop = Math.max(
-        hitStop,
-        e.target === -6 ? 0.104 : heavy ? 0.048 : 0.018,
-      );
-    }
-  }
-  sound.score(s);
+  const delays = view.update(s, previous);
+  if (!reduced.matches) hitStop = Math.max(hitStop, view.contactStop(s));
+  sound.score(s, delays);
   if (skill !== undefined && !s.cooldown[skill])
     notice(
       s.enemies.some((e) => e.kind === 6 && !e.open)
@@ -583,8 +616,13 @@ function tick() {
   if (s.effects.some((e) => e.kind === fx.gate))
     notice("Gate cleared  ·  +25% HP");
   const chain = previous.enemies.find((e) => e.kind === 6)?.chain;
-  if (chain && chainStopped(chain, s.effects, s.dash))
-    cancelUntil = s.tick + fps;
+  if (chain && chainStopped(chain, s.effects, s.dash)) {
+    const counter = s.effects.findIndex((e) =>
+      chainStopped(chain, [e], s.dash),
+    );
+    cancelAt = s.tick + Math.round(delays[counter] * fps);
+    cancelUntil = cancelAt + fps;
+  }
   if (s.effects.some((e) => e.kind === fx.evade))
     notice("Perfect dodge · +8% HP · ½ cooldown", 1.3);
   if (s.effects.some((e) => e.kind === fx.reflect)) notice("Reflected", 1);
@@ -593,8 +631,13 @@ function tick() {
     else notice("Level " + s.level + "!");
     sound.chime();
   }
-  if (s.effects.some((e) => e.kind === fx.break)) brokenUntil = s.tick + fps;
-  if (tree.earn(s, seed) > 0) notice("Mastery up · +1 skill point", 2);
+  const levelled = tree.earn(s, seed) > 0;
+  if (s.effects.some((e) => e.kind === fx.rout && e.target > 0))
+    notice(
+      levelled ? "Pack scattered · Mastery up" : "Pack scattered · +4 run XP",
+      1.4,
+    );
+  else if (levelled) notice("Mastery up · +1 skill point", 2);
   hud();
   if (!s.hp) finish();
 }

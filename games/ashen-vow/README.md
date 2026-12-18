@@ -13,19 +13,29 @@ Tap a skill or press its number. **P** or **Escape** pauses the run. **M** toggl
 | 3 | Bolt | 9s | Strike the foe with the most health in range and every soaked target. A soaked primary target takes double damage. |
 | 4 | Bloom | 13s | Restore 40% of maximum health, block hits and reflect projectiles for two seconds. |
 
+## Scatter a formation
+
+A captain and three allies share one countdown. Time the right counter to scatter all four and earn **4 bonus run XP** on top of the kills. Other attacks can chip away at their health. If you miss the counter, the group strikes once, then leaves all four enemies open to your automatic riposte.
+
+| Warning | How to scatter the group |
+| --- | --- |
+| Pack leap | Wait for **Dash now**. Cut through the four wolves as they leap. |
+| Shield wall | Cast **Tide** during the windup to knock the ogre back through its followers. |
+| Lantern barrage | Have **Bloom** active when the shots land, or soak the group with **Tide** and cast **Bolt** before impact. |
+
 ## Break the three seals
 
 A gatekeeper’s guard reduces damage and protects the last point of each seal. Break one seal at a time while the boss is exposed. Try **Tide** during the Red Oni’s first slam, then tap **Bolt** within 0.6 seconds to land the lightning before your automatic counterstrike. Each cleared gate restores 25% of maximum health.
 
-On the second circuit, the pass catches a sunshower, fireflies light the ford and an aurora rises over the keep. The two sets of landscapes alternate as the fights get faster. Returning bosses call in reinforcements and start chaining attacks. When **×2** appears, match the first hit with the right skill to cancel both.
+When **×2** appears, match the first hit with the right skill to cancel both. If that skill is recharging, defend the first hit with another skill and watch for the second warning.
 
-| Gatekeeper | Region | Counter for ×2 |
-| --- | --- | --- |
-| Red Oni | Maple Pass | Interrupt the windup with Tide. |
-| River Spirit | Lantern Ford | Reflect the first shot with Bloom. |
-| Ashen Lord | Snow Keep | Dash just before the first hit lands. |
+| Gatekeeper | Region | Attack cycle on the first visit | Counter for ×2 |
+| --- | --- | --- | --- |
+| Red Oni | Maple Pass | Slam, Fire wave, Rush | Interrupt the windup with **Tide**. |
+| River Spirit | Lantern Ford | Spirit orb, Volley, Skyfall | Reflect the first shot with **Bloom**. Skyfall strikes from overhead. |
+| Ashen Lord | Snow Keep | Rush, Feint, Fire wave | **Dash** just before impact. During Feint, wait for the retreat and dodge the final lunge. |
 
-If that skill is recharging, defend the first hit with another skill and watch for the second warning.
+On the second circuit, the pass catches a sunshower, fireflies light the ford and an aurora rises over the keep. The two sets of landscapes alternate as the fights get faster. Returning bosses call in reinforcements, change their opening move and chain attacks more often.
 
 ## Build your swordsman
 
@@ -35,7 +45,7 @@ If that skill is recharging, defend the first hit with another skill and watch f
 
 ## Local saves
 
-Reload in the same browser to resume from a paused checkpoint. Mastery and your best distance are saved separately. Version 3 keeps your best distance from version 2, but version 2 road runs cannot resume. Clearing site data removes local progress.
+Reload in the same browser to resume from a paused checkpoint. The new road encounters use **journal version 4**. Runs saved in version 3 or earlier cannot resume because the same inputs now lead to different fights. Your **Mastery, talent choices and best distance** carry over in separate saves. Clearing site data removes local progress.
 
 ## Development
 
@@ -49,6 +59,8 @@ npm run build
 npm run serve
 ```
 
-The balance simulation compares seven play styles across the requested number of seeds, with a 30-minute limit per run. Rust advances combat at 30 ticks per second. TypeScript handles input, rendering, audio and saves. Checkpoints replay the seed, starting talents and input journal up to the saved tick. Bump the journal version in `sim.ts` when rules change enough to invalidate replays.
+The balance simulation compares ten play styles across the requested number of seeds, with a 30-minute limit per run. Use `idle`, `auto` and `casual` to check low-input play. Compare `spam`, `timed` and `trained` to see how timing and talents affect survival. Compare `optimized` with `pair` to test a Dash and Bloom build using all four skills or just those two. The `patient` and `counters` styles respond to formation and gatekeeper warnings with different builds.
 
-[Local game](http://127.0.0.1:4173/ashen-vow/) · [Characters and combat art](ART.md) · [Interface art](HUD_ART.md) · [Alternate landscapes](SEASONS.md)
+Rust advances combat at 30 ticks per second. TypeScript handles input, rendering, audio and saves. The renderer calculates when each strike reaches its target and shares those timings with the audio engine. Checkpoints replay the seed, starting talents and input journal up to the saved tick. Bump the journal version in `sim.ts` when rules change enough to invalidate replays.
+
+[Local game](http://127.0.0.1:4173/ashen-vow/) · [Characters and combat art](ART.md) · [Hero motion](MOTION_ART.md) · [Enemy animation](FOES_ART.md) · [Interface art](HUD_ART.md) · [Alternate landscapes](SEASONS.md)

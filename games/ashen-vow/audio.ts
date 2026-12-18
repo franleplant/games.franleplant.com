@@ -3,7 +3,8 @@ import {
   gameOutput,
   releaseGameAudio,
 } from "../../src/audio-session.ts";
-import { fps, fx, gate, move, type State } from "./sim.ts";
+import { fps, fx, gate, move, type Enemy, type State } from "./sim.ts";
+import { encounter } from "./prompts.ts";
 
 let context: AudioContext | undefined;
 let mix: DynamicsCompressorNode | undefined;
@@ -151,7 +152,7 @@ function music(s: State, boss: boolean, now: number) {
 
 // Alternate the sweep direction with the sword arm. The edge rings against
 // two inharmonic partials, then the weight of the strike lands underneath.
-function blade(combo: number, riposte: boolean, critical: boolean) {
+function blade(combo: number, riposte: boolean, critical: boolean, t: number) {
   const heavy = riposte || combo === 3;
   const up = combo === 2 && !riposte;
   const pitch = 0.92 + Math.random() * 0.16;
@@ -161,11 +162,10 @@ function blade(combo: number, riposte: boolean, critical: boolean) {
     up ? 7550 : 310,
     heavy ? 0.33 : 0.19,
     heavy ? 0.28 : 0.19,
-    0,
+    Math.max(0, t - (riposte ? 0.11 : 0.036)),
     "noise",
     up ? 0.04 : 0.014,
   );
-  const t = riposte ? 0.016 : 0.032;
   note(2900 * pitch, 570, 0.078, heavy ? 0.31 : 0.21, t, "noise", 0.001);
   note(edge * 1.08, edge, heavy ? 0.43 : 0.22, heavy ? 0.048 : 0.03, t);
   note(edge * 2.42, edge * 2.31, 0.12, 0.019, t);
@@ -183,11 +183,11 @@ function blade(combo: number, riposte: boolean, critical: boolean) {
   }
 }
 
-function release(kind: number, boss: boolean, count: number) {
+function release(kind: number, boss: boolean, count: number, contact: number) {
   // Line the second transient up with the silhouette breaking into cinders.
-  const t = boss ? 0.43 : 0.22;
+  const t = contact + (boss ? 0.49 : kind === fx.tide ? 0.37 : 0.32);
   const weight = Math.min(count, 4);
-  note(boss ? 122 : 163, 48, boss ? 0.95 : 0.36, boss ? 0.18 : 0.085, 0.056);
+  note(boss ? 122 : 163, 48, boss ? 0.95 : 0.36, boss ? 0.18 : 0.085, contact);
   note(1150, 280, 0.43, 0.12 + 0.036 * weight, t, "noise", 0.012);
   if (boss) {
     bell(146.83, 0.084, t);
@@ -207,104 +207,191 @@ function release(kind: number, boss: boolean, count: number) {
   }
 }
 
-export function score(s: State) {
-  if (!context || context.state !== "running") return;
-  const boss = s.enemies.find((e) => e.kind === 6);
-  music(s, !!boss, context.currentTime);
-  // Windups are decremented once on their first tick. Cue the attack and
-  // the dodge window separately so a parry cancels the second warning.
-  if (boss && boss.tell > 0) {
-    if (boss.tell === boss.windup - 1) {
-      const ranged =
-        boss.move === move.orb ||
-        boss.move === move.volley ||
-        boss.move === move.wave;
-      const f = ranged ? 262 : 131;
-      note(f * 0.72, f * 1.22, 0.69, 0.09, 0, "triangle", 0.095);
-      note(f, f * 1.52, 0.63, 0.058, 0.037, "sine", 0.09);
-      note(390, 2300, 0.61, 0.17, 0, "noise", 0.19);
-    }
-    if (boss.tell === 15) {
-      note(680, 410, 0.24, 0.052);
-      note(1510, 410, 0.14, 0.23, 0, "noise");
+// Only the captain sounds the warning. Later cues follow the live countdown,
+// so an interrupted attack never plays a stray lunge or dodge prompt.
+function warning(e: Enemy) {
+  const first = e.tell === e.windup - 1;
+  if (first) {
+    switch (e.move) {
+      case move.howl:
+        note(307, 587, 0.74, 0.062, 0, "triangle", 0.18);
+        note(455, 830, 0.58, 0.032, 0.092, "sine", 0.13);
+        break;
+      case move.wall:
+        for (const t of [0, 0.144]) {
+          note(201, 72, 0.31, 0.105, t, "triangle");
+          note(1430, 329, 0.16, 0.19, t, "noise");
+        }
+        break;
+      case move.barrage:
+        for (const [i, f] of [660, 880, 1175].entries())
+          note(f, f * 0.98, 0.54, 0.042, i * 0.095);
+        break;
+      case move.rain:
+        // The falling whistle follows the mark over the runner.
+        note(1397, 698, 0.66, 0.045, 0, "sine", 0.076);
+        note(1865, 930, 0.62, 0.031, 0.097, "sine", 0.09);
+        note(4100, 580, 0.71, 0.119, 0, "noise", 0.17);
+        break;
+      case move.feint:
+        note(420, 3380, 0.37, 0.16, 0, "noise", 0.09);
+        note(208, 329, 0.46, 0.069, 0, "triangle", 0.07);
+        break;
+      default: {
+        const f =
+          e.move === move.orb || e.move === move.volley || e.move === move.wave
+            ? 262
+            : 131;
+        note(f * 0.72, f * 1.22, 0.69, 0.09, 0, "triangle", 0.095);
+        note(f, f * 1.52, 0.63, 0.058, 0.037, "sine", 0.09);
+        note(390, 2300, 0.61, 0.17, 0, "noise", 0.19);
+      }
     }
   }
+  if (e.move === move.feint && e.tell === 25)
+    note(3200, 490, 0.29, 0.16, 0, "noise", 0.018);
+  if (e.tell === 15 && (e.kind === 6 || e.move === move.howl)) {
+    note(680, 410, 0.24, 0.052);
+    note(1510, 410, 0.14, 0.23, 0, "noise");
+  }
+}
+
+function scatter(captain: number) {
+  // Resolve the howl, the ogre's drum or the lanterns' ascending bells.
+  if (captain === 2) note(587, 1175, 0.39, 0.047, 0, "triangle", 0.036);
+  else if (captain === 4) {
+    note(225, 62, 0.47, 0.11);
+    note(1680, 210, 0.26, 0.23, 0, "noise");
+  } else bell(1320, 0.047);
+}
+
+export function score(s: State, delays: readonly number[] = []) {
+  if (!context || context.state !== "running") return;
+  const lead = encounter(s.enemies);
+  music(s, lead?.kind === 6, context.currentTime);
+  if (lead?.tell) warning(lead);
   if (!s.effects.length) return;
-  // A whole pack can be struck at once. Preserve criticals and boss kills
-  // from any target, but play each action and the release only once.
-  const kinds = new Set<number>();
+
+  // The renderer resolves travel and overlaps in effect order. Use the first
+  // contact per action, plus a single tail for the far side of a sweep.
+  const contacts = new Map<number, number>();
   let deaths = 0,
     killedBy = 0,
     bossKill = false,
     critical = false,
     hurt = false;
-  for (const e of s.effects) {
-    kinds.add(e.kind);
-    if (e.target < 0 && e.kind !== fx.banish) {
-      deaths++;
-      killedBy = e.kind;
-      if (e.target === -6) bossKill = true;
+  let releaseAt = Infinity,
+    bladeAt = Infinity,
+    lastBlade = 0,
+    lastCastHit = 0;
+  let captain = 0,
+    falling = 0;
+  for (const [i, e] of s.effects.entries()) {
+    const t = delays[i] ?? 0;
+    const k = e.kind;
+    if (k === fx.rout) {
+      if (e.target > 0) captain = e.target;
+      else falling++;
+      continue;
     }
-    if (e.kind === fx.hit && e.damage) hurt = true;
-    if (
-      e.damage < 0 &&
-      (e.kind === fx.cut || e.kind === fx.finish || e.kind === fx.riposte)
-    )
-      critical = true;
+    contacts.set(k, Math.min(t, contacts.get(k) ?? Infinity));
+    if (k === fx.dash || k === fx.tide || k === fx.bolt)
+      lastCastHit = Math.max(t, lastCastHit);
+    if (e.target < 0 && k !== fx.banish) {
+      deaths++;
+      if (e.target === -6) bossKill = true;
+      if (e.target === -6 || (!bossKill && t < releaseAt)) {
+        killedBy = k;
+        releaseAt = t;
+      }
+    }
+    if (k === fx.hit && e.damage) hurt = true;
+    if (k === fx.cut || k === fx.finish || k === fx.riposte) {
+      bladeAt = Math.min(t, bladeAt);
+      lastBlade = Math.max(t, lastBlade);
+      if (e.damage < 0) critical = true;
+    }
   }
-  if (kinds.has(fx.cut) || kinds.has(fx.finish) || kinds.has(fx.riposte))
-    blade(s.combo, kinds.has(fx.riposte), critical);
+  if (captain) scatter(captain);
+  // The simulation staggers these deaths. Keep each one a short, dry tick.
+  if (falling) {
+    note(2620, 400, 0.093, 0.145, 0, "noise", 0.002);
+    note(falling > 1 ? 147 : 294, 98, 0.16, 0.059, 0, "triangle");
+  }
+  if (bladeAt < Infinity) {
+    blade(s.combo, contacts.has(fx.riposte), critical, bladeAt);
+    if (lastBlade - bladeAt > 0.045)
+      note(3800, 480, 0.105, 0.14, lastBlade, "noise");
+  }
 
-  if (kinds.has(fx.dash)) {
-    note(5700, 145, 0.55, 0.27, 0, "noise", 0.019);
-    note(235, 45, 0.44, 0.14, 0.016, "triangle");
-    note(730, 4100, 0.34, 0.16, 0.095, "noise", 0.081);
+  for (const [kind, t] of contacts) {
+    switch (kind) {
+      case fx.dash:
+        note(5700, 145, 0.44, 0.23, 0, "noise", 0.056);
+        note(235, 45, 0.39, 0.13, t, "triangle");
+        note(1990, 1380, 0.22, 0.031, t);
+        if (lastCastHit - t > 0.06)
+          note(3600, 580, 0.13, 0.16, lastCastHit, "noise");
+        // A light return sweep and a landing, separate from the first cut.
+        note(720, 4100, 0.24, 0.13, 0.318, "noise", 0.063);
+        note(166, 67, 0.16, 0.06, 0.465, "triangle");
+        break;
+      case fx.tide:
+        note(425, 5250, 0.72, 0.24, 0, "noise", 0.075);
+        note(2650, 280, 0.69, 0.19, t, "noise", 0.027);
+        note(177, 94, 0.55, 0.085, t);
+        if (lastCastHit - t > 0.06)
+          note(760, 2840, 0.29, 0.13, lastCastHit, "noise", 0.039);
+        break;
+      case fx.bolt:
+        note(490, 4300, 0.18, 0.117, 0, "noise", 0.098);
+        for (const strike of [t, t + 0.033, Math.max(t + 0.061, lastCastHit)])
+          note(7400, 390, 0.21, 0.25, strike, "noise", 0.002);
+        note(183, 37, 0.79, 0.17, t, "triangle");
+        note(820, 110, 0.7, 0.22, t + 0.073, "noise");
+        break;
+      case fx.bloom:
+        note(820, 3520, 0.92, 0.1, 0, "noise", 0.35);
+        [440, 660, 880].forEach((f, i) => bell(f, 0.039, i * 0.081));
+        break;
+      case fx.ember:
+        note(880, 320, 0.18, 0.028);
+        note(2100, 510, 0.19, 0.105, t, "noise");
+        break;
+      case fx.parry:
+        note(5600, 1700, 0.12, 0.22, t, "noise", 0.001);
+        bell(1174.66, 0.062, t);
+        break;
+      case fx.evade:
+        if (!captain) {
+          note(3800, 450, 0.31, 0.21, t, "noise", 0.046);
+          note(587, 1175, 0.38, 0.051, t + 0.028, "sine", 0.067);
+        }
+        break;
+      case fx.reflect:
+        note(370, 1820, 0.22, 0.065, 0, "triangle", 0.063);
+        if (!captain) bell(880, 0.057, t);
+        else note(880, 660, 0.28, 0.037, t);
+        break;
+      case fx.hit:
+        if (hurt) {
+          note(205, 43, 0.32, 0.16, 0, "triangle");
+          note(760, 210, 0.28, 0.34, 0, "noise");
+        } else if (!contacts.has(fx.reflect)) {
+          note(660, 640, 0.27, 0.047);
+          note(1630, 740, 0.15, 0.13, 0, "noise");
+        }
+        break;
+      case fx.break:
+        note(145, 42, 0.75, 0.15, t);
+        note(3400, 310, 0.52, 0.31, t + 0.009, "noise");
+        for (const [i, f] of [1820, 2710, 1420, 2240].entries())
+          note(f, f * 0.92, 0.52, 0.037, t + 0.022 + i * 0.039);
+        break;
+      case fx.gate:
+        chime();
+        break;
+    }
   }
-  if (kinds.has(fx.tide)) {
-    note(425, 5250, 0.77, 0.24, 0, "noise", 0.19);
-    note(2650, 280, 0.69, 0.19, 0.18, "noise", 0.027);
-    note(177, 94, 0.55, 0.085, 0.15);
-  }
-  if (kinds.has(fx.bolt)) {
-    for (const t of [0, 0.033, 0.115])
-      note(7400, 390, 0.21, 0.27, t, "noise", 0.002);
-    note(183, 37, 0.79, 0.17, 0.029, "triangle");
-    note(820, 110, 0.7, 0.22, 0.14, "noise");
-  }
-  if (kinds.has(fx.bloom)) {
-    note(820, 3520, 0.92, 0.1, 0, "noise", 0.35);
-    [440, 660, 880].forEach((f, i) => bell(f, 0.039, i * 0.081));
-  }
-  if (kinds.has(fx.ember)) {
-    note(880, 320, 0.18, 0.028);
-    note(2100, 510, 0.19, 0.105, 0, "noise");
-  }
-  if (kinds.has(fx.parry)) {
-    note(5600, 1700, 0.12, 0.28, 0, "noise", 0.001);
-    bell(1174.66, 0.075);
-    note(1740, 1760, 0.54, 0.042, 0.018);
-  }
-  if (kinds.has(fx.evade)) {
-    note(3800, 450, 0.31, 0.21, 0, "noise", 0.046);
-    note(587, 1175, 0.38, 0.051, 0.028, "sine", 0.067);
-  }
-  if (kinds.has(fx.reflect)) {
-    note(370, 1820, 0.22, 0.065, 0, "triangle", 0.063);
-    bell(880, 0.057, 0.082);
-  }
-  if (hurt) {
-    note(205, 43, 0.32, 0.16, 0, "triangle");
-    note(760, 210, 0.28, 0.34, 0, "noise");
-  } else if (kinds.has(fx.hit) && !kinds.has(fx.reflect)) {
-    note(660, 640, 0.27, 0.047);
-    note(1630, 740, 0.15, 0.13, 0, "noise");
-  }
-  if (kinds.has(fx.break)) {
-    note(145, 42, 0.75, 0.15, 0.055);
-    note(3400, 310, 0.52, 0.31, 0.064, "noise");
-    for (const [i, f] of [1820, 2710, 1420, 2240].entries())
-      note(f, f * 0.92, 0.52, 0.037, 0.077 + i * 0.039);
-  }
-  if (deaths) release(killedBy, bossKill, deaths);
-  if (kinds.has(fx.gate)) chime();
+  if (deaths) release(killedBy, bossKill, deaths, releaseAt);
 }

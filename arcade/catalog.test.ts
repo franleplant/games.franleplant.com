@@ -50,19 +50,31 @@ test("New games appear first and each game has one card", () => {
 test("the story campaigns lead the gallery in sitemap order, prioritizing the first row", () => {
   const games = [
     "far-choir",
+    "stormline",
     "petal-keep",
     "velvet-hour",
     "wake-riot",
     "whales-of-vesper",
     "trestle-tide",
     "redline-meridian",
+    "ashen-vow",
     "cinderwake",
   ].map((slug) => readGame(slug, details));
   const { latest, more } = shelves(games);
   const html = library(games);
   const links = Array.from(html.matchAll(/class="(?:card|cover)" id="([^"]+)"/g), ([, id]) => id);
-  const stories = ["redline-meridian", "velvet-hour", "whales-of-vesper", "far-choir"];
+  const stories = [
+    "ashen-vow",
+    "stormline",
+    "redline-meridian",
+    "velvet-hour",
+    "whales-of-vesper",
+    "far-choir",
+  ];
   assert.deepEqual(links.slice(0, stories.length), stories);
+  for (const slug of stories) {
+    assert.ok(html.includes(`class="cover" id="${slug}" href="${slug}/"`));
+  }
   assert.deepEqual(
     links,
     [...latest, ...more].map(({ slug }) => slug),

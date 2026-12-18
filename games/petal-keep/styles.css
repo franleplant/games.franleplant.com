@@ -574,6 +574,17 @@ dialog .round,
 .option.sell.callout {
   background: #fa8a70;
 }
+.option.haste:not(.short) {
+  background: linear-gradient(#edffff, #96deff);
+  color: #13335d;
+}
+.option.haste small {
+  color: #1a4163;
+}
+.option.power small,
+.option.haste small {
+  font-variant-numeric: tabular-nums;
+}
 .option.short {
   background: #acc4b5;
   box-shadow:

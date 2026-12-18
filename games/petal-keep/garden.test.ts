@@ -1,6 +1,17 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { Garden, Trail, dist, stages, validPlan, type Kind, type Shot } from "./garden.ts";
+import {
+  Garden,
+  Trail,
+  dist,
+  stages,
+  upgrade,
+  nextPrice,
+  refund,
+  validPlan,
+  type Kind,
+  type Shot,
+} from "./garden.ts";
 
 test("a mid-wave save keeps spawn timing, plant cooldowns, enemies and gusts", () => {
   const g = new Garden();
@@ -368,6 +379,123 @@ test("a Crown needs a specialization, adds half power, and can be sold only once
   assert.equal(g.state.cash, 471);
   assert.ok(!g.sell(1));
 });
+test("Endless crowns grow independently and return 80% of every purchase when sold", () => {
+  const game = new Garden();
+  game.state.wave = game.goal + 1;
+  game.state.cash = 1000;
+  const crown = { kind: 0, tier: 1, crown: true } as const;
+  for (const i of [0, 1]) {
+    assert.ok(game.buy(i, { kind: 0, tier: 0 }));
+    assert.ok(game.buy(i, { kind: 0, tier: 1 }));
+    assert.ok(game.buy(i, crown));
+  }
+  assert.equal(game.state.cash, 510);
+  assert.ok(game.choose(2));
+  const copy = Garden.resume(JSON.parse(JSON.stringify(game.snapshot())))!;
+  const power = upgrade(crown, "powerRank");
+  const both = upgrade(power, "speedRank");
+  assert.equal(nextPrice(crown), 120);
+  assert.ok(copy.buy(0, power));
+  assert.equal(nextPrice(power), 150);
+  assert.ok(copy.buy(0, both));
+  assert.ok(copy.buy(0, upgrade(both, "powerRank")));
+  const third = copy.state.beds[0]!;
+  assert.equal(nextPrice(third), 210);
+  assert.equal(nextPrice(copy.state.beds[1]!), 120);
+  assert.equal(copy.state.cash, 60);
+  assert.ok(!copy.buy(0, upgrade(third, "speedRank")));
+  assert.equal(copy.state.cash, 60);
+  assert.equal(refund(third), 556);
+  assert.ok(copy.sell(0));
+  assert.equal(copy.state.cash, 616);
+});
+test("crown ranks reject skipped levels, respecs, malformed saves and non-Endless purchases", () => {
+  const crown = { kind: 0, tier: 2, crown: true } as const;
+  for (const night of [false, true]) {
+    const game = new Garden(4, undefined, night);
+    game.state.wave = game.goal;
+    game.state.beds[0] = crown;
+    const power = upgrade(crown, "powerRank");
+    assert.ok(!game.buy(0, power));
+    game.state.beds[0] = power;
+    assert.ok(!validPlan(game.state));
+  }
+  const game = new Garden();
+  game.state.wave = game.goal + 1;
+  game.state.cash = 4000;
+  const power = upgrade(crown, "powerRank");
+  assert.ok(!game.buy(0, power));
+  game.state.beds[0] = { kind: 0, tier: 2 };
+  assert.ok(!game.buy(0, power));
+  assert.ok(game.buy(0, crown));
+  assert.ok(!game.buy(0, upgrade(power, "powerRank")));
+  assert.ok(game.buy(0, power));
+  assert.ok(!game.buy(0, power));
+  assert.ok(!game.buy(0, { ...crown, speedRank: 2 }));
+  assert.ok(!game.buy(0, { ...power, tier: 1, speedRank: 1 }));
+  assert.ok(!game.buy(0, { ...power, kind: 1, speedRank: 1 }));
+  for (const speedRank of [-1, 0, 1.5, NaN, Number.MAX_SAFE_INTEGER]) {
+    const bad = { ...power, speedRank };
+    assert.ok(!game.buy(0, bad));
+    assert.ok(!validPlan({ ...game.state, beds: game.state.beds.with(0, bad) }));
+  }
+  assert.ok(
+    !validPlan({
+      ...game.state,
+      beds: game.state.beds.with(0, { kind: 0, tier: 0, powerRank: 1 }),
+    }),
+  );
+});
+test("Endless purchases improve actual damage and fire rate without resetting volleys or cooldown", () => {
+  const { game, fire } = practice(0, 1);
+  game.state.wave = game.goal + 1;
+  game.state.cash = 1200;
+  const crown = { kind: 0, tier: 1, crown: true } as const;
+  assert.ok(game.buy(0, crown));
+  assert.equal(fire().damage, 33);
+  const power = upgrade(crown, "powerRank");
+  assert.ok(game.buy(0, power));
+  assert.ok(Math.abs(fire().damage - 42.9) < 1e-6);
+  const cooldown = game.cooldown[0];
+  const both = upgrade(power, "speedRank");
+  assert.ok(game.buy(0, both));
+  const copy = Garden.resume(JSON.parse(JSON.stringify(game.snapshot())))!;
+  assert.deepEqual(copy.state.beds[0], both);
+  assert.equal(copy.snapshot().volleys[0], 2);
+  assert.ok(Math.abs(copy.cooldown[0] - cooldown / 1.2) < 1e-6);
+  assert.ok(Math.abs(copy.period(both) - 0.44 / 1.2) < 1e-6);
+});
+test("rapid frost allows movement between freezes and rapid Wildfire still burns", () => {
+  const frost = practice(1, 1);
+  frost.game.state.wave = frost.game.goal + 1;
+  frost.game.state.beds[0] = { kind: 1, tier: 1, crown: true, speedRank: 30 };
+  frost.bug.speed = 1;
+  for (let i = 0; i < 3; i++) frost.fire();
+  assert.ok(frost.bug.frozen > 0);
+  const copy = Garden.resume(JSON.parse(JSON.stringify(frost.game.snapshot())))!;
+  for (let i = 0; i < 60; i++) copy.step(1 / 60);
+  assert.ok(copy.enemies[0].distance > frost.bug.distance);
+  const fire = practice(2, 1);
+  fire.game.state.wave = fire.game.goal + 1;
+  fire.game.state.beds[0] = { kind: 2, tier: 1, crown: true, powerRank: 1, speedRank: 12 };
+  fire.fire();
+  for (let i = 0; i < 31; i++) fire.game.step(1 / 60);
+  assert.equal(fire.game.snapshot().volleys[0], 2);
+  assert.ok(Math.abs(fire.bug.hp - (1000 - 2 * 54 * 1.3 - 5 * 1.3)) < 1e-6);
+});
+test("Speed stacked with blessings and Super Bloom can exceed one shot per tick", () => {
+  const { game, bug } = practice(0, 1);
+  game.state.wave = game.goal + 10;
+  game.state.gifts = [3, 3, 3, 3];
+  const twin = { kind: 0, tier: 1, crown: true, speedRank: 40 } as const;
+  game.state.beds[0] = twin;
+  game.bloomTime = 4;
+  game.cooldown[0] = 0;
+  bug.hp = 10000;
+  for (let i = 0; i < 60; i++) game.step(1 / 60);
+  assert.equal(game.snapshot().volleys[0], Math.ceil(2 / game.period(twin)));
+});
+
 test("menders heal neighbors but never revive a fallen beetle, Gust cancels a stag charge", () => {
   const { game, bug } = practice(0, 0, 4);
   const [, ally, fallen, stag] = game.enemies;

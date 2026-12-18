@@ -1,5 +1,15 @@
 import * as T from "three";
-import { Garden, dist, type Effect, type Point, type Plant, bugs, boss } from "./garden.ts";
+import {
+  Garden,
+  rank,
+  nextPrice,
+  dist,
+  type Effect,
+  type Point,
+  type Plant,
+  bugs,
+  boss,
+} from "./garden.ts";
 import { paintShot, paintStatus, bloom } from "./effects.ts";
 import { island, bed, flower, enemy, themes, accent } from "./models.ts";
 
@@ -286,7 +296,13 @@ export class View {
       mark.scale.setScalar(hint ? 1.23 + 0.17 * Math.sin(t * 5) : 1);
       mark.position.y += hint ? 0.14 + 0.105 * Math.sin(t * 5) : 0;
       let p = this.plants[i];
-      const key = plant ? plant.kind * 3 + plant.tier + (plant.crown ? 9 : 0) : -1;
+      const key = plant
+        ? plant.kind * 3 +
+          plant.tier +
+          (plant.crown ? 9 : 0) +
+          (plant.powerRank ? 18 : 0) +
+          (plant.speedRank ? 36 : 0)
+        : -1;
       if (p && p.key !== key) {
         dispose(p.group);
         p = this.plants[i] = null;
@@ -461,6 +477,38 @@ export class View {
       );
     }
     const project = (pos: Point, h: number) => this.project(pos, h);
+    if (!this.demo && g.endless && (g.phase === "plan" || preview)) {
+      c.save();
+      const font = Math.max(11, Math.min(16, u * 0.32));
+      c.font = font + 'px "Changa One", sans-serif';
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      g.state.beds.forEach((p, i) => {
+        if (!p?.crown) return;
+        const canBuy = g.state.cash >= nextPrice(p);
+        const level = rank(p);
+        if (!level && !canBuy) return;
+        const [x, y] = project(g.map.plots[i], 0.16);
+        const text = level ? "+" + level : "";
+        const width = c.measureText(text).width + (canBuy ? font : 0) + font * 0.8;
+        c.beginPath();
+        c.roundRect(x - width / 2, y - font * 0.72, width, font * 1.44, font);
+        c.fillStyle = "#153730";
+        c.fill();
+        c.strokeStyle = canBuy ? "#ffda50" : "#83c6b3";
+        c.lineWidth = 1.5;
+        c.stroke();
+        c.fillStyle = "#fff2bc";
+        c.fillText(text, x - (canBuy ? font * 0.48 : 0), y + 1);
+        if (canBuy) {
+          const a = x + width / 2 - font * 0.9;
+          line([a - font * 0.29, y], [a, y - font * 0.32], 2, "#ffe755");
+          line([a + font * 0.29, y], [a, y - font * 0.32], 2, "#ffe755");
+          line([a, y - font * 0.29], [a, y + font * 0.3], 2, "#ffe755");
+        }
+      });
+      c.restore();
+    }
     const labels: Point[] = [];
     for (const fx of this.effects) {
       const e = fx.event,

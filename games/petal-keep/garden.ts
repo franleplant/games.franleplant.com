@@ -278,7 +278,13 @@ export class Trail {
 }
 
 export type Kind = 0 | 1 | 2;
-export type Plant = { kind: Kind; tier: Kind; crown?: boolean };
+export type Plant = {
+  kind: Kind;
+  tier: Kind;
+  crown?: boolean;
+  powerRank?: number;
+  speedRank?: number;
+};
 export const flowers = [
   [
     {
@@ -380,17 +386,53 @@ export const flowers = [
 export const types: Kind[] = [0, 1, 2];
 export const crownPrice = 125;
 export const bloomPrice = 160;
-export function stats({ kind, tier, crown }: Plant) {
-  const base = flowers[kind][tier];
-  return crown
-    ? { ...base, name: "Crown", text: "+50% damage", power: base.power * 1.5, price: crownPrice }
-    : base;
+export const rank = (p: Plant) => (p.powerRank ?? 0) + (p.speedRank ?? 0);
+export const firstPrice = 120;
+export const priceStep = 30;
+export const nextPrice = (p: Plant) => firstPrice + rank(p) * priceStep;
+const spent = (p: Plant) => rank(p) * (firstPrice + ((rank(p) - 1) * priceStep) / 2);
+export function upgrade(p: Plant, stat: "powerRank" | "speedRank"): Plant {
+  return { ...p, [stat]: (p[stat] ?? 0) + 1 };
+}
+function validRanks(p: Plant, endless: boolean) {
+  if (p.powerRank === undefined && p.speedRank === undefined) return true;
+  if (!endless || !p.crown || !p.tier) return false;
+  return (
+    [p.powerRank, p.speedRank].every(
+      (n) => n === undefined || (Number.isSafeInteger(n) && n > 0),
+    ) && Number.isSafeInteger(spent(p))
+  );
+}
+function nextRank(old: Plant, p: Plant) {
+  return (
+    old.crown &&
+    old.kind === p.kind &&
+    old.tier === p.tier &&
+    rank(p) === rank(old) + 1 &&
+    (p.powerRank ?? 0) >= (old.powerRank ?? 0) &&
+    (p.speedRank ?? 0) >= (old.speedRank ?? 0)
+  );
+}
+const powerFactor = (p: Plant) => 1 + 0.3 * (p.powerRank ?? 0);
+const firePeriod = (p: Plant) => flowers[p.kind][p.tier].period / (1 + 0.2 * (p.speedRank ?? 0));
+export function stats(p: Plant) {
+  const base = flowers[p.kind][p.tier];
+  if (!p.crown) return base;
+  return {
+    ...base,
+    name: "Crown",
+    text: "+50% damage",
+    power: base.power * 1.5 * powerFactor(p),
+    period: firePeriod(p),
+    price: crownPrice,
+  };
 }
 export const refund = (p: Plant) =>
   Math.floor(
     (flowers[p.kind][0].price +
       (p.tier ? flowers[p.kind][p.tier].price : 0) +
-      (p.crown ? crownPrice : 0)) *
+      (p.crown ? crownPrice : 0) +
+      spent(p)) *
       0.8,
   );
 
@@ -416,6 +458,7 @@ export type Bug = {
   push: number;
   ice: number;
   frozen: number;
+  thaw?: number;
   burn: number;
   ember: number;
   flash: number;
@@ -478,7 +521,8 @@ export function validPlan(value: unknown): value is Plan {
         (p &&
           types.includes(p.kind) &&
           types.includes(p.tier) &&
-          (p.crown === undefined || (p.crown === true && p.tier !== 0))),
+          (p.crown === undefined || (p.crown === true && p.tier !== 0)) &&
+          validRanks(p, !night && wave > stages[stage].waves)),
     )
   );
 }
@@ -581,6 +625,7 @@ export class Garden {
             e.push,
             e.ice,
             e.frozen,
+            e.thaw ?? 0,
             e.burn,
             e.ember,
             e.flash,
@@ -629,7 +674,12 @@ export class Garden {
     return this.state.gifts?.reduce((n, i) => n + Number(i === id), 0) ?? 0;
   }
   range(plant: Plant) {
-    return stats(plant).range + 0.6 * this.bonus(2) - (this.trial === 7 ? 0.45 : 0);
+    return (
+      flowers[plant.kind][plant.tier].range + 0.6 * this.bonus(2) - (this.trial === 7 ? 0.45 : 0)
+    );
+  }
+  period(plant: Plant) {
+    return firePeriod(plant) / (1 + 0.2 * this.bonus(3));
   }
   strength(plot: number, plant: Plant) {
     return (
@@ -677,16 +727,22 @@ export class Garden {
   buy(i: number, p: Plant) {
     const old = this.state.beds[i];
     if (this.phase === "lost" || this.phase === "won" || old === undefined) return false;
-    if (p.crown) {
+    if (!validRanks(p, this.endless)) return false;
+    if (rank(p)) {
+      if (!old || !nextRank(old, p)) return false;
+    } else if (p.crown) {
       if (!this.crowns || !old?.tier || old.crown || p.kind !== old.kind || p.tier !== old.tier)
         return false;
     } else if (old ? old.tier !== 0 || old.kind !== p.kind || p.tier === 0 : p.tier !== 0)
       return false;
-    const cost = stats(p).price;
+    const cost = old?.crown ? nextPrice(old) : stats(p).price;
     if (cost > this.state.cash) return false;
     this.state.cash -= cost;
     this.state.beds[i] = { ...p };
-    this.volleys[i] = 0;
+    if (old?.crown) {
+      // Preserve attack progress, including the third-shot freeze, through a rank-up.
+      if (this.cooldown[i] > 0) this.cooldown[i] *= this.period(p) / this.period(old);
+    } else this.volleys[i] = 0;
     const links = this.state.beds.flatMap((_, j) => (this.pair(i, j, p.kind) ? [j] : []));
     this.emit({ type: "bloom", plot: i, kind: p.kind, links });
     return true;
@@ -877,15 +933,20 @@ export class Garden {
           b.chill = chill;
         }
         b.ice = Math.max(b.ice, tier ? 10 : 6);
-        if (burst) b.frozen = boss(b.kind) ? 0.25 : 0.7;
+        // Even overlapping rapid-fire Frostbells must let enemies move between freezes.
+        if (burst && !this.endless) b.frozen = boss(b.kind) ? 0.25 : 0.7;
+        else if (burst && !b.thaw) {
+          b.frozen = Math.max(b.frozen, boss(b.kind) ? 0.25 : 0.7);
+          b.thaw = b.frozen + 0.45;
+        }
       } else if (b.ice) {
         damage += b.ice + 60 * this.bonus(4) + (this.trial === 5 ? 35 : 0);
         b.ice = 0;
         shot.shatters.push(b.pos);
       }
       if (kind === 2 && tier === 1) {
-        b.burn = 1;
-        b.ember = 5 * boost;
+        if (!this.endless || !b.burn) b.burn = 1;
+        b.ember = 5 * boost * powerFactor(plant);
       }
       shot.hits++;
       shot.damage += damage;
@@ -929,6 +990,18 @@ export class Garden {
     }
     this.emit(shot);
   }
+  private target(plot: number, range: number) {
+    let target: Bug | undefined;
+    for (const b of this.enemies) {
+      if (
+        b.hp > 0 &&
+        (!target || b.distance > target.distance) &&
+        dist(this.map.plots[plot], b.pos) <= range
+      )
+        target = b;
+    }
+    return target;
+  }
   step(dt: number) {
     if (this.phase !== "battle") return;
     this.spawnIn -= dt;
@@ -944,6 +1017,7 @@ export class Garden {
       b.cold = Math.max(0, b.cold - dt);
       if (!b.cold) b.ice = 0;
       b.frozen = Math.max(0, b.frozen - dt);
+      if (b.thaw) b.thaw = Math.max(0, b.thaw - dt);
       if (b.burn > 0) {
         const before = b.burn;
         b.burn = Math.max(0, b.burn - dt);
@@ -965,23 +1039,22 @@ export class Garden {
         this.emit({ type: "leak", point: b.pos, count: bugs[b.kind].harm });
       }
     }
+    const elapsed = dt * (this.bloomTime > 0 ? 2 : 1);
     for (let i = 0; i < beds.length; i++) {
-      this.cooldown[i] -= dt * (this.bloomTime > 0 ? 2 : 1);
+      this.cooldown[i] -= elapsed;
       const p = beds[i];
       if (!p || this.cooldown[i] > 0) continue;
-      const s = stats(p);
-      let target: Bug | undefined;
-      for (const b of this.enemies) {
-        if (
-          b.hp > 0 &&
-          (!target || b.distance > target.distance) &&
-          dist(this.map.plots[i], b.pos) <= this.range(p)
-        )
-          target = b;
+      const range = this.range(p);
+      const period = this.period(p);
+      // Quick bloom and Speed can combine to fire multiple times in one simulation tick.
+      // Bound work on malformed saves and never bank shots while a lane is empty.
+      this.cooldown[i] = Math.max(this.cooldown[i], -(p.speedRank ? elapsed : dt));
+      for (let shot = 0; shot < 8 && this.cooldown[i] <= 0; shot++) {
+        const target = this.target(i, range);
+        if (!target) break;
+        this.cooldown[i] += period;
+        this.attack(i, p, target);
       }
-      if (!target) continue;
-      this.cooldown[i] = s.period / (1 + 0.2 * this.bonus(3)) + Math.max(-dt, this.cooldown[i]);
-      this.attack(i, p, target);
     }
     if (this.bloomTime > 0) this.bloomTime = Math.max(0, this.bloomTime - dt);
     this.enemies = this.enemies.filter((b) => b.hp > 0);

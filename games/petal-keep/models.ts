@@ -636,7 +636,9 @@ export function flower(p: Plant) {
         0,
         -j * 0.26,
       ]);
-      head.stone([j * 0.268, 1.03 - 0.05 * Math.abs(j), 0.125], [0.058, 0.078, 0.068], 0xfffac3);
+      const gem = j < 0 && p.powerRank ? 0xff502d : j > 0 && p.speedRank ? 0x2ddfff : 0xfffac3;
+      const r = gem === 0xfffac3 ? 0.058 : 0.096;
+      head.stone([j * 0.268, 1.03 - 0.05 * Math.abs(j), 0.125], [r, r + 0.02, r + 0.01], gem);
     }
   }
   const n = k === 0 ? 10 : k === 1 ? 6 : 5;

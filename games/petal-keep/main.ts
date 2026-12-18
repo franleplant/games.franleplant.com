@@ -9,6 +9,11 @@ import {
   bugs,
   types,
   stats,
+  rank,
+  upgrade,
+  nextPrice,
+  firstPrice,
+  priceStep,
   refund,
   type Plant,
   type Plan,
@@ -221,6 +226,12 @@ function shortTip() {
   if (wave === 1 && cash >= 50 && beds.filter(Boolean).length === 1)
     return ["Plant a neighbor", "Mix types on a bouncing +."];
   if (wave === 1) return ["Garden ready", "Flowers fire automatically."];
+  if (
+    game.endless &&
+    !beds.some((p) => p && rank(p)) &&
+    beds.some((p) => p?.crown && cash >= nextPrice(p))
+  )
+    return ["Grow your Crowns", "Select a Crown for Power or Speed."];
   if (game.season) return [game.season.name, game.season.tip];
   const incoming = game.lineup;
   if (incoming.includes("6")) return ["The Empress", "Hatches two broods · 8 hearts"];
@@ -341,30 +352,58 @@ function remaining() {
 function options() {
   const old = game.state.beds[cursor];
   if (!old) return types.map((kind) => ({ kind, tier: 0 }) as Plant | null);
+  if (old.crown && game.endless)
+    return [upgrade(old, "powerRank"), upgrade(old, "speedRank"), null];
   if (old.tier) return game.crowns && !old.crown ? [{ ...old, crown: true }, null] : [null];
   return [{ kind: old.kind, tier: 1 }, { kind: old.kind, tier: 2 }, null] as (Plant | null)[];
 }
+function damage(plant: Plant, multiplier = 1) {
+  return Math.round(stats(plant).power * multiplier * game.strength(cursor, plant));
+}
 function hitText(plant: Plant) {
-  const hit = Math.round(stats(plant).power * game.strength(cursor, plant));
+  const hit = damage(plant);
   return (plant.kind === 0 && plant.tier === 1 ? "2×" : "") + hit + " dmg";
+}
+function rate(plant: Plant) {
+  return Number((1 / game.period(plant)).toFixed(2));
+}
+function growthCard(old: Plant, plant: Plant) {
+  if (plant.powerRank !== old.powerRank) {
+    const center = plant.kind === 2 && plant.tier === 2;
+    const unit = plant.kind === 0 && plant.tier === 1 ? " per bolt" : center ? " center" : " dmg";
+    const hit = (p: Plant) => damage(p, center ? 1.5 : 1);
+    return {
+      name: "Power " + plant.powerRank,
+      text: hit(old) + " → " + hit(plant) + unit,
+      icon: "power",
+    };
+  }
+  return {
+    name: "Speed " + plant.speedRank,
+    text: rate(old) + " → " + rate(plant) + "/s",
+    icon: "haste",
+  };
+}
+function shopItem(old: Plant | null, plant: Plant) {
+  if (old?.crown && game.endless) return { ...growthCard(old, plant), price: nextPrice(old) };
+  const data = stats(plant);
+  const text =
+    plant.kind === 2 && plant.tier === 2 && !plant.crown
+      ? damage(plant, 1.5) + " at center"
+      : data.text;
+  return { name: data.name, price: data.price, icon: symbols[plant.kind], text };
 }
 function showShop() {
   const old = game.state.beds[cursor];
+  const growing = old?.crown && game.endless;
   const list = options();
   const cards = list.map((p, i) => {
-    const data = p ? stats(p) : null;
+    const data = p ? shopItem(old, p) : null;
     const blocked = !p && !game.canSell(cursor);
-    const label = data ? data.name : blocked ? "Keep" : sellCheck ? "Confirm" : "Sell";
-    const detail = data
-      ? p?.kind === 2 && p.tier === 2 && !p.crown
-        ? Math.round(data.power * 1.5 * game.strength(cursor, p)) + " at center"
-        : data.text
-      : blocked
-        ? "Last flower"
-        : sellCheck
-          ? "Sell flower?"
-          : "80% refund";
-    const pay = data ? data.price : "+" + refund(old!);
+    const label = data?.name ?? (blocked ? "Keep" : sellCheck ? "Confirm" : "Sell");
+    const detail =
+      data?.text ?? (blocked ? "Last flower" : sellCheck ? "Sell flower?" : "80% refund");
+    const pay = data?.price ?? "+" + refund(old!);
     const css = data
       ? data.price > game.state.cash
         ? " short"
@@ -375,17 +414,17 @@ function showShop() {
       "<kbd>" +
         (i + 1) +
         "</kbd>" +
-        (p ? icon(symbols[p.kind]) : "") +
+        (data ? icon(data.icon) : "") +
         '<span class="info"><b>' +
         label +
         "</b><small>" +
         detail +
         '</small></span><span class="price">' +
-        (p ? '<span class="damage">' + hitText(p) + "</span>" : "") +
+        (p && !growing ? '<span class="damage">' + hitText(p) + "</span>" : "") +
         icon("coin") +
         pay +
         "</span>",
-      "option" + css,
+      "option" + css + (growing && data ? " " + data.icon : ""),
       blocked ? "disabled" : "",
     );
   });
@@ -400,6 +439,7 @@ function showShop() {
   dock.innerHTML =
     '<section class="panel shop"><div class="shopHead"><b>' +
     (old ? stats({ ...old, crown: false }).name : "Plant a flower") +
+    (growing && rank(old) ? " +" + rank(old) : "") +
     '</b><span id="info"></span>' +
     action("close", icon("close"), "round", 'aria-label="Close plot"') +
     '</div><div class="options">' +
@@ -415,10 +455,12 @@ function updateChoice(n: number) {
   preview = opts[choice] ?? old;
   const info = byId("info");
   const linked = preview && game.linked(cursor, preview.kind);
-  const price = preview ? stats(preview).price : 0;
+  const growing = old?.crown && game.endless;
+  const price = growing ? nextPrice(old) : preview ? stats(preview).price : 0;
   const paused = game.phase === "battle" ? "Paused · " : "";
   let detail = "80% refund";
-  if (preview) {
+  if (growing) detail = "Power " + (old.powerRank ?? 0) + " · Speed " + (old.speedRank ?? 0);
+  else if (preview) {
     const range = game.range(preview);
     detail =
       (linked ? "+" + Math.round(game.linkBonus * 100) + "% · " : "") +
@@ -485,10 +527,18 @@ function buy(index: number) {
     history.push(snapshot);
     if (history.length > 32) history.shift();
     checkpoint();
+  } else currentGarden.save();
+  if (p && rank(p)) {
+    controls();
+    return;
   }
   const linked = p && game.linked(cursor, p.kind);
   cancelShop();
-  if (p?.crown) toast("Crowned! +50% damage", 1900);
+  if (p?.crown)
+    toast(
+      game.endless ? "Crowned! Select again for Power or Speed." : "Crowned! +50% damage",
+      2300,
+    );
   else if (linked)
     toast(
       "Pollinated! Nearby mixed flowers hit " + Math.round(game.linkBonus * 100) + "% harder.",
@@ -627,7 +677,11 @@ function popup(name: Modal) {
         ) +
         row(
           "leaf",
-          "In <strong>Endless</strong>, pick a blessing every three waves. After Gust, spend 160 coins on <strong>Bloom</strong> for 4 seconds of double fire. Press B or tap Bloom.",
+          `In <strong>Endless</strong>, select a Crown again for more <strong>Power</strong> or <strong>Speed</strong>. The first upgrade costs ${firstPrice} coins. Each purchase adds ${priceStep} to that flower’s next price. A gold arrow means you can afford an upgrade.`,
+        ) +
+        row(
+          "wind",
+          "Pick a blessing every three waves. After Gust, spend 160 coins on <strong>Bloom</strong> for 4 seconds of double fire. Press B or tap Bloom.",
         ) +
         row(
           "moon",

@@ -33,7 +33,7 @@ Both campaigns are designed for keyboard and mouse and also have touch controls.
 
 - [Bellbound](https://games.franleplant.com/bellbound/) takes you across six flooded gardens. Leap between islands, ring the bells and find hidden butterflies.
 - [Orbit Putt](https://games.franleplant.com/orbit-putt/) lets you bank shots, chip across gaps and collect stars on 12 floating mini golf courses.
-- [Petal Keep](https://games.franleplant.com/petal-keep/) has nine gardens and 75 campaign waves. Stop the Empress at Starfall Peak to unlock nine Moonrise trials. Each trial has a special rule, five waves and five hearts. Clear all nine for golden sails. In Endless, choose a blessing every three waves and spend coins on Crowns or Super Bloom.
+- [Petal Keep](https://games.franleplant.com/petal-keep/) has nine gardens and 75 campaign waves. Stop the Empress at Starfall Peak to unlock nine Moonrise trials. Each trial has a special rule, five waves and five hearts. Clear all nine for golden sails. In Endless, choose a blessing every three waves and spend coins on Crowns or Super Bloom. Select a crowned flower to keep upgrading Power or Speed. Upgrades start at 120 coins and rise by 30 per purchase on that flower.
 - [Banner Isles](https://games.franleplant.com/banner-isles/) lets you command a fleet against a rival captain.
 - [Bump Bay](https://games.franleplant.com/bump-bay/) lets two players share a room or one player practice against the computer.
 - [Lotus Leap](https://games.franleplant.com/lotus-leap/) has 24 ponds to solve.

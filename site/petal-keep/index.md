@@ -20,6 +20,6 @@ Tap a plot to plant or upgrade. Drag to rotate the garden. Tap Gust to push beet
 
 ## Tip
 
-Mix nearby flowers for bonus damage. Crown an upgraded flower from wave six in the later gardens. Clear Starfall Peak to unlock Moonrise.
+Mix nearby flowers for bonus damage. Crown an upgraded flower from wave six in later gardens. Clear Starfall Peak to unlock Moonrise. In Endless, select a Crown to keep raising Power or Speed. Each flower starts at 120 coins and costs 30 more per upgrade.
 
 [Franleplant Arcade](https://games.franleplant.com/) · [Game guide](https://games.franleplant.com/guides/#petal-keep)

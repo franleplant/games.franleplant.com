@@ -6,5 +6,5 @@
   "start": "Choose Play garden, select a plot marked + and plant a flower. Add a second type nearby and choose Send wave.",
   "keyboard": "Use arrows or WASD to move and Enter to select. Keys 1 to 3 buy flowers. Space sends the wave, G triggers Gust, B activates Bloom in Endless and P pauses.",
   "pointer": "Tap a plot to plant or upgrade. Drag to rotate the garden. Tap Gust to push beetles back once per wave.",
-  "tip": "Mix nearby flowers for bonus damage. Crown an upgraded flower from wave six in the later gardens. Clear Starfall Peak to unlock Moonrise."
+  "tip": "Mix nearby flowers for bonus damage. Crown an upgraded flower from wave six in later gardens. Clear Starfall Peak to unlock Moonrise. In Endless, select a Crown to keep raising Power or Speed. Each flower starts at 120 coins and costs 30 more per upgrade."
 }

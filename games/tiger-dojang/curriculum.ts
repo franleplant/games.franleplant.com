@@ -37,11 +37,25 @@ export function belt(i: number): Pair {
 }
 export const grade = (i: number, track: Track) =>
   i === 10 ? (track === "itf" ? "1 Dan" : "1 Poom / Dan") : 10 - i + " Gup";
-function fact(prompt: Pair, answer: Pair, wrong1: Pair, wrong2: Pair, why: Pair): Card {
-  return { prompt, answer, wrong: [wrong1, wrong2], why };
+function fact(
+  prompt: Pair,
+  answer: Pair,
+  wrong1: Pair,
+  wrong2: Pair,
+  why: Pair,
+  cue?: Card["cue"],
+): Card {
+  return { prompt, answer, wrong: [wrong1, wrong2], why, cue };
 }
 function count(prompt: Pair, n: number, a: number, b: number, why: Pair) {
-  return fact(prompt, same(String(n)), same(String(a)), same(String(b)), why);
+  return fact(
+    prompt,
+    same(String(n)),
+    same(String(a)),
+    same(String(b)),
+    why,
+    n <= 40 ? n : undefined,
+  );
 }
 
 const roots = [
@@ -51,6 +65,7 @@ const roots = [
     ["China", "China"],
     ["Japón", "Japan"],
     ["Por eso usamos palabras coreanas en clase.", "That’s why we hear Korean words in class."],
+    "korea",
   ),
   ...["Tae", "Kwon", "Do"].map((name, i) => {
     const parts: Pair[] = [
@@ -67,8 +82,16 @@ const roots = [
         "Tae es pie, kwon es puño y do es el camino. Aprendemos con el cuerpo y la mente.",
         "Tae is foot, kwon is fist and do is the way. We learn with body and mind.",
       ],
+      ["발", "주먹", "path"][i],
     );
   }),
+];
+const examples: Pair[] = [
+  ["Invitá a jugar a alguien nuevo.", "Invite a newcomer to play."],
+  ["Si contaste un punto de más, avisá.", "Speak up if you counted an extra point."],
+  ["Probá otra vez con una palabra difícil.", "Try a tricky word again."],
+  ["Cuando estés por gritar, respirá despacio.", "When you feel like yelling, take a slow breath."],
+  ["Si molestan a alguien, pedí ayuda.", "If someone is being picked on, get help."],
 ];
 const values = tenets.map((w, i) =>
   fact(
@@ -77,9 +100,10 @@ const values = tenets.map((w, i) =>
     tenets[(i + 1) % 5].answer,
     tenets[(i + 3) % 5].answer,
     [
-      `${w.prompt[0]} significa ${w.answer[0].toLowerCase()}. ${w.why[0]}`,
-      `${w.prompt[1]} means ${w.answer[1].toLowerCase()}. ${w.why[1]}`,
+      `${w.prompt[0]} significa ${w.answer[0].toLowerCase()}. ${examples[i][0]}`,
+      `${w.prompt[1]} means ${w.answer[1].toLowerCase()}. ${examples[i][1]}`,
     ],
+    w.ko,
   ),
 );
 const history = [
@@ -175,6 +199,7 @@ const beltFacts = symbols.map(([meaning, example], i) =>
     symbols[(i + 1) % 6][0],
     symbols[(i + 4) % 6][0],
     example,
+    { belt: i },
   ),
 );
 
@@ -291,41 +316,38 @@ const taegeuk: [string, Pair, Pair][] = [
   [
     "Sam",
     ["Fuego", "Fire"],
-    [
-      "Sam es tres. Imaginá el calor de tres llamas.",
-      "Sam means three. Picture the warmth of three flames.",
-    ],
+    ["Sam es tres. Imaginá el calor del fuego.", "Sam means three. Imagine the heat of a fire."],
   ],
   [
     "Sa",
     ["Trueno", "Thunder"],
     [
-      "Sa es cuatro. Imaginá cuatro truenos que suenan de golpe.",
-      "Sa means four. Imagine four sudden claps of thunder.",
+      "Sa es cuatro. Tras el relámpago, escuchás el trueno.",
+      "Sa means four. After the lightning, you hear thunder.",
     ],
   ],
   [
     "O",
     ["Viento", "Wind"],
     [
-      "O es cinco. El viento puede mover cinco hojas o un árbol entero.",
-      "O means five. Wind can move five leaves or an entire tree.",
+      "O es cinco. Fijate cómo el viento hace volar las hojas.",
+      "O means five. Watch the wind carry the leaves.",
     ],
   ],
   [
     "Yuk",
     ["Agua", "Water"],
     [
-      "Yuk es seis. Imaginá un río que fluye entre seis rocas.",
-      "Yuk means six. Imagine a river flowing around six rocks.",
+      "Yuk es seis. El agua del río corre entre las rocas.",
+      "Yuk means six. River water flows around the rocks.",
     ],
   ],
   [
     "Chil",
     ["Montaña", "Mountain"],
     [
-      "Chil es siete. Pensá en una montaña firme con siete picos.",
-      "Chil means seven. Picture a steady mountain with seven peaks.",
+      "Chil es siete. Imaginá la firmeza de una montaña.",
+      "Chil means seven. Picture a mountain standing tall.",
     ],
   ],
   [
@@ -387,6 +409,7 @@ function formCards(track: Track, i: number): Card[] {
         same(tul[i % 10][0]),
         same(tul[(i + 1) % 10][0]),
         story,
+        { rank: i },
       ),
       count(
         [`¿Cuántos movimientos tiene ${name}?`, `How many moves are in ${name}?`],
@@ -435,6 +458,7 @@ function formCards(track: Track, i: number): Card[] {
               "Il es uno y jang es capítulo. Es el primer capítulo de ocho.",
               "Il means one and jang means chapter. It’s the first chapter of eight.",
             ],
+            { nature: 0 },
           ),
         ];
   if (i === 10)
@@ -478,6 +502,7 @@ function formCards(track: Track, i: number): Card[] {
       taegeuk[(i - 1) % 8][1],
       taegeuk[(i + 1) % 8][1],
       story,
+      { nature: i - 2 },
     ),
     fact(
       [
@@ -488,6 +513,7 @@ function formCards(track: Track, i: number): Card[] {
       same(pattern(track, 2 + ((i - 1) % 8))),
       same(pattern(track, 2 + ((i + 1) % 8))),
       story,
+      { nature: i - 2 },
     ),
   ];
 }
@@ -528,6 +554,7 @@ const oath = [
       "Prometemos no usar mal el taekwondo. Buscá a una persona adulta de confianza.",
       "We promise to use taekwondo responsibly. Find a trusted adult.",
     ],
+    "호신술",
   ),
   fact(
     [
@@ -541,6 +568,7 @@ const oath = [
       "Cuando alguien queda afuera injustamente, invitalo a jugar.",
       "If someone is unfairly left out, invite them to play.",
     ],
+    "예의",
   ),
   fact(
     [
@@ -576,6 +604,7 @@ const application = [
     same("Ap chagi"),
     same("Ap seogi"),
     ["Arae indica abajo y makgi significa bloqueo.", "Arae means low and makgi means block."],
+    "아래",
   ),
   fact(
     ["¿Qué bloqueo alto aparece en I Jang?", "Which high block appears in I Jang?"],
@@ -586,6 +615,7 @@ const application = [
       "Eolgul significa cara. Esa pista te indica la altura.",
       "Eolgul means face. That tells you the height.",
     ],
+    "막기",
   ),
   fact(
     ["¿Qué posición se suma en Sam Jang?", "Which stance is introduced in Sam Jang?"],
@@ -596,6 +626,7 @@ const application = [
       "Dwit kubi es la posición atrasada. Recordá que dwi significa atrás.",
       "Dwit kubi is a back stance. Dwi means back.",
     ],
+    "뒷굽이",
   ),
   fact(
     ["¿Qué patada lateral se suma en Sa Jang?", "Which side kick appears in Sa Jang?"],
@@ -603,6 +634,7 @@ const application = [
     same("Dollyeo chagi"),
     same("Ap chagi"),
     ["Yeop significa costado y chagi significa patada.", "Yeop means side and chagi means kick."],
+    "옆차기",
   ),
   fact(
     [
@@ -613,6 +645,7 @@ const application = [
     body[1].answer,
     body[4].answer,
     body[5].why,
+    body[5].ko,
   ),
   fact(
     ["¿Qué patada circular aparece en Yuk Jang?", "Which turning kick appears in Yuk Jang?"],
@@ -620,6 +653,7 @@ const application = [
     same("Dwi chagi"),
     same("Ap chagi"),
     moves[3].why,
+    moves[3].ko,
   ),
   fact(
     [
@@ -630,6 +664,7 @@ const application = [
     same("Ap kubi"),
     same("Moa seogi"),
     kukkiTerms[9].why,
+    kukkiTerms[9].ko,
   ),
   fact(
     [
@@ -693,6 +728,7 @@ const etiquette = [
       "La cortesía se practica también cuando alguien necesita tiempo.",
       "Courtesy includes giving others time to learn.",
     ],
+    "예의",
   ),
   fact(
     ["¿Para qué saludamos al empezar?", "Why bow before class?"],
@@ -700,6 +736,7 @@ const etiquette = [
     ["Para sumar puntos", "To score points"],
     ["Para elegir rival", "To pick a partner"],
     ["El saludo nos recuerda que aprendemos juntos.", "A bow reminds us that we learn together."],
+    "경례",
   ),
   fact(
     [
@@ -710,6 +747,7 @@ const etiquette = [
     ["Culpo a mi rival", "Blame my opponent"],
     ["Grito el resultado", "Shout the score"],
     ["El autocontrol te ayuda a elegir cómo actuar.", "Self-control helps you choose how to act."],
+    "극기",
   ),
   fact(
     [
@@ -723,6 +761,7 @@ const etiquette = [
       "Las estrellas marcan tu práctica en el juego. Consultá el programa con tu profe.",
       "Stars track practice in this game. Ask your instructor about your syllabus.",
     ],
+    "심사",
   ),
 ];
 const olympics = [

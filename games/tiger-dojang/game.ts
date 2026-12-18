@@ -100,6 +100,7 @@ export function begin(mode: Mode) {
     seed: Math.floor(Math.random() * 4294967296),
     page: 0,
     listen: false,
+    pictures: undefined as boolean | undefined,
     shown: false,
     found: [] as number[],
     answers: [] as number[],

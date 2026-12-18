@@ -16,6 +16,7 @@ import {
 } from "./game.ts";
 import type { Card, Pair } from "./vocabulary.ts";
 import { badge, icon, ribbon } from "./art.ts";
+import { illustration, numeral, canGuessBySight } from "./illustrations.ts";
 import { say, silence, stop, ring } from "./sound.ts";
 
 const main = document.querySelector("main")!;
@@ -148,7 +149,7 @@ function menu() {
   const marks = stars(record());
   const info = [
     `${d.cards.length} ${t("fichas", "cards")}`,
-    t("Uní palabras", "Pair words"),
+    t("Uní dibujos", "Match pictures"),
     record()?.best !== undefined
       ? `${t("Récord", "Best")} ${record()?.best}/10`
       : t("10 preguntas", "10 questions"),
@@ -200,16 +201,28 @@ function next(text: string, action = "next") {
 function lesson(r: Run) {
   const cards = deck().cards,
     c = cards[r.page];
+  const drawing = illustration(c, true);
+  const isNumber = numeral(c) > 0;
+  const title = isNumber
+    ? t("Tocá las huellas en orden", "Tap the paw prints in order")
+    : c.ko
+      ? t("¿Qué significa?", "What does it mean?")
+      : t("Pensá la respuesta", "Think of the answer");
+  const reveal = t("Ver respuesta", "Show answer");
+  const answer = c.ko ? translations(c) : `<b class="fact">${local(c.answer)}</b>`;
+  const front = isNumber
+    ? drawing
+    : `<button class="cover" data-act="reveal" aria-label="${reveal}">${drawing || `<strong>?</strong> ${t("Tocá para descubrir", "Tap to reveal")}`}</button>`;
   return `${bar(r, cards.length)}
- <div class="flash">
- <small class="kicker">${c.ko ? t("¿Qué significa?", "What does it mean?") : t("Pensá la respuesta", "Think of the answer")}</small>
+ <div class="flash ${drawing ? "illustrated" : ""}">
+ <small class="kicker">${title}</small>
  ${c.ko ? term(c) : `<h3>${local(c.prompt)}</h3>`}
  <div class="reveal" aria-live="polite">
- ${r.shown ? `${c.ko ? translations(c) : `<b class="fact">${local(c.answer)}</b>`}<p>${local(c.why)}</p>` : `<button class="cover" data-act="reveal"><strong>?</strong> ${t("Tocá para descubrir", "Tap to reveal")}</button>`}
+ ${r.shown ? `<div class="answer ${isNumber ? "counting" : ""}">${drawing}<div>${answer}</div></div><p>${local(c.why)}</p>` : front}
  </div></div>
  <div class="row actions">
  <button class="circle" data-act="back" aria-label="${t("Ficha anterior", "Previous card")}" ${r.page ? "" : "disabled"}>${icon("prev")}</button>
- ${r.shown ? next(r.page === cards.length - 1 ? t("Terminar", "Finish") : t("Siguiente", "Next")) : next(t("Ver respuesta", "Show answer"), "reveal")}
+ ${r.shown ? next(r.page === cards.length - 1 ? t("Terminar", "Finish") : t("Siguiente", "Next")) : next(reveal, "reveal")}
  </div>`;
 }
 function match(r: Run) {
@@ -220,6 +233,9 @@ function match(r: Run) {
     [order[pos], order[index]] = [order[index], order[pos]];
   }
   const complete = r.found.length === cards.length;
+  // Show labels for unfamiliar or ambiguous scenes. In round two concrete
+  // words can be matched by sight alone. Children can change either aid.
+  const pictures = r.pictures ?? (r.page === 1 && cards.every((c) => canGuessBySight(c)));
   function tile(i: number, left: boolean) {
     const c = cards[i],
       found = r.found.includes(i);
@@ -228,14 +244,16 @@ function match(r: Run) {
         ? `${t("Oír", "Listen")} ${i + 1}`
         : c.prompt[0]
       : local(c.answer);
-    return `<button data-${left ? "word" : "meaning"}="${i}" ${found ? "disabled" : ""}
- class="tile ${left ? "source" : ""} ${left && selected === i ? "picked" : ""} ${!left && wrong === i ? "oops" : ""}">${found ? icon("check") : left ? icon("audio") : ""}${label}</button>`;
+    const showLabel = left || found || !pictures;
+    return `<button data-${left ? "word" : "meaning"}="${i}" ${found ? "disabled" : ""} aria-label="${label}"
+ class="tile ${left ? "source" : "meaning"} ${left && selected === i ? "picked" : ""} ${!left && wrong === i ? "oops" : ""}">${left ? icon(found ? "check" : "audio") : illustration(c)}${showLabel ? `<span>${label}</span>` : ""}</button>`;
   }
   return `${bar(r, 2)}
- <div class="row match-intro"><p>${t("Tocá la palabra y su significado.", "Tap the word, then its meaning.")}</p>
- <button aria-pressed="${r.listen}" data-act="listen">${icon("audio")} ${t("Solo oído", "Listen only")}</button></div>
+ <div class="row match-intro">
+ <button aria-pressed="${r.listen}" data-act="listen">${icon("audio")} ${t("Solo oído", "Listen only")}</button>
+ <button aria-pressed="${pictures}" data-act="pictures">${icon("grid")} ${t("Solo dibujos", "Pictures only")}</button></div>
  <div class="pairs"><div>${cards.map((_, i) => tile(i, true)).join("")}</div><div>${order.map((i) => tile(i, false)).join("")}</div></div>
- <div class="hint" aria-live="polite">${complete ? next(r.page ? t("Terminar", "Finish") : t("Otra ronda", "Next round")) : wrong !== undefined ? t("Probá otra vez. ", "Try again. ") + local(cards[selected!].why) : selected === undefined ? t("Elegí una palabra de la izquierda.", "Pick a word on the left.") : t("Buscá su pareja a la derecha.", "Find its match on the right.")}</div>`;
+ <div class="hint" aria-live="polite">${complete ? next(r.page ? t("Terminar", "Finish") : t("Otra ronda", "Next round")) : wrong !== undefined ? t("Probá otra vez. ", "Try again. ") + local(cards[selected!].why) : selected === undefined ? t("Tocá a la izquierda y buscá el dibujo.", "Tap on the left, then find the picture.") : t("Buscá su pareja a la derecha.", "Find its match on the right.")}</div>`;
 }
 function quiz(r: Run) {
   const all = test(),
@@ -259,7 +277,7 @@ function quiz(r: Run) {
  <div class="choices">${q.options.map((p, i) => `<button data-option="${i}" ${answered ? "disabled" : ""} class="${answered && i === q.correct ? "yes" : picked === i ? "no" : ""}"><span>${i + 1}</span>${local(p)}${answered && i === q.correct ? icon("check") : picked === i ? icon("close") : ""}</button>`).join("")}</div>
  <div aria-live="polite">${
    answered
-     ? `<div class="explain ${right ? "positive" : ""}"><b>${right ? t("¡Muy bien!", "Great job!") : t("Recordá", "Remember") + " · " + local(q.options[q.correct])}</b> ${local(c.why)} ${q.reverse ? voiceButton("ko-" + c.ko, c.prompt[0]) : ""}</div>
+     ? `<div class="explain ${right ? "positive" : ""}">${illustration(c)}<div><b>${right ? t("¡Muy bien!", "Great job!") : t("Recordá", "Remember") + " · " + local(q.options[q.correct])}</b> ${local(c.why)} ${q.reverse ? voiceButton("ko-" + c.ko, c.prompt[0]) : ""}</div></div>
  ${next(r.page === questions.length - 1 ? t("Ver resultado", "See result") : t("Siguiente", "Next"))}`
      : `<p class="hint">${r.review ? t("Practicá sin cambiar tu puntaje.", "Practice without changing your score.") : t("Con 8 aciertos ganás una estrella.", "Get 8 right to earn a star.")}</p>`
  }</div>`;
@@ -351,7 +369,10 @@ function words() {
     const filtered = vocab.filter((c) => matches(c, input.value));
     list.innerHTML =
       filtered
-        .map((c) => `<section class="entry">${term(c)}${translations(c)}</section>`)
+        .map(
+          (c) =>
+            `<section class="entry"><div class="dictionary-word">${illustration(c)}${term(c)}</div>${translations(c)}</section>`,
+        )
         .join("") || `<p>${t("Probá con otra palabra.", "Try another word.")}</p>`;
     list.scrollTop = 0;
   }
@@ -463,6 +484,10 @@ function act(action: string) {
         run!.shown = true;
       }
       break;
+    case "pictures":
+      run!.pictures =
+        main.querySelector('[data-act="pictures"]')?.getAttribute("aria-pressed") !== "true";
+      break;
     case "listen":
       run!.listen = !run!.listen;
       if (run!.listen) profile.muted = false;
@@ -485,7 +510,14 @@ document.addEventListener("click", (event) => {
     word,
     meaning,
   } = button.dataset;
-  if (clip) return speak(clip);
+  if (clip) {
+    if (button.closest(".paws")) {
+      main
+        .querySelectorAll(".paws button")
+        .forEach((p) => p.classList.toggle("counted", p === button));
+    }
+    return speak(clip);
+  }
   if (action) return act(action);
   if (rank !== undefined || preset) {
     dialog.close();

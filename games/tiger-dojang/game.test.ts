@@ -17,6 +17,8 @@ import {
   type RecordBook,
 } from "./game.ts";
 import { clips } from "./clips.ts";
+import { illustration, numeral, canGuessBySight } from "./illustrations.ts";
+import { numbers } from "./vocabulary.ts";
 
 for (const track of ["itf", "kukki"] as const) {
   const levels = course(track);
@@ -120,4 +122,54 @@ test("Only a score of 8 or better earns the test star. Stars persist across repl
   assert.deepEqual(stars(book.itf![1]), [true, false, true]);
   assert.deepEqual(stars(book.kukki?.[1]), [false, false, false]);
   assert.deepEqual(stars(book.itf?.[0]), [false, false, false]);
+});
+
+test("Every word has a picture, and match choices within one belt have distinct pictures", () => {
+  const levels = [...course("itf"), ...course("kukki")];
+  assert.equal(dictionary(levels).length, 81);
+  for (const { cards } of levels) {
+    const words = cards.filter((card) => card.ko);
+    assert.equal(new Set(words.map((card) => illustration(card))).size, words.length);
+    for (const card of cards) {
+      if (!card.ko && card.cue === undefined) continue;
+      const drawing = illustration(card);
+      assert.match(drawing, /class="illustration/, card.prompt[0]);
+      assert.doesNotMatch(drawing, /<button|undefined|NaN/, card.prompt[0]);
+    }
+  }
+  for (const track of ["itf", "kukki"] as const) {
+    assert.ok(
+      course(track)[0]
+        .cards.filter((card) => card.ko)
+        .every(canGuessBySight),
+    );
+  }
+});
+
+test("Counting cards play the Korean numbers from one through the pictured quantity", () => {
+  assert.equal(numbers.length, 10);
+  numbers.forEach((card, i) => {
+    const n = i + 1;
+    assert.equal(numeral(card), n);
+    const drawing = illustration(card, true);
+    const clipsInOrder = Array.from(drawing.matchAll(/<button data-say="([^"]+)"/g), (m) => m[1]);
+    assert.deepEqual(
+      clipsInOrder,
+      numbers.slice(0, n).map((word) => "ko-" + word.ko),
+    );
+    assert.equal(drawing.match(/class="empty-space"/g)?.length ?? 0, 10 - n);
+  });
+});
+
+test("The eight Taegeuk lessons each use a distinct nature symbol for the form", () => {
+  const symbols = course("kukki")
+    .slice(2, 10)
+    .map(({ cards }) => {
+      const cues = cards.filter(({ cue }) => typeof cue === "object" && "nature" in cue);
+      assert.ok(cues.length > 0);
+      const images = new Set(cues.map((card) => illustration(card)));
+      assert.equal(images.size, 1);
+      return illustration(cues[0]);
+    });
+  assert.equal(new Set(symbols).size, 8);
 });

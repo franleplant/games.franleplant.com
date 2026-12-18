@@ -93,7 +93,7 @@ svg {
   height: 1.27em;
   flex: none;
 }
-svg:not(.ribbon) {
+svg:not(.ribbon, .diagram) {
   fill: none;
   stroke: currentColor;
   stroke-width: 2.6;
@@ -618,6 +618,10 @@ h3 {
   color: #973220;
 }
 .explain {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
   font-size: 17px;
   padding: 6px 0 14px;
 }
@@ -660,7 +664,7 @@ h3 {
 .tile:disabled {
   font-size: 15px;
 }
-.tile svg {
+.tile > svg {
   width: 19px;
 }
 .hint {
@@ -1380,5 +1384,408 @@ dialog {
   .hint {
     margin-top: 10px;
     font-size: 15px;
+  }
+}
+
+/* Each sheet is bundled once. A square viewport selects the individual vignette. */
+.illustration {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--picture-size, 80px);
+  aspect-ratio: 1;
+  background: white;
+  border-radius: 18px;
+  overflow: hidden;
+}
+.scene {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background-size: 300% 200%;
+  background-repeat: no-repeat;
+}
+.scene.classroom {
+  background-image: url("./illustrations/classroom.jpg");
+}
+.scene.commands {
+  background-image: url("./illustrations/commands.jpg");
+}
+.scene.values {
+  background-image: url("./illustrations/values.jpg");
+}
+.scene.people {
+  background-image: url("./illustrations/people.jpg");
+}
+.scene.skills {
+  background-image: url("./illustrations/skills.jpg");
+}
+.scene.practice {
+  background-image: url("./illustrations/practice.jpg");
+}
+.scene.nature {
+  background-size: 400% 300%;
+  background-image: url("./illustrations/nature.jpg");
+}
+/* Keep the adjacent sticker out of the middle cell. */
+.scene.people.cell-4 {
+  clip-path: inset(0 5% 0 0);
+}
+.scene.values.cell-4,
+.scene.commands.cell-4 {
+  clip-path: inset(0 2% 0 0);
+}
+.scene.values.cell-3 {
+  clip-path: inset(0 1% 0 0);
+}
+.body-detail {
+  width: 100%;
+  position: absolute;
+  inset: 0;
+}
+.body-detail .diagram {
+  position: absolute;
+  inset: 0;
+}
+:is(.tile, .dictionary-word, .explain) .body-detail {
+  transform: scale(1.76);
+}
+.illustration > .scene,
+.illustration > .diagram {
+  position: absolute;
+  inset: 0;
+}
+.illustration .diagram {
+  width: 100%;
+  height: 100%;
+}
+.illustration .behind {
+  width: 71%;
+}
+.illustration .spar,
+.illustration .symbol {
+  position: absolute;
+  top: 0;
+  width: 70%;
+}
+.illustration .symbol + .ribbon {
+  position: absolute;
+  bottom: 2%;
+  width: 62%;
+}
+.illustration .ribbon {
+  width: 95%;
+}
+.illustration .colors {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4%;
+  width: 95%;
+}
+.illustration .colors .ribbon:last-child {
+  grid-column: 1/-1;
+  width: 48%;
+  justify-self: center;
+}
+.illustration .kicks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+}
+.illustration.quantity {
+  aspect-ratio: 2;
+  width: calc(var(--picture-size, 80px) * 1.3);
+  border-radius: 10px;
+}
+.paws {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3%;
+  width: 95%;
+}
+.paws > * {
+  color: #00747b;
+  aspect-ratio: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  background: #daf4f0;
+  border-radius: 25%;
+}
+.paws > *:nth-child(n + 6) {
+  color: #aa500b;
+  background: #ffedca;
+}
+.paws .empty-space {
+  background: #f0f0eb;
+}
+.paws .counted {
+  background: var(--sun);
+  color: var(--ink);
+  animation: float 0.3s ease-out;
+}
+.flash.illustrated {
+  padding-top: 15px;
+}
+.illustrated .reveal {
+  margin: 12px 0 18px;
+  min-height: 0;
+}
+.illustrated .cover {
+  --picture-size: clamp(158px, 29svh, 232px);
+  min-height: 0;
+  background: white;
+  border: 2px solid #e6d9b9;
+  padding: 6px;
+  box-shadow: 0 3px #d7c69b;
+}
+.illustrated .cover .quantity {
+  width: min(90%, 335px);
+}
+.illustrated .reveal > .quantity,
+.answer.counting .quantity {
+  width: min(100%, 268px);
+  padding: 4px;
+  align-self: center;
+}
+.illustrated .answer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  --picture-size: clamp(106px, 12vw, 150px);
+}
+.illustrated .answer > div {
+  flex: 1;
+  min-width: 0;
+}
+.illustrated .answer.counting {
+  flex-direction: column;
+  gap: 6px;
+}
+.answer.counting > div {
+  width: 100%;
+}
+.illustrated .answer .translation {
+  gap: 6px;
+  padding-left: 10px;
+}
+.illustrated .translation b {
+  font-size: 18px;
+}
+.illustrated .translation:last-child {
+  margin-bottom: 0;
+}
+.illustrated .reveal p {
+  margin: 14px 0 0;
+  text-wrap: balance;
+}
+.match-intro button {
+  flex: 1;
+  gap: 5px;
+}
+.pairs {
+  grid-template-columns: 1fr 1.23fr;
+}
+.pairs > div {
+  min-width: 0;
+}
+.tile.meaning {
+  padding: 4px;
+  gap: 6px;
+  --picture-size: clamp(53px, 8.1svh, 76px);
+}
+.tile.meaning > span:last-child:not(.illustration) {
+  flex: 1;
+  text-align: center;
+}
+.tile.meaning .illustration {
+  border-radius: 9px;
+}
+.tile.meaning .illustration:only-child {
+  margin: auto;
+  --picture-size: clamp(66px, 10.8svh, 96px);
+}
+.tile.meaning .quantity {
+  width: 43%;
+}
+.tile.meaning .quantity:only-child {
+  width: min(92%, 140px);
+}
+.tile.meaning .diagram,
+.explain .diagram {
+  margin: 0;
+}
+.tile.meaning:disabled .illustration {
+  mix-blend-mode: multiply;
+}
+.dictionary-word {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.dictionary-word .term {
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.dictionary-word .illustration {
+  --picture-size: 76px;
+}
+.explain .illustration {
+  --picture-size: 84px;
+}
+.explain .quantity {
+  width: 95px;
+}
+.explain:has(.illustration) {
+  text-align: left;
+}
+@media (max-width: 580px) {
+  .illustrated .cover {
+    --picture-size: clamp(150px, 25svh, 212px);
+  }
+  .illustrated .answer {
+    --picture-size: clamp(88px, 29vw, 132px);
+    gap: 8px;
+  }
+  .illustrated .translation b {
+    font-size: 16px;
+    text-wrap: balance;
+  }
+  .illustrated .answer .translation {
+    padding: 3px 4px 3px 6px;
+  }
+  .illustrated .translation small {
+    font-size: 12px;
+  }
+  .illustrated .answer:not(.counting) .quantity {
+    width: 110px;
+  }
+  .tile.meaning {
+    font-size: 15px;
+    line-height: 1.05;
+    gap: 4px;
+    --picture-size: 52px;
+  }
+  .tile.meaning > span:last-child:not(.illustration) {
+    hyphens: auto;
+  }
+  .tile.meaning .quantity {
+    width: 54%;
+  }
+  .tile.source {
+    font-size: 15px;
+    padding-inline: 6px;
+  }
+  .match-intro button {
+    font-size: 14px;
+    min-width: 0;
+  }
+  .dictionary-word .illustration {
+    --picture-size: 62px;
+  }
+  .explain .illustration {
+    --picture-size: 68px;
+  }
+}
+@media (max-width: 380px) {
+  .tile.meaning {
+    --picture-size: 48px;
+    font-size: 14px;
+  }
+  .tile.source {
+    font-size: 14px;
+  }
+  .illustrated .answer:not(.counting) .translation {
+    display: grid;
+    grid-template-columns: 1fr 44px;
+    gap: 0 3px;
+  }
+  .illustrated .answer:not(.counting) .translation small {
+    grid-area: 1/1;
+    text-align: left;
+  }
+  .illustrated .answer:not(.counting) .translation b {
+    grid-area: 2/1;
+    font-size: 15px;
+  }
+  .illustrated .answer:not(.counting) .translation button {
+    grid-area: 1/2 / span 2/3;
+  }
+  .explain .quantity {
+    width: 80px;
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .illustrated .cover {
+    --picture-size: 126px;
+  }
+  .flash.illustrated {
+    padding-top: 8px;
+  }
+  .illustrated .answer {
+    --picture-size: 90px;
+  }
+  .tile.meaning {
+    --picture-size: 46px;
+  }
+  .tile.meaning .illustration:only-child {
+    --picture-size: 50px;
+  }
+  .tile.meaning .quantity:only-child {
+    width: 98px;
+  }
+}
+
+.illustrated .answer .fact {
+  font-size: clamp(20px, 6.1vw, 28px);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 380px) {
+  .term strong {
+    font-size: clamp(23px, 7.6vw, 28px);
+  }
+  .illustrated .answer .fact {
+    font-size: clamp(19px, 5.9vw, 22px);
+  }
+
+  .flash.illustrated {
+    padding-top: 10px;
+  }
+  .illustrated .reveal {
+    margin: 10px 0 12px;
+  }
+  .illustrated .reveal p {
+    margin-top: 8px;
+  }
+}
+
+@media (max-height: 700px) and (max-width: 580px) and (orientation: portrait) {
+  .playing #stage {
+    padding-top: 13px;
+  }
+  .playing .gamebar {
+    margin-bottom: 6px;
+  }
+  .flash .kicker {
+    margin-bottom: 4px;
+  }
+  .illustrated .reveal {
+    margin: 7px 0 10px;
+  }
+  .illustrated .reveal p {
+    margin-top: 7px;
+  }
+  .playing .cta {
+    min-height: 48px;
+  }
+  .paws {
+    width: 96%;
+  }
+  .illustrated .answer.counting .quantity {
+    aspect-ratio: 2.22;
   }
 }

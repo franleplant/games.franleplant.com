@@ -5,6 +5,8 @@ export type Card = {
   why: Pair;
   ko?: string;
   wrong?: [Pair, Pair];
+  // A Korean word, an illustration key, a quantity, or a belt / Taegeuk symbol.
+  cue?: string | number | { belt: number } | { nature: number } | { rank: number };
 };
 export const same = (s: string): Pair => [s, s];
 export function word(
@@ -49,8 +51,8 @@ export const basics = [
     "차렷",
     "Atención",
     "Attention",
-    "También se escribe chariot. Es la señal para escuchar.",
-    "You might see chariot too. It’s your cue to listen.",
+    "Fijate en los pies juntos del tigre. Es la señal para escuchar. También se escribe chariot.",
+    "Notice the tiger’s feet together. It’s time to listen. Also spelled chariot.",
   ),
   word(
     "Gyeongnye",
@@ -65,8 +67,8 @@ export const basics = [
     "준비",
     "Prepararse",
     "Get ready",
-    "También se escribe jumbi. Esperá la señal de inicio.",
-    "Also written jumbi. Wait for the signal to start.",
+    "El tigre separó los pies. Ahora espera la señal de inicio. También se escribe jumbi.",
+    "The tiger has moved his feet apart. Now he waits for the start signal. Also spelled jumbi.",
   ),
 ];
 export const commands = [
@@ -121,7 +123,7 @@ export const numbers = digits.map(([name, ko, es, en], i) =>
     ko,
     es,
     en,
-    "Contá con los dedos hasta " +
+    "Contá las huellas hasta " +
       (i + 1) +
       ". " +
       digits
@@ -129,7 +131,7 @@ export const numbers = digits.map(([name, ko, es, en], i) =>
         .map((d) => d[0])
         .join(", ") +
       ".",
-    "Count on your fingers to " +
+    "Count the paw prints up to " +
       (i + 1) +
       ". " +
       digits
@@ -153,16 +155,16 @@ export const tenets = [
     "염치",
     "Integridad",
     "Integrity",
-    "Si te sumaste un punto de más, lo decís aunque nadie lo haya visto.",
-    "Admit you counted an extra point even when nobody saw.",
+    "Encontrás una moneda y se la devolvés a quien la perdió, aunque nadie te vea.",
+    "You find a coin and give it back to its owner even when nobody is watching.",
   ),
   word(
     "In Nae",
     "인내",
     "Perseverancia",
     "Perseverance",
-    "Te cuesta una palabra. La escuchás y la volvés a intentar.",
-    "A word is tricky. Listen to it and try again.",
+    "La subida es difícil. Descansás y volvés a intentarlo.",
+    "The hill is steep. You rest and try again.",
   ),
   word(
     "Guk Gi",
@@ -329,8 +331,8 @@ export const directions = [
     "옆",
     "Costado",
     "Side",
-    "Pensá en alguien que está al lado tuyo.",
-    "Think of someone standing next to you.",
+    "Puede ser de un lado o del otro. Por eso ves dos flechas.",
+    "It can be either side. That’s why you see two arrows.",
   ),
   word(
     "Wen",
@@ -397,8 +399,8 @@ export const courtesy = [
     "감사합니다",
     "Gracias",
     "Thank you",
-    "Alguien te ayudó a aprender una forma. ¿Cómo le agradecés?",
-    "Someone helped you learn a form. How do you thank them?",
+    "Recibís un regalo o ayuda con una forma. ¿Cómo lo agradecés?",
+    "You get a gift or help with a form. How do you say thanks?",
   ),
   word(
     "Mianhamnida",

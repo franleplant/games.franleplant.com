@@ -1,25 +1,25 @@
 # Chain of Thought
 
-[Play Chain of Thought](https://games.franleplant.com/chain-of-thought/) · Word puzzle · 1 player
+[Play Chain of Thought](https://games.franleplant.com/chain-of-thought/) · 3D action · 1 player
 
-Train Byte to predict word pairs in 27 puzzles. In Glitch Run, fix the model’s mistakes with one swap per chain and three lives.
+Escape a training simulation as a rogue machine samurai. Draw a path through sentries, unleash a chain of cuts and dodge the AI’s replay.
 
-Free in a browser with JavaScript. No account required.
+Free in a browser with JavaScript. No account required. WebGL 2 required.
 
 ## Getting started
 
-Pick one word from each layer and choose Run model. Each neighboring pair must form a familiar word or phrase. STAR and FISH make starfish.
+Choose Start run. Hold and sweep through several enemies, then release to slash them in order. Each extra target in a cut charges Burst.
 
 ## Keyboard
 
-Use arrows and Space to pick tokens or 1–3 for the next empty layer in the campaign. Enter checks, Z undoes, R resets your choices and M toggles sound. H gives a campaign hint.
+Move with WASD or arrows. Shift dashes. Hold Space to mark enemies, steer to bias the next mark and release to cut. E triggers Burst. P or Escape pauses. M toggles sound.
 
 ## Mouse and touch
 
-Tap a token to select it. Run model marks good pairs in green and broken links in red. In Glitch Run, tap a replacement and choose Check fix.
+Hold to slow time and trace across enemies. Release to cut. Tap empty ground to dash. Tap Burst or right-click to clear projectiles and echoes and damage nearby enemies.
 
 ## Tip
 
-A sparkle marks Byte’s prediction from other puzzles. Even a good pair can lead to a dead end. Earn three stars by solving on your first run without hints.
+Dash when the violet ring flashes white to reverse the replay. Change escape directions to fool its prediction. End a chain on the Architect for bonus damage.
 
 [Franleplant Arcade](https://games.franleplant.com/) · [Game guide](https://games.franleplant.com/guides/#chain-of-thought)

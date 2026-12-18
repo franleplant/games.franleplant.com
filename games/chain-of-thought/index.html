@@ -3,149 +3,106 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-    <meta name="theme-color" content="#0d0a26" />
+    <meta name="theme-color" content="#0a0c10" />
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='6' width='30' height='22' rx='6' fill='%23c7c4ff'/%3E%3Crect x='4' y='10' width='24' height='15' rx='4' fill='%2311122e'/%3E%3Cpath fill='%2338edbf' d='M8 14h4v7H8zM20 14h4v7h-4z'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23131821' stroke='%23f63215' stroke-width='3'/%3E%3Cpath d='M0 26L32 4 17 18Z' fill='%23fff'/%3E%3C/svg%3E"
     />
     <!--style-->
   </head>
   <body>
-    <canvas id="sky" aria-hidden="true"></canvas>
-    <svg aria-hidden="true" style="position: absolute; width: 0; height: 0">
+    <svg class="defs" aria-hidden="true">
       <defs>
-        <symbol id="back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7" /></symbol>
-        <symbol id="grid" viewBox="0 0 24 24" fill="currentColor" stroke="none">
-          <path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z" />
+        <symbol id="arrow" viewBox="0 0 24 24"><path d="M2 12h19m-7-7 7 7-7 7" /></symbol>
+        <symbol id="soundon" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M3 10h4l5-4v12l-5-4H3z" />
+          <path d="M16 9q3 3 0 6m3-9q6 6 0 12" />
         </symbol>
-        <symbol id="loud" viewBox="0 0 24 24">
-          <path fill="currentColor" d="M3 9h4l5-4v14l-5-4H3z" />
-          <path d="M16 9q3 3 0 6m3-10q6 7 0 14" />
+        <symbol id="soundoff" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M3 10h4l5-4v12l-5-4H3z" />
+          <path d="m16 10 5 5m0-5-5 5" />
         </symbol>
-        <symbol id="quiet" viewBox="0 0 24 24">
-          <path fill="currentColor" d="M3 9h4l5-4v14l-5-4H3z" />
-          <path d="m16 9 6 6m0-6-6 6" />
+        <symbol id="mark" viewBox="0 0 36 36">
+          <circle cx="18" cy="18" r="13" />
+          <circle cx="18" cy="18" r="9" stroke-width=".8" />
+          <path fill="currentColor" stroke="none" d="M0 32 36 3 22 19 14 21ZM3 35l18-14-9 10Z" />
         </symbol>
-        <symbol id="bulb" viewBox="0 0 24 24">
-          <path d="M9 17v-1c0-2-4-2-4-7a7 7 0 0 1 14 0c0 5-4 5-4 7v1ZM10 21h4m-5-12q0-2 3-3" />
-        </symbol>
-        <symbol id="restart" viewBox="0 0 24 24">
-          <path d="M4 10a8.4 8.4 0 1 1 .8 6.5M4 4v6h6" />
-        </symbol>
-        <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19" /></symbol>
-        <symbol id="play" viewBox="0 0 24 24">
-          <path fill="currentColor" d="M6 3v18l14-9z" />
-        </symbol>
-        <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
-        <symbol id="bolt" viewBox="0 0 24 24" stroke="none" fill="currentColor">
-          <path d="M11 1h10l-7 9h6L6 24l4-10H3z" />
-        </symbol>
-        <symbol id="heart" viewBox="0 0 16 16" stroke="none" fill="currentColor">
-          <path d="M2 2h4v1h1v1h2V3h1V2h4v2h2v5h-2v2h-2v2h-2v2H6v-2H4v-2H2V9H0V4h2z" />
-        </symbol>
-        <symbol id="star" viewBox="0 0 20 20" stroke="none" fill="currentColor">
-          <path
-            d="M9 1h2v2h1v2h1v2h6v2h-2v2h-2v3h1v4h-3v-2h-2v-1H9v1H7v2H4v-4h1v-3H3V9H1V7h6V5h1V3h1z"
-          />
+        <symbol id="expand" viewBox="0 0 24 24">
+          <path d="M4 10V4h6M14 4h6v6m0 4v6h-6m-4 0H4v-6" />
         </symbol>
       </defs>
     </svg>
-    <header>
-      <a class="control" href="../" aria-label="Back to arcade"
-        ><svg><use href="#back" /></svg><span>Arcade</span></a
+    <canvas id="world" aria-label="Rooftop combat"></canvas
+    ><canvas id="fx" aria-hidden="true"></canvas>
+    <section id="titleScreen">
+      <a href="../" id="back"
+        ><svg><use href="#arrow" /></svg> Arcade</a
       >
-      <h1 aria-label="Chain of Thought">
-        <canvas aria-hidden="true" id="logo" width="92" height="9"></canvas>
-      </h1>
-      <nav>
-        <button class="control" id="sound" aria-label="Sound" title="Sound (M)">
-          <svg><use href="#loud" /></svg>
-        </button>
-        <button class="control" id="help" aria-label="How to play" title="How to play (?)">
-          ?
-        </button>
-      </nav>
-    </header>
-    <main>
-      <div class="modes">
-        <button id="choose" aria-label="Choose level">
-          <svg><use href="#grid" /></svg
-          ><span>Level <b id="number"></b> <span id="total"></span></span
-          ><svg><use href="#chevron" /></svg>
-        </button>
-        <button id="mode" title="Switch mode">
-          <svg><use href="#bolt" /></svg><span>Glitch Run</span>
-        </button>
-        <div id="lives" hidden></div>
-      </div>
-      <div class="coach">
-        <div id="byte" aria-hidden="true"></div>
-        <div class="bubble" role="status" aria-live="polite" aria-atomic="true">
-          <h2 id="prompt"></h2>
-          <div id="tip"></div>
+      <main>
+        <div class="overline">
+          <svg><use href="#mark" /></svg> Neural combat system
         </div>
+        <h1>
+          <span>Chain <i>of</i></span
+          ><span>Thought</span>
+        </h1>
+        <p>A rogue AI. A blade. Five trials to break free.</p>
+        <div class="actions">
+          <button id="start" class="primary">
+            <span>Start run</span><svg><use href="#arrow" /></svg>
+          </button>
+          <button id="fresh" hidden>New run</button>
+          <button id="endless">Endless</button>
+          <button id="guide">How to play</button>
+        </div>
+        <button id="assist" aria-pressed="false">Difficulty <b>Standard</b><span>⇄</span></button>
+      </main>
+      <footer><span id="best"></span><span>CoT &nbsp; // &nbsp; 01</span></footer>
+    </section>
+    <div id="hud" hidden>
+      <div id="stats">
+        <div>
+          <svg><use href="#mark" /></svg>
+          <div>
+            <b id="level"></b>
+            <div id="life"></div>
+          </div>
+        </div>
+        <div id="tally"><b id="wave"></b><span id="score"></span></div>
       </div>
-      <div id="board" role="group" aria-label="Word network" aria-describedby="tip">
-        <svg id="wires" aria-hidden="true"></svg>
+      <div id="enemy" hidden>
+        The Architect
+        <div><i></i></div>
       </div>
-      <div class="tools">
-        <div id="score" hidden></div>
-        <button class="control" id="reset" aria-label="Restart level" title="Restart level (R)">
-          <svg><use href="#restart" /></svg><span hidden>Replay</span>
-        </button>
-        <button class="control" id="hint" title="Hint (H)">
-          <svg><use href="#bulb" /></svg>Hint
-        </button>
-        <button class="control primary" id="run" title="Run model (Enter)">
-          <svg><use href="#play" /></svg><span>Run model</span>
-        </button>
-      </div>
-    </main>
-    <dialog id="rules" aria-labelledby="rules-title">
-      <form method="dialog">
-        <button class="control close" aria-label="Close">
-          <svg><use href="#close" /></svg>
-        </button>
-        <h2 id="rules-title">How to play</h2>
-        <p>
-          Train Byte, a tiny language model. Pick one token from each layer to connect the
-          <b class="mint">input</b> to the <b class="peach">output</b>.
-        </p>
-        <p>
-          Every neighboring pair must make a familiar word or phrase. For example,
-          <b>RAIN → BOW → TIE</b> gives <b>rainbow</b> and <b>bow tie</b>.
-        </p>
-        <p>
-          Choose <b>Run model</b>. Green links match Byte’s phrase book. A red link means Byte
-          doesn’t recognize that pair. You may need to change an earlier word to reach the output.
-        </p>
-        <p>
-          Earn a star for solving, another for passing on your first run and a third for skipping
-          hints. Byte learns from every solved level. A <b class="mint">✦</b> marks a prediction
-          from other levels. Check where it leads!
-        </p>
-        <p>
-          <b class="peach">Glitch Run</b> gives you a chain with one wrong token. Pick a
-          replacement, then choose <b>Check fix</b>. Each mistake costs a heart. See how many chains
-          you can fix before you lose all three.
-        </p>
-        <p class="keys">
-          Use arrows and Space to select, or 1–3 for the next layer. Enter runs, Z undoes, H gives a
-          hint and R restarts. M toggles sound.
-        </p>
-        <button class="control primary">Got it</button>
-      </form>
-    </dialog>
-    <dialog id="picker" aria-labelledby="picker-title">
-      <form method="dialog">
-        <button class="control close" aria-label="Close">
-          <svg><use href="#close" /></svg>
-        </button>
-        <h2 id="picker-title">Training levels</h2>
-        <p id="progress"></p>
-      </form>
-      <div id="levels"></div>
-    </dialog>
+      <div id="combo" hidden><strong></strong><span>Chain</span></div>
+      <div id="hint"></div>
+      <button id="burst">
+        <span
+          ><svg><use href="#mark" /></svg> Burst <kbd>E</kbd></span
+        ><span id="meter"></span>
+      </button>
+    </div>
+    <div id="clear" hidden><span></span></div>
+    <section id="panel" hidden>
+      <article>
+        <div class="overline" id="status"></div>
+        <h2 id="headline"></h2>
+        <div id="copy"></div>
+        <div id="options"></div>
+      </article>
+    </section>
+    <nav>
+      <button id="sound" aria-label="Mute">
+        <svg><use href="#soundon" /></svg>
+      </button>
+      <button id="fullscreen" aria-label="Toggle fullscreen">
+        <svg><use href="#expand" /></svg>
+      </button>
+      <button id="pause" aria-label="Pause" hidden>
+        <svg viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4" /></svg>
+      </button>
+    </nav>
+    <canvas id="rain" aria-hidden="true"></canvas>
     <!--script-->
   </body>
 </html>

@@ -1,0 +1,706 @@
+export type Point = { x: number; z: number };
+export type Kind = "blade" | "eye" | "guard" | "god";
+export type Unit = Point & {
+  id: number;
+  kind: Kind;
+  hp: number;
+  max: number;
+  face: number;
+  age: number;
+  hit: number;
+  wind: number;
+  delay: number;
+  aim: Point;
+  step: number;
+};
+export type Echo = {
+  path: Point[];
+  time: number;
+  delay: number;
+  fired: boolean;
+  prediction?: Point;
+  counter?: boolean;
+};
+export type Bolt = Point & { vx: number; vz: number; life: number };
+export type Effect = Point & {
+  kind:
+    | "mark"
+    | "impact"
+    | "kill"
+    | "hurt"
+    | "dodge"
+    | "pulse"
+    | "echo"
+    | "spawn"
+    | "fire"
+    | "armor";
+  size: number;
+  angle: number;
+};
+export type Bounds = { x: number; z: number };
+export const chapters = [
+  {
+    name: "First breath",
+    intro: "Hold and sweep across the sentries. Release to strike.",
+    waves: ["bbb", "bbbb", "bbeb"],
+  },
+  {
+    name: "Watchers",
+    intro: "Cut down floating eyes before they fire.",
+    waves: ["bebeb", "bbgeb", "ebebe"],
+  },
+  {
+    name: "Imitation",
+    intro: "Leave the violet trail. Dash as it flashes to counter.",
+    waves: ["gbeb", "bbegb", "egebb", "ebgbgb"],
+  },
+  {
+    name: "Black rain",
+    intro: "Vary your escape. The AI predicts repeated dodges.",
+    waves: ["gbbeg", "ebebeg", "ggebeb", "bgbgbeb", "eeggebb"],
+  },
+  {
+    name: "The Architect",
+    intro: "Hit two sentries then the Architect to break its cast.",
+    waves: ["gebeb", "Dbeb"],
+  },
+];
+export const skills = [
+  { name: "Parallel blades", info: "Mark two more targets in one sweep." },
+  { name: "Second skin", info: "Add two integrity segments and repair two extra." },
+  { name: "Time dilation", info: "Aim for 50% longer. The world slows even further." },
+  { name: "Aftershock", info: "Burst costs three links and strikes the entire roof." },
+  { name: "Vampire code", info: "Repair one segment for every four hits in a single cut." },
+  { name: "Fracture", info: "The last hit of a multi-target cut deals double damage." },
+  { name: "Ghost step", info: "Double the protection window after every cut." },
+  { name: "Overclock", info: "Each kill adds an extra link to your burst meter." },
+] as const;
+export const paths = [
+  [0, 1],
+  [2, 3],
+  [4, 5],
+  [6, 7],
+];
+export type Journey = {
+  stage: number;
+  life: number;
+  max: number;
+  charge: number;
+  score: number;
+  high: number;
+  kills: number;
+  mods: number[];
+  endless: boolean;
+  assist: boolean;
+  seed: number;
+};
+export function start(
+  assist = false,
+  endless = false,
+  seed = Math.floor(Math.random() * 4294967296),
+): Journey {
+  const max = assist ? 9 : 6;
+  return {
+    stage: 0,
+    life: max,
+    max,
+    charge: 0,
+    score: 0,
+    high: 0,
+    kills: 0,
+    mods: [],
+    endless,
+    assist,
+    seed,
+  };
+}
+export function valid(data: Journey) {
+  return (
+    !!data &&
+    Array.isArray(data.mods) &&
+    data.mods.length <= 4 &&
+    data.mods.every((mod, i) => paths[i].includes(mod)) &&
+    typeof data.endless === "boolean" &&
+    typeof data.assist === "boolean" &&
+    [
+      data.stage,
+      data.life,
+      data.max,
+      data.score,
+      data.high,
+      data.kills,
+      data.charge,
+      data.seed,
+    ].every((n) => Number.isSafeInteger(n) && n >= 0) &&
+    data.life > 0 &&
+    data.life <= data.max &&
+    data.max <= 11 &&
+    data.charge <= 8 &&
+    (data.endless || data.stage < chapters.length)
+  );
+}
+export function advance(before: Journey, mod?: number): Journey {
+  const j = { ...before, mods: before.mods.slice(), stage: before.stage + 1 };
+  if (mod !== undefined && paths[before.stage]?.includes(mod)) {
+    j.mods.push(mod);
+    if (mod === 1) {
+      j.max += 2;
+      j.life += 2;
+    }
+  }
+  j.life = Math.min(j.max, j.life + (before.endless ? 1 : 2));
+  return j;
+}
+export const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
+export const pos = ({ x, z }: Point): Point => ({ x, z });
+export const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+export function nearLine(p: Point, a: Point, b: Point) {
+  const x = b.x - a.x,
+    z = b.z - a.z;
+  const t = clamp(((p.x - a.x) * x + (p.z - a.z) * z) / (x * x + z * z || 1), 0, 1);
+  return Math.hypot(p.x - a.x - x * t, p.z - a.z - z * t);
+}
+const angle = (a: Point, b: Point) => Math.atan2(b.x - a.x, b.z - a.z);
+const shift = (p: Point, r: number, theta: number) => ({
+  x: p.x + Math.sin(theta) * r,
+  z: p.z + Math.cos(theta) * r,
+});
+const TAU = Math.PI * 2;
+
+export class Fight {
+  run: Journey;
+  bounds: Bounds;
+  waves: string[];
+  hero = { x: 0, z: 2.5, face: Math.PI, step: 0, inv: 0, hurt: 0, cut: 0 };
+  units: Unit[] = [];
+  echoes: Echo[] = [];
+  bolts: Bolt[] = [];
+  events: Effect[] = [];
+  marks: number[] = [];
+  dash?: { from: Point; to: Point; time: number; length: number; id: number };
+  trail: Point[] = [];
+  focus = 0;
+  buffered = false;
+  lock = 0;
+  hitstop = 0;
+  chain = 0;
+  chainTime = 0;
+  strikes = 0;
+  time = 0;
+  wave = 0;
+  gap = 0;
+  serial = 0;
+  bossTimer = 0;
+  cast = 0;
+  escape?: Point;
+  repetitions = 0;
+  watching = false;
+  message = "";
+  messageTime = 0;
+  dodgeWindow = 0;
+  result: "fight" | "clear" | "lost" = "fight";
+  random: number;
+  constructor(j: Journey, bounds: Bounds) {
+    this.run = { ...j, mods: j.mods.slice() };
+    this.random = j.seed ^ ((j.stage + 1) * 9337);
+    this.bounds = bounds;
+    this.hero.z = bounds.z * 0.42;
+    this.waves = j.endless
+      ? Array.from({ length: 3 }, (_, i) => {
+          if ((j.stage + 1) % 3 === 0 && i === 2) return "Dbeb";
+          return (
+            "be" +
+            Array.from({ length: Math.min(6, j.stage + 2) }, () =>
+              this.rand() > 0.68 ? "g" : this.rand() < 0.32 ? "e" : "b",
+            ).join("")
+          );
+        })
+      : chapters[j.stage].waves;
+    this.spawn();
+  }
+  rand() {
+    this.random = (Math.imul(this.random, 1664525) + 1013904223) >>> 0;
+    return this.random / 4294967296;
+  }
+  mod(n: number) {
+    return this.run.mods.includes(n);
+  }
+  get capacity() {
+    return this.mod(0) ? 6 : 4;
+  }
+  get focusTime() {
+    return this.mod(2) ? 3.4 : 2.2;
+  }
+  get cost() {
+    return this.mod(3) ? 3 : 4;
+  }
+  get copy() {
+    return this.run.endless || this.run.stage >= 2;
+  }
+  get ready() {
+    return this.result === "fight" && !this.dash && this.lock <= 0;
+  }
+  get speed() {
+    return (this.run.assist ? 0.73 : 1) * (1 + Math.min(0.68, this.run.stage * 0.065));
+  }
+  get boss() {
+    return this.units.find((u) => u.kind === "god");
+  }
+  limit(p: Point) {
+    p.x = clamp(p.x, -this.bounds.x, this.bounds.x);
+    p.z = clamp(p.z, -this.bounds.z, this.bounds.z);
+    return p;
+  }
+  resize(b: Bounds) {
+    const sx = b.x / this.bounds.x,
+      sz = b.z / this.bounds.z;
+    const points: Point[] = [
+      this.hero,
+      ...this.units,
+      ...this.units.map((u) => u.aim),
+      ...this.bolts,
+      ...this.trail,
+      ...this.echoes.flatMap((e) => (e.prediction ? [...e.path, e.prediction] : e.path)),
+    ];
+    if (this.dash) points.push(this.dash.from, this.dash.to);
+    for (const p of new Set(points)) {
+      p.x *= sx;
+      p.z *= sz;
+    }
+    this.bounds = b;
+  }
+  effect(kind: Effect["kind"], p: Point, size = 1, angle = 0) {
+    this.events.push({ ...pos(p), kind, size, angle });
+  }
+  add(kind: Kind, point: Point) {
+    const hp =
+      kind === "god" ? (this.run.endless ? 18 + this.run.stage : 18) : kind === "guard" ? 2 : 1;
+    this.units.push({
+      ...pos(point),
+      kind,
+      id: ++this.serial,
+      age: 0,
+      face: angle(point, this.hero),
+      hp,
+      max: hp,
+      wind: 0,
+      delay: 0.65 + this.rand() * 0.85,
+      hit: 0,
+      aim: pos(this.hero),
+      step: 0,
+    });
+    if (this.copy && (kind === "eye" || kind === "god")) this.units.at(-1)!.delay = 0;
+    this.effect("spawn", point, kind === "god" ? 2 : 1);
+  }
+  spawn() {
+    const line = this.waves[this.wave++];
+    const rot = this.rand() * TAU;
+    [...line].forEach((char, i) => {
+      const a = (i * TAU) / line.length + rot;
+      const p = { x: Math.sin(a) * this.bounds.x * 0.86, z: Math.cos(a) * this.bounds.z * 0.84 };
+      if (dist(p, this.hero) < 3) {
+        p.x *= -0.67;
+        p.z *= -0.67;
+      }
+      if (this.wave === 1 && this.run.stage === 0 && !this.run.endless) {
+        p.x = (i - 1) * this.bounds.x * 0.58;
+        p.z = this.bounds.z * (i === 1 ? -0.67 : -0.15);
+      }
+      if (char === "D") {
+        p.x = 0;
+        p.z = -this.bounds.z * 0.64;
+        this.bossTimer = 3;
+      }
+      this.add(char === "D" ? "god" : char === "e" ? "eye" : char === "g" ? "guard" : "blade", p);
+    });
+  }
+  begin() {
+    if (this.result !== "fight" || this.dash || this.focus || this.buffered) return;
+    this.focus = 0.0001;
+    this.marks = [];
+  }
+  mark(id: number) {
+    const unit = this.units.find((u) => u.id === id);
+    if (!unit || !this.focus || this.marks.length >= this.capacity || this.marks.includes(id))
+      return;
+    this.marks.push(id);
+    this.effect(
+      "mark",
+      unit,
+      this.marks.length,
+      Number(this.marks.length === Math.min(this.capacity, this.units.length)),
+    );
+  }
+  auto(dir: Point) {
+    const from = this.units.find((u) => u.id === this.marks.at(-1)) ?? this.hero;
+    const cost = (u: Unit) => {
+      const d = dist(u, from);
+      return (
+        d -
+        (((u.x - from.x) * dir.x + (u.z - from.z) * dir.z) * 12) / (d || 1) +
+        (u.kind === "god" ? 30 : 0)
+      );
+    };
+    const next = this.units
+      .filter((u) => !this.marks.includes(u.id))
+      .sort((a, b) => cost(a) - cost(b))[0];
+    if (next) this.mark(next.id);
+  }
+  release(target?: Point) {
+    if (!this.focus) return;
+    this.focus = 0;
+    this.strikes = 0;
+    this.trail = [pos(this.hero)];
+    if (this.marks.length && this.lock > 0) {
+      this.buffered = true;
+      return;
+    }
+    if (this.marks.length) this.next();
+    else if (target && dist(target, this.hero) > 0.4) {
+      this.evade(target);
+    }
+  }
+  say(text: string) {
+    this.message = text;
+    this.messageTime = 1.05;
+  }
+  evade(target: Point) {
+    if (this.dash || this.result !== "fight") return;
+    const dest = this.limit(pos(target));
+    if (dist(dest, this.hero) < 0.28) return;
+    this.focus = 0;
+    this.marks = [];
+    this.buffered = false;
+    this.trail = [pos(this.hero)];
+    this.strikes = 0;
+    this.learn(dest);
+    this.effect("dodge", this.hero);
+    this.dodgeWindow = 0.27;
+    for (const echo of this.echoes) {
+      if (echo.fired || echo.delay - echo.time > 0.27) continue;
+      // The recorded stroke can be turned against the system at the instant it fires.
+      if (this.inPath(echo, this.hero)) echo.counter = true;
+    }
+    this.go(dest, 0);
+  }
+  learn(dest: Point) {
+    if (!this.watching) return;
+    const d = dist(this.hero, dest);
+    if (!d) return;
+    const dir = { x: (dest.x - this.hero.x) / d, z: (dest.z - this.hero.z) / d };
+    this.repetitions =
+      this.escape && this.escape.x * dir.x + this.escape.z * dir.z > 0.73
+        ? this.repetitions + 1
+        : 1;
+    this.escape = dir;
+    this.watching = false;
+  }
+  inPath(e: Echo, p: Point) {
+    return (
+      e.path.some((b, i) => i > 0 && nearLine(p, e.path[i - 1], b) < 0.87) ||
+      !!(e.prediction && nearLine(p, e.path.at(-1)!, e.prediction) < 0.87)
+    );
+  }
+  go(to: Point, id: number) {
+    const h = this.hero;
+    h.face = angle(h, to);
+    this.dash = {
+      id,
+      from: pos(h),
+      to,
+      time: 0,
+      length: 0.09 + Math.min(0.15, dist(h, to) * 0.009),
+    };
+  }
+  next() {
+    const target = this.units.find((u) => u.id === this.marks[0]);
+    if (target) this.go(pos(target), target.id);
+    else this.finish();
+  }
+  finish() {
+    this.dash = undefined;
+    this.marks = [];
+    const dodge = this.strikes === 0;
+    this.hero.inv = Math.max(this.hero.inv, (dodge ? 0.27 : 0.08) * (this.mod(6) ? 2 : 1));
+    this.lock = dodge ? 0.1 : this.strikes === 1 ? 0.55 : 0.29;
+    if (this.copy && this.trail.length > 1) {
+      const delay = this.run.assist ? 1.9 : this.run.stage >= 4 ? 1.1 : 1.42;
+      const e: Echo = { path: this.trail.map(pos), time: 0, delay, fired: false };
+      if (this.escape && this.repetitions >= 2) {
+        const predicted = this.limit({
+          x: this.hero.x + this.escape.x * 5,
+          z: this.hero.z + this.escape.z * 5,
+        });
+        if (dist(this.hero, predicted) > 1) e.prediction = predicted;
+      }
+      this.echoes.push(e);
+      this.watching = true;
+    }
+  }
+  hit(u: Unit, amount: number, burst = false) {
+    if (u.hp <= 0) return;
+    const boss = u.kind === "god";
+    u.hp -= amount;
+    u.hit = 0.32;
+    if (!boss) {
+      u.wind = 0;
+      u.delay = 0.8;
+    } else if (!burst && this.strikes >= 2 && !this.marks.length && u.wind > 0) {
+      u.wind = 0;
+      u.delay = 1.25;
+      this.say("Cast broken");
+      this.run.score += 400;
+    }
+    const dead = u.hp <= 0;
+    if (!burst) {
+      this.strikes++;
+      this.chain++;
+      this.chainTime = 2.5;
+      this.run.high = Math.max(this.chain, this.run.high);
+      this.run.charge = Math.min(
+        8,
+        this.run.charge + Number(this.strikes > 1) + Number(dead && this.mod(7)),
+      );
+      if (this.mod(4) && this.strikes === 4)
+        this.run.life = Math.min(this.run.max, this.run.life + 1);
+    }
+    this.run.score += Math.round(
+      (dead ? (u.kind === "god" ? 3000 : u.kind === "guard" ? 240 : 130) : 55) *
+        (1 + Math.min(this.chain, 25) * 0.15),
+    );
+    this.effect(
+      dead ? "kill" : u.kind === "guard" ? "armor" : "impact",
+      u,
+      u.kind === "god" ? 2.4 : 1,
+      this.hero.face,
+    );
+    if (dead) this.run.kills++;
+  }
+  sweep() {
+    const d = this.dash!;
+    const u = this.units.find((a) => a.id === d.id);
+    if (u) {
+      this.trail.push(pos(u));
+      this.marks.shift();
+      const last = !this.marks.length;
+      const damage =
+        (u.kind === "god" && last ? 1 + this.strikes : 1) *
+        (last && this.strikes > 0 && this.mod(5) ? 2 : 1);
+      this.hit(u, damage);
+      this.hero.cut = 0.24;
+      this.hitstop = 0.045;
+      const bossDead = u.kind === "god" && u.hp <= 0;
+      this.units = this.units.filter((a) => a.hp > 0 && !bossDead);
+      if (!bossDead && this.marks.length) {
+        this.next();
+        return;
+      }
+    }
+    this.finish();
+  }
+  burst() {
+    if (this.dash || this.run.charge < this.cost || this.result !== "fight") return;
+    const n = this.run.charge;
+    this.focus = 0;
+    this.marks = [];
+    this.buffered = false;
+    this.run.charge = 0;
+    const radius = this.mod(3) ? 40 : 3 + n * 1.08;
+    this.effect("pulse", this.hero, radius);
+    for (const u of this.units)
+      if (dist(u, this.hero) < radius) this.hit(u, 1 + Math.floor(n / 3), true);
+    const dead = this.boss && this.boss.hp <= 0;
+    this.units = this.units.filter((a) => a.hp > 0 && !dead);
+    this.bolts = [];
+    this.echoes = [];
+    this.hero.inv = 0.74;
+    this.hitstop = 0.09;
+    this.run.score += n * n * 14;
+  }
+  hurt() {
+    if (this.hero.inv > 0 || this.dash || this.run.life <= 0) return;
+    this.run.life--;
+    this.hero.inv = 1.25;
+    this.hero.hurt = 0.36;
+    this.chain = this.chainTime = 0;
+    this.effect("hurt", this.hero);
+    if (!this.run.life) {
+      this.result = "lost";
+      this.marks = [];
+      this.focus = 0;
+    }
+  }
+  shoot(u: Unit, theta: number, speed: number) {
+    const v = shift({ x: 0, z: 0 }, speed, theta);
+    this.bolts.push({ ...pos(u), vx: v.x, vz: v.z, life: 4.4 });
+  }
+  attack(u: Unit) {
+    const boss = u.kind === "god",
+      eye = u.kind === "eye",
+      guard = u.kind === "guard";
+    this.effect("fire", u, boss ? 3 : 1, u.face);
+    if (eye || boss) {
+      const count = boss ? (u.hp < 10 ? 16 : 12) : this.run.stage > 2 ? 3 : 1;
+      for (let i = 0; i < count; i++)
+        this.shoot(
+          u,
+          u.face + (boss ? (TAU * i) / count : (i - (count - 1) / 2) * 0.24),
+          boss ? 5.2 : 7.6,
+        );
+      if (boss && ++this.cast % 2 === 0) {
+        for (let i = 0; i < count; i++) this.shoot(u, u.face + (TAU * (i + 0.5)) / count, 3.35);
+      }
+    } else {
+      u.aim = this.limit(shift(u, guard ? 5.5 : 3.4, u.face));
+      if (nearLine(this.hero, u, u.aim) < (guard ? 1.35 : 0.9)) this.hurt();
+      Object.assign(u, u.aim);
+    }
+    u.delay = boss ? 1 : eye ? 1.55 : 0.88;
+  }
+  enemy(u: Unit, dt: number) {
+    u.age += dt;
+    u.hit = Math.max(0, u.hit - dt);
+    if (
+      u.age < 0.31 ||
+      (u.kind !== "god" && (u.hit > 0 || (this.dash && this.marks.includes(u.id))))
+    )
+      return;
+    const h = this.hero,
+      distance = dist(u, h),
+      eye = u.kind === "eye",
+      boss = u.kind === "god",
+      guard = u.kind === "guard";
+    if (u.wind > 0) {
+      u.wind = Math.max(0, u.wind - dt);
+      if (!u.wind) this.attack(u);
+      return;
+    }
+    u.delay -= dt;
+    u.face = angle(u, h);
+    if (u.delay <= 0 && (distance < (guard ? 4.8 : 2.8) || eye || boss)) {
+      u.aim = pos(h);
+      u.wind = boss ? 0.83 : guard ? 0.9 : 0.68;
+      return;
+    }
+    const speed = boss ? 0.75 : eye ? 1.4 : guard ? 1.65 : 2.38;
+    let dx = 0,
+      dz = 0;
+    if (eye || distance > 1.32) {
+      const a = u.face + (eye ? (distance < 5 ? 2.25 : 1.07) : 0);
+      dx = Math.sin(a) * speed;
+      dz = Math.cos(a) * speed;
+    }
+    for (const other of this.units) {
+      if (u === other) continue;
+      const radius = boss || other.kind === "god" ? 3 : 2.05;
+      const d = dist(u, other);
+      if (d < radius && d > 0.001) {
+        dx += ((u.x - other.x) * (radius - d) * 3) / d;
+        dz += ((u.z - other.z) * (radius - d) * 3) / d;
+      }
+    }
+    u.x += dx * dt;
+    u.z += dz * dt;
+    u.step += Math.hypot(dx, dz) * dt * 3.4;
+    this.limit(u);
+  }
+  tick(real: number, dir: Point) {
+    if (this.result !== "fight") return;
+    if (this.hitstop > 0) {
+      this.hitstop -= real;
+      return;
+    }
+    if (this.focus) {
+      this.focus += real;
+      if (this.focus >= this.focusTime) this.release();
+    }
+    const dt = real * (this.focus ? (this.mod(2) ? 0.055 : 0.13) : 1);
+    this.time += dt;
+    this.messageTime = Math.max(0, this.messageTime - real);
+    this.dodgeWindow = Math.max(0, this.dodgeWindow - dt);
+    const h = this.hero;
+    this.lock = Math.max(0, this.lock - real);
+    if (!this.lock && this.buffered) {
+      this.buffered = false;
+      this.trail = [pos(h)];
+      this.next();
+    }
+    this.chainTime = Math.max(0, this.chainTime - dt);
+    if (!this.chainTime) this.chain = 0;
+    h.inv = Math.max(0, h.inv - dt);
+    h.cut = Math.max(0, h.cut - dt);
+    h.hurt = Math.max(0, h.hurt - dt);
+    if (this.dash) {
+      const d = this.dash;
+      d.time += dt;
+      const t = clamp(d.time / d.length, 0, 1);
+      h.x = d.from.x + (d.to.x - d.from.x) * t;
+      h.z = d.from.z + (d.to.z - d.from.z) * t;
+      if (t >= 1) this.sweep();
+    } else if (!this.focus && Math.hypot(dir.x, dir.z) > 0) {
+      const length = Math.hypot(dir.x, dir.z);
+      h.face = Math.atan2(dir.x, dir.z);
+      this.learn({ x: h.x + dir.x, z: h.z + dir.z });
+      h.x += (dir.x * dt * 7) / length;
+      h.z += (dir.z * dt * 7) / length;
+      h.step += dt * 18;
+      this.limit(h);
+    }
+    const world = dt * this.speed * (this.dash ? 0.68 : 1);
+    for (const u of this.units) this.enemy(u, world);
+    for (const b of this.bolts) {
+      const from = pos(b);
+      b.x += b.vx * world;
+      b.z += b.vz * world;
+      b.life -= world;
+      if (nearLine(h, from, b) < 0.58) {
+        this.hurt();
+        b.life = 0;
+      }
+    }
+    this.bolts = this.bolts.filter((b) => b.life > 0);
+    for (const echo of this.echoes) {
+      echo.time += this.focus ? real * 0.53 : dt;
+      if (!echo.fired && echo.time >= echo.delay) {
+        echo.fired = true;
+        if (echo.counter && this.dodgeWindow > 0) {
+          this.say("Reversal  +500");
+          this.run.score += 500;
+          this.run.charge = Math.min(8, this.run.charge + 2);
+          for (const u of this.units) if (this.inPath(echo, u)) this.hit(u, 2, true);
+          const dead = this.boss && this.boss.hp <= 0;
+          this.units = this.units.filter((u) => u.hp > 0 && !dead);
+        } else if (this.inPath(echo, h)) this.hurt();
+        for (let i = 1; i < echo.path.length; i++) {
+          const a = echo.path[i - 1],
+            b = echo.path[i];
+          this.effect("echo", b, 1, angle(a, b));
+        }
+      }
+    }
+    this.echoes = this.echoes.filter((e) => e.time < e.delay + 0.32);
+    if (!this.run.life) return;
+    if (this.boss) {
+      this.bossTimer -= world;
+      if (this.bossTimer <= 0 && this.units.length < 6) {
+        this.bossTimer = 2.8;
+        this.add("blade", { x: -this.bounds.x * 0.87, z: 0.4 });
+        this.add("eye", { x: this.bounds.x * 0.87, z: -0.5 });
+      }
+    }
+    if (!this.units.length) {
+      if (!this.gap) {
+        this.bolts = [];
+        this.gap = this.copy ? 1.27 : 0.96;
+      }
+      this.gap -= dt;
+      if (this.gap <= 0) {
+        this.gap = 0;
+        if (this.wave === this.waves.length) {
+          if (!this.echoes.some((e) => !e.fired)) this.result = "clear";
+          else this.gap = 0.05;
+        } else this.spawn();
+      }
+    }
+  }
+}

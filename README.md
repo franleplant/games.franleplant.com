@@ -42,7 +42,7 @@ Redline Meridian’s conversations and radio calls and The Velvet Hour’s heist
 
 ## More games
 
-- [Chain of Thought](https://games.franleplant.com/chain-of-thought/) lets you train Byte on 27 word puzzles. Each pair must form a word or phrase. Byte predicts the next word using pairs you taught it in other puzzles. In Glitch Run, fix one wrong word per chain and see how many you can repair with three lives. Your campaign progress and Glitch Run record stay in this browser.
+- [Chain of Thought](https://games.franleplant.com/chain-of-thought/) is a 3D action game about a machine samurai escaping a training simulation. Draw a chain of sword cuts, dodge the AI’s replay and turn its prediction against it. Choose upgrades across five trials or take on Endless. The campaign saves at the start of each trial in this browser.
 - [Bellbound](https://games.franleplant.com/bellbound/) takes you across six flooded gardens. Leap between islands, ring the bells and find hidden butterflies.
 - [Orbit Putt](https://games.franleplant.com/orbit-putt/) lets you bank shots, chip across gaps and collect stars on 12 floating mini golf courses.
 - [Petal Keep](https://games.franleplant.com/petal-keep/) has nine gardens and 75 campaign waves. Stop the Empress at Starfall Peak to unlock nine Moonrise trials. Each trial has a special rule, five waves and five hearts. Clear all nine for golden sails. In Endless, choose a blessing every three waves and spend coins on Crowns or Super Bloom. Select a crowned flower to keep upgrading Power or Speed. Upgrades start at 120 coins and rise by 30 per purchase on that flower.
@@ -57,7 +57,7 @@ Redline Meridian’s conversations and radio calls and The Velvet Hour’s heist
 | Game | Touch and pointer | Keyboard |
 | --- | --- | --- |
 | Riftwing | Drag to steer. Tap Roll to dodge or Pulse to counter. Tap a refit to install it. | WASD or arrows steer, Shift rolls, Space triggers Pulse, 1–3 pick a refit, P pauses and M toggles sound. |
-| Chain of Thought | Tap a word per layer, then Run model. In Glitch Run, tap a replacement and choose Check fix. | Use arrows and Space or 1–3 for the next empty campaign layer. Enter checks, Z undoes, H gives a campaign hint, R resets choices and M toggles sound. |
+| Chain of Thought | Hold and drag across enemies, then release to cut. Tap empty ground to dash. Tap Burst or right-click to blast nearby enemies and erase incoming fire and echoes. | Move with WASD or arrows. Hold Space to mark targets and release to cut. Shift dashes, E triggers Burst, P or Escape pauses and M toggles sound. |
 | Tiger Dojang | Tocá tu cinturón para ver todos los grados. En Parejas, elegí una palabra y su significado. | Flechas para elegir cinturón o ficha, 1–3 y Enter para el simulacro. Escape vuelve al menú. |
 | El correo de Nube | Tocá un dibujo o arrastrá el avión en el vuelo de vuelta. Tocá a Nube para repetir la palabra. | 1, 2 o 3 para elegir, o flechas y Enter. R para repetir, H para una pista y M para el sonido. |
 | Redline Meridian | Hold to drive and fire. Drag sideways to steer or down in a turn to drift. Right-click for boost and middle-click for a pulse. On touch, use Boost, Pulse and Auto. | Hold W to drive. A/D steer. Brake with S in a turn, then release for turbo. Space shoots, Shift boosts, E pulses or counters, F toggles auto-fire, M mutes and P pauses. |

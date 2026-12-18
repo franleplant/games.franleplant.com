@@ -33,6 +33,7 @@ All four campaigns support keyboard, pointer and touch controls. Progress stays 
 
 ## More games
 
+- [Chain of Thought](https://games.franleplant.com/chain-of-thought/) lets you train Byte on 24 word puzzles. Pick a token in each layer so every neighboring pair forms a word or phrase. Byte uses a small bigram model in your browser to suggest words based on earlier solutions.
 - [Bellbound](https://games.franleplant.com/bellbound/) takes you across six flooded gardens. Leap between islands, ring the bells and find hidden butterflies.
 - [Orbit Putt](https://games.franleplant.com/orbit-putt/) lets you bank shots, chip across gaps and collect stars on 12 floating mini golf courses.
 - [Petal Keep](https://games.franleplant.com/petal-keep/) has nine gardens and 75 campaign waves. Stop the Empress at Starfall Peak to unlock nine Moonrise trials. Each trial has a special rule, five waves and five hearts. Clear all nine for golden sails. In Endless, choose a blessing every three waves and spend coins on Crowns or Super Bloom. Select a crowned flower to keep upgrading Power or Speed. Upgrades start at 120 coins and rise by 30 per purchase on that flower.
@@ -46,6 +47,7 @@ All four campaigns support keyboard, pointer and touch controls. Progress stays 
 
 | Game | Touch and pointer | Keyboard |
 | --- | --- | --- |
+| Chain of Thought | Tap one word per layer, then Run model. Tap a word again to clear it. | Press 1–3 for the next layer or use arrows and Space. Enter runs the model. Z undoes, H gives a hint, R restarts and M toggles sound. |
 | El correo de Nube | Tocá un dibujo o arrastrá el avión en el vuelo de vuelta. Tocá a Nube para repetir la palabra. | 1, 2 o 3 para elegir, o flechas y Enter. R para repetir, H para una pista y M para el sonido. |
 | Redline Meridian | Drag sideways to steer, up to accelerate or down in a turn to drift. Hold to shoot, right-click for boost and middle-click for a pulse. On touch, use Boost, Pulse and Auto. | WASD or arrows drive. Hold Space to fire or Shift to boost. E triggers a pulse, F toggles auto-fire, M mutes and P pauses. |
 | The Velvet Hour | Pick a portrait or skill. Hover or hold a lit tile to preview the move, then tap to commit. Next previews patrols. End beat moves the watch and refreshes your actions. | 1–3 select a thief. WASD or arrows move the cursor and Enter confirms. Q selects a skill, R uses a tool, F previews patrols, E ends the beat, Z undoes and J opens the Casebook. |

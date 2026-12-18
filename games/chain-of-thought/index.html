@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#0d0a26" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='6' width='30' height='22' rx='6' fill='%23c7c4ff'/%3E%3Crect x='4' y='10' width='24' height='15' rx='4' fill='%2311122e'/%3E%3Cpath fill='%2338edbf' d='M8 14h4v7H8zM20 14h4v7h-4z'/%3E%3C/svg%3E"
+    />
+    <!--style-->
+  </head>
+  <body>
+    <canvas id="sky" aria-hidden="true"></canvas>
+    <svg aria-hidden="true" style="position: absolute; width: 0; height: 0">
+      <defs>
+        <symbol id="back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7" /></symbol>
+        <symbol id="grid" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+          <path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z" />
+        </symbol>
+        <symbol id="loud" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M3 9h4l5-4v14l-5-4H3z" />
+          <path d="M16 9q3 3 0 6m3-10q6 7 0 14" />
+        </symbol>
+        <symbol id="quiet" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M3 9h4l5-4v14l-5-4H3z" />
+          <path d="m16 9 6 6m0-6-6 6" />
+        </symbol>
+        <symbol id="bulb" viewBox="0 0 24 24">
+          <path d="M9 17v-1c0-2-4-2-4-7a7 7 0 0 1 14 0c0 5-4 5-4 7v1ZM10 21h4m-5-12q0-2 3-3" />
+        </symbol>
+        <symbol id="restart" viewBox="0 0 24 24">
+          <path d="M4 10a8.4 8.4 0 1 1 .8 6.5M4 4v6h6" />
+        </symbol>
+        <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19" /></symbol>
+        <symbol id="play" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M6 3v18l14-9z" />
+        </symbol>
+        <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+        <symbol id="star" viewBox="0 0 20 20" stroke="none" fill="currentColor">
+          <path
+            d="M9 1h2v2h1v2h1v2h6v2h-2v2h-2v3h1v4h-3v-2h-2v-1H9v1H7v2H4v-4h1v-3H3V9H1V7h6V5h1V3h1z"
+          />
+        </symbol>
+      </defs>
+    </svg>
+    <header>
+      <a class="control" href="../" aria-label="Back to arcade"
+        ><svg><use href="#back" /></svg><span>Arcade</span></a
+      >
+      <h1 aria-label="Chain of Thought">
+        <canvas aria-hidden="true" id="logo" width="92" height="9"></canvas>
+      </h1>
+      <nav>
+        <button class="control" id="sound" aria-label="Sound" title="Sound (M)">
+          <svg><use href="#loud" /></svg>
+        </button>
+        <button class="control" id="help" aria-label="How to play" title="How to play (?)">
+          ?
+        </button>
+      </nav>
+    </header>
+    <main>
+      <button id="choose" aria-label="Choose level">
+        <svg><use href="#grid" /></svg
+        ><span>Level <b id="number"></b> <span id="total"></span></span
+        ><svg><use href="#chevron" /></svg>
+      </button>
+      <div class="coach">
+        <div id="byte" aria-hidden="true"></div>
+        <div class="bubble" role="status" aria-live="polite" aria-atomic="true">
+          <h2 id="prompt"></h2>
+          <div id="tip"></div>
+        </div>
+      </div>
+      <div id="board" role="group" aria-label="Word network" aria-describedby="tip">
+        <svg id="wires" aria-hidden="true"></svg>
+      </div>
+      <div class="tools">
+        <button class="control" id="reset" aria-label="Restart level" title="Restart level (R)">
+          <svg><use href="#restart" /></svg>
+        </button>
+        <button class="control" id="hint" title="Hint (H)">
+          <svg><use href="#bulb" /></svg>Hint
+        </button>
+        <button class="control primary" id="run" title="Run model (Enter)">
+          <svg><use href="#play" /></svg><span>Run model</span>
+        </button>
+      </div>
+    </main>
+    <dialog id="rules" aria-labelledby="rules-title">
+      <form method="dialog">
+        <button class="control close" aria-label="Close">
+          <svg><use href="#close" /></svg>
+        </button>
+        <h2 id="rules-title">How to play</h2>
+        <p>
+          Train Byte, a tiny language model. Pick one token from each layer to connect the
+          <b class="mint">input</b> to the <b class="peach">output</b>.
+        </p>
+        <p>
+          Every neighboring pair must make a familiar word or phrase. For example,
+          <b>RAIN → BOW → TIE</b> gives <b>rainbow</b> and <b>bow tie</b>.
+        </p>
+        <p>
+          Choose <b>Run model</b> to test your chain. Fix any red links and run again. After each
+          win, Byte remembers the word pairs. A <b class="mint">✦</b> marks a learned prediction. It
+          might lead to a dead end.
+        </p>
+        <p>
+          Earn one star for solving, one for passing on the first run and one for solving without
+          hints.
+        </p>
+        <p class="keys">
+          Use arrows and Space to select, or 1–3 for the next layer. Enter runs, Z undoes, H gives a
+          hint and R restarts. M toggles sound.
+        </p>
+        <button class="control primary">Got it</button>
+      </form>
+    </dialog>
+    <dialog id="picker" aria-labelledby="picker-title">
+      <form method="dialog">
+        <button class="control close" aria-label="Close">
+          <svg><use href="#close" /></svg>
+        </button>
+        <h2 id="picker-title">Training levels</h2>
+        <p id="progress"></p>
+      </form>
+      <div id="levels"></div>
+    </dialog>
+    <!--script-->
+  </body>
+</html>

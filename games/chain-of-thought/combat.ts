@@ -1,3 +1,4 @@
+import { Memory, origin, radius } from "./memory.ts";
 export type Point = { x: number; z: number };
 export type Kind = "blade" | "eye" | "guard" | "mirror" | "god";
 export type Unit = Point & {
@@ -13,6 +14,7 @@ export type Unit = Point & {
   aim: Point;
   step: number;
   swing: number;
+  breach?: number;
   launch: Point;
 };
 export type Echo = {
@@ -23,6 +25,9 @@ export type Echo = {
   prediction?: Point;
   counter?: boolean;
   sealed?: boolean;
+  harmless?: boolean;
+  crossing?: boolean;
+  reversed?: boolean;
 };
 export type Bolt = Point & { vx: number; vz: number; life: number };
 export type Effect = Point & {
@@ -39,6 +44,8 @@ export type Effect = Point & {
     | "reverse"
     | "shatter"
     | "rift"
+    | "breach"
+    | "saved"
     | "armor";
   size: number;
   angle: number;
@@ -92,6 +99,7 @@ export const paths = [
 ];
 export type Journey = {
   duel?: boolean;
+  memory?: boolean;
   stage: number;
   life: number;
   max: number;
@@ -128,6 +136,7 @@ export function valid(data: Journey) {
   return (
     !!data &&
     !data.duel &&
+    !data.memory &&
     Array.isArray(data.mods) &&
     data.mods.length <= 4 &&
     data.mods.every((mod, i) => paths[i].includes(mod)) &&
@@ -209,6 +218,8 @@ export class Fight {
   reversals = 0;
   damageTaken = 0;
   lastCut = 0;
+  memory?: Memory;
+  impactHeading = 0;
   rifts: { a: Point; b: Point; time: number; fired: boolean }[] = [];
   riftTimer = 0;
   get shielded() {
@@ -219,7 +230,6 @@ export class Fight {
   watching = false;
   message = "";
   messageTime = 0;
-  dodgeWindow = 0;
   result: "fight" | "clear" | "lost" = "fight";
   random: number;
   constructor(j: Journey, bounds: Bounds) {
@@ -227,6 +237,13 @@ export class Fight {
     this.random = j.seed ^ ((j.stage + 1) * 9337);
     this.bounds = bounds;
     this.hero.z = bounds.z * 0.42;
+    if (j.memory) {
+      this.memory = new Memory(j.assist);
+      this.hero.z = bounds.z * 0.64;
+      this.waves = [];
+      this.invade();
+      return;
+    }
     this.waves = j.duel
       ? ["Dbeb"]
       : j.endless
@@ -242,6 +259,43 @@ export class Fight {
           })
         : chapters[j.stage].waves;
     this.spawn();
+  }
+  invade() {
+    const core = this.memory!;
+    for (const e of core.incursion(this.bounds, this.rand())) {
+      if (this.units.length >= 11) break;
+      this.add(e.kind, e.point);
+      const u = this.units.at(-1)!;
+      if (u.kind !== "eye") {
+        u.face = angle(u, origin);
+        u.breach = e.seconds * (this.run.assist ? 1.25 : 1);
+      }
+    }
+  }
+  get threat() {
+    return this.echoes.find((e) => e.crossing && !e.counter && !e.fired);
+  }
+  get risking() {
+    if (!this.memory || !this.marks.length) return false;
+    const route = [this.hero, ...this.marks.flatMap((id) => this.units.filter((u) => u.id === id))];
+    return this.crosses(route);
+  }
+  crosses(path: Point[]) {
+    return path.some((p, i) => i > 0 && nearLine(origin, path[i - 1], p) < radius);
+  }
+  breach() {
+    const core = this.memory!;
+    if (!core.integrity) return;
+    core.integrity--;
+    core.damaged = 0.46;
+    core.breaches++;
+    this.effect("breach", origin);
+    this.say("Memory damaged");
+    if (!core.integrity) {
+      this.result = "lost";
+      this.focus = 0;
+      this.marks = [];
+    }
   }
   rand() {
     this.random = (Math.imul(this.random, 1664525) + 1013904223) >>> 0;
@@ -260,7 +314,7 @@ export class Fight {
     return this.mod(3) ? 3 : 4;
   }
   get copy() {
-    return this.run.endless || this.run.stage >= 2;
+    return !!this.memory || this.run.endless || this.run.stage >= 2;
   }
   get ready() {
     return this.result === "fight" && !this.dash && this.lock <= 0;
@@ -418,10 +472,20 @@ export class Fight {
     this.message = text;
     this.messageTime = 1.05;
   }
+  canReverse(e: Echo) {
+    return (
+      !this.dash &&
+      !e.harmless &&
+      !e.fired &&
+      !e.counter &&
+      e.delay - e.time <= 0.27 &&
+      this.inPath(e, this.hero)
+    );
+  }
   evade(target: Point) {
-    if (this.dash || this.result !== "fight") return;
+    if (this.dash || this.result !== "fight") return false;
     const dest = this.limit(pos(target));
-    if (dist(dest, this.hero) < 0.28) return;
+    if (dist(dest, this.hero) < 0.28) return false;
     this.focus = 0;
     this.marks = [];
     this.buffered = false;
@@ -429,13 +493,12 @@ export class Fight {
     this.strikes = 0;
     this.learn(dest);
     this.effect("dodge", this.hero);
-    this.dodgeWindow = 0.27;
     for (const echo of this.echoes) {
-      if (echo.fired || echo.delay - echo.time > 0.27) continue;
-      // The recorded stroke can be turned against the system at the instant it fires.
-      if (this.inPath(echo, this.hero)) echo.counter = true;
+      // Commit the reversal on input. Its outcome must survive the next render frame.
+      if (this.canReverse(echo)) echo.counter = true;
     }
     this.go(dest, 0);
+    return true;
   }
   learn(dest: Point) {
     if (!this.watching) return;
@@ -457,7 +520,7 @@ export class Fight {
   }
   go(to: Point, id: number) {
     const h = this.hero;
-    h.face = angle(h, to);
+    if (!this.hitstop || !id) h.face = angle(h, to);
     this.dash = {
       id,
       from: pos(h),
@@ -467,6 +530,7 @@ export class Fight {
     };
   }
   next() {
+    this.marks = this.marks.filter((id) => this.units.some((u) => u.id === id));
     const target = this.units.find((u) => u.id === this.marks[0]);
     if (target) this.go(pos(target), target.id);
     else this.finish();
@@ -477,12 +541,25 @@ export class Fight {
     const dodge = this.strikes === 0;
     this.hero.inv = Math.max(this.hero.inv, (dodge ? 0.27 : 0.08) * (this.mod(6) ? 2 : 1));
     this.lock = dodge ? 0.1 : this.strikes === 1 ? 0.55 : 0.29;
+    if (!this.copy && this.trail.length > 2 && !this.units.length && !this.arrivals) {
+      this.echoes.push({
+        path: this.trail.map(pos),
+        time: 0,
+        delay: 0.51,
+        fired: false,
+        harmless: true,
+      });
+    }
     if (this.copy && this.trail.length > 1) {
       const delay = this.run.assist ? 1.9 : this.run.stage >= 4 ? 1.1 : 1.42;
       const sealed =
         this.units.some((u) => u.kind === "mirror") || !!(this.boss && this.secondPhase);
       const e: Echo = { path: this.trail.map(pos), time: 0, delay, fired: false, sealed };
-      if (this.escape && this.repetitions >= 2) {
+      if (this.memory) {
+        e.crossing = this.crosses(e.path);
+        e.sealed = e.crossing;
+      }
+      if (!this.memory && this.escape && this.repetitions >= 2) {
         const predicted = this.limit({
           x: this.hero.x + this.escape.x * 5,
           z: this.hero.z + this.escape.z * 5,
@@ -553,8 +630,14 @@ export class Fight {
   sweep() {
     const d = this.dash!;
     const u = this.units.find((a) => a.id === d.id);
+    // A reflected echo can eliminate the next target during a cut.
+    if (!u && d.id) {
+      this.next();
+      return;
+    }
     if (u) {
       this.lastCut++;
+      this.impactHeading = this.hero.face;
       this.trail.push(pos(u));
       this.marks.shift();
       const last = !this.marks.length;
@@ -563,7 +646,7 @@ export class Fight {
         (last && this.strikes > 0 && this.mod(5) ? 2 : 1);
       this.hit(u, damage);
       this.hero.cut = 0.24;
-      this.hitstop = 0.045;
+      this.hitstop = u.hp > 0 ? 0.028 : last ? 0.078 : 0.045;
       const bossDead = u.kind === "god" && u.hp <= 0;
       this.units = this.units.filter((a) => a.hp > 0 && !bossDead);
       if (!bossDead && this.marks.length) {
@@ -587,7 +670,7 @@ export class Fight {
     const dead = this.boss && this.boss.hp <= 0;
     this.units = this.units.filter((a) => a.hp > 0 && !dead);
     this.bolts = [];
-    this.echoes = this.echoes.filter((e) => e.sealed);
+    this.echoes = this.echoes.filter((e) => e.sealed || e.counter);
     this.hero.inv = Math.max(this.hero.inv, 0.32);
     this.hitstop = 0.09;
     this.run.score += n * n * 14;
@@ -650,16 +733,49 @@ export class Fight {
     } else {
       u.launch = pos(u);
       u.aim = this.limit(shift(u, guard ? 5.5 : 3.4, u.face));
-      if (nearLine(this.hero, u, u.aim) < (guard ? 1.35 : 0.9)) this.hurt();
-      Object.assign(u, u.aim);
+      // Contact is resolved as the blade travels during the next 163 ms.
     }
     u.swing = 0.31;
     u.delay = boss ? 1 : eye ? 1.55 : 0.88;
   }
-  enemy(u: Unit, dt: number) {
+  enemy(u: Unit, dt: number, clock = dt) {
     u.age += dt;
     u.hit = Math.max(0, u.hit - dt);
+    if (u.breach !== undefined) {
+      // A committed cut interrupts the advance and keeps its previewed route.
+      if (this.dash && this.marks.includes(u.id)) return;
+      const t = u.breach;
+      u.breach = Math.max(0, t - clock);
+      if (u.breach === 0) {
+        u.hp = 0;
+        this.breach();
+        return;
+      }
+      const d = dist(u, origin);
+      const edge = radius + 0.16;
+      if (d > edge) {
+        const move = (d - edge) * Math.min(1, clock / Math.max(clock, t - 0.56));
+        u.x *= 1 - move / d;
+        u.z *= 1 - move / d;
+        u.step += move * 3.4;
+      }
+      u.face = angle(u, origin);
+      return;
+    }
+    const previous = u.swing;
     u.swing = Math.max(0, u.swing - dt);
+    if (previous > 0.147 && u.kind !== "god" && u.kind !== "eye") {
+      if (u.hit > 0 || (this.dash && this.marks.includes(u.id))) {
+        u.swing = 0;
+        return;
+      }
+      const before = pos(u),
+        q = clamp((u.swing - 0.147) / 0.163, 0, 1) ** 2;
+      u.x = u.aim.x + (u.launch.x - u.aim.x) * q;
+      u.z = u.aim.z + (u.launch.z - u.aim.z) * q;
+      if (nearLine(this.hero, before, u) < (u.kind === "guard" ? 1.35 : 0.9)) this.hurt();
+      return;
+    }
     if (
       u.age < 0.31 ||
       (u.kind !== "god" && (u.hit > 0 || (this.dash && this.marks.includes(u.id))))
@@ -715,9 +831,25 @@ export class Fight {
       if (this.focus >= this.focusTime) this.release();
     }
     const dt = real * (this.focus ? (this.mod(2) ? 0.055 : 0.13) : 1);
+    const clock = this.memory && this.focus ? real * 0.4 : dt;
+    if (this.memory) {
+      const core = this.memory;
+      if (core.time < 19 && core.time + clock >= 19) this.say("Ranged sentries incoming");
+      if (core.time < 40 && core.time + clock >= 40) this.say("Final stand  ·  Watch the flanks");
+      if (core.time < 55 && core.time + clock >= 55) this.say("Five seconds left");
+      core.time += clock;
+      if (core.flank && core.time >= core.flank.at) {
+        if (this.units.length < 11) {
+          this.add("blade", core.position(this.bounds, core.flank.angle));
+          this.units.at(-1)!.breach = this.run.assist ? 4.48 : 3.58;
+        }
+        core.flank = undefined;
+      }
+      this.memory.damaged = Math.max(0, this.memory.damaged - clock);
+      if (this.memory.time >= this.memory.next && this.memory.remaining > 2) this.invade();
+    }
     this.time += dt;
     this.messageTime = Math.max(0, this.messageTime - real);
-    this.dodgeWindow = Math.max(0, this.dodgeWindow - dt);
     const h = this.hero;
     this.lock = Math.max(0, this.lock - real);
     if (!this.lock && this.buffered) {
@@ -732,6 +864,11 @@ export class Fight {
     h.hurt = Math.max(0, h.hurt - dt);
     if (this.dash) {
       const d = this.dash;
+      if (!d.time && d.id) {
+        const target = this.units.find((u) => u.id === d.id);
+        if (target) d.to = pos(target);
+        h.face = angle(h, d.to);
+      }
       d.time += dt;
       const progress = clamp(d.time / d.length, 0, 1);
       const t = progress * progress * (3 - 2 * progress);
@@ -756,7 +893,12 @@ export class Fight {
         this.arrivals = "";
       }
     }
-    for (const u of this.units) this.enemy(u, world);
+    for (const u of this.units) this.enemy(u, world, clock);
+    if (this.memory) {
+      this.units = this.units.filter((u) => u.hp > 0);
+      if (this.focus || this.buffered)
+        this.marks = this.marks.filter((id) => this.units.some((u) => u.id === id));
+    }
     for (const b of this.bolts) {
       const from = pos(b);
       b.x += b.vx * world;
@@ -769,14 +911,20 @@ export class Fight {
     }
     this.bolts = this.bolts.filter((b) => b.life > 0);
     for (const echo of this.echoes) {
-      echo.time += this.focus ? real * 0.53 : dt;
+      echo.time += this.memory ? clock : this.focus ? real * 0.53 : dt;
       if (!echo.fired && echo.time >= echo.delay) {
         echo.fired = true;
-        if (echo.counter && this.dodgeWindow > 0) {
+        if (echo.harmless) continue;
+        if (echo.counter) {
+          echo.reversed = true;
           this.reversals++;
           this.effect("reverse", h, 2);
           if (this.mod(4)) this.run.life = Math.min(this.run.max, this.run.life + 1);
-          this.say("Reversal  +500");
+          this.say(echo.crossing ? "Memory saved  +1,000" : "Reversal  +500");
+          if (echo.crossing) {
+            this.run.score += 500;
+            this.effect("saved", origin);
+          }
           this.run.score += 500;
           this.run.charge = Math.min(8, this.run.charge + 2);
           for (const u of this.units.slice()) {
@@ -785,7 +933,10 @@ export class Fight {
           }
           const dead = this.boss && this.boss.hp <= 0;
           this.units = this.units.filter((u) => u.hp > 0 && !dead);
-        } else if (this.inPath(echo, h)) this.hurt();
+        } else {
+          if (echo.crossing) this.breach();
+          if (this.inPath(echo, h)) this.hurt();
+        }
         for (let i = 1; i < echo.path.length; i++) {
           const a = echo.path[i - 1],
             b = echo.path[i];
@@ -794,7 +945,18 @@ export class Fight {
       }
     }
     this.echoes = this.echoes.filter((e) => e.time < e.delay + 0.32);
-    if (!this.run.life) return;
+    if (!this.run.life || this.result !== "fight") return;
+    if (this.memory) {
+      if (!this.memory.remaining && this.memory.integrity) {
+        this.result = "clear";
+        this.run.score += this.memory.integrity * 750;
+        this.units = [];
+        this.bolts = [];
+        this.echoes = [];
+        this.dash = undefined;
+      }
+      return;
+    }
     if (this.boss) {
       if (this.secondPhase && (this.riftTimer -= world) <= 0) this.crossfire();
       for (const r of this.rifts) {

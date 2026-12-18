@@ -1,4 +1,5 @@
 import * as T from "three";
+import grove from "./grove.jpg";
 import realms from "./realms.jpg";
 import skyline from "./skyline.jpg";
 import { Parts, glow } from "./models.ts";
@@ -63,15 +64,21 @@ void main(){
 }`;
 export class Roof {
   original = new T.TextureLoader().load(skyline);
+  grove?: T.Texture;
   atlas = new T.TextureLoader().load(realms);
   sky = this.original;
   stage = 0;
   region(stage: number, b: Bounds, aspect: number) {
-    this.stage = stage % 5;
-    this.sky = this.stage ? this.atlas : this.original;
+    this.stage = stage === -1 ? 5 : stage % 5;
+    this.sky =
+      this.stage === 5
+        ? (this.grove ??= new T.TextureLoader().load(grove))
+        : this.stage
+          ? this.atlas
+          : this.original;
     this.sky.colorSpace = T.SRGBColorSpace;
     this.material.uniforms.sky.value = this.sky;
-    this.rim.color.setHex([0xff8847, 0x76dfff, 0xff72ed, 0xff6314, 0xffd976][this.stage]);
+    this.rim.color.setHex([0xff8847, 0x76dfff, 0xff72ed, 0xff6314, 0xffd976, 0xffc683][this.stage]);
     this.rim.intensity = this.stage === 4 ? 4.8 : 3.7;
     this.resize(b, aspect);
   }
@@ -118,8 +125,8 @@ export class Roof {
     this.mirror.setSize(Math.min(900, Math.round(440 * aspect)), 440);
     const row = this.stage === 0 ? 0 : this.stage <= 2 ? 0.5 : 0;
     const left = this.stage === 2 || this.stage === 4 ? 0.5 : 0;
-    const part = this.stage ? 0.5 : 1;
-    const accent = [0xff4818, 0x44dfff, 0xf05cff, 0xff5a0e, 0xffbc3d][this.stage];
+    const part = this.stage && this.stage !== 5 ? 0.5 : 1;
+    const accent = [0xff4818, 0x44dfff, 0xf05cff, 0xff5a0e, 0xffbc3d, 0xffb32e][this.stage];
     this.material.uniforms.tint.value.setHex(accent);
     this.material.uniforms.tileUV.value.set(left, row, part, part);
     this.sky.repeat.set(
@@ -143,7 +150,7 @@ export class Roof {
     this.material.uniforms.extents.value.set(x, z);
     const black = 0x12151b,
       iron = 0x303a44,
-      red = [0x852523, 0x203a54, 0x33134e, 0x581408, 0x91621a][this.stage],
+      red = [0x852523, 0x203a54, 0x33134e, 0x581408, 0x91621a, 0x8d1716][this.stage],
       gold = 0xbd8050;
     function beam(x: number, y: number, z: number, w: number, h: number, d: number) {
       p.box(iron, x, y, z, w, h, d);

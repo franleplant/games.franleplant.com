@@ -2,13 +2,13 @@
 
 [Play Chain of Thought](https://games.franleplant.com/chain-of-thought/) · 3D action · 1 player
 
-Cut through five simulated worlds as a rogue machine samurai. Reverse the AI’s attacks, choose upgrades and take on the Architect in a timed Boss Duel.
+A machine samurai fights an AI that copies every cut. Escape five worlds, duel the Architect or guard a golden crane in the daily Last Memory challenge.
 
 Free in a browser with JavaScript. No account required. WebGL 2 required.
 
 ## Getting started
 
-Choose Start run. Hold and sweep through several enemies, then release to slash them in order. Each extra target in a cut charges Burst.
+Choose Start run. Hold and sweep through several enemies, then release to slash them in order. Each extra target in a cut charges Burst. Clear trials and challenges to unlock armor in the Armory.
 
 ## Keyboard
 
@@ -20,6 +20,6 @@ Hold to slow time and trace across enemies. Release to cut. Tap Dash or empty gr
 
 ## Tip
 
-Dash when the ring flashes white to reverse a replay. Red replays resist Burst. End chains on the Architect for bonus damage and destroy both Mirrors to break its shield.
+Dash when the ring flashes white to reverse a replay. Red replays resist Burst. In Last Memory, stay on a red trail until the flash and reverse it to protect the crane. In Boss Duel, destroy both Mirrors to break the Architect’s shield.
 
 [Franleplant Arcade](https://games.franleplant.com/) · [Game guide](https://games.franleplant.com/guides/#chain-of-thought)

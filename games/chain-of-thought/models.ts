@@ -1,3 +1,4 @@
+import { armor } from "./armor.ts";
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -6,11 +7,9 @@ import type { Kind } from "./combat.ts";
 const iron = 0x293240,
   slate = 0x536472,
   black = 0x10131b,
-  white = 0xe1e5d8,
   gold = 0xe9ab4c,
   bronze = 0x9b633d;
-const red = 0xef1c15,
-  ice = 0x5afaff;
+const ice = 0x5afaff;
 const metal = new T.MeshPhongMaterial({
   vertexColors: true,
   shininess: 35,
@@ -220,7 +219,7 @@ function joint(parent: T.Group, name: string, x = 0, y = 0, z = 0) {
   return pivot;
 }
 // A repeating twill texture follows the radial UVs of the kasa.
-function kasa(head: T.Group) {
+function kasa(head: T.Group, style: number) {
   const cloth = document.createElement("canvas");
   cloth.width = cloth.height = 128;
   const ctx = cloth.getContext("2d")!;
@@ -254,7 +253,58 @@ function kasa(head: T.Group) {
   p.drum(black, 0, 0.129, 0, 0.71, 0.67, 0.042, 64);
   p.drum(bronze, 0, 0.455, 0, 0.049, 0.089, 0.043, 20);
   p.ring(iron, 0, 0.132, 0, 0.697, 0.023, X);
-  l.ring(red, 0, 0.126, 0, 0.714, 0.011, X);
+  const { trim, shell } = armor[style];
+  l.ring(trim, 0, 0.126, 0, 0.714, 0.011, X);
+  if (style === 1) {
+    for (let i = 0; i < 14; i++) {
+      const a = (i * PI) / 7;
+      p.drum(
+        i % 2 ? slate : shell,
+        0.44 * Math.sin(a),
+        0.306,
+        0.44 * Math.cos(a),
+        0.004,
+        0.038,
+        0.211,
+        5,
+        0,
+        a,
+        -0.36,
+      );
+      l.orb(trim, 0.56 * Math.sin(a), 0.226, 0.56 * Math.cos(a), 0.02, 0.021, 0.024);
+    }
+  }
+  if (style === 2) {
+    const crescent = new T.TorusGeometry(0.314, 0.034, 6, 35, PI * 1.36);
+    p.add(crescent, gold, 0, 0.58, 0.426, 0, 0, PI * 0.82);
+    l.orb(trim, 0, 0.498, 0.442, 0.067, 0.094, 0.054);
+  }
+  if (style === 3) {
+    for (const s of sides) {
+      p.drum(bronze, 0.297 * s, 0.442, 0.14, 0.064, 0.128, 0.44, 8, 0, 0, -0.98 * s);
+      p.drum(gold, 0.54 * s, 0.721, 0.14, 0.002, 0.08, 0.41, 8, 0, 0, -0.317 * s);
+      l.ring(trim, 0.311 * s, 0.431, 0.14, 0.11, 0.015, X, 0, -s * 0.95);
+    }
+  }
+  if (style === 4) {
+    for (const s of sides)
+      for (let i = 0; i < 6; i++) {
+        p.drum(
+          i % 2 ? gold : 0xffe8ac,
+          s * (0.167 + i * 0.079),
+          0.508 - i * 0.041,
+          0.305,
+          0.006,
+          0.082,
+          0.655 - i * 0.027,
+          5,
+          0,
+          0,
+          -s * (0.49 + i * 0.137),
+        );
+      }
+    l.orb(trim, 0, 0.442, 0.422, 0.087, 0.152, 0.064);
+  }
   for (let i = 0; i < 32; i++) {
     const a = (i * PI) / 16;
     p.box(
@@ -273,13 +323,29 @@ function kasa(head: T.Group) {
   head.add(p.mesh(), l.mesh(true));
 }
 
-function warrior(kind: Role) {
+function warrior(kind: Role, style: number) {
   const hero = kind === "hero",
     god = kind === "god",
     guard = kind === "guard",
     mirror = kind === "mirror";
-  const shell = hero ? white : god ? 0xffc14c : mirror ? 0x9b4885 : guard ? 0x7c7783 : 0x43586d;
-  const trim = hero ? red : god ? 0xffc231 : guard ? 0xff8a21 : mirror ? 0xff2273 : ice;
+  const shell = hero
+    ? armor[style].shell
+    : god
+      ? 0xffc14c
+      : mirror
+        ? 0x9b4885
+        : guard
+          ? 0x7c7783
+          : 0x43586d;
+  const trim = hero
+    ? armor[style].trim
+    : god
+      ? 0xffc231
+      : guard
+        ? 0xff8a21
+        : mirror
+          ? 0xff2273
+          : ice;
   const root = new T.Group(),
     hips = joint(root, "pelvis", 0, 1),
     body = joint(hips, "spine", 0, 0.08);
@@ -386,11 +452,11 @@ function warrior(kind: Role) {
   }
   p.plate(black, 0, 0.416, 0.28, 0.136, 0.168, 0.055);
   l.box(trim, 0, 0.425, 0.316, 0.043, 0.102, 0.019);
-  p.shell(hero ? 0xa61619 : iron, 0, 0.611, 0, 0.291, 0.167, 0.26, 0.87);
+  p.shell(hero ? armor[style].silk : iron, 0, 0.611, 0, 0.291, 0.167, 0.26, 0.87);
   if (hero)
     for (let i = 0; i < 3; i++)
       p.shell(
-        i === 1 ? 0x8c1218 : 0xca1818,
+        i === 1 && style === 0 ? 0x8c1218 : armor[style].silk,
         0,
         0.604 + i * 0.039,
         0.015,
@@ -437,7 +503,7 @@ function warrior(kind: Role) {
       l.box(trim, 0.238 * s, 0.098, 0.099, 0.019, 0.176, 0.04, 0, 0, -s * 0.39);
     }
   }
-  if (hero) kasa(head);
+  if (hero) kasa(head, style);
   else p.shell(shell, 0, 0.116, -0.043, 0.277, 0.202, 0.269, 0.77);
   flare(head, 0, 0.016, 0.276, trim, hero ? 0.56 : 0.88);
   flush(head);
@@ -545,7 +611,7 @@ function warrior(kind: Role) {
       if (hero)
         for (let i = 0; i < 2; i++) {
           p.plate(
-            0xf04412,
+            trim,
             s * (0.066 + i * 0.07),
             0.038,
             0.203,
@@ -557,7 +623,7 @@ function warrior(kind: Role) {
             -0.434,
           );
           p.plate(
-            0xf04412,
+            trim,
             s * (0.066 + i * 0.07),
             0.038,
             -0.203,
@@ -621,10 +687,11 @@ function warrior(kind: Role) {
   return root;
 }
 
-const prefabs = new Map<Role, T.Group>();
-export function model(kind: Role) {
-  if (!prefabs.has(kind)) prefabs.set(kind, warrior(kind));
-  const root = prefabs.get(kind)!.clone();
+const prefabs = new Map<string, T.Group>();
+export function model(kind: Role, style = 0) {
+  const key = kind + style;
+  if (!prefabs.has(key)) prefabs.set(key, warrior(kind, style));
+  const root = prefabs.get(key)!.clone();
   const bone = (name: string) => root.getObjectByName(name) as T.Group;
   const legs = sides.map((s) => ({
     s,

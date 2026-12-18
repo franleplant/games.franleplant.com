@@ -13,6 +13,13 @@
   <body>
     <svg class="defs" aria-hidden="true">
       <defs>
+        <symbol id="bird" viewBox="0 0 32 32">
+          <path
+            fill="currentColor"
+            stroke="none"
+            d="m1 3 13 8 2 12L1 3Zm30 1L18 23l-2-12 15-7ZM1 16l11 3 4 6L1 16Zm16 9 9-13 5 1-4 2-4 8-6 2Z"
+          />
+        </symbol>
         <symbol id="arrow" viewBox="0 0 24 24"><path d="M2 12h19m-7-7 7 7-7 7" /></symbol>
         <symbol id="soundon" viewBox="0 0 24 24">
           <path fill="currentColor" d="M3 10h4l5-4v12l-5-4H3z" />
@@ -51,13 +58,25 @@
           <button id="start" class="primary">
             <span>Start run</span><svg><use href="#arrow" /></svg>
           </button>
-          <button id="fresh" hidden>New run</button>
-          <button id="endless">Endless</button><button id="duel">Boss duel</button>
-          <button id="guide">How to play</button>
+          <button id="memory">
+            <svg><use href="#bird" /></svg>Last Memory
+          </button>
+          <div class="secondary">
+            <button id="fresh" hidden>New run</button>
+            <button id="endless">Endless</button><button id="duel">Boss duel</button>
+            <button id="guide">How to play</button>
+          </div>
         </div>
         <button id="assist" aria-pressed="false">Difficulty <b>Standard</b><span>⇄</span></button>
       </main>
-      <footer><span id="best"></span><span>CoT &nbsp; // &nbsp; 02</span></footer>
+      <footer>
+        <span id="best"></span
+        ><button id="armory">
+          <svg viewBox="0 0 28 28">
+            <path d="m8 4 6 4 6-4 6 6-4 5-2-1v10H8V14l-2 1-4-5zM8 17l6 3 6-3M14 8v8" /></svg
+          >Armory <span id="owned"></span>
+        </button>
+      </footer>
     </section>
     <div id="hud" hidden>
       <div id="stats">
@@ -74,6 +93,9 @@
         <strong id="bossState">The Architect</strong>
         <div><i></i></div>
       </div>
+      <div id="core" hidden>
+        <svg><use href="#bird" /></svg><span id="coreLife"></span>
+      </div>
       <div id="combo" hidden><strong></strong><span>Chain</span></div>
       <div id="hint"></div>
       <button id="evade">
@@ -87,13 +109,30 @@
       </button>
     </div>
     <div id="clear" hidden><span></span></div>
-    <section id="panel" hidden>
+    <section id="showroom" hidden aria-label="Armory">
+      <button id="leave">
+        <svg><use href="#arrow" /></svg> Title screen
+      </button>
+      <div id="wardrobe">
+        <div class="overline">Armory <span id="armCount"></span></div>
+        <h2 id="suitName"></h2>
+        <div id="swatches" aria-label="Preview armor"></div>
+        <p id="requirement"></p>
+        <button id="equip" class="primary">Equip</button>
+      </div>
+      <div id="rotate">Drag to turn &nbsp; / &nbsp; ← → to browse</div>
+    </section>
+    <section id="panel" role="dialog" aria-labelledby="headline" hidden>
+      <button id="closePanel" aria-label="Close" hidden>
+        <svg viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5" /></svg>
+      </button>
       <article>
         <div class="overline" id="status"></div>
         <h2 id="headline"></h2>
         <div id="copy"></div>
         <div id="report" hidden></div>
         <div id="options"></div>
+        <div id="unlocked" hidden></div>
       </article>
     </section>
     <nav>

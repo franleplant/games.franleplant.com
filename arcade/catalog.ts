@@ -12,6 +12,7 @@ export type Game = {
   tip: string;
   webgl?: boolean;
   onlineDuel?: boolean;
+  onlineCoop?: boolean;
 };
 export function readGame(slug: string, data: unknown): Game {
   if (
@@ -49,6 +50,7 @@ export function readGame(slug: string, data: unknown): Game {
     tip: field("tip"),
     webgl: flag("webgl"),
     onlineDuel: flag("onlineDuel"),
+    onlineCoop: flag("onlineCoop"),
   };
 }
 
@@ -138,6 +140,7 @@ function card(game: Game, featured: boolean) {
 }
 
 const stories = new Map([
+  ["stormline", "Solo or 2 online"],
   ["redline-meridian", "6 chapters · 18 missions"],
   ["velvet-hour", "7 heists · 3 endings"],
   ["whales-of-vesper", "Best with keyboard & mouse"],

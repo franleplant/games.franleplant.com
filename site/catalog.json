@@ -36,6 +36,32 @@
       }
     },
     {
+      "slug": "stormline",
+      "name": "Stormline",
+      "genre": "Co-op arcade shooter",
+      "description": "Fly two manta fighters linked by lightning. Slice through the swarm and bring down Leviathan with a friend or a computer wingmate.",
+      "language": "en",
+      "url": "https://games.franleplant.com/stormline/",
+      "guide": "https://games.franleplant.com/guides/#stormline",
+      "markdown": "https://games.franleplant.com/stormline/index.md",
+      "image": "https://games.franleplant.com/stormline/cover.jpg",
+      "players": [
+        1,
+        2
+      ],
+      "modes": [
+        "solo-with-cpu",
+        "online-coop"
+      ],
+      "requiresWebGL2": false,
+      "start": "Choose a mission with the arrows. Solo flight pairs you with a computer pilot. For two players choose Play online, then Create room. Share the link or six-character code and both choose Ready. Leaving or refreshing ends the room.",
+      "controls": {
+        "keyboard": "Steer with WASD or the arrow keys. Space dashes, E triggers Overload at full charge and P pauses a solo flight. Both fighters fire automatically.",
+        "pointerAndTouch": "Drag anywhere in the arena to steer. Tap Dash to catch red bullets on your tether and sling them back. Overload clears bullets and shields both fighters for four seconds."
+      },
+      "tip": "Sweep the tether through enemies for double points. Keep both fighters moving to charge faster. Fly into the green ring to rescue a downed pilot. Abyss requires a rescue every time."
+    },
+    {
       "slug": "redline-meridian",
       "name": "Redline Meridian",
       "genre": "3D road combat",

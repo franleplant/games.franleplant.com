@@ -77,6 +77,9 @@ test("course and replay links stay out of the sitemap and room codes stay out of
   assert.deepEqual(bay.players, [1, 2]);
   assert.ok(bay.modes.includes("solo-practice"));
   assert.equal(bay.requiresWebGL2, false);
+  const stormline = catalog.games.find((g) => g.slug === "stormline")!;
+  assert.deepEqual(stormline.players, [1, 2]);
+  assert.deepEqual(stormline.modes, ["solo-with-cpu", "online-coop"]);
   assert.doesNotMatch(sitemap(games), /<loc>[^<]*[?#]/);
   assert.doesNotMatch(llms(games) + JSON.stringify(catalog), /\?room=|\/room\/|\/count\//);
 });

@@ -2,7 +2,11 @@
 
 [**Play today's Lotus Leap puzzle**](https://games.franleplant.com/daily/?utm_source=github) · Sink every lily pad and reach the flower last. The pond changes at midnight UTC. [Follow the daily feed](https://games.franleplant.com/daily/feed.xml) or try the [24 campaign levels](https://games.franleplant.com/lotus-leap/?utm_source=github).
 
-[Play in the arcade](https://games.franleplant.com/). All games run in the browser with keyboard, pointer and touch controls. Bump Bay uses a separate Cloudflare Worker for multiplayer rooms. No player accounts are needed.
+[Play in the arcade](https://games.franleplant.com/). All games run in the browser with keyboard, pointer and touch controls. Stormline and Bump Bay use separate Cloudflare Workers for multiplayer rooms. No player accounts are needed.
+
+## Stormline
+
+[Fly Stormline](https://games.franleplant.com/stormline/) with a friend or a computer pilot. Sweep an electric tether through enemy formations, dash to intercept incoming fire and rescue each other before Leviathan strikes. Choose from three seas with separate records and ranks. Refreshing ends the flight. [Development and room deployment](games/stormline/README.md).
 
 ## Pick up where you left off
 
@@ -112,14 +116,14 @@ Agents can start at [llms.txt](https://games.franleplant.com/llms.txt) or fetch 
 
 1. Create `games/<slug>/` using lowercase letters, digits and hyphens. Put your TypeScript entry point in `main.ts`, styles in `styles.css` and a wide landscape preview in `cover.jpg`.
 2. In `index.html`, include `<!--style-->` in the head, `<!--script-->` at the end of the body and a link back to `../`.
-3. Add `game.json` with `name`, `genre`, `description`, `start`, `keyboard`, `pointer` and `tip` as plain text. Use the actual menu labels in `start` and cover touch controls in `pointer`. Set `webgl` to true for games that need WebGL 2, `onlineDuel` to true for solo practice plus two-player online play, and `lang` to `"es"` for Spanish. The build generates guides, discovery files, titles and share previews. Leave those tags out of the HTML template.
+3. Add `game.json` with `name`, `genre`, `description`, `start`, `keyboard`, `pointer` and `tip` as plain text. Use the actual menu labels in `start` and cover touch controls in `pointer`. Set `webgl` to true for games that need WebGL 2 and `lang` to `"es"` for Spanish. For games with a CPU and two-player rooms, set `onlineDuel` for opponents or `onlineCoop` for teammates. The build generates guides, discovery files, titles and share previews. Leave those tags out of the HTML template.
 4. Run `npm test` and `npm run build`. The arcade lists the game automatically and the bundled page is in `site/<slug>/index.html`. Check it with `npm run serve` and commit the source and generated files together.
 
 The daily challenge, story campaigns and featured row are set in `arcade/catalog.ts`. The order there also determines which games come first in the sitemap and structured data. The build includes the Three.js license in each page that bundles it.
 
 ## Deployment
 
-Push to `main` on GitHub. If the room backend has changed, [deploy it first](games/bump-bay/README.md#production). Run `npx wrangler@4 deploy` from the project root with the Cloudflare account that manages franleplant.com. The Worker publishes `site/` and handles play counts at `/count/*`. The first deployment uses [Wrangler's automatic provisioning](https://developers.cloudflare.com/workers/wrangler/configuration/#automatic-provisioning) to create the COUNTS D1 database. Keep the resulting binding ID in `wrangler.jsonc` for subsequent releases. The first event initializes the table.
+Push to `main` on GitHub. Deploy any changed room Workers first using the instructions for [Stormline](games/stormline/README.md#deployment) or [Bump Bay](games/bump-bay/README.md#production). Run `npx wrangler@4 deploy` from the project root with the Cloudflare account that manages franleplant.com. The Worker publishes `site/` and handles play counts at `/count/*`. The first deployment uses [Wrangler's automatic provisioning](https://developers.cloudflare.com/workers/wrangler/configuration/#automatic-provisioning) to create the COUNTS D1 database. Keep the resulting binding ID in `wrangler.jsonc` for subsequent releases. The first event initializes the table.
 
 The public sitemap lives at [sitemap.xml](https://games.franleplant.com/sitemap.xml). Run `node indexnow.ts prepare` before deploying from a fresh checkout to create the local verification file. After deploying, run `node indexnow.ts submit` to notify IndexNow of changed pages. The verification file is served publicly for ownership checks and excluded from Git.
 

@@ -22,8 +22,12 @@ function gameInfo(game: Game) {
     guide: gameUrl("guides") + "#" + game.slug,
     markdown: url + "index.md",
     image: gameUrl() + cover(game),
-    players: game.onlineDuel ? [1, 2] : [1],
-    modes: game.onlineDuel ? ["solo-practice", "online-duel"] : ["single-player"],
+    players: game.onlineDuel || game.onlineCoop ? [1, 2] : [1],
+    modes: game.onlineCoop
+      ? ["solo-with-cpu", "online-coop"]
+      : game.onlineDuel
+        ? ["solo-practice", "online-duel"]
+        : ["single-player"],
     requiresWebGL2: !!game.webgl,
     start: game.start,
     controls: { keyboard: game.keyboard, pointerAndTouch: game.pointer },
@@ -71,6 +75,7 @@ ${games.map((game) => `- [${markdownText(game.name)}](${gameUrl(game.slug)}index
 }
 
 function players(game: Game) {
+  if (game.onlineCoop) return "1 player with CPU or 2 online co-op";
   if (game.onlineDuel) return "1 player vs CPU or 2 online";
   return game.lang === "es" ? "1 jugador" : "1 player";
 }

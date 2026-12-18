@@ -163,5 +163,5 @@ writeFileSync(
 writeFileSync("site/sitemap.xml", sitemap(catalog));
 writeFileSync(
   "site/robots.txt",
-  `User-agent: *\nAllow: /\nDisallow: /bump-bay/room/\nDisallow: /count/\nSitemap: ${origin}/sitemap.xml\n`,
+  `User-agent: *\nAllow: /\nDisallow: /bump-bay/room/\nDisallow: /stormline/room/\nDisallow: /count/\nSitemap: ${origin}/sitemap.xml\n`,
 );

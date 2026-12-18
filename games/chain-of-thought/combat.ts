@@ -1,5 +1,5 @@
 export type Point = { x: number; z: number };
-export type Kind = "blade" | "eye" | "guard" | "god";
+export type Kind = "blade" | "eye" | "guard" | "mirror" | "god";
 export type Unit = Point & {
   id: number;
   kind: Kind;
@@ -12,6 +12,8 @@ export type Unit = Point & {
   delay: number;
   aim: Point;
   step: number;
+  swing: number;
+  launch: Point;
 };
 export type Echo = {
   path: Point[];
@@ -20,6 +22,7 @@ export type Echo = {
   fired: boolean;
   prediction?: Point;
   counter?: boolean;
+  sealed?: boolean;
 };
 export type Bolt = Point & { vx: number; vz: number; life: number };
 export type Effect = Point & {
@@ -33,6 +36,9 @@ export type Effect = Point & {
     | "echo"
     | "spawn"
     | "fire"
+    | "reverse"
+    | "shatter"
+    | "rift"
     | "armor";
   size: number;
   angle: number;
@@ -42,35 +48,38 @@ export const chapters = [
   {
     name: "First breath",
     intro: "Hold and sweep across the sentries. Release to strike.",
-    waves: ["bbb", "bbbb", "bbeb"],
+    waves: ["bbb", "bbbb", "bbeb|be"],
   },
   {
     name: "Watchers",
     intro: "Cut down floating eyes before they fire.",
-    waves: ["bebeb", "bbgeb", "ebebe"],
+    waves: ["bebeb", "bbgeb|eg", "ebebe|gbeg"],
   },
   {
     name: "Imitation",
     intro: "Leave the violet trail. Dash as it flashes to counter.",
-    waves: ["gbeb", "bbegb", "egebb", "ebgbgb"],
+    waves: ["gbeb", "bbegb|ebb", "egebb", "mbeb|geb"],
   },
   {
     name: "Black rain",
     intro: "Vary your escape. The AI predicts repeated dodges.",
-    waves: ["gbbeg", "ebebeg", "ggebeb", "bgbgbeb", "eeggebb"],
+    waves: ["gbbeg|me", "ebebeg", "ggebeb|beb", "mbgbeb", "meggbb|meb"],
   },
   {
     name: "The Architect",
     intro: "Hit two sentries then the Architect to break its cast.",
-    waves: ["gebeb", "Dbeb"],
+    waves: ["mgebeb|egb", "Dbeb"],
   },
 ];
 export const skills = [
   { name: "Parallel blades", info: "Mark two more targets in one sweep." },
   { name: "Second skin", info: "Add two integrity segments and repair two extra." },
   { name: "Time dilation", info: "Aim for 50% longer. The world slows even further." },
-  { name: "Aftershock", info: "Burst costs three links and strikes the entire roof." },
-  { name: "Vampire code", info: "Repair one segment for every four hits in a single cut." },
+  {
+    name: "Aftershock",
+    info: "Burst costs one fewer link and hits the entire arena at six links.",
+  },
+  { name: "Vampire code", info: "Repair a segment on every successful reversal." },
   { name: "Fracture", info: "The last hit of a multi-target cut deals double damage." },
   { name: "Ghost step", info: "Double the protection window after every cut." },
   { name: "Overclock", info: "Each kill adds an extra link to your burst meter." },
@@ -82,6 +91,7 @@ export const paths = [
   [6, 7],
 ];
 export type Journey = {
+  duel?: boolean;
   stage: number;
   life: number;
   max: number;
@@ -117,6 +127,7 @@ export function start(
 export function valid(data: Journey) {
   return (
     !!data &&
+    !data.duel &&
     Array.isArray(data.mods) &&
     data.mods.length <= 4 &&
     data.mods.every((mod, i) => paths[i].includes(mod)) &&
@@ -192,6 +203,17 @@ export class Fight {
   serial = 0;
   bossTimer = 0;
   cast = 0;
+  secondPhase = false;
+  arrivals = "";
+  reinforcement = 0;
+  reversals = 0;
+  damageTaken = 0;
+  lastCut = 0;
+  rifts: { a: Point; b: Point; time: number; fired: boolean }[] = [];
+  riftTimer = 0;
+  get shielded() {
+    return this.secondPhase && this.units.some((u) => u.kind === "mirror" && u.hp > 0);
+  }
   escape?: Point;
   repetitions = 0;
   watching = false;
@@ -205,17 +227,20 @@ export class Fight {
     this.random = j.seed ^ ((j.stage + 1) * 9337);
     this.bounds = bounds;
     this.hero.z = bounds.z * 0.42;
-    this.waves = j.endless
-      ? Array.from({ length: 3 }, (_, i) => {
-          if ((j.stage + 1) % 3 === 0 && i === 2) return "Dbeb";
-          return (
-            "be" +
-            Array.from({ length: Math.min(6, j.stage + 2) }, () =>
-              this.rand() > 0.68 ? "g" : this.rand() < 0.32 ? "e" : "b",
-            ).join("")
-          );
-        })
-      : chapters[j.stage].waves;
+    this.waves = j.duel
+      ? ["Dbeb"]
+      : j.endless
+        ? Array.from({ length: 3 }, (_, i) => {
+            if ((j.stage + 1) % 3 === 0 && i === 2) return "Dbeb";
+            return (
+              "be" +
+              Array.from({ length: Math.min(6, j.stage + 2) }, () =>
+                this.rand() > 0.68 ? "g" : this.rand() < 0.32 ? "e" : "b",
+              ).join("") +
+              (j.stage > 0 && i === 1 ? "|mb" : "")
+            );
+          })
+        : chapters[j.stage].waves;
     this.spawn();
   }
   rand() {
@@ -258,6 +283,8 @@ export class Fight {
       this.hero,
       ...this.units,
       ...this.units.map((u) => u.aim),
+      ...this.units.map((u) => u.launch),
+      ...this.rifts.flatMap((r) => [r.a, r.b]),
       ...this.bolts,
       ...this.trail,
       ...this.echoes.flatMap((e) => (e.prediction ? [...e.path, e.prediction] : e.path)),
@@ -274,7 +301,15 @@ export class Fight {
   }
   add(kind: Kind, point: Point) {
     const hp =
-      kind === "god" ? (this.run.endless ? 18 + this.run.stage : 18) : kind === "guard" ? 2 : 1;
+      kind === "god"
+        ? this.run.endless
+          ? 28 + this.run.stage
+          : 28
+        : kind === "mirror"
+          ? 3
+          : kind === "guard"
+            ? 2
+            : 1;
     this.units.push({
       ...pos(point),
       kind,
@@ -287,13 +322,20 @@ export class Fight {
       delay: 0.65 + this.rand() * 0.85,
       hit: 0,
       aim: pos(this.hero),
+      launch: pos(point),
+      swing: 0,
       step: 0,
     });
     if (this.copy && (kind === "eye" || kind === "god")) this.units.at(-1)!.delay = 0;
     this.effect("spawn", point, kind === "god" ? 2 : 1);
   }
   spawn() {
-    const line = this.waves[this.wave++];
+    const [line, later = ""] = this.waves[this.wave++].split("|");
+    this.arrivals = later;
+    this.reinforcement = 2.45;
+    this.pack(line);
+  }
+  pack(line: string) {
     const rot = this.rand() * TAU;
     [...line].forEach((char, i) => {
       const a = (i * TAU) / line.length + rot;
@@ -311,7 +353,19 @@ export class Fight {
         p.z = -this.bounds.z * 0.64;
         this.bossTimer = 3;
       }
-      this.add(char === "D" ? "god" : char === "e" ? "eye" : char === "g" ? "guard" : "blade", p);
+      this.add(
+        char === "D"
+          ? "god"
+          : char === "m"
+            ? "mirror"
+            : char === "e"
+              ? "eye"
+              : char === "g"
+                ? "guard"
+                : "blade",
+        p,
+      );
+      if (char === "m") this.say("Mirror online  ·  Dodge red replays");
     });
   }
   begin() {
@@ -338,7 +392,7 @@ export class Fight {
       return (
         d -
         (((u.x - from.x) * dir.x + (u.z - from.z) * dir.z) * 12) / (d || 1) +
-        (u.kind === "god" ? 30 : 0)
+        (u.kind === "god" ? 30 : u.kind === "mirror" ? 12 : 0)
       );
     };
     const next = this.units
@@ -425,7 +479,9 @@ export class Fight {
     this.lock = dodge ? 0.1 : this.strikes === 1 ? 0.55 : 0.29;
     if (this.copy && this.trail.length > 1) {
       const delay = this.run.assist ? 1.9 : this.run.stage >= 4 ? 1.1 : 1.42;
-      const e: Echo = { path: this.trail.map(pos), time: 0, delay, fired: false };
+      const sealed =
+        this.units.some((u) => u.kind === "mirror") || !!(this.boss && this.secondPhase);
+      const e: Echo = { path: this.trail.map(pos), time: 0, delay, fired: false, sealed };
       if (this.escape && this.repetitions >= 2) {
         const predicted = this.limit({
           x: this.hero.x + this.escape.x * 5,
@@ -440,7 +496,27 @@ export class Fight {
   hit(u: Unit, amount: number, burst = false) {
     if (u.hp <= 0) return;
     const boss = u.kind === "god";
+    if (boss && this.shielded) {
+      this.say("Shielded  ·  Kill the mirrors");
+      this.effect("armor", u);
+      return;
+    }
+    if (u.kind === "mirror" && burst) amount = 1;
     u.hp -= amount;
+    if (boss && !this.secondPhase && u.hp <= Math.ceil(u.max / 2)) {
+      u.hp = Math.ceil(u.max / 2);
+      this.secondPhase = true;
+      this.cast = 0;
+      this.bolts = [];
+      this.riftTimer = 0.6;
+      u.wind = 0;
+      u.delay = 1.6;
+      this.bossTimer = 3;
+      for (const side of [-1, 1])
+        this.add("mirror", { x: this.bounds.x * 0.71 * side, z: -this.bounds.z * 0.6 });
+      this.effect("shatter", u, 3);
+      this.say("Phase II  ·  Break both mirrors");
+    }
     u.hit = 0.32;
     if (!boss) {
       u.wind = 0;
@@ -461,8 +537,6 @@ export class Fight {
         8,
         this.run.charge + Number(this.strikes > 1) + Number(dead && this.mod(7)),
       );
-      if (this.mod(4) && this.strikes === 4)
-        this.run.life = Math.min(this.run.max, this.run.life + 1);
     }
     this.run.score += Math.round(
       (dead ? (u.kind === "god" ? 3000 : u.kind === "guard" ? 240 : 130) : 55) *
@@ -480,6 +554,7 @@ export class Fight {
     const d = this.dash!;
     const u = this.units.find((a) => a.id === d.id);
     if (u) {
+      this.lastCut++;
       this.trail.push(pos(u));
       this.marks.shift();
       const last = !this.marks.length;
@@ -505,21 +580,22 @@ export class Fight {
     this.marks = [];
     this.buffered = false;
     this.run.charge = 0;
-    const radius = this.mod(3) ? 40 : 3 + n * 1.08;
+    const radius = this.mod(3) && n >= 6 ? 40 : 3 + n * 1.08;
     this.effect("pulse", this.hero, radius);
-    for (const u of this.units)
+    for (const u of this.units.slice())
       if (dist(u, this.hero) < radius) this.hit(u, 1 + Math.floor(n / 3), true);
     const dead = this.boss && this.boss.hp <= 0;
     this.units = this.units.filter((a) => a.hp > 0 && !dead);
     this.bolts = [];
-    this.echoes = [];
-    this.hero.inv = 0.74;
+    this.echoes = this.echoes.filter((e) => e.sealed);
+    this.hero.inv = Math.max(this.hero.inv, 0.32);
     this.hitstop = 0.09;
     this.run.score += n * n * 14;
   }
   hurt() {
     if (this.hero.inv > 0 || this.dash || this.run.life <= 0) return;
     this.run.life--;
+    this.damageTaken++;
     this.hero.inv = 1.25;
     this.hero.hurt = 0.36;
     this.chain = this.chainTime = 0;
@@ -534,32 +610,56 @@ export class Fight {
     const v = shift({ x: 0, z: 0 }, speed, theta);
     this.bolts.push({ ...pos(u), vx: v.x, vz: v.z, life: 4.4 });
   }
+  // These same angles drive both the warning fan and the actual shot pattern.
+  volley(u: Unit) {
+    const boss = u.kind === "god",
+      count = boss ? (this.secondPhase ? 16 : 12) : this.run.stage > 2 ? 3 : 1;
+    const rays = Array.from({ length: count }, (_, i) => ({
+      angle: u.face + (boss ? (TAU * i) / count : (i - (count - 1) / 2) * 0.24),
+      speed: boss ? 5.2 : 7.6,
+    }));
+    if (boss && this.cast % 2 === 1)
+      for (let i = 0; i < count; i++)
+        rays.push({ angle: u.face + (TAU * (i + 0.5)) / count, speed: 3.35 });
+    return rays;
+  }
+  crossfire() {
+    const { hero: h, bounds: b } = this;
+    for (const k of [-1, 1]) {
+      const slope = k * 0.68;
+      const a = Math.max(-b.x - h.x, (-k * b.z - h.z) / slope);
+      const end = Math.min(b.x - h.x, (k * b.z - h.z) / slope);
+      this.rifts.push({
+        a: { x: h.x + a, z: h.z + a * slope },
+        b: { x: h.x + end, z: h.z + end * slope },
+        time: 0,
+        fired: false,
+      });
+    }
+    this.riftTimer = 3.65;
+    this.effect("rift", h);
+  }
   attack(u: Unit) {
     const boss = u.kind === "god",
       eye = u.kind === "eye",
       guard = u.kind === "guard";
     this.effect("fire", u, boss ? 3 : 1, u.face);
     if (eye || boss) {
-      const count = boss ? (u.hp < 10 ? 16 : 12) : this.run.stage > 2 ? 3 : 1;
-      for (let i = 0; i < count; i++)
-        this.shoot(
-          u,
-          u.face + (boss ? (TAU * i) / count : (i - (count - 1) / 2) * 0.24),
-          boss ? 5.2 : 7.6,
-        );
-      if (boss && ++this.cast % 2 === 0) {
-        for (let i = 0; i < count; i++) this.shoot(u, u.face + (TAU * (i + 0.5)) / count, 3.35);
-      }
+      for (const ray of this.volley(u)) this.shoot(u, ray.angle, ray.speed);
+      if (boss) this.cast++;
     } else {
+      u.launch = pos(u);
       u.aim = this.limit(shift(u, guard ? 5.5 : 3.4, u.face));
       if (nearLine(this.hero, u, u.aim) < (guard ? 1.35 : 0.9)) this.hurt();
       Object.assign(u, u.aim);
     }
+    u.swing = 0.31;
     u.delay = boss ? 1 : eye ? 1.55 : 0.88;
   }
   enemy(u: Unit, dt: number) {
     u.age += dt;
     u.hit = Math.max(0, u.hit - dt);
+    u.swing = Math.max(0, u.swing - dt);
     if (
       u.age < 0.31 ||
       (u.kind !== "god" && (u.hit > 0 || (this.dash && this.marks.includes(u.id))))
@@ -633,7 +733,8 @@ export class Fight {
     if (this.dash) {
       const d = this.dash;
       d.time += dt;
-      const t = clamp(d.time / d.length, 0, 1);
+      const progress = clamp(d.time / d.length, 0, 1);
+      const t = progress * progress * (3 - 2 * progress);
       h.x = d.from.x + (d.to.x - d.from.x) * t;
       h.z = d.from.z + (d.to.z - d.from.z) * t;
       if (t >= 1) this.sweep();
@@ -647,6 +748,14 @@ export class Fight {
       this.limit(h);
     }
     const world = dt * this.speed * (this.dash ? 0.68 : 1);
+    if (this.arrivals) {
+      if (!this.units.length) this.reinforcement = Math.min(0.62, this.reinforcement);
+      this.reinforcement -= world;
+      if (this.reinforcement <= 0) {
+        this.pack(this.arrivals);
+        this.arrivals = "";
+      }
+    }
     for (const u of this.units) this.enemy(u, world);
     for (const b of this.bolts) {
       const from = pos(b);
@@ -664,10 +773,16 @@ export class Fight {
       if (!echo.fired && echo.time >= echo.delay) {
         echo.fired = true;
         if (echo.counter && this.dodgeWindow > 0) {
+          this.reversals++;
+          this.effect("reverse", h, 2);
+          if (this.mod(4)) this.run.life = Math.min(this.run.max, this.run.life + 1);
           this.say("Reversal  +500");
           this.run.score += 500;
           this.run.charge = Math.min(8, this.run.charge + 2);
-          for (const u of this.units) if (this.inPath(echo, u)) this.hit(u, 2, true);
+          for (const u of this.units.slice()) {
+            if (u.kind === "mirror" && this.inPath(echo, u)) u.hp = 1;
+            if (this.inPath(echo, u)) this.hit(u, 2, true);
+          }
           const dead = this.boss && this.boss.hp <= 0;
           this.units = this.units.filter((u) => u.hp > 0 && !dead);
         } else if (this.inPath(echo, h)) this.hurt();
@@ -681,14 +796,24 @@ export class Fight {
     this.echoes = this.echoes.filter((e) => e.time < e.delay + 0.32);
     if (!this.run.life) return;
     if (this.boss) {
+      if (this.secondPhase && (this.riftTimer -= world) <= 0) this.crossfire();
+      for (const r of this.rifts) {
+        r.time += dt;
+        if (!r.fired && r.time >= 1.15) {
+          r.fired = true;
+          if (nearLine(h, r.a, r.b) < 0.74) this.hurt();
+          this.effect("fire", r.b, 2);
+        }
+      }
+      this.rifts = this.rifts.filter((r) => r.time < 1.44);
       this.bossTimer -= world;
       if (this.bossTimer <= 0 && this.units.length < 6) {
         this.bossTimer = 2.8;
         this.add("blade", { x: -this.bounds.x * 0.87, z: 0.4 });
         this.add("eye", { x: this.bounds.x * 0.87, z: -0.5 });
       }
-    }
-    if (!this.units.length) {
+    } else if (this.rifts.length) this.rifts = [];
+    if (!this.units.length && !this.arrivals) {
       if (!this.gap) {
         this.bolts = [];
         this.gap = this.copy ? 1.27 : 0.96;

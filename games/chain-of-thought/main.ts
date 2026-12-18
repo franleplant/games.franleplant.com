@@ -16,7 +16,9 @@ import { View } from "./view.ts";
 import { audio, gong, music, sound } from "./sound.ts";
 
 type Mode = "title" | "playing" | "pause" | "help" | "lost" | "upgrade" | "won" | "clear";
-let finishing = 0;
+let finishing = 0,
+  elapsed = 0,
+  menuTime = 0;
 let mode: Mode = "title",
   view: View | undefined,
   f: Fight;
@@ -42,7 +44,11 @@ let keyboard = false,
   autoTime = 0;
 let last = performance.now();
 const title = (j: Journey) =>
-  j.endless ? "Endless " + pad(j.stage + 1) : pad(j.stage + 1) + " / " + chapters[j.stage].name;
+  j.duel
+    ? "Boss duel"
+    : j.endless
+      ? "Endless " + pad(j.stage + 1)
+      : pad(j.stage + 1) + " / " + chapters[j.stage].name;
 function updateButtons() {
   el("sound").setAttribute("aria-label", enabled ? "Mute" : "Unmute");
   find("#sound use").setAttribute("href", enabled ? "#soundon" : "#soundoff");
@@ -67,6 +73,7 @@ function cancel() {
 function set(next: Mode) {
   cancel();
   mode = next;
+  document.body.dataset.mode = next;
   const active = mode === "playing";
   el("titleScreen").hidden = mode !== "title" && mode !== "help";
   el("hud").hidden = el("pause").hidden = !active;
@@ -80,14 +87,38 @@ function home() {
   set("title");
   el("start").focus({ preventScroll: true });
 }
-type Option = [string, () => void, string?];
+type Option = [string, () => void, string?, number?];
 function panel(mode: Mode, tag: string, name: string, text: string, options: Option[]) {
   set(mode);
   el("status").textContent = tag;
   el("headline").textContent = name;
   el("copy").innerHTML = text;
+  const results = mode === "upgrade" || mode === "won" || mode === "lost";
+  el("report").hidden = !results;
+  if (results) {
+    const rank =
+      f.result === "lost"
+        ? "—"
+        : f.damageTaken === 0
+          ? "S"
+          : f.damageTaken <= 2
+            ? "A"
+            : f.damageTaken <= 4
+              ? "B"
+              : "C";
+    el("report").innerHTML =
+      "<strong>" +
+      rank +
+      "</strong><span>Time<b>" +
+      elapsed.toFixed(1) +
+      "s</b></span><span>Hits taken<b>" +
+      f.damageTaken +
+      "</b></span><span>Reversals<b>" +
+      f.reversals +
+      "</b></span>";
+  }
   el("options").replaceChildren();
-  for (const [i, [label, action, info]] of options.entries()) {
+  for (const [i, [label, action, info, relic]] of options.entries()) {
     const b = document.createElement("button");
     b.className = info ? "choice" : i === 0 ? "primary" : "";
     if (info) {
@@ -95,6 +126,24 @@ function panel(mode: Mode, tag: string, name: string, text: string, options: Opt
         copy = document.createElement("small");
       name.textContent = label;
       copy.textContent = info;
+      if (relic !== undefined) {
+        const art = document.createElement("i");
+        art.className = "relic";
+        art.style.backgroundPosition =
+          ((relic % 4) * 100) / 3 + "% " + Math.floor(relic / 4) * 100 + "%";
+        const boost = document.createElement("em");
+        boost.textContent = [
+          "4 → 6 targets",
+          f.run.max + " → " + (f.run.max + 2) + " integrity",
+          "2.2 → 3.4 sec",
+          "4 → 3 links",
+          "+1 integrity",
+          "2× finisher",
+          "2× protection",
+          "+1 per kill",
+        ][relic];
+        b.append(art, boost);
+      }
       b.append(name, copy);
     } else b.textContent = label;
     b.onclick = action;
@@ -112,13 +161,14 @@ function resume() {
 function launch(j: Journey) {
   view ??= createGraphics(() => new View(canvas, over));
   saved = j;
-  if (!j.endless) {
+  if (!j.endless && !j.duel) {
     campaign = j;
     store.save();
   }
   f = new Fight(j, view.bounds);
+  elapsed = menuTime = 0;
   document.body.dataset.stage = String(j.stage % 5);
-  view.reset();
+  view.reset(j.stage);
   resume();
   gong(false);
   el("level").textContent = title(j);
@@ -150,6 +200,9 @@ function play() {
     campaign = { ...campaign, assist, max, life: Math.max(1, campaign.life + max - campaign.max) };
   }
   launch(campaign);
+}
+function duel() {
+  launch({ ...start(assist, false, 4221), stage: 4, duel: true, mods: [0, 3, 5, 6], charge: 4 });
 }
 function endless() {
   launch(start(assist, true));
@@ -183,7 +236,10 @@ function pause() {
     "pause",
     title(f.run),
     "Paused",
-    "Hold and trace across enemies or hold Space. Release to cut. Tap empty ground to dash. Burst erases enemy fire and violet replays.",
+    (touch
+      ? "Swipe through enemies. Lift to cut. Tap Dash to evade."
+      : "Hold and trace across enemies or hold Space. Release to cut. Shift dashes.") +
+      " Burst clears enemy fire and violet replays. Time your dash to reverse a red replay.",
     [
       ["Resume", resume],
       ["Retry trial", retry],
@@ -200,7 +256,7 @@ function finish() {
       " kills &nbsp; / &nbsp; " +
       j.high +
       " best chain";
-  if (record < j.score) {
+  if (!j.duel && record < j.score) {
     record = j.score;
     try {
       localStorage.setItem("cot:arcadeRecord", String(record));
@@ -208,12 +264,32 @@ function finish() {
   }
   if (f.result === "lost") {
     const hint = f.copy
-      ? "Dash away from the violet trail before it flashes, or erase it with Burst."
-      : "Tap empty ground to evade. Hold Space to automatically chain targets.";
+      ? "Dash when the ring flashes white to reverse a replay. Red replays resist Burst."
+      : touch
+        ? "Tap empty ground to evade. Swipe through several enemies before lifting."
+        : "Tap empty ground to evade. Hold Space to automatically chain targets.";
     panel("lost", title(j), "Signal lost", "<p>" + hint + "</p>" + stats, [
       ["Retry trial", retry],
       ["Title screen", home],
     ]);
+  } else if (j.duel) {
+    let best = "";
+    try {
+      const k = "cot:duel:" + (j.assist ? "story" : "standard");
+      const prior = Number(localStorage.getItem(k)) || Infinity;
+      if (elapsed < prior) localStorage.setItem(k, String(elapsed));
+      best = elapsed < prior ? "Personal best" : "Best " + prior.toFixed(1) + "s";
+    } catch {}
+    panel(
+      "won",
+      "Boss duel  /  " + (j.assist ? "Story" : "Standard"),
+      "Architect down",
+      "<p>" + best + "</p>" + stats,
+      [
+        ["Fight again", duel],
+        ["Title screen", home],
+      ],
+    );
   } else if (!j.endless && j.stage === chapters.length - 1) {
     saved = campaign = null;
     store.save();
@@ -233,12 +309,13 @@ function finish() {
       skills[i].name,
       () => launch(advance(j, i)),
       skills[i].info,
+      i,
     ]) ?? [["Continue", () => launch(advance(j))]];
     const story = [
       "You were built to imitate a swordsman. The first cut was yours.",
       "The system has learned your style. It will replay every cut in violet. Move before the echo hits.",
-      "The sentries strengthen their armor. Your blade can evolve too.",
-      "One mind still holds the keys. Finish your chains on the Architect.",
+      "The Mirrors seal your replays in red. A timed dash can turn one against them.",
+      "End your chain on the Architect. When its shield rises, take out both Mirrors.",
     ][j.stage];
     panel(
       "upgrade",
@@ -246,13 +323,11 @@ function finish() {
       paths[j.stage] ? "Choose a mod" : "Sector clear",
       "<p>" +
         (j.endless ? stats : story) +
-        "</p>Integrity " +
-        j.life +
-        " / " +
+        "</p><span class='repair'>Next trial  /  " +
+        advance(j).life +
+        " of " +
         j.max +
-        " &nbsp; · &nbsp; Repair +" +
-        (j.endless ? 1 : 2) +
-        " next trial",
+        " integrity</span>",
       choices,
     );
   }
@@ -261,6 +336,7 @@ function finish() {
 }
 el("start").onclick = play;
 el("endless").onclick = endless;
+el("duel").onclick = duel;
 el("fresh").onclick = begin;
 el("guide").onclick = () =>
   panel(
@@ -269,8 +345,8 @@ el("guide").onclick = () =>
     "How to play",
     "<p><b>Chain.</b> Hold to slow time. Draw through enemies and release to cut them in order. On a keyboard, hold Space to mark, aim with WASD or arrows and release to slash.</p>" +
       "<p><b>Evade.</b> Dash with Shift or tap empty ground. Leave the violet trail before the AI replays your cut. Dash as the ring flashes white to reverse it for two links. Vary your escape so it can’t predict you.</p>" +
-      "<p><b>Burst.</b> Each extra target in a cut adds a link. Tap Burst, right-click or press E to clear fire and echoes. More charge hits harder.</p>" +
-      "<p>Story difficulty gives extra health and slower enemies. Pause with P or Esc. M toggles sound. Endless leaves your campaign save intact.</p>",
+      "<p><b>Burst.</b> Each extra target in a cut adds a link. Tap Burst, right-click or press E to clear fire and echoes. Red replays resist Burst. Destroy both Mirrors to disable the Architect’s shield.</p>" +
+      "<p>Story difficulty gives extra health and slower enemies. Pause with P or Esc. M toggles sound. Endless and the timed Boss duel keep your campaign save intact.</p>",
     [
       ["Back", home],
       [campaign ? "Continue" : "Start run", play],
@@ -305,15 +381,30 @@ function burst() {
   f.burst();
 }
 el("burst").onclick = burst;
+function dash() {
+  if (mode !== "playing" || f.dash) return;
+  drag = undefined;
+  keyboard = false;
+  const dir = direction(),
+    h = f.hero;
+  if (!dir.x && !dir.z) {
+    dir.x = h.x > 0 ? -1 : 1;
+    dir.z = h.z > 0 ? -1 : 1;
+  }
+  f.evade({ x: h.x + dir.x * 4, z: h.z + dir.z * 4 });
+}
+el("evade").onclick = dash;
 function bar(id: string, n: number, max: number) {
   const box = el(id);
   if (box.dataset.amount === n + "/" + max) return;
+  const previous = Number(box.dataset.amount?.split("/")[0]);
   box.dataset.amount = n + "/" + max;
   box.setAttribute("aria-label", id + " " + n + " of " + max);
   box.replaceChildren(
     ...Array.from({ length: max }, (_, i) => {
       const part = document.createElement("i");
       part.classList.toggle("on", i < n);
+      if (id === "life" && i >= n && i < previous) part.classList.add("lost");
       return part;
     }),
   );
@@ -338,7 +429,26 @@ function render(dt: number) {
     "aria-label",
     ready ? "Burst ready" : "Burst needs " + (f.cost - j.charge) + " more hits",
   );
-  write("wave", "Wave " + f.wave + " / " + f.waves.length);
+  write(
+    "wave",
+    j.duel
+      ? elapsed.toFixed(1) + " s"
+      : f.arrivals && !f.units.length
+        ? "Incoming"
+        : "Wave " + f.wave + " / " + f.waves.length,
+  );
+  write("cost", j.charge + "/8");
+  const primed = f.echoes.some((e) => !e.fired && e.delay - e.time < 0.27 && f.inPath(e, f.hero));
+  el("evade").classList.toggle("primed", primed);
+  find("#evade span").textContent = primed ? "Reverse" : "Dash";
+  write(
+    "bossState",
+    f.shielded
+      ? "Shielded · Kill both mirrors"
+      : f.secondPhase
+        ? "Architect  /  II"
+        : "The Architect",
+  );
   write("score", j.score.toLocaleString());
   el("enemy").hidden = !f.boss;
   if (f.boss) find("#enemy i").style.width = (100 * f.boss.hp) / f.boss.max + "%";
@@ -375,23 +485,25 @@ function render(dt: number) {
           : "Sweep across enemies"
         : f.dash
           ? ""
-          : !j.kills && !j.endless
+          : !j.kills && !j.endless && !j.duel && !j.stage
             ? touch
               ? "Swipe across enemies. Lift to cut."
               : "Drag across enemies or hold Space. Release to cut."
-            : f.time < 4.5 && (j.stage !== 0 || j.endless)
-              ? intro
-              : !j.stage && ready
-                ? touch
-                  ? "Tap Burst to blast nearby enemies."
-                  : "Burst charged. Tap Burst or press E."
-                : !j.stage && f.wave === 2
-                  ? "Each extra target charges Burst."
-                  : !j.stage && f.wave === 3
-                    ? touch
-                      ? "Tap empty ground to dash."
-                      : "Tap empty ground or press Shift to dash."
-                    : "",
+            : f.shielded
+              ? "Destroy the pink Mirrors to break the shield."
+              : f.time < 4.5 && (j.stage !== 0 || j.endless)
+                ? intro
+                : !j.stage && ready
+                  ? touch
+                    ? "Tap Burst to blast nearby enemies."
+                    : "Burst charged. Tap Burst or press E."
+                  : !j.stage && f.wave === 2
+                    ? "Each extra target charges Burst."
+                    : !j.stage && f.wave === 3
+                      ? touch
+                        ? "Tap empty ground to dash."
+                        : "Tap empty ground or press Shift to dash."
+                      : "",
   );
 }
 function direction() {
@@ -451,17 +563,7 @@ window.addEventListener("keydown", (e) => {
   if (e.repeat) return;
   pressed.add(e.code);
   if (e.code === "KeyE") burst();
-  if (e.code.startsWith("Shift") && !f.dash) {
-    drag = undefined;
-    keyboard = false;
-    const dir = direction(),
-      h = f.hero;
-    if (!dir.x && !dir.z) {
-      dir.x = h.x > 0 ? -1 : 1;
-      dir.z = h.z > 0 ? -1 : 1;
-    }
-    f.evade({ x: h.x + dir.x * 4, z: h.z + dir.z * 4 });
-  }
+  if (e.code.startsWith("Shift")) dash();
   if (e.code === "Space" && !drag && !f.dash && !f.buffered) {
     keyboard = true;
     f.begin();
@@ -506,6 +608,33 @@ function weather(now: number) {
     h = rain.height,
     t = now / 1000;
   ink.clearRect(0, 0, w, h);
+  const region = mode === "title" || mode === "help" ? 0 : f.run.stage % 5;
+  if (region) {
+    // Snow, cherry petals, embers, then suspended gold dust.
+    const count = [0, 132, 68, 119, 86][region];
+    const color = ["", "227,246,255", "255,132,229", "255,99,24", "255,208,102"][region];
+    for (let i = 0; i < count; i++) {
+      const p = drops[i],
+        speed = (0.024 + p.r * 0.091) * (region === 4 ? 0.47 : 1);
+      const x =
+        ((1 + p.x + 0.062 * Math.sin(p.y * 100 + t * speed * 7) + t * speed * 0.16) % 1) * w;
+      const y = ((1 + p.y + (region < 3 ? 1 : -1) * ((t * speed) % 1)) % 1) * h;
+      const size = 0.7 + p.r * (region === 2 ? 3.9 : 1.85);
+      ink.fillStyle = "rgba(" + color + "," + (p.r * 0.52 + 0.09) + ")";
+      ink.beginPath();
+      ink.ellipse(
+        x,
+        y,
+        size,
+        size * (region === 2 ? 0.41 : region === 3 ? 0.28 : 0.86),
+        Math.sin(t * 1.5 + i),
+        0,
+        Math.PI * 2,
+      );
+      ink.fill();
+    }
+    return;
+  }
   ink.beginPath();
   for (const p of drops) {
     const y = p.y + t * (0.56 + p.r * 0.26),
@@ -530,6 +659,14 @@ function frame(now: number) {
   const dt = Math.min(0.085, Math.max(0, (now - last) / 1000));
   last = now;
   weather(now);
+  if ((mode === "upgrade" || mode === "won") && !still) {
+    finishing += dt;
+    if ((menuTime += dt) > 0.045) {
+      view!.draw(f, menuTime, undefined, Math.max(1.6, finishing));
+      menuTime = 0;
+    }
+    return;
+  }
   if (mode === "clear") {
     finishing += dt;
     view!.draw(f, dt * 0.67, undefined, finishing);
@@ -537,6 +674,7 @@ function frame(now: number) {
     return;
   }
   if (mode !== "playing") return;
+  elapsed += dt;
   const dir = direction();
   if (keyboard && (autoTime -= dt) <= 0) {
     f.auto(dir);
@@ -549,7 +687,7 @@ function frame(now: number) {
     drag = undefined;
     keyboard = false;
   }
-  music(!!f.focus, !!f.boss);
+  music(!!f.focus, !!f.boss, f.run.stage, f.secondPhase);
   render(dt);
   if (f.result === "clear") celebrate();
   if (f.result === "lost") finish();

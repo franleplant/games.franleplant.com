@@ -2,13 +2,71 @@ import * as T from "three";
 import grove from "./grove.jpg";
 import realms from "./realms.jpg";
 import skyline from "./skyline.jpg";
-import { Parts, glow } from "./models.ts";
+import { Temple } from "./temple.ts";
 import type { Bounds } from "./combat.ts";
 
-// The floor samples the city and a reduced-resolution view from under the roof.
-// Fine ripples break up reflections while the seams stay in world space.
+// Decode the painting and the four trial skies while the title is up. There
+// is only one active view, so its camera can pan these textures in place.
+const loader = new T.TextureLoader();
+const original = loader.load(skyline),
+  atlas = loader.load(realms);
+original.colorSpace = atlas.colorSpace = T.SRGBColorSpace;
+
+// Build the temple's inlaid crest once. Mipmaps keep the brushwork clean at
+// a grazing angle, without any overdraw on the fighting surface.
+function crest() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 512;
+  const c = canvas.getContext("2d")!;
+  c.translate(256, 256);
+  c.fillStyle = c.strokeStyle = "white";
+  const tau = Math.PI * 2;
+  function arc(radius: number, line: number, alpha: number, begin = 0, end = tau) {
+    c.globalAlpha = alpha;
+    c.lineWidth = line;
+    c.beginPath();
+    c.arc(0, 0, radius, begin, end);
+    c.stroke();
+  }
+  arc(207, 2.2, 0.56);
+  arc(211, 4, 0.18);
+  arc(164, 1.6, 0.46);
+  for (let k = 0; k < 12; k++) {
+    c.rotate(tau / 12);
+    arc(196, 3, 0.58, 0.046, 0.49);
+    c.globalAlpha = 0.44;
+    c.beginPath();
+    c.moveTo(174, 0);
+    c.lineTo(190, 4);
+    c.lineTo(201, 0);
+    c.lineTo(190, -4);
+    c.closePath();
+    c.fill();
+    for (let j = 0; j < 6; j++) arc(180, 6, 0.32, 0.083 * j + 0.059, 0.083 * j + 0.076);
+  }
+  for (let k = 0; k < 3; k++) {
+    c.rotate(tau / 3);
+    c.globalAlpha = 0.4;
+    c.beginPath();
+    c.moveTo(132, 56);
+    c.bezierCurveTo(130, -28, 79, -50, 43, -50);
+    c.bezierCurveTo(-15, -50, -15, -130, 51, -123);
+    c.bezierCurveTo(115, -115, 164, -27, 132, 56);
+    c.fill();
+    for (let j = 0; j < 8; j++) {
+      const r = 218 + j * 2.9;
+      arc(r, 2.7, 0.47 - j * 0.048, -1.2 + j * 0.033, 0.595 - j * 0.16);
+    }
+  }
+  const tex = new T.CanvasTexture(canvas);
+  tex.anisotropy = 2;
+  return tex;
+}
+
+// Ripple a reduced-resolution reflection of the actual fighters over
+// oiled cedar. World-space details stay anchored on camera cuts.
 const fragmentShader = `
-uniform sampler2D mirror, sky;
+uniform sampler2D mirror, sky, goldLeaf;
 uniform float time;
 uniform vec3 tint;
 uniform vec4 tileUV;
@@ -21,61 +79,59 @@ float hash(vec2 p){
   return fract((p3.x+p3.y)*p3.z);
 }
 float noise(vec2 p){
-  vec2 i=floor(p), f=fract(p);
+  vec2 i=floor(p),f=fract(p);
   f=f*f*(3.-2.*f);
-  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+  return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+1.),f.x),f.y);
 }
 float band(float d,float w){return 1.-smoothstep(w,w+max(fwidth(d),.004),abs(d));}
 void main(){
   vec2 p=world.xz;
   vec2 uv=clip.xy/clip.w*.5+.5;
-  float rough=noise(p*vec2(2.,6.))*.3+noise(p*vec2(6.,30.))*.2+noise(p*1.5)*.5;
-  float grain=hash(floor(p*170.));
-  float wet=smoothstep(.32,.67,rough);
-  vec2 ripple=vec2(noise(p*vec2(10.,39.)+time*.7),noise(p*vec2(3.,25.)-time*.75))-.5;
-  vec2 bend=(ripple*.038+(rough-.5)*.047)*(1.25-wet*.97);
+  vec2 boundary=extents-abs(p);
+  float rim=min(boundary.x,boundary.y);
+  float knots=noise(p*vec2(1.31,2.32));
+  float vein=p.y+.085*knots+.032*sin(p.x*1.6+knots*4.);
+  float wood=noise(vec2(p.x*1.71,vein*16.));
+  float grain=noise(vec2(p.x*12.,vein*48.));
+  float rough=.43*knots+.15*wood+.42*noise(p*.62);
+  float wet=smoothstep(.21,.8,rough);
+  vec2 ripple=vec2(noise(p*vec2(4.,37.)+time*.5),noise(p*vec2(5.,21.)-time*.57))-.5;
+  vec2 bend=(ripple*.021+(rough-.5)*.048)*(1.32-wet*.96);
   vec2 r=vec2(uv.x,1.-uv.y)+bend;
-  vec4 reflected=texture2D(mirror,r);
-  vec3 env=texture2D(sky,tileUV.xy+tileUV.zw*clamp(vec2(.5+p.x*.036,.62+r.y*.34)+bend*1.55,.01,.99)).rgb;
-  vec2 tile=p/vec2(2.,1.)+.5;
-  float surface=hash(floor(tile));
-  vec2 edge=abs(fract(tile)-.5);
-  float seam=min(1.-edge.x*2.,.5-edge.y);
-  vec3 base=vec3(.029,.044,.059)*(.58+surface*.32+grain*.19+rough*.41);
-  base+=env*(wet*.148+.034)+vec3(.017,.018,.021)*grain*rough;
-  base+=tint*.5*exp(-abs(p.x)*1.88)*(wet*.66+.08)*(.38+ripple.y*.66);
-  base*=.45+.55*smoothstep(.002,.024,seam);
-  base+=vec3(.032,.043,.050)*band(seam-.03,.005)*rough;
-  float d=length(p);
-  float a=atan(p.y,p.x);
-  float seal=band(d-3.15,.015)+band(d-3.28,.027)+band(d-2.38,.015)+band(d-1.08,.022);
-  seal+=band(d-2.93,.09)*smoothstep(.94,.97,cos(a*64.));
-  for(int i=0;i<3;i++){
-    float t=float(i)*2.0944;
-    seal+=band(length(p-vec2(cos(t),sin(t))*.91)-1.15,.055);
-  }
-  base+=vec3(.24,.114,.044)*seal*(.17+.64*rough);
-  base*=.74;
-  float pool=length(vec2(extents.x-abs(p.x),mod(p.y+extents.y*.235,extents.y*.47)-extents.y*.235));
-  base+=tint*.34*exp(-pool*1.6)*(.3+wet);
-  base=mix(base,reflected.rgb*.36,min(.87,reflected.a*(.29+wet*.51)));
+  vec4 reflected=texture2D(mirror,clamp(r,.003,.997));
+  vec2 sun=vec2(.5+p.x*.032,.69+r.y*.261);
+  vec3 env=texture2D(sky,tileUV.xy+tileUV.zw*clamp(sun+bend*1.4,.012,.988)).rgb;
+  float plank=(p.y+.005*(wood-.5))/.795+.46;
+  float cut=p.x/6.91+hash(vec2(floor(plank),.64));
+  float surface=hash(vec2(floor(cut),floor(plank)));
+  float seam=min((.5-abs(fract(plank)-.5))*.795,(.5-abs(fract(cut)-.5))*6.91);
+  float leaf=texture2D(goldLeaf,p/7.55+.5).a;
+  float scar=clamp(.22+.64*wood+.52*grain,.22,1.);
+  vec3 base=mix(vec3(.011,.019,.030),vec3(.043,.036,.037),wood*.49+surface*.47);
+  base*=.65+.53*grain+.36*surface;
+  base+=env*(.009+.088*wet)*vec3(.78,.93,1.22);
+  base+=tint*.17*exp(-abs(p.x+.24*ripple.x)*1.21)*(.14+.52*wet)*(.57+.46*ripple.y);
+  base+=vec3(.167,.095,.043)*leaf*scar;
+  base*=1.-band(seam,.004)*.49;
+  base+=vec3(.036,.028,.024)*band(seam-.023,.002)*scar;
+  float inset=band(rim-.425,.012)+band(rim-.51,.003);
+  float diamond=abs(boundary.x-.46)+abs(boundary.y-.46);
+  inset+=band(diamond-.23,.018)+band(diamond,.087);
+  base=mix(base,vec3(.36,.205,.064),clamp(inset*scar*.62,0.,1.));
+  base*=.52+.48*smoothstep(.18,.76,rim);
+  base+=tint*.42*exp(-1.65*rim)*(.33+wet)*(.24+.76*pow(abs(cos((boundary.x<boundary.y?p.y:p.x)*.72)),6.));
+  base=mix(base,reflected.rgb*.41,min(.72,reflected.a*(.27+wet*.44)));
   gl_FragColor=vec4(base,1.);
   #include <colorspace_fragment>
 }`;
 export class Roof {
-  original = new T.TextureLoader().load(skyline);
   grove?: T.Texture;
-  atlas = new T.TextureLoader().load(realms);
-  sky = this.original;
+  sky = original;
   stage = 0;
   region(stage: number, b: Bounds, aspect: number) {
     this.stage = stage === -1 ? 5 : stage % 5;
     this.sky =
-      this.stage === 5
-        ? (this.grove ??= new T.TextureLoader().load(grove))
-        : this.stage
-          ? this.atlas
-          : this.original;
+      this.stage === 5 ? (this.grove ??= loader.load(grove)) : this.stage ? atlas : original;
     this.sky.colorSpace = T.SRGBColorSpace;
     this.material.uniforms.sky.value = this.sky;
     this.rim.color.setHex([0xff8847, 0x76dfff, 0xff72ed, 0xff6314, 0xffd976, 0xffc683][this.stage]);
@@ -85,10 +141,11 @@ export class Roof {
   mirror = new T.WebGLRenderTarget(600, 360);
   reflected = new T.PerspectiveCamera();
   scene = new T.Scene();
-  frame = new T.Group();
+  frame = new Temple();
   material = new T.ShaderMaterial({
     uniforms: {
       time: { value: 0 },
+      goldLeaf: { value: crest() },
       tint: { value: new T.Color() },
       extents: { value: new T.Vector2() },
       tileUV: { value: new T.Vector4() },
@@ -108,7 +165,6 @@ export class Roof {
   floor = new T.Mesh(new T.PlaneGeometry(1, 1), this.material);
   rim = new T.DirectionalLight(0xff8847, 3.3);
   constructor() {
-    this.sky.colorSpace = T.SRGBColorSpace;
     this.floor.rotation.x = -Math.PI / 2;
     this.rim.position.set(1, 4, -5);
     const fill = new T.DirectionalLight(0xd1eeff, 2.15);
@@ -122,6 +178,7 @@ export class Roof {
     );
   }
   resize(b: Bounds, aspect: number) {
+    this.fresh = false;
     this.mirror.setSize(Math.min(900, Math.round(440 * aspect)), 440);
     const row = this.stage === 0 ? 0 : this.stage <= 2 ? 0.5 : 0;
     const left = this.stage === 2 || this.stage === 4 ? 0.5 : 0;
@@ -129,167 +186,64 @@ export class Roof {
     const accent = [0xff4818, 0x44dfff, 0xf05cff, 0xff5a0e, 0xffbc3d, 0xffb32e][this.stage];
     this.material.uniforms.tint.value.setHex(accent);
     this.material.uniforms.tileUV.value.set(left, row, part, part);
-    this.sky.repeat.set(
-      part * 0.992 * Math.min(1, (aspect * 9) / 16),
-      part * 0.992 * Math.min(1, 16 / 9 / aspect),
-    );
-    this.sky.offset.set(
-      left + (part - this.sky.repeat.x) / 2,
-      row + part * 0.996 - this.sky.repeat.y,
-    );
-    for (const o of this.frame.children) {
-      if (o instanceof T.Mesh) o.geometry.dispose();
-      if (o instanceof T.Sprite) o.material.dispose();
-    }
-    this.frame.clear();
     const x = b.x + 0.97,
-      z = b.z + 0.85,
-      p = new Parts(),
-      l = new Parts();
-    this.floor.scale.set(x * 2, z * 2, 1);
+      z = b.z + 0.85;
+    // Stop at the brass rail instead of poking through the recessed tiles.
+    this.floor.scale.set((x - 0.23) * 2, (z - 0.23) * 2, 1);
     this.material.uniforms.extents.value.set(x, z);
-    const black = 0x12151b,
-      iron = 0x303a44,
-      red = [0x852523, 0x203a54, 0x33134e, 0x581408, 0x91621a, 0x8d1716][this.stage],
-      gold = 0xbd8050;
-    function beam(x: number, y: number, z: number, w: number, h: number, d: number) {
-      p.box(iron, x, y, z, w, h, d);
-    }
-    const lamp = (a: number, h: number, c: number, s: number) => {
-      p.drum(black, a, h, c, 0.24 * s, 0.26 * s, 0.8 * s, 8);
-      l.drum(this.stage === 1 ? 0xff8721 : accent, a, h, c, 0.256 * s, 0.256 * s, 0.54 * s, 8);
-      for (let i = -1; i <= 1; i++)
-        p.drum(black, a, h + i * 0.155 * s, c, 0.263 * s, 0.263 * s, 0.024 * s, 8);
-      p.drum(iron, a, h + 0.43 * s, c, 0.13 * s, 0.36 * s, 0.19 * s, 8);
-      p.drum(gold, a, h + 0.58 * s, c, 0.02 * s, 0.09 * s, 0.15 * s, 8);
-      p.drum(black, a, h - 0.47 * s, c, 0.11 * s, 0.08 * s, 0.28 * s, 8);
-      const g = glow(this.stage === 1 ? 0xff7814 : accent, 3.52 * s, 1.14);
-      g.position.set(a, h, c + 0.25);
-      this.frame.add(g);
-    };
-    for (const sign of [-1, 1]) {
-      beam(sign * x, -0.24, 0, 0.53, 0.56, z * 2 + 0.43);
-      beam(0, -0.24, sign * z, x * 2, 0.56, 0.48);
-      for (const i of [0.36, 0.47]) {
-        l.box(i > 0.4 ? 0x7b4530 : accent, sign * (x - i), 0.013, 0, 0.024, 0.024, 2 * (z - i));
-        l.box(i > 0.4 ? 0x7b4530 : accent, 0, 0.013, sign * (z - i), 2 * (x - i), 0.024, 0.024);
-      }
-      for (let a = -z + 0.4; a < z; a += 0.42) p.box(black, sign * x, 0.043, a, 0.4, 0.038, 0.05);
-      for (let a = -x + 0.4; a < x; a += 0.42) p.box(black, a, 0.043, sign * z, 0.05, 0.038, 0.4);
-      for (let i = -2; i <= 2; i++) lamp(sign * (x + 0.19), 0.5, i * z * 0.47, 0.91);
-      const gate = sign * (x * 0.812);
-      if (this.stage === 1) {
-        for (let i = 0; i < 27; i++) {
-          const a = i * 0.56;
-          p.drum(
-            0xc8edff,
-            gate + Math.sin(a) * 2.46,
-            4.86 + 0.2 * Math.pow(Math.sin(a), 4),
-            -z - 0.165,
-            0.103,
-            0.014,
-            0.144 + 0.75 * Math.pow(Math.sin(a * 12), 8),
-            5,
-          );
-        }
-        p.box(0xd9f4ff, gate, 5.046, -z - 0.51, 3.8, 0.112, 0.73);
-      }
-      if (this.stage === 2 || this.stage === 4) {
-        const height = this.stage === 4 ? 2.82 : 3.1;
-        for (let k = 0; k < 3; k++) {
-          const r = 1.38 + 0.18 * k;
-          p.ring(k === 2 ? gold : iron, gate, height, -z - 0.68, r, 0.069);
-          l.ring(accent, gate, height, -z - 0.61, r, 0.021);
-        }
-        for (let k = 0; k < 24; k++) {
-          const a = (Math.PI * k) / 12;
-          p.box(
-            this.stage === 4 ? gold : iron,
-            gate + Math.sin(a) * 1.864,
-            height + Math.cos(a) * 1.864,
-            -z - 0.68,
-            0.092,
-            k % 2 ? 0.25 : 0.515,
-            0.19,
-            0,
-            0,
-            -a,
-          );
-        }
-        for (const side of [-1, 1]) {
-          p.box(iron, gate + side * 1.64, 2, -z - 0.5, 0.269, 4.6, 0.287);
-          l.box(accent, gate + side * 1.64, 2, -z - 0.31, 0.032, 4.5, 0.048);
-          lamp(gate + side, 1.13, -z - 0.4, 1.42);
-        }
-        continue;
-      }
-      if (this.stage === 3) {
-        for (let k = 0; k < 15; k++) {
-          const xx = sign * x * (0.21 + k * 0.052);
-          const hh = 0.84 + 2.92 * Math.pow(Math.sin(k * 71), 8);
-          p.drum(black, xx, hh * 0.29, -z - 0.53, 0.017, 0.52, hh, 5, 0, 0, 0.36 * sign);
-          l.drum(accent, xx, hh * 0.29, -z - 0.23, 0.015, 0.043, hh * 0.7, 4, 0, 0, 0.36 * sign);
-        }
-      }
-      for (const side of [-1, 1]) {
-        const col = gate + side * 1.51;
-        p.drum(red, col, 2.35, -z - 0.5, 0.155, 0.228, 5.08);
-        p.drum(black, col, 0.65, -z - 0.5, 0.24, 0.31, 1.45);
-        for (const a of [1.33, 1.48, 3.96, 4.63])
-          p.drum(gold, col, a, -z - 0.5, 0.244, 0.245, 0.066);
-        lamp(col - side * 0.47, 3.03, -z - 0.5, 0.92);
-        p.box(black, col - side * 0.47, 3.63, -z - 0.5, 0.035, 0.82, 0.035);
-        p.box(black, gate + side * 2.12, 4.99, -z - 0.5, 1.71, 0.29, 0.71, 0, 0, side * 0.16);
-        p.box(red, gate + side * 2.12, 4.79, -z - 0.5, 1.68, 0.091, 0.42, 0, 0, side * 0.16);
-      }
-      p.box(black, gate, 4.85, -z - 0.5, 2.78, 0.29, 0.71);
-      p.box(red, gate, 4.65, -z - 0.5, 2.75, 0.091, 0.42);
-      p.box(red, gate, 4.03, -z - 0.5, 4.36, 0.19, 0.22);
-      p.box(black, gate, 4.37, -z - 0.33, 0.42, 0.91, 0.12);
-      l.box(accent, gate, 4.37, -z - 0.25, 0.071, 0.51, 0.064);
-      for (let i = 0; i < 13; i++) {
-        const q = i / 12;
-        p.box(
-          black,
-          gate + (q - 0.5) * 3.04,
-          3.8 - Math.sin(q * Math.PI) * 0.49,
-          -z - 0.28,
-          0.305,
-          0.051,
-          0.044,
-          0,
-          0,
-          (q - 0.5) * 1.13,
-        );
-        if (i % 3 === 0)
-          p.box(
-            gold,
-            gate + (q - 0.5) * 3.04,
-            3.68 - Math.sin(q * Math.PI) * 0.49,
-            -z - 0.28,
-            0.061,
-            0.24,
-            0.026,
-            0,
-            0,
-            -0.25,
-          );
-      }
-      for (let i = 1; i < 4; i++) lamp(sign * i * x * 0.19, 0.5, -z, 0.82);
-    }
-    this.frame.add(p.mesh(), l.mesh(true));
+    this.frame.build(x, z, this.stage);
   }
-  render(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, aim: T.Vector3, time: number) {
+  // As the camera descends, lift the skyline out of the dark lower half of
+  // the panorama. Retain the painted sun's aspect ratio in portrait, too.
+  private horizon(camera: T.PerspectiveCamera, aim: T.Vector3) {
+    const a = camera.aspect;
+    const pitch = (camera.position.y - aim.y) / Math.max(0.01, camera.position.distanceTo(aim));
+    const low = 1 - T.MathUtils.smoothstep(pitch, 0.11, 0.45);
+    const crop = 1 - low * T.MathUtils.clamp(0.56 * a, 0.29, 0.49);
+    const tile = this.material.uniforms.tileUV.value;
+    const w = tile.z * 0.992 * Math.min(1, (a * 9) / 16) * crop;
+    const h = tile.w * 0.992 * Math.min(1, 16 / 9 / a) * crop;
+    this.sky.repeat.set(w, h);
+    this.sky.offset.set(tile.x + (tile.z - w) * 0.5, tile.y + tile.w * 0.996 - h);
+  }
+
+  private fresh = false;
+  render(
+    renderer: T.WebGLRenderer,
+    camera: T.PerspectiveCamera,
+    aim: T.Vector3,
+    time: number,
+    reuse = false,
+  ) {
+    this.horizon(camera, aim);
+    this.frame.update(time);
     this.material.uniforms.time.value = time;
     const mirror = this.reflected;
+    // Only reuse the texture on steady shots and for a single frame.
+    if (
+      reuse &&
+      this.fresh &&
+      Math.hypot(
+        mirror.position.x - camera.position.x,
+        mirror.position.z - camera.position.z,
+        mirror.position.y + camera.position.y,
+      ) < 0.23
+    ) {
+      this.fresh = false;
+      renderer.render(this.scene, camera);
+      return;
+    }
+    this.fresh = true;
     mirror.copy(camera);
     mirror.position.y *= -1;
     mirror.lookAt(aim.x, -aim.y, aim.z);
     this.floor.visible = false;
+    this.frame.reflecting(true);
     this.scene.background = null;
     renderer.setRenderTarget(this.mirror);
     renderer.render(this.scene, mirror);
     renderer.setRenderTarget(null);
+    this.frame.reflecting(false);
     this.floor.visible = true;
     this.scene.background = this.sky;
     renderer.render(this.scene, camera);

@@ -1,3 +1,6 @@
+import { entrance, matte, FinalCut } from "./cinema.ts";
+import { Arcs } from "./arcs.ts";
+import { Shadows, lightArmor } from "./lighting.ts";
 import { Ink } from "./impact.ts";
 import { Dragon } from "./dragon.ts";
 import { armor } from "./armor.ts";
@@ -5,7 +8,8 @@ import { Crane, Phantom, turn } from "./spectral.ts";
 import { Scarf, SwordTrail, Shards } from "./motion.ts";
 import * as T from "three";
 import { Fight, clamp, nearLine, type Point, type Unit, type Effect } from "./combat.ts";
-import { glow, model, pose, type Model } from "./models.ts";
+import { glow, model, type Model } from "./models.ts";
+import { pose } from "./poses.ts";
 import { Roof } from "./rooftop.ts";
 import { drawWarnings } from "./warnings.ts";
 
@@ -26,26 +30,17 @@ const scale = (u: Unit) =>
 function actor(kind: Model["kind"], style = 0) {
   const rig = model(kind, style);
   const group = new T.Group();
-  const shadow = new T.Mesh(
-    new T.PlaneGeometry(3.25, 3.6),
-    new T.MeshBasicMaterial({
-      map: glow(0, 1).material.map,
-      color: 0,
-      transparent: true,
-      depthWrite: false,
-      opacity: 1,
-    }),
-  );
-  shadow.rotation.x = -PI / 2;
-  shadow.position.set(0.06, 0.024, 0.18);
+  const surface = lightArmor(rig.root);
+  const trail = kind === "duelist" ? new SwordTrail() : undefined;
+  if (trail) trail.color.setHex(0xbc3aff);
   const light = glow(
     kind === "hero" ? armor[style].trim : kind === "guard" ? 0xff8a13 : 0x00bfff,
     2.1,
     0.6,
   );
   light.position.y = 0.12;
-  group.add(rig.root, shadow, light);
-  return { rig, group, light };
+  group.add(rig.root, light);
+  return { rig, group, light, surface, trail, walk: 0, step: 0 };
 }
 type Spark = {
   x: number;
@@ -57,12 +52,6 @@ type Spark = {
   age: number;
   life: number;
   c: T.Color;
-};
-type Slash = {
-  mesh: T.Mesh<T.RingGeometry, T.MeshBasicMaterial>;
-  time: number;
-  life: number;
-  size: number;
 };
 export class View {
   width = 0;
@@ -97,31 +86,39 @@ export class View {
     if (this.crane) this.crane.root.visible = false;
     const wide = this.camera.aspect > 1.09;
     const compact = clamp((820 - this.height) / 250, 0, 1);
-    const frameHeight = 5.85 + compact * 1.55;
+    const frameHeight = 6.25 + compact * 1.55;
     const distance = frameHeight / (2 * Math.tan((this.camera.fov * PI) / 360));
-    this.aim.set(wide ? -1.22 : 0, wide ? 1.27 : 0.47 - compact * 0.34, 0);
+    this.aim.set(wide ? -1.39 : 0, wide ? 1.38 : 0.52 - compact * 0.36, 0);
     this.camera.position.set(
       this.aim.x,
       wide ? 1.92 : 1.28,
-      wide ? 5.6 : Math.max(distance, 2.74 / this.camera.aspect),
+      wide ? 6.08 : Math.max(distance, 2.74 / this.camera.aspect),
     );
     this.camera.lookAt(this.aim);
+    this.hero.group.visible = true;
     this.hero.group.position.set(0, 0, 0);
+    this.hero.surface.edge.value.copy(this.roof.rim.color);
     this.hero.group.rotation.set(0, yaw, 0);
     this.hero.light.material.opacity = 0.6;
     pose(this.hero.rig, { step: 0, time, run: 0, wind: 0.17, victory: 1 });
     this.scarf.update(this.hero.rig, time, dt);
+    for (const t of this.scarf.tails) t.mesh.visible = true;
+    this.shadows.start();
+    this.shadows.cast(this.hero.rig);
     this.trail.mesh.visible = false;
     this.fx(0);
     this.shards.update(0);
     this.roof.render(this.renderer, this.camera, this.aim, time);
   }
   ink = new Ink();
+  finalCut = new FinalCut();
+  opening = 1;
   close = 0;
   follow = new T.Vector3();
   dragon?: Dragon;
   crane?: Crane;
   ghosts: Phantom[] = [];
+  startCount = 0;
   previousCut = 0;
   falling: { actor: ReturnType<typeof actor>; age: number; dx: number; dz: number }[] = [];
   actors = new Map<number, ReturnType<typeof actor>>();
@@ -129,8 +126,10 @@ export class View {
   scarf = new Scarf();
   trail = new SwordTrail();
   shards = new Shards();
-  flash = glow(0xff4613, 5);
-  arcs: Slash[] = [];
+  flash = glow(0xff561b, 4.4);
+  arcs = new Arcs();
+  shadows = new Shadows();
+  wind = 0;
   points = new Float32Array(600 * 6);
   colors = new Float32Array(600 * 6);
   sparks: Spark[] = [];
@@ -165,6 +164,8 @@ export class View {
     );
     shower.frustumCulled = false;
     this.roof.scene.add(
+      this.arcs.group,
+      this.shadows.mesh,
       shower,
       this.hero.group,
       ...this.scarf.tails.map((t) => t.mesh),
@@ -173,6 +174,17 @@ export class View {
       this.flash,
     );
     this.resize();
+  }
+  private ratio = 1;
+  private strain = 0;
+  private performanceMode = false;
+  // If the device is missing frame deadlines for a sustained period,
+  // spend the available pixels on the game. UI and aiming remain native.
+  budget(dt: number) {
+    this.strain = clamp(this.strain + (dt > 0.037 ? 1 : dt < 0.023 ? -0.36 : 0), 0, 30);
+    if (this.performanceMode ? this.strain > 0 : this.strain < 30) return;
+    this.performanceMode = !this.performanceMode;
+    this.renderer.setPixelRatio(this.performanceMode ? this.ratio * 0.8 : this.ratio);
   }
   resize() {
     this.width = innerWidth;
@@ -193,7 +205,8 @@ export class View {
     this.bounds = { x: Math.max(2.9, x), z };
     this.camera.updateProjectionMatrix();
     const d = Math.min(2, devicePixelRatio, Math.sqrt(2300000 / (innerHeight * innerWidth)));
-    this.renderer.setPixelRatio(d);
+    this.ratio = d;
+    this.renderer.setPixelRatio(this.performanceMode ? d * 0.8 : d);
     this.renderer.setSize(innerWidth, innerHeight, false);
     this.canvas.width = Math.round(innerWidth * d);
     this.canvas.height = Math.round(innerHeight * d);
@@ -205,10 +218,14 @@ export class View {
   reset(stage: number) {
     if (this.dragon) this.dragon.root.visible = false;
     this.ink.reset();
+    this.opening = 1;
+    this.finalCut.time = 1;
     this.close = 0;
+    this.hero.group.visible = true;
     this.follow.set(0, 1.03, 0);
     this.shards.chips = [];
     this.previousCut = 0;
+    this.startCount = 0;
     this.walk = this.lastStep = 0;
     this.clearFallen(10);
     for (const ghost of this.ghosts) ghost.rig.root.visible = false;
@@ -222,31 +239,48 @@ export class View {
     this.scarf.clear();
     this.trail.history = [];
     this.sparks = [];
-    this.clearArcs(10);
+    this.arcs.update(10);
+    this.wind = 0;
+    this.hero.surface.damage.value = 0;
     this.zoom = this.shake = this.impact = 0;
   }
   recycle(id: number, a: ReturnType<typeof actor>) {
-    this.roof.scene.remove(a.group);
-    this.pool.push(a);
     this.actors.delete(id);
+    this.retire(a);
+  }
+  retire(a: ReturnType<typeof actor>) {
+    this.roof.scene.remove(a.group);
+    if (a.trail) {
+      this.roof.scene.remove(a.trail.mesh);
+      a.trail.history = [];
+    }
+    a.group.rotation.set(0, 0, 0);
+    a.rig.root.rotation.set(0, 0, 0);
+    a.surface.burn.value = 0;
+    a.surface.damage.value = 0;
+    a.walk = a.step = 0;
+    for (const glow of a.surface.flares) glow.visible = true;
+    this.pool.push(a);
   }
   clearFallen(dt: number) {
     this.falling = this.falling.filter((o) => {
       const a = o.actor;
       o.age += dt;
-      const t = o.age / 0.245;
+      const t = o.age / (a.rig.kind === "god" ? 0.61 : 0.43);
       if (t >= 1) {
-        this.roof.scene.remove(a.group);
-        a.group.rotation.set(0, 0, 0);
-        this.pool.push(a);
+        this.retire(a);
         return false;
       }
-      a.group.position.x += o.dx * dt * 2.95;
-      a.group.position.z += o.dz * dt * 2.95;
-      a.group.position.y = 0.23 * Math.sin(t * PI);
-      a.group.rotation.x = -t * 1.3;
-      a.group.rotation.z = t * 0.47;
-      a.rig.root.scale.setScalar(1 - t * t);
+      const travel = dt * 5.7 * (1 - t);
+      a.group.position.x += o.dx * travel;
+      a.group.position.z += o.dz * travel;
+      a.group.position.y = Math.sin(t * PI) * 0.31;
+      a.rig.root.rotation.x = -0.97 * t;
+      a.rig.root.rotation.z = t * 0.6;
+      a.light.material.opacity = 0.46 * (1 - t);
+      a.surface.damage.value = Math.max(0, 1 - t * 3);
+      a.surface.burn.value = t ** 1.34;
+      if (t > 0.32) for (const glow of a.surface.flares) glow.visible = false;
       return true;
     });
   }
@@ -291,7 +325,7 @@ export class View {
   }
   emit(e: Effect) {
     const { kind, size, x, z } = e;
-    if (kind === "mark") return;
+    if (kind === "mark" || (kind === "spawn" && this.startCount === 0)) return;
     this.ink.hit(e);
     const attack = kind === "impact" || kind === "kill" || kind === "armor";
     const pulse =
@@ -329,26 +363,11 @@ export class View {
       this.impact = pulse ? 1.5 : 1;
       this.flash.position.set(x, 1, z);
     }
-    if (attack || pulse || spawn || kind === "dodge") {
-      const ring = new T.Mesh(
-        new T.RingGeometry(attack ? 0.84 : 0.96, 1, 52, 1, e.angle, attack ? PI * 1.57 : PI * 2),
-        new T.MeshBasicMaterial({
-          color: attack ? 0xffc090 : col,
-          side: T.DoubleSide,
-          blending: T.AdditiveBlending,
-          transparent: true,
-          depthWrite: false,
-        }),
-      );
-      ring.position.set(x, attack ? 1 : 0.12, z);
-      ring.rotation.x = PI / 2 + (attack ? Math.sin(e.angle + 1) * 0.34 : 0);
-      this.arcs.push({
-        mesh: ring,
-        time: 0,
-        life: pulse ? 0.52 : spawn ? 0.46 : 0.26,
-        size: pulse ? Math.min(19, size) : attack ? size * 2.9 : 2,
-      });
-      this.roof.scene.add(ring);
+    if (attack || pulse || kind === "dodge")
+      this.arcs.add(e, attack, pulse, attack ? armor[this.style].trim : col);
+    if (attack || pulse || kind === "hurt") {
+      this.flash.material.color.setHex(col);
+      this.flash.position.y = 1.24;
     }
     const n = attack ? 57 : pulse ? 123 : 22;
     for (let i = 0; i < n; i++) {
@@ -367,24 +386,8 @@ export class View {
       });
     }
   }
-  clearArcs(dt: number) {
-    this.arcs = this.arcs.filter((a) => {
-      a.time += dt;
-      if (a.time >= a.life) {
-        this.roof.scene.remove(a.mesh);
-        a.mesh.material.dispose();
-        a.mesh.geometry.dispose();
-        return false;
-      }
-      const fade = 1 - a.time / a.life;
-      a.mesh.scale.setScalar(a.size * (1 - 0.83 * fade * fade));
-      a.mesh.material.opacity = fade;
-      a.mesh.rotation.z += dt * 4;
-      return true;
-    });
-  }
   fx(dt: number) {
-    this.clearArcs(dt);
+    this.arcs.update(dt);
     this.sparks = this.sparks.filter((s) => s.age < s.life && s.y > 0).slice(-600);
     let j = 0;
     for (const s of this.sparks) {
@@ -410,6 +413,8 @@ export class View {
   draw(f: Fight, real: number, pointer?: Point, finish = 0) {
     const h = f.hero;
     const dt = real * (f.hitstop > 0 ? 0.2 : f.focus ? 0.22 : 1);
+    this.shadows.start();
+    if (f.time === 0) this.startCount = f.serial;
     this.ink.tick(real);
     this.fx(dt);
     this.shards.update(dt);
@@ -432,29 +437,35 @@ export class View {
           (Math.max(...x) - Math.min(...x)) / f.bounds.x,
           (Math.max(...z) - Math.min(...z)) / f.bounds.z,
         );
-        weight = clamp((1.7 - span) * 1.23, 0, 1);
+        weight = clamp((1.78 - span) * 1.16, 0, 1);
         cx = (Math.max(...x) + Math.min(...x)) * 0.5 * weight;
         cz = (Math.max(...z) + Math.min(...z)) * 0.5 * weight;
       }
       this.close += (weight - this.close) * speed;
       this.follow.lerp(vec.set(cx, 1.03, cz), speed);
     }
+    const wide = clamp((this.camera.aspect - 0.62) / 0.85, 0, 1);
     const distance =
       this.distance -
-      (reduce ? 0 : this.zoom + this.close * 5.4 + Math.sin((this.ink.punch / 0.36) * PI) * 1.54);
+      (reduce
+        ? 0
+        : this.zoom +
+          this.close * (5.34 + wide * 2.1) +
+          Math.sin((this.ink.punch / 0.36) * PI) * (1.05 + this.close * wide * 1.07));
     this.aim.copy(this.follow);
-    const angle = this.angle - 0.084 * this.close;
+    const angle = this.angle - (0.067 + 0.137 * wide) * this.close;
+    const offset = this.close * wide * 0.21;
     this.camera.position.set(
-      this.aim.x + (Math.random() - 0.5) * this.shake,
+      this.aim.x + distance * offset + (Math.random() - 0.5) * this.shake,
       this.aim.y + distance * Math.sin(angle) + (Math.random() - 0.5) * this.shake,
-      this.aim.z + distance * Math.cos(angle),
+      this.aim.z + distance * Math.cos(angle) * Math.sqrt(1 - offset ** 2),
     );
     if (finish) {
       const t = 1 - Math.pow(1 - clamp(finish / 0.73, 0, 1), 4);
       const orbit = -0.38 + Math.min(1.7, finish) * 0.235;
-      const radius = 5.3 + Math.max(0, 1.5 - this.camera.aspect) * 1.4;
+      const radius = 5.78 + Math.max(0, 1.5 - this.camera.aspect) * 1.4;
       this.aim.lerp(
-        vec.set(h.x - (this.camera.aspect > 1.2 ? 1.45 * easeOut(finish) : 0), 1.29, h.z),
+        vec.set(h.x - (this.camera.aspect > 1.2 ? 1.52 * easeOut(finish) : 0), 1.36, h.z),
         t,
       );
       this.camera.position.lerp(
@@ -462,23 +473,41 @@ export class View {
         t,
       );
     }
+    if (!finish) this.finalCut.frame(this.camera, this.aim);
+    if (this.opening < 1) entrance(this.camera, this.aim, f, this.opening);
     this.camera.lookAt(this.aim);
     this.camera.updateMatrixWorld();
+    const clock = f.time + finish + (this.opening - 1) * 1.58;
+    // Match the opposing angles without letting a sword or shoulder pass
+    // through the lens at the edit.
+    this.hero.group.visible = this.opening < 0.49 || this.opening > 0.71;
     this.hero.group.position.set(h.x, 0, h.z);
     const to = -0.38 + Math.min(1.7, finish) * 0.235 - 0.54;
     const finishTurn = Math.atan2(Math.sin(to - h.face), Math.cos(to - h.face));
     this.hero.group.rotation.y =
       h.face + finishTurn * (1 - Math.pow(1 - clamp(finish / 0.83, 0, 1), 3));
-    this.hero.light.material.opacity = h.inv > 0 ? 1.3 : 0.5;
+    this.hero.light.material.opacity = h.inv > 0 ? 0.86 : 0.25;
+    this.hero.surface.damage.value = clamp(h.hurt / 0.35, 0, 1);
+    this.hero.surface.edge.value.copy(this.roof.rim.color);
     this.walk += ((this.lastStep === h.step ? 0 : 1) - this.walk) * Math.min(1, dt * 17);
     this.lastStep = h.step;
     const stroke = f.dash ? Math.max(0.001, f.dash.time / f.dash.length) : 0;
     if (f.dash?.vault) {
-      this.hero.group.position.y = Math.sin(stroke * PI) * 1.45;
-      this.hero.group.rotation.x = -stroke * 2 * PI;
+      // Tuck around the centre of mass. The old pivot swept the feet
+      // along the floor while the head passed below the roof.
+      const roll = -stroke * 2 * PI;
+      const waist = 1.06;
+      const lift = 4 * stroke * (1 - stroke) * 1.34;
+      this.hero.group.rotation.order = "YXZ";
+      this.hero.group.rotation.x = roll;
+      this.hero.group.position.y = lift + waist * (1 - Math.cos(roll));
+      this.hero.group.position.x -= Math.sin(h.face) * waist * Math.sin(roll);
+      this.hero.group.position.z -= Math.cos(h.face) * waist * Math.sin(roll);
     } else this.hero.group.rotation.x = 0;
-    const hold = !!f.hitstop && !!h.cut && f.dash?.time === 0;
+    const hold = f.hitstop > 0 && !!h.cut && f.dash?.time === 0;
     const active = !!f.dash?.id && !hold;
+    if (active && stroke > 0.4) this.ink.block = 0;
+    this.wind += ((f.focus ? 0.93 : 0) - this.wind) * (1 - Math.exp(-real * 24));
     if (active && f.strikes > 0 && stroke < 0.48)
       this.hero.group.rotation.y = turn(f.impactHeading, h.face, stroke / 0.48);
     if (active && this.previousCut !== f.lastCut) {
@@ -487,25 +516,38 @@ export class View {
     }
     pose(this.hero.rig, {
       step: h.step,
-      time: f.time + finish,
+      time: clock,
+      draw: Math.min(1, this.opening * 1.44),
       run: this.walk,
-      wind: f.focus ? 0.78 : 0,
+      wind: active ? 0 : this.wind,
+      finisher:
+        (active && f.combo === 2 && !f.strikes && f.marks.length === 1) ||
+        (!active && f.combo === 3 && h.cut > 0),
       attack: active ? stroke : 0,
       recovery: active ? 0 : h.cut / 0.24,
-      direction: (f.lastCut + Number(active)) % 2 === 0 ? -1 : 1,
+      direction:
+        (f.lastCut + Number(active || (f.focus && !hold && h.cut <= 0))) % 2 === 0 ? -1 : 1,
       dodge: active ? 0 : stroke,
       victory: finish,
       hit: h.hurt / 0.36,
       blocking: Math.min(1, this.ink.block * 7),
     });
-    this.scarf.update(this.hero.rig, f.time + finish, dt);
-    this.trail.update(this.hero.rig, dt, !finish && (active || h.cut > 0.085));
+    this.scarf.update(this.hero.rig, clock, dt);
+    if (this.hero.group.visible) this.shadows.cast(this.hero.rig);
+    for (const tail of this.scarf.tails) tail.mesh.visible = this.hero.group.visible;
+    this.trail.update(
+      this.hero.rig,
+      dt,
+      !finish && (active || h.cut > 0.085 || (this.opening > 0.36 && this.opening < 0.54)),
+    );
+    if (!this.hero.group.visible) this.trail.mesh.visible = false;
     this.clearFallen(dt);
     for (const [id, a] of this.actors)
       if (!f.units.some((u) => u.id === id)) {
         if (reduce || finish) this.recycle(id, a);
         else {
           this.actors.delete(id);
+          if (a.trail) a.trail.mesh.visible = false;
           this.falling.push({ actor: a, age: 0, dx: Math.sin(h.face), dz: Math.cos(h.face) });
         }
       }
@@ -528,8 +570,8 @@ export class View {
         this.dragon = new Dragon();
         this.roof.scene.add(this.dragon.root);
       }
-      this.dragon.root.visible = !finish;
-      this.dragon.update(f.storm, f.bounds, reduce);
+      this.dragon.root.visible = !finish && this.opening >= 0.49;
+      this.dragon.update(f.storm, f.bounds, reduce, clock - f.time);
     }
     for (const u of f.units) {
       if (u.kind === "coil" || u.kind === "node") continue;
@@ -539,31 +581,55 @@ export class View {
         a = idx < 0 ? actor(u.kind) : this.pool.splice(idx, 1)[0];
         this.actors.set(u.id, a);
         this.roof.scene.add(a.group);
+        if (a.trail) this.roof.scene.add(a.trail.mesh);
       }
       const { group, rig, light } = a;
+      group.visible =
+        this.opening > 0.695 || (this.opening >= 0.49 && (u === f.boss || u === f.rival));
       group.position.set(u.x, 0, u.z);
       group.rotation.y = u.face;
       group.scale.setScalar(scale(u));
-      rig.root.scale.setScalar(0.15 + 0.85 * (1 - Math.pow(1 - clamp(u.age * 4, 0, 1), 3)));
-      rig.root.position.y = u.hit * 0.5 + 1.56 * Math.pow(1 - clamp(u.age * 4, 0, 1), 2);
-      light.material.opacity = u.wind ? 1.4 : 0.44;
+      // Land at full size. The same fracture front used for a defeated
+      // fighter runs in reverse as the next opponent materialises.
+      const appear = reduce || u.id <= this.startCount ? 0 : Math.max(0, 1 - u.age * 4);
+      a.surface.burn.value = appear;
+      a.surface.damage.value = clamp(u.hit / 0.32, 0, 1);
+      a.surface.edge.value.copy(this.roof.rim.color);
+      rig.root.position.y = 0.87 * appear * appear;
+      light.material.opacity = u.wind ? 0.94 : 0.15;
+      a.walk +=
+        ((u.wind || u.swing || u.stun || u.step === a.step ? 0 : 0.91) - a.walk) *
+        Math.min(1, dt * 21);
+      a.step = u.step;
       pose(rig, {
         step: u.step,
-        time: f.time,
-        run: u.wind || u.swing || u.stun ? 0 : 0.78,
+        time: clock,
+        run: a.walk,
         stunned: Math.min(1, u.stun * 5),
-        direction: u.kind === "duelist" && u.flurry % 2 ? -1 : 1,
+        direction: u.kind === "duelist" && (u.flurry + Number(u.wind > 0)) % 2 ? -1 : 1,
         blocking: u.kind === "duelist" && !u.stun && !u.wind && !u.swing ? 0.67 : 0,
         wind: u.breach !== undefined ? clamp(1 - u.breach, 0, 1) : u.wind ? 1 - u.wind * 0.87 : 0,
         attack: u.swing > 0.147 ? 1 - (u.swing - 0.147) / 0.163 : 0,
-        recovery: u.swing / 0.31,
+        recovery: clamp(u.swing / 0.147, 0, 1),
         hit: u.hit / 0.32,
         broken: u.hp === 1,
         charged: f.secondPhase,
       });
+      if (a.trail && rig.hilt && rig.tip) a.trail.update(rig, dt, u.swing > 0.091 && !u.stun);
+      if (group.visible && appear < 0.32) this.shadows.cast(rig, scale(u));
     }
-    this.roof.render(this.renderer, this.camera, this.aim, f.time);
-    if (finish) this.ctx.clearRect(0, 0, this.width, this.height);
+    this.roof.render(
+      this.renderer,
+      this.camera,
+      this.aim,
+      clock,
+      this.performanceMode && this.opening === 1 && !finish && !this.finalCut.weight,
+    );
+    if (this.opening < 1) matte(this.ctx, this.width, this.height, this.opening);
+    else if (this.finalCut.weight > 0.47) {
+      // Leave the actor silhouettes and the travelling blade unobstructed.
+      this.ctx.clearRect(0, 0, this.width, this.height);
+    } else if (finish) this.ctx.clearRect(0, 0, this.width, this.height);
     else {
       drawWarnings(this, f, pointer);
       this.ink.draw(this, f, reduce);

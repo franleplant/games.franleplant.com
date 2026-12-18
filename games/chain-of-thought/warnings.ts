@@ -214,12 +214,40 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       }
     }
   }
-  const point = v.screen(f.hero, 0.09);
-  c.beginPath();
-  c.ellipse(point.x, point.z, px * 0.92, px * 0.54, 0, 0, tau);
-  c.strokeStyle = f.hero.inv > 0 ? "#ffe7a1" : "#ff4729";
-  c.lineWidth = 2;
-  c.stroke();
+  // Brush the marker onto the plane of the floor. Keep the facing edge
+  // bright, with a gap behind the ankles so it doesn't cover the costume.
+  const groundArc = (
+    unit: Point,
+    radius: number,
+    start: number,
+    sweep: number,
+    color: string,
+    width: number,
+  ) => {
+    c.beginPath();
+    for (let i = 0; i <= 34; i++) {
+      const t = i / 34,
+        a = start + t * sweep;
+      const q = v.screen(
+        { x: unit.x + Math.sin(a) * radius, z: unit.z + Math.cos(a) * radius },
+        0.061,
+      );
+      c.lineTo(q.x, q.z);
+    }
+    for (let i = 34; i >= 0; i--) {
+      const t = i / 34,
+        a = start + t * sweep;
+      const r = radius - width * (0.04 + Math.pow(Math.sin(Math.PI * t), 0.85));
+      const q = v.screen({ x: unit.x + Math.sin(a) * r, z: unit.z + Math.cos(a) * r }, 0.061);
+      c.lineTo(q.x, q.z);
+    }
+    c.fillStyle = color;
+    c.fill();
+  };
+  if (!f.dash) {
+    groundArc(f.hero, 0.91, -1.78, 3.78, f.hero.inv > 0 ? "#fff5ce" : "#ff4926", 0.097);
+    groundArc(f.hero, 1.005, -0.61, 2.44, "#ffaf71cc", 0.034);
+  }
   for (const u of f.units) {
     const p = v.center(u),
       s = v.pixels(u);
@@ -259,21 +287,33 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
           ),
         ];
         const ready = f.parryCooldown <= 0 && f.parryable(u);
-        line(
-          p,
-          ready ? "#ffc63870" : u.kind === "duelist" ? "#ff395447" : "#26e4ff39",
-          s * f.bladeRadius(u) * 1.8,
-        );
-        line(
-          p,
-          ready ? "#ffe491" : u.kind === "duelist" ? "#ff7999" : "#aafcff",
-          ready ? 4.2 : 1.45,
-        );
+        const hue = ready ? "#ffc93d" : u.kind === "duelist" ? "#ff3d63" : "#47dfff";
+        const lane = c.createLinearGradient(p[0].x, p[0].z, p[1].x, p[1].z);
+        lane.addColorStop(0, hue + "07");
+        lane.addColorStop(0.39, hue + (ready ? "7d" : "50"));
+        lane.addColorStop(1, hue + "04");
+        c.beginPath();
+        c.moveTo(p[0].x, p[0].z);
+        c.lineTo(p[1].x, p[1].z);
+        c.strokeStyle = lane;
+        c.lineWidth = s * f.bladeRadius(u) * 1.68;
+        c.stroke();
+        line(p, ready ? "#ffe582" : "#ffe9dd9a", ready ? 3.2 : 1.55);
+        const end = clamp(1 - u.wind / 0.83, 0, 1);
+        const spot = { x: p[0].x + (p[1].x - p[0].x) * end, z: p[0].z + (p[1].z - p[0].z) * end };
+        line([p[0], spot], hue, ready ? 2 : 1.9);
       }
-      if (u.kind !== "god") ring(p, r, "#ff953a", 2, 1 - u.wind);
+      if (u.kind !== "god" && u.kind !== "duelist") ring(p, r, "#ff953a", 2, 1 - u.wind);
     }
     if (u.kind === "duelist" && u.stun) {
-      ring(p, s * 1.3, "#ffd375", 2.8, Math.min(1, u.stun / (f.run.assist ? 2.35 : 1.8)));
+      groundArc(
+        u,
+        1.16,
+        -1.17,
+        5.92 * Math.min(1, u.stun / (f.run.assist ? 2.35 : 1.8)),
+        "#ffd375",
+        0.102,
+      );
     }
     if (u.kind === "god" && f.shielded) {
       ring(p, r * 1.28, "#ff487ec2", 3);
@@ -315,14 +355,18 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       }
     }
   }
-  if (f.dash) {
+  if (
+    f.dash &&
+    (f.trail.length > 1 ||
+      Math.hypot(f.dash.to.x - f.dash.from.x, f.dash.to.z - f.dash.from.z) > 2.1)
+  ) {
     const path = [...f.trail.map((p) => v.screen(p, 0.95)), hero];
     line(path, "#ff120844", px * 0.43);
     line(path, "#ff4622", px * 0.115);
     line(path, "#fff4d5", px * 0.07);
   }
   const marks = f.marks.map((id) => f.units.find((u) => u.id === id)!).filter(Boolean);
-  if (marks.length || f.focus) {
+  if (f.focus || (marks.length && f.trail.length + marks.length > 2)) {
     const path = [hero, ...marks.map((u) => v.center(u))];
     if (f.focus && pointer) path.push(pointer);
     line(path, f.memory ? "#ffba337e" : "#fc311693", 6);
@@ -368,7 +412,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   }
   c.globalCompositeOperation = "source-over";
   if (!f.dash && (f.boss || f.bolts.length || w < h)) {
-    const p = v.screen(f.hero, 2.54);
+    const p = v.screen(f.hero, 2.91);
     const marker = [{ x: p.x - 7, z: p.z - 6 }, p, { x: p.x + 7, z: p.z - 6 }];
     line(marker, "#230e12", 6);
     line(marker, "#fff4cb", 2.9);
@@ -402,7 +446,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     c.restore();
     label(
       "PARRY",
-      { x: clamp(hero.x, 44, w - 44), z: clamp(hero.z - px * 1.82, 95, h - 116) },
+      { x: clamp(hero.x, 44, w - 44), z: clamp(hero.z - px * 2.04, 95, h - 116) },
       "#ffe36c",
       18,
     );

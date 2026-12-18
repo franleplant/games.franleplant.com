@@ -70,6 +70,25 @@ test("the opening rival reaches the player in the first two seconds and counters
     assert.equal(f.combo, 0);
   }
 });
+test("a cut stops in sword range through impact and recovery on both roof layouts", () => {
+  for (const bounds of [roof, { x: 3.9, z: 8 }]) {
+    const f = new Fight(start(), bounds);
+    const rival = f.rival!;
+    assert.ok(rival.x - f.hero.x > 1.5);
+    for (let i = 0; i < 170 && !f.canParry; i++) tick(f, 1);
+    assert.ok(f.canParry);
+    f.parry();
+    f.quick(rival.id);
+    let previous = pos(f.hero);
+    for (let i = 0; i < 46; i++) {
+      tick(f, 1);
+      assert.ok(dist(f.hero, previous) < 0.45);
+      assert.ok(dist(f.hero, rival) > 1.5);
+      previous = pos(f.hero);
+    }
+    assert.equal(rival.hp, 3);
+  }
+});
 test("a locked flurry delivers three blows, with a wider parry window and shorter flurry on Story", () => {
   for (const assist of [true, false]) {
     const f = new Fight(start(assist), roof),
@@ -98,10 +117,12 @@ test("a parry during a cut cancels the flurry and three quick strikes deal 1, 1,
   assert.equal(f.quick(rival.id), false);
   tick(f, 25);
   assert.equal(rival.hp, 3);
-  tick(f, 27);
+  assert.ok(Math.abs(dist(f.hero, rival) - 1.84) < 0.001);
+  // A measured .115 s cut, .05 s of impact and .18 s recovery.
+  tick(f, 35);
   assert.equal(rival.hp, 2);
   f.quick();
-  tick(f, 36);
+  tick(f, 41);
   assert.equal(f.combo, 3);
   assert.equal(f.rival, undefined);
   assert.equal(f.run.life, f.run.max);

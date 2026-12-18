@@ -1,7 +1,16 @@
 // One WebAssembly instance per run. Rebuild a checkpoint from the seed and
 // player input journal so the next encounter, upgrades and criticals agree.
 export const fps = 30,
-  gate = 4320;
+  gate = 8400;
+export const move = {
+  slash: 1,
+  pounce: 2,
+  slam: 3,
+  orb: 4,
+  wave: 5,
+  rush: 6,
+  volley: 7,
+} as const;
 export const fx = {
   cut: 1,
   finish: 2,
@@ -13,16 +22,22 @@ export const fx = {
   parry: 8,
   ember: 9,
   gate: 10,
+  riposte: 11,
+  evade: 12,
+  reflect: 13,
+  break: 14,
+  banish: 15,
 } as const;
 export type Run = {
-  version: 2;
+  version: 3;
+  talents: number[];
   seed: number;
   ticks: number;
   actions: number[];
 };
 type Engine = {
   memory: WebAssembly.Memory;
-  reset(seed: number): number;
+  reset(seed: number, talents: number): number;
   step(skill: number): void;
   grant(slot: number): void;
 };
@@ -36,6 +51,14 @@ export type Enemy = {
   soaked: number;
   flash: number;
   stun: number;
+  move: number;
+  windup: number;
+  open: number;
+  retreat: number;
+  leap: number;
+  shot: number;
+  // Best counter to cancel an entire two-hit combo (one-based skill slot).
+  chain: number;
 };
 export type Effect = {
   kind: number;
@@ -45,25 +68,31 @@ export type Effect = {
   id: number;
 };
 const header = 35,
-  stride = 9,
+  stride = 17,
   eventOffset = header + 20 * stride;
 export function battle(bytes: Uint8Array<ArrayBuffer>) {
   const engine = new WebAssembly.Instance(new WebAssembly.Module(bytes))
     .exports as unknown as Engine;
-  let data: Int32Array<ArrayBuffer>, seed: number, actions: number[];
-  function reset(next: number) {
+  let data: Int32Array<ArrayBuffer>,
+    seed: number,
+    actions: number[],
+    talents: number[];
+  function reset(next: number, ranks: readonly number[] = []) {
+    talents = Array.from({ length: 12 }, (_, i) => Number(ranks[i] === 1));
+    const mask = talents.reduce((bits, v, i) => bits | (v << i), 0);
     seed = next >>> 0;
     actions = [];
     data = new Int32Array(
       engine.memory.buffer,
-      engine.reset(seed),
+      engine.reset(seed, mask),
       eventOffset + 1 + 128 * 5,
     );
   }
   reset(1);
   function advance(skill = -1) {
     if (!data[5]) return;
-    if (skill >= 0 && skill < 4) actions.push(data[0] * 10 + skill);
+    if (!Number.isInteger(skill) || skill < 0 || skill > 3) skill = -1;
+    if (skill >= 0) actions.push(data[0] * 10 + skill);
     engine.step(skill);
   }
   function choose(i: number) {
@@ -72,12 +101,21 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
     engine.grant(i);
   }
   function save(): Run {
-    return { version: 2, seed, ticks: data[0], actions: actions.slice() };
+    return {
+      version: 3,
+      talents: talents.slice(),
+      seed,
+      ticks: data[0],
+      actions: actions.slice(),
+    };
   }
   function restore(run?: Run) {
     if (
       !run ||
-      run.version !== 2 ||
+      run.version !== 3 ||
+      !Array.isArray(run.talents) ||
+      run.talents.length !== 12 ||
+      run.talents.some((v) => v !== 0 && v !== 1) ||
       !Number.isInteger(run.seed) ||
       !Number.isInteger(run.ticks) ||
       run.ticks < 0 ||
@@ -86,7 +124,7 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
       run.actions.length > run.ticks * 2
     )
       return false;
-    reset(run.seed);
+    reset(run.seed, run.talents);
     let i = 0;
     while (data[5]) {
       const tick = data[0],
@@ -124,6 +162,13 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
         soaked: data[i + 6],
         flash: data[i + 7],
         stun: data[i + 8],
+        move: data[i + 9],
+        windup: data[i + 10],
+        open: data[i + 11],
+        retreat: data[i + 12],
+        leap: data[i + 13],
+        shot: data[i + 14],
+        chain: data[i + 15],
       });
     }
     for (let n = 0; n < data[eventOffset]; n++) {

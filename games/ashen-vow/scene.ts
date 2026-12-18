@@ -1,3 +1,10 @@
+import oniAtlas from "./oni.webp";
+import stepAtlas from "./footwork.webp";
+import cinderAtlas from "./cinders.webp";
+import fallen from "./defeat.webp";
+import strideAtlas from "./stride.webp";
+import cutAtlas from "./katana.webp";
+import elementAtlas from "./elements.webp";
 import hero from "./hero.webp";
 import horde from "./horde.webp";
 import attack from "./attack.webp";
@@ -6,9 +13,35 @@ import maple from "./maples.webp";
 import pass from "./pass.webp";
 import dusk from "./dusk.webp";
 import snow from "./snow.webp";
-import { fps, fx, type State, type Effect, type Enemy } from "./sim.ts";
+import rain from "./rain.webp";
+import fireflies from "./fireflies.webp";
+import aurora from "./aurora.webp";
+import {
+  fps,
+  fx,
+  move,
+  gate as gateDistance,
+  type State,
+  type Enemy,
+} from "./sim.ts";
 
-const { cos, sin, PI, min, max, abs, random } = Math;
+import {
+  canvasArt,
+  clamp,
+  ease,
+  mix,
+  type Mark,
+  type Pose,
+  colors,
+  gold,
+  orange,
+  aqua,
+  violet,
+  jade,
+  red,
+} from "./combat-fx.ts";
+
+const { cos, sin, PI, min, max, abs } = Math;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const tau = PI * 2;
 function load(url: string) {
@@ -51,24 +84,66 @@ function white(sprite: HTMLCanvasElement) {
   c.fillRect(0, 0, sprite.width, sprite.height);
   return c.canvas;
 }
+// Registration and scale align the mask and grounded foot across the cels.
+const strideSize = [0.872, 0.86, 0.914, 0.879, 0.872, 0.925];
+const strideAnchor = [0.574, 0.636, 0.636, 0.586, 0.613, 0.608];
+const oniSize = [1.478, 1.372, 1.516, 1.176, 1.218, 1.354];
+const oniAnchor = [0.56, 0.53, 0.48, 0.58, 0.596, 0.453];
+const cutSize = [0.726, 0.97, 0.808, 0.852, 0.86, 0.855];
+const cutAnchor = [0.59, 0.452, 0.42, 0.602, 0.42, 0.65];
 async function art() {
-  const [fox, a, b, land, props, ...skies] = [
+  const [
+    fox,
+    a,
+    b,
+    land,
+    props,
+    ko,
+    run,
+    stroke,
+    effect,
+    demon,
+    foot,
+    coals,
+    ...skies
+  ] = [
     hero,
     horde,
     attack,
     road,
     maple,
+    fallen,
+    strideAtlas,
+    cutAtlas,
+    elementAtlas,
+    oniAtlas,
+    stepAtlas,
+    cinderAtlas,
     pass,
     dusk,
     snow,
+    rain,
+    fireflies,
+    aurora,
   ].map(load);
   await Promise.all(
-    [fox, a, b, land, props, ...skies].map((img) => img.decode()),
+    [
+      fox,
+      a,
+      b,
+      land,
+      props,
+      ko,
+      run,
+      stroke,
+      effect,
+      demon,
+      foot,
+      coals,
+      ...skies,
+    ].map((img) => img.decode()),
   );
   const poses = [
-    sprite(fox, 7, 25, 229, 188),
-    sprite(fox, 255, 20, 206, 213),
-    sprite(fox, 513, 27, 210, 206),
     sprite(fox, 9, 266, 184, 227),
     sprite(fox, 231, 263, 196, 229),
     sprite(fox, 457, 321, 311, 169),
@@ -148,8 +223,102 @@ async function art() {
       ),
     ],
   ];
+  function sheet(
+    atlas: HTMLImageElement,
+    cells: [number, number, number, number][],
+  ) {
+    return cells.map((rect) => sprite(atlas, ...rect));
+  }
+  const strides = sheet(run, [
+    [9, 21, 240, 205],
+    [257, 19, 218, 215],
+    [519, 19, 220, 218],
+    [8, 276, 238, 214],
+    [257, 274, 210, 225],
+    [516, 274, 213, 225],
+  ]);
+  const cuts = sheet(stroke, [
+    [15, 71, 191, 168],
+    [249, 28, 260, 213],
+    [515, 70, 249, 173],
+    [15, 262, 188, 197],
+    [239, 264, 268, 192],
+    [508, 280, 226, 215],
+  ]);
+  const elements = sheet(effect, [
+    [0, 4, 249, 245],
+    [250, 21, 265, 211],
+    [516, 0, 252, 254],
+    [0, 275, 254, 213],
+    [296, 256, 161, 234],
+    [484, 280, 284, 205],
+  ]);
+  const defeated = sheet(ko, [
+    [29, 40, 210, 189],
+    [261, 14, 248, 227],
+    [540, 48, 205, 172],
+    [0, 269, 254, 235],
+    [255, 259, 230, 237],
+    [486, 257, 282, 251],
+  ]);
+  foes.forEach((pair, i) => pair.push(defeated[i]));
+  const cinders = sheet(coals, [
+    [0, 0, 248, 250],
+    [249, 0, 264, 250],
+    [514, 0, 254, 250],
+    [0, 296, 260, 172],
+    [262, 256, 239, 241],
+    [503, 253, 265, 245],
+  ]);
+  const steps = sheet(foot, [
+    [9, 21, 211, 212],
+    [255, 20, 212, 213],
+    [512, 20, 218, 210],
+    [4, 278, 216, 216],
+    [254, 254, 209, 241],
+    [506, 253, 181, 240],
+  ]);
+  const stride = strides.map((img, i) => ({
+    img,
+    size: strideSize[i],
+    anchor: strideAnchor[i],
+  }));
+  const contact = {
+    img: sprite(fox, 513, 27, 210, 206),
+    size: 0.874,
+    anchor: 0.615,
+  };
+  const footwork = [
+    stride[0],
+    contact,
+    { img: steps[0], size: 0.862, anchor: 0.61 },
+    stride[1],
+    stride[2],
+    { img: steps[2], size: 0.91, anchor: 0.616 },
+    stride[3],
+    contact,
+    { img: steps[1], size: 0.861, anchor: 0.623 },
+    stride[4],
+    stride[5],
+    { img: steps[2], size: 0.91, anchor: 0.616 },
+  ];
+  foes[3].push(
+    ...sheet(demon, [
+      [23, 25, 214, 228],
+      [297, 32, 194, 224],
+      [561, 6, 188, 217],
+      [3, 303, 237, 189],
+      [241, 300, 269, 186],
+      [536, 277, 232, 214],
+    ]),
+  );
   return {
     poses,
+    footwork,
+    steps,
+    cinders,
+    cuts,
+    elements,
     foes,
     flashes: foes.map((pair) => pair.map(white)),
     land,
@@ -167,32 +336,25 @@ async function art() {
   };
 }
 
-type Mark = Effect & { start: number; y: number; scroll: number };
-type Shard = {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  life: number;
-  color: string;
-};
-const scaleByKind = [0, 0.68, 0.56, 0.54, 1.2, 0.87, 1.54];
-const flashColors = [
-  "",
-  "",
-  "",
-  "#ff501e",
-  "#24c6ee",
-  "#a454ff",
-  "#7dff96",
-  "#ec4627",
-  "#34e2ff",
-  "#ffac18",
-  "#fff3b2",
-];
 export async function scene(canvas: HTMLCanvasElement) {
   const c = canvas.getContext("2d", { alpha: false })!;
-  const { poses, foes, flashes, land, skies, tree, gate, lamp } = await art();
+  const v = canvasArt(c, reduced);
+  const { glow, ellipse, ring, star } = v;
+  const {
+    poses,
+    footwork,
+    steps,
+    cinders,
+    cuts,
+    elements,
+    foes,
+    flashes,
+    land,
+    skies,
+    tree,
+    gate,
+    lamp,
+  } = await art();
   let w = 1,
     h = 1,
     floor = 1,
@@ -200,11 +362,13 @@ export async function scene(canvas: HTMLCanvasElement) {
     body = 1,
     ox = 1,
     portrait = true;
-  let marks: Mark[] = [],
-    shards: Shard[] = [];
+  let marks: Mark[] = [];
   let lastCut = -100,
     transition = -100,
-    shake = 0;
+    hurt = -100,
+    combo = 0,
+    reach = 1,
+    attackY = 0;
   let previousFrame: State | undefined;
   function resize() {
     const dpr = min(
@@ -223,9 +387,12 @@ export async function scene(canvas: HTMLCanvasElement) {
   resize();
   function reset() {
     lastCut = transition = -100;
-    shake = 0;
+
     marks = [];
-    shards = [];
+    hurt = -100;
+    combo = 0;
+    reach = 1;
+    attackY = 0;
     previousFrame = undefined;
   }
   function draw(
@@ -252,8 +419,15 @@ export async function scene(canvas: HTMLCanvasElement) {
     c.ellipse(x, floor + size * 0.005, size * 0.39, size * 0.052, 0, 0, tau);
     c.fill();
   }
-  function scenery(index: number, scroll: number, t: number, menu: boolean) {
-    const bg = skies[index];
+  function scenery(
+    stageIndex: number,
+    scroll: number,
+    t: number,
+    menu: boolean,
+  ) {
+    // Each circuit changes the panorama and keeps the area's props and particles.
+    const index = stageIndex % 3;
+    const bg = skies[stageIndex % skies.length];
     const skyH = max(floor * 1.08, w * 0.5628);
     const skyW = (skyH * bg.width) / bg.height;
     const stretch = skyW - w;
@@ -270,20 +444,32 @@ export async function scene(canvas: HTMLCanvasElement) {
       draw(lamp, w * 0.087, floor, treeH * 0.26);
       draw(lamp, w * 0.92, floor, treeH * 0.24);
     } else {
-      const move = (scroll * unit * 0.41) % span;
-      for (let j = -1; j < 3; j++) {
-        const x = j * span - move;
+      const offset = scroll * unit * 0.41;
+      const first = Math.floor(offset / span);
+      for (let j = first - 1; j <= first + 1; j++) {
+        const x = j * span - offset;
+        const variation = 0.84 + 0.135 * sin(j * 43.13);
         if (index !== 2) {
-          c.globalAlpha = index === 1 ? 0.48 : 0.83;
-          draw(tree, x, floor, treeH, index === 1 ? -1 : 1, 0.22);
+          c.globalAlpha = index === 1 ? 0.45 : 0.77;
+          draw(tree, x, floor, treeH * variation, j % 2 ? -1 : 1, 0.22);
         }
-        c.globalAlpha = 0.69;
-        draw(gate, x + span * 0.66, floor, treeH * 0.75);
+        if (j % 3 !== 1 || index === 2) {
+          c.globalAlpha = 0.54;
+          draw(gate, x + span * 0.56, floor, treeH * 0.75 * variation);
+        }
         c.globalAlpha = 1;
       }
-      const step = span * 0.435;
+      const step = span * (index === 1 ? 0.31 : 0.48);
       for (let x = -(scroll * unit * 0.78) % step; x < w + step; x += step) {
-        draw(lamp, x + 0.08 * w, floor, treeH * 0.31);
+        const lx = x + 0.08 * w;
+        draw(lamp, lx, floor, treeH * 0.31);
+        if (index === 1)
+          glow(
+            lx,
+            floor - treeH * 0.185,
+            treeH * (0.106 + 0.012 * sin(t * 6)),
+            orange,
+          );
       }
     }
     const tile = max(w * 0.88, h * 0.89);
@@ -292,13 +478,7 @@ export async function scene(canvas: HTMLCanvasElement) {
     c.fillStyle = "#031122";
     c.fillRect(0, floor, w, h - floor);
     for (let x = start; x < w; x += tile)
-      c.drawImage(
-        land,
-        Math.floor(x),
-        y,
-        Math.ceil(tile) + 1,
-        (tile * 941) / 1672,
-      );
+      c.drawImage(land, x, y, tile + 1, (tile * 941) / 1672);
     const g = c.createLinearGradient(0, floor + tile * 0.01, 0, h);
     g.addColorStop(0, "#06112200");
     g.addColorStop(0.48, "#071220c5");
@@ -343,7 +523,7 @@ export async function scene(canvas: HTMLCanvasElement) {
     const size = min(w * 0.293, h * 0.316);
     const x = w * 0.268;
     shadow(x, size);
-    draw(poses[3], x, floor, size, 1, 0.65);
+    draw(poses[0], x, floor, size, 1, 0.65);
     const demon = min(w * 0.335, h * 0.383);
     shadow(w * 0.765, demon);
     draw(foes[5][0], w * 0.765, floor, demon, 1, 0.58);
@@ -358,410 +538,735 @@ export async function scene(canvas: HTMLCanvasElement) {
       size * 0.47,
     );
   }
-  function enemyHeight(kind: number, stage: number) {
-    if (kind === 6) return 1.5 + (stage % 3 === 1 ? 0.09 : 0);
-    return scaleByKind[kind];
-  }
-  function altitude(k: number, id: number, t: number, stage: number) {
-    const fly = k === 3 || k === 5 || (k === 6 && stage % 3 === 2);
-    return fly
-      ? (k === 3 ? 1.03 : k === 5 ? 0.76 : 0.25) +
-          (reduced ? 0 : sin(t * 4 + id) * 0.085)
-      : 0;
-  }
-  function actor(e: Enemy, s: State, t: number, fraction: number) {
+  // All effect coordinates share a continuous clock even between combat ticks.
+  // A bigger enemy is kept clear of the hero's body on very narrow screens.
+  const heights = [0.68, 0.56, 0.54, 1.16, 0.9, 1.46];
+  const baseAnchors = [0.45, 0.5, 0.53, 0.5, 0.55, 0.58];
+  const attackAnchors = [0.42, 0.56, 0.5, 0.59, 0.61, 0.5];
+  const heightsAttacking = [1.24, 0.95, 1, 0.8, 0.76, 1.24];
+  function pose(
+    e: Enemy,
+    stage: number,
+    t: number,
+    fraction: number,
+    prev?: Enemy,
+  ): Pose {
     const k = e.kind;
-    const sprite = k === 6 ? 3 + ((s.stage - 1) % 3) : k - 1;
-    const airborne = altitude(k, e.id, t, s.stage);
-    const phase = t * (k === 2 ? 15 : 11) + e.id * 1.8;
-    const active = e.tell > 0;
+    const sprite = k === 6 ? 3 + ((stage - 1) % 3) : k - 1;
+    const phase = t * (k === 2 ? 16 : 12) + e.id * 1.8;
+    const tell = e.tell > 0,
+      airborne = sprite === 2 || sprite === 4;
+    const leap = mix(prev?.leap ?? e.leap, e.leap, fraction) / 100;
     const step =
-      !reduced && !active && !e.stun && !airborne ? max(0, sin(phase)) : 0;
-    const frame = Number(
-      sprite === 2
-        ? sin(phase) > 0
-        : sprite === 3
-          ? e.stun > 0
-          : active || (!reduced && sprite === 1 && step > 0.45),
+      reduced || airborne || tell || e.open || e.stun ? 0 : max(0, sin(phase));
+    const lift = airborne
+      ? (sprite === 2 ? 1.04 : k === 6 ? 0.32 : 0.79) +
+        (reduced ? 0 : sin(t * 4 + e.id) * 0.091)
+      : 0;
+    // Different enemies hold their silhouette through the windup, then
+    // commit to the strike on different beats.
+    let attack = false;
+    switch (sprite) {
+      case 0:
+        attack = tell && e.tell > 3;
+        break;
+      case 1:
+        attack = tell ? e.tell > 9 : step > 0.34;
+        break;
+      case 2:
+        attack = sin(phase) > 0;
+        break;
+      case 3:
+        attack = !!e.open || (tell && e.tell < 4);
+        break;
+      case 4:
+        attack = tell && e.tell < e.windup * 0.75;
+        break;
+      case 5:
+        attack = tell && e.tell > 7;
+        break;
+    }
+    let frame = Number(attack);
+    const height = heights[k - 1];
+    let size = height * (attack ? heightsAttacking[sprite] : 1);
+    let anchor = (attack ? attackAnchors : baseAnchors)[sprite];
+    const left = mix(prev?.x ?? e.x, e.x, fraction);
+    const rest = max(
+      airborne ? 0.74 : k === 6 ? 1.45 : 0.88,
+      (left * unit) / body,
     );
-    const height = body * enemyHeight(k, s.stage);
-    const size =
-      height * (frame ? [1.24, 0.95, 1, 0.8, 0.76, 1.27][sprite] : 1);
-    const prev = previousFrame?.enemies.find((p) => p.id === e.id);
-    const left = prev ? prev.x + (e.x - prev.x) * fraction : e.x;
-    const x =
-      ox +
-      left * unit +
-      (e.flash ? e.flash * 0.018 * body : 0) -
-      (active && e.tell < 5 ? 0.12 * body : 0);
-    const y = floor - body * (airborne + step * 0.062);
-    if (x > w + size) return;
-    if (!airborne) shadow(x, height);
-    const anchor = frame
-      ? [0.42, 0.56, 0.5, 0.59, 0.61, 0.5][sprite]
-      : [0.45, 0.5, 0.53, 0.5, 0.55, 0.58][sprite];
-    draw(foes[sprite][frame], x, y, size, 1, anchor);
-    if (e.flash) {
-      c.globalAlpha = e.flash * 0.17;
-      draw(flashes[sprite][frame], x, y, size, 1, anchor);
+
+    // Stage distance controls the approach. At contact use a body-relative
+    // socket so a claw reaches the fox's mask at any screen aspect ratio.
+    const timing = e.tell - fraction;
+    const landed = marks.findLast(
+      (m) => m.id === e.id && (m.kind === fx.hit || m.kind === fx.evade),
+    );
+    const incoming = landed ? t - landed.start : 1;
+    const target =
+      k === 3 ? 0.283 : k === 2 ? 0.51 : k === 1 ? 0.54 : k === 4 ? 1.06 : 1.27;
+    const windup = e.move === move.pounce ? 8 : e.move === move.slam ? 9 : 6;
+    const melee =
+      e.move === move.pounce ||
+      e.move === move.rush ||
+      e.move === move.slam ||
+      e.move === move.slash;
+    const forward = tell
+      ? clamp(1 - timing / windup) ** 1.6
+      : 1 - ease((incoming - 0.04) / 0.28);
+    const contact = melee ? forward : 0;
+    const wound = marks.findLast(
+      (m) => m.id === e.id && m.damage && m.kind !== fx.hit,
+    );
+    const pain = wound ? t - wound.start : 1;
+    const recoil =
+      ease(pain / 0.059) * (1 - ease((pain - 0.063) / 0.21)) * (1 - contact);
+    const x = mix(rest, target, contact) + recoil * (k === 6 ? 0.08 : 0.17);
+    let y = -lift - leap - step * 0.056;
+    if (k === 3) {
+      y = mix(y, -0.392, contact);
+      if (contact > 0.31) frame = 0;
+    }
+    if (k === 2 && contact > 0.04) y -= 0.087 * contact;
+    if (k === 1 && contact > 0.16) {
+      frame = 1;
+      size = 0.8;
+      anchor = 0.44;
+      y -= 0.039 * contact;
+    }
+    if (k === 6 && sprite === 3) {
+      // The Oni has a separate, heavier set of cels for jumping, charging
+      // and the planted release of the flame wave.
+      const stance =
+        e.retreat || recoil > 0.45
+          ? 5
+          : e.open ||
+              e.shot >= 0 ||
+              (tell && e.move === move.slam && timing < 2)
+            ? 3
+            : !tell
+              ? 0
+              : e.move === move.rush && timing < 12
+                ? 4
+                : (e.move === move.slam && timing < 18) ||
+                    (e.move === move.wave && timing < 30)
+                  ? 2
+                  : 1;
+      frame = 3 + stance;
+      size = oniSize[stance];
+      anchor = oniAnchor[stance];
+      if (e.retreat > 0)
+        y -= sin(PI * clamp((e.retreat - fraction) / 18)) * 0.22;
+    } else if (k === 6 && sprite === 5 && e.shot >= 0) {
+      frame = 0;
+      size = height;
+      anchor = 0.58;
+    }
+    // A countered leap can return to the ground at a different time than
+    // an unopposed lunge. Keep the stun and landing planted in either case.
+    const angle = reduced
+      ? 0
+      : k === 3
+        ? -0.49 * contact + 0.4 * recoil
+        : (k === 6 ? 0.085 : 0.29) * recoil -
+          (k === 1 ? 0.66 : k === 2 ? 0.19 : 0) * contact;
+    return { x, y, sprite, size, anchor, frame, angle };
+  }
+  function actor(e: Enemy, p: Pose, t: number, fraction: number) {
+    const { x, y, sprite, size, anchor, frame } = p;
+    const img = foes[sprite][frame];
+    const boss = e.kind === 6;
+    if (sprite !== 2 && sprite !== 4)
+      ellipse(x, 0, (size * 0.39) / (1 - y * 0.42), size * 0.048, "#26172b99");
+    if (boss && sprite === 3 && !e.open) {
+      const pulse = reduced ? 1 : 1 + 0.045 * sin(5 * t);
+      const center = x + 0.13;
+      c.save();
+      c.globalAlpha = e.retreat ? 0.34 : 0.57;
+      v.draw(cinders[0], center, y - 0.33, 1.24 * pulse);
+      if (!reduced) v.draw(cinders[4], center, y, 1.78 * pulse);
+      c.restore();
+    }
+    if (e.open && boss) {
+      glow(x, y - size * 0.43, size * 0.69, gold);
+      ellipse(x, 0, 0.6, 0.082, "#ffb300aa");
+      ellipse(x, 0, 0.59, 0.05, "#fff1a0");
+    }
+    if (!reduced && e.tell > 0 && e.move === move.rush && e.tell < 11) {
+      for (let i = 3; i > 0; i--) {
+        c.globalAlpha = 0.37 - i * 0.092;
+        v.draw(img, x + i * 0.22, y, size, anchor);
+      }
       c.globalAlpha = 1;
     }
+    c.save();
+    c.translate(x, y);
+    c.rotate(p.angle);
+    v.draw(img, 0, 0, size, anchor);
+    if (e.flash) {
+      c.globalAlpha = max(0, e.flash - fraction) * 0.088;
+      v.draw(flashes[sprite][frame], 0, 0, size, anchor);
+    }
+    c.restore();
     if (e.soaked) {
-      for (let j = 0; j < 5; j++) {
-        const r = (t * 1.9 + j * 0.37) % 1;
-        c.fillStyle = "#59eaff";
-        c.beginPath();
-        c.arc(
-          x + sin(j * 52 + e.id) * size * 0.34,
-          y - r * height,
-          body * 0.026 * (1 - r * 0.68),
-          0,
-          tau,
+      for (let i = 0; i < 6; i++) {
+        const r = (t * 1.7 + i * 0.37) % 1;
+        ellipse(
+          x + sin(i * 52 + e.id) * size * 0.34,
+          y - r * size,
+          0.021,
+          0.038 * (1 - r * 0.62),
+          aqua,
         );
-        c.fill();
       }
     }
-    const top = y - size - height * 0.06;
-    if (e.hp < e.maxHp && k !== 6) {
-      const len = body * 0.45,
-        thick = body * 0.036;
+    if (e.hp < e.maxHp && !boss) {
+      const track = sprite >= 3 ? 0.71 : 0.51,
+        top = y - size - 0.056;
       c.fillStyle = "#201b24";
-      c.fillRect(x - len / 2, top, len, thick);
-      c.fillStyle = e.soaked ? "#10c4fb" : "#f04b2c";
-      c.fillRect(x - len / 2, top, (len * e.hp) / e.maxHp, thick * 0.7);
+      c.fillRect(x - track / 2, top, track, 0.049);
+      c.fillStyle = e.soaked ? aqua : "#ff572f";
+      c.fillRect(x - track / 2, top, (track * e.hp) / e.maxHp, 0.034);
     }
-    if (active) {
-      const r = body * 0.115;
-      c.fillStyle = "#dc3417";
-      c.beginPath();
-      c.moveTo(x, top - r * 2.45);
-      c.lineTo(x + r, top - r * 1.35);
-      c.lineTo(x, top - r * 0.22);
-      c.lineTo(x - r, top - r * 1.35);
-      c.fill();
-      c.textAlign = "center";
-      c.fillStyle = "white";
-      c.font = "900 " + r * 1.46 + "px sans-serif";
-      c.fillText("!", x, top - r * 0.8);
+    if (e.open && boss) {
+      for (let i = 0; i < 3; i++) {
+        const a = t * 5 + (i * tau) / 3;
+        star(x + cos(a) * 0.32, y - size + sin(a) * 0.073, 0.111, "#fff1bf", a);
+      }
     }
   }
-  function runner(s: State, t: number) {
-    const stride = s.distance * 0.021;
-    const hit = t - lastCut;
-    const fighting = hit < 0.19;
-    const ready = !fighting && s.swing <= 4 && s.enemies.some((e) => e.x < 227);
-    let frame = [2, 0, 0, 1][Math.floor((stride * 2) / PI) % 4];
-    if (ready) frame = 4;
-    if (s.dash || fighting) frame = 5;
-    const size = body * [0.84, 0.92, 0.92, 1, 1, 0.76][frame];
-    const anchor = [0.61, 0.65, 0.61, 0.68, 0.56, 0.45][frame];
-    const offset = s.dash
-      ? sin(s.dash * 0.314) * 0.52
-      : fighting
-        ? 0.13 * (1 - hit / 0.19)
-        : 0;
-    const x = ox + body * offset;
-    const y = floor - (frame === 0 ? 0.072 * body : 0);
-    shadow(x, body);
-    if (s.shield) {
-      const r = body * 0.63;
-      c.strokeStyle = "#e1fff3";
-      c.lineWidth = body * 0.025;
-      c.fillStyle = "#20edab38";
-      c.beginPath();
-      c.arc(x, y - body * 0.48, r, 0, tau);
-      c.fill();
-      c.stroke();
-      c.strokeStyle = "#03aa83";
-      c.lineWidth = body * 0.014;
-      c.beginPath();
-      c.arc(x, y - body * 0.48, r * 1.04, t, t + (tau * s.shield) / 60);
-      c.stroke();
-    }
-    if (s.dash) {
-      for (let i = 3; i >= 1; i--) {
-        c.globalAlpha = 0.52 - i * 0.12;
-        draw(poses[frame], x - i * body * 0.26, y, size, 1, anchor);
+  function runner(s: State, t: number, scroll: number, fraction: number) {
+    const advance = scroll / 141 + t * 0.48;
+    const age = t - lastCut;
+    const ready = s.swing <= 4 && s.enemies.some((e) => e.x < 274 || e.open);
+    const settling =
+      s.travel === gateDistance && !s.enemies.some((e) => e.kind === 6);
+    const guarding = s.enemies.some((e) => e.kind === 6 || e.x < 287 || e.open);
+    const sinceHit = t - hurt;
+    const stagger = sinceHit < 0.135;
+    const dash = clamp((s.dash - fraction) / 15);
+    const recoil = ease(sinceHit / 0.04) * (1 - ease((sinceHit - 0.09) / 0.17));
+    const follow = ease(age / 0.05) * (1 - ease((age - 0.1) / 0.18));
+    const leap = combo === 3 || attackY < -0.93;
+    const touchdown = 0.255;
+    const jump = leap
+      ? sin(PI * clamp(age / touchdown)) * (attackY < -0.93 ? 0.49 : 0.22)
+      : 0;
+    let x = dash ? sin(dash * PI) * 0.44 : 0.17 * follow - 0.17 * recoil;
+    let y = -jump;
+    let img = poses[0],
+      size = 1,
+      anchor = 0.65;
+    let running = false;
+    if (stagger) {
+      img = steps[3];
+      size = 0.91;
+      anchor = 0.54;
+      y = 0;
+    } else if (dash && !settling) {
+      img = poses[2];
+      size = 0.74;
+      anchor = 0.45;
+      y = -0.046;
+    } else if (age >= 0 && age < (leap ? 0.345 : 0.28)) {
+      if (age < (leap ? touchdown : 0.15)) {
+        const frame = leap ? 4 : combo === 1 ? 1 : 2;
+        img = cuts[frame];
+        size = cutSize[frame];
+        anchor = cutAnchor[frame];
+      } else {
+        const frame = leap ? 5 : combo === 1 ? 2 : 0;
+        img = cuts[frame];
+        size = cutSize[frame];
+        anchor = cutAnchor[frame];
       }
-      c.globalAlpha = 1;
+    } else if (settling) {
+      img = steps[5];
+      anchor = 0.62;
+      size = 1;
+    } else if (ready) {
+      const airborne = s.enemies.some(
+        (e) => e.x < 240 && (e.kind === 5 || e.kind === 3),
+      );
+      if (airborne || s.combo === 2) {
+        img = cuts[3];
+        size = cutSize[3];
+        anchor = cutAnchor[3];
+        y = -0.053 * (1 - s.swing / 5);
+      } else {
+        img = poses[1];
+        anchor = 0.56;
+      }
+    } else if (guarding || age < 0.368) {
+      img = steps[4];
+      size = 0.978;
+      anchor = 0.63;
+    } else {
+      running = true;
+      const beat = advance % 1;
+      const i = Math.floor(beat * footwork.length);
+      const cel = footwork[i];
+      img = cel.img;
+      anchor = cel.anchor;
+      size = cel.size;
+      const cycle = (beat * 2 + 0.898) % 1;
+      const air = sin(PI * clamp((cycle - 0.5) * 2));
+      y = reduced ? 0 : -air * 0.08;
+      x += 0.024 * sin(cycle * tau);
+    }
+    ellipse(x, 0, 0.39 / (1 - y), 0.055, "#26172baa");
+    if (s.shield) {
+      const r = 0.637;
+      ellipse(x, y - 0.48, r, r, "#04ebae39");
+      ring(x, y - 0.48, r, "#e1fff3", 0.022);
+      ring(
+        x,
+        y - 0.48,
+        r * 1.043,
+        "#00b779",
+        0.02,
+        t,
+        min(tau, (tau * s.shield) / 60),
+      );
+      for (let j = 0; j < 4; j++) {
+        const a = t * 2 + j * PI * 0.5;
+        star(x + r * cos(a), y - 0.48 + r * sin(a), 0.057, "#eaffdc", a);
+      }
+    }
+    if (!stagger && !settling && (dash || follow > 0.1)) {
+      c.save();
+      for (let i = 3; i > 0; i--) {
+        c.globalAlpha = (0.35 - i * 0.09) * (dash ? 1 : follow);
+        v.draw(
+          img,
+          x - i * (dash ? 0.22 : 0.106),
+          y + i * jump * 0.18,
+          size,
+          anchor,
+        );
+      }
+      c.restore();
     }
     if (s.ranks[8]) {
-      const ex = x - body * 0.48,
-        ey = y - body * (1.03 + 0.06 * cos(t * 4));
-      c.fillStyle = "#ff7939";
-      c.beginPath();
-      c.arc(ex, ey, body * 0.085, 0, tau);
-      c.fill();
-      c.fillStyle = "#ffe9a2";
-      c.beginPath();
-      c.arc(ex, ey, body * 0.05, 0, tau);
-      c.fill();
+      const ex = x - 0.47,
+        ey = y - (1.02 + 0.07 * cos(t * 4));
+      glow(ex, ey, 0.19, orange);
+      c.save();
+      c.translate(ex, ey);
+      c.rotate(PI);
+      v.draw(elements[5], 0, 0.095, 0.19);
+      c.restore();
     }
-    draw(poses[frame], x, y, size, 1, anchor);
-    if (!reduced) {
-      for (let j = 0; j < 5; j++) {
-        const f = (t * 2.25 + j * 0.19) % 1;
-        c.fillStyle = "#f8bf6f";
+    v.draw(img, x, y, size, anchor);
+    if (running && !reduced) {
+      for (let j = 0; j < 6; j++) {
+        const f = (advance * 2 + j * 0.16) % 1;
         c.globalAlpha = (1 - f) * 0.6;
-        c.beginPath();
-        c.arc(
-          x - body * (0.18 + f * 0.96),
-          floor - body * (0.02 + f * 0.129),
-          body * (0.02 + f * 0.05),
-          0,
-          tau,
+        ellipse(
+          x - 0.21 - f * 0.94,
+          -0.018 - f * 0.127,
+          0.043 + f * 0.041,
+          0.022 + f * 0.033,
+          "#f9ca83",
         );
-        c.fill();
       }
       c.globalAlpha = 1;
-    }
-  }
-  function update(s: State, previous: State) {
-    previousFrame = previous;
-    const start = s.tick / fps;
-    for (const e of s.effects) {
-      if (e.kind === fx.cut || e.kind === fx.finish) lastCut = start;
-      if (e.kind === fx.gate) transition = start;
-      if (e.kind === fx.hit && e.damage) shake = 6;
-      if ([fx.dash, fx.bolt].some((k) => e.kind === k)) shake = 4;
-      const k = abs(e.target);
-      const y = k
-        ? altitude(k, e.id, start, s.stage) + enemyHeight(k, s.stage) * 0.56
-        : 0.68;
-      marks.push({ ...e, start, y, scroll: s.distance });
-      const x = e.kind === fx.hit ? 0 : e.x;
-      if (e.kind === fx.gate || e.kind === fx.parry) continue;
-      for (let i = 0; i < (e.target < 0 ? 19 : 8) && shards.length < 210; i++) {
-        const a = random() * tau,
-          v = 1 + random() * 2.4;
-        shards.push({
-          x,
-          y,
-          vx: cos(a) * v,
-          vy: sin(a) * v + 0.7,
-          life: 0.15 + random() * 0.28,
-          color:
-            i % 4 === 0
-              ? "#fff6cb"
-              : i % 4 === 1 && e.target < 0
-                ? "#18202a"
-                : flashColors[e.kind] || "#ffad29",
-        });
-      }
     }
   }
 
-  function line(path: Path2D, color: string, width: number) {
-    c.strokeStyle = color;
-    c.lineWidth = width;
-    c.stroke(path);
+  function update(s: State, previous: State) {
+    previousFrame = previous;
+    const tick = s.tick / fps;
+    if (s.effects.some((e) => e.kind === fx.hit && e.damage)) hurt = tick;
+    // Resolve all game events on their actual tick. Only the presentation
+    // follows the blade from the closest victim to the furthest victim.
+    const kills = s.effects
+      .filter((e) => e.target < 0 && e.kind !== fx.banish)
+      .sort((a, b) => a.x - b.x);
+    const swing = max(tick, hurt + 0.135);
+    for (const e of s.effects) {
+      const k = e.kind;
+      const blade = k === fx.cut || k === fx.finish || k === fx.riposte;
+      const order = e.target < 0 ? kills.indexOf(e) : 0;
+      const delay = order > 0 ? min(0.18, order * 0.062) : 0;
+      const start = (blade ? swing : tick) + delay;
+      const source = previous.enemies.find((a) => a.id === e.id);
+      const shape = source ? pose(source, previous.stage, start, 1) : undefined;
+      const before =
+        source && e.target < 0 && start > tick
+          ? pose(source, previous.stage, tick, 1)
+          : undefined;
+      const y = shape ? shape.y - shape.size * 0.54 : -0.5;
+      const x = shape ? (shape.x * body) / unit : e.x;
+      if (blade) {
+        if (swing !== lastCut) {
+          reach = 0;
+          attackY = 0;
+        }
+        lastCut = swing;
+        combo = s.combo;
+        reach = max(reach, x);
+        attackY = min(attackY, y);
+      }
+      if (k === fx.gate) transition = tick;
+      marks.push({
+        ...e,
+        x,
+        start,
+        y,
+        scroll: s.distance,
+        pose: e.target < 0 ? shape : undefined,
+        attack: source?.move,
+        tick,
+        before,
+        order,
+      });
+    }
   }
-  function lightning(x: number, y: number, seed: number) {
+
+  function slash(t: number) {
+    const f = (t - lastCut) / 0.274;
+    if (f >= 1 || f < 0) return;
+    c.save();
+    const high = attackY < -0.93;
+    const swing = combo === 2 ? -1 : 1;
+    const w = ease(f * 2);
+    const distance = max(1.02, (reach * unit) / body);
+    const x = 0.38 + distance * (0.26 + 0.47 * w);
+    const y = mix(-0.46, attackY, 0.72);
+    const rotation =
+      (high ? -0.45 : 0.08) + swing * (-1.22 + 1.58 * ease(f * 1.15));
+    c.translate(x, y);
+    c.rotate(rotation);
+    c.scale(1, swing);
+    c.globalAlpha = clamp((1 - f) * 1.67);
+    const size = combo === 3 ? 1.75 : 1.29;
+    v.draw(elements[0], 0, size * 0.48, size);
+    if (combo === 3) {
+      c.rotate(-0.29);
+      c.globalAlpha *= 0.65;
+      v.draw(elements[0], -0.24, 0.49, 1.09);
+    }
+    c.restore();
+  }
+
+  function cast(k: number, f: number) {
+    if (f >= 1) return;
+    c.save();
+    c.globalAlpha = clamp(1.7 * (1 - f));
+    const edge = (w - ox) / body;
+    if (k === fx.dash) {
+      const x = mix(0.07, edge + 0.62, ease(f));
+      for (let i = 0; i < 10; i++) {
+        const y = -0.73 + i * 0.06;
+        const tip = x + sin(i * 72) * 0.31,
+          end = tip - (0.3 + i * 0.07) * edge;
+        c.fillStyle = [red, orange, gold, "#fff9d8"][i % 4];
+        c.beginPath();
+        c.moveTo(end, y + 0.18);
+        c.lineTo(tip, y - 0.1);
+        c.lineTo(tip + 0.38, y - 0.18);
+        c.lineTo(tip, y);
+        c.fill();
+      }
+      v.draw(elements[5], x, 0.031, 1.04, 0.83);
+    } else if (k === fx.tide) {
+      const x = mix(0.12, edge + 1.8, 1 - (1 - f) ** 2);
+      for (let j = 3; j >= 0; j--) {
+        const r = 1.18 - j * 0.231;
+        v.draw(elements[1], x - j * 0.57, 0.011, r);
+      }
+      if (!reduced) {
+        for (let j = 0; j < 14; j++) {
+          const age = (j * 0.41 + f * 1.65) % 1;
+          const drift = 0.13 + sin(j * 57) * 0.49;
+          ellipse(
+            x + drift - 0.78 * age,
+            -0.76 - sin(age * PI) * (0.4 + 0.4 * drift),
+            0.022,
+            0.053,
+            j % 3 ? aqua : "white",
+            age - 0.6,
+          );
+        }
+      }
+    } else if (k === fx.bloom) {
+      const bloom = ease(f * 3);
+      const size = 0.94 * bloom;
+      c.translate(0, -0.58 - 0.54 * ease(f));
+      glow(0, 0, size * 0.84, jade);
+      v.draw(elements[3], 0, 0.5 * size, size);
+      for (let i = 0; i < 9; i++) {
+        const a = (tau * i) / 9;
+        const r = 0.29 + ease(f) * 0.76;
+        ellipse(
+          cos(a) * r,
+          sin(a) * r,
+          0.032,
+          0.11,
+          i % 2 ? jade : "#fffce6",
+          a + f * PI,
+        );
+      }
+    }
+    c.restore();
+  }
+
+  function arc(x: number, y: number, tx: number, ty: number, seed: number) {
     const path = new Path2D();
     path.moveTo(x, y);
-    for (let j = 1; j <= 25; j++) {
-      const u = x + body * (j * 0.022 + sin(j * j * 2 + seed) * 0.125);
-      const v = y - j * body * 0.135;
-      path.lineTo(u, v);
-      if (j % 6 === 0) {
-        path.lineTo(u + body * 0.23, v - body * 0.1);
-        path.lineTo(u + body * 0.35, v - body * 0.36);
-        path.moveTo(u, v);
+    for (let j = 1; j <= 19; j++) {
+      const f = j / 19;
+      const u = mix(x, tx, f),
+        v = mix(y, ty, f);
+      const offset = sin(f * PI);
+      const dx = sin(seed + j * j * 31) * 0.134 * offset,
+        dy = sin(j * j * 99.1) * 0.123 * offset;
+      path.lineTo(u + dx, v + dy);
+      if (j % 7 === 0) {
+        path.lineTo(u + 0.15, v - 0.09);
+        path.lineTo(u + 0.28, v - 0.31);
+        path.moveTo(u + dx, v + dy);
       }
     }
-    line(path, "#6621ad55", body * 0.14);
-    line(path, "#9e49ff", body * 0.065);
-    line(path, "#fffaff", body * 0.024);
+    v.line(path, "#59159678", 0.16);
+    v.line(path, violet, 0.079);
+    v.line(path, "#fffaff", 0.027);
   }
-  function slash(t: number, s: State) {
-    const f = (t - lastCut) / 0.27;
-    if (f >= 1) return;
-    c.save();
-    c.translate(ox + body * 0.08, floor - body * 0.42);
-    const length = max(160 * unit, body * 0.91) * (s.combo === 3 ? 1.45 : 1);
-    c.scale(length, body * (s.combo === 2 ? -1 : 1));
-    c.rotate(-0.54 + f * 1.1);
-    c.globalAlpha = 1 - f * f;
-    for (let j = 0; j < 3; j++) {
-      c.fillStyle = ["#fc451d", "#ffb020", "#fffbe0"][j];
-      c.beginPath();
-      c.moveTo(-0.2, -0.72);
-      c.bezierCurveTo(1, -1, 1.65, 0.25, 0.4, 0.58);
-      c.bezierCurveTo(
-        1.24 + j * 0.15,
-        0.1,
-        0.79 + j * 0.09,
-        -0.79 - j * 0.09,
-        -0.2,
-        -0.72,
-      );
-      c.fill();
-      c.scale(0.93, 0.98);
-    }
-    c.restore();
-  }
-  function cast(kind: number, t: number) {
-    const f = t / 0.49;
-    if (f >= 1) return;
-    c.save();
-    c.globalAlpha = min(1, (1 - f) * 2);
-    if (kind === fx.dash) {
-      for (let j = 0; j < 9; j++) {
-        const y = floor - body * (0.28 + j * 0.062);
-        const x = ox + (w - ox) * f + cos(j * 41) * body * 0.54;
-        c.fillStyle = ["#fa301b", "#ff7920", "#ffdd55", "#fff9ce"][j % 4];
-        c.beginPath();
-        c.moveTo(x - w * 0.78, y + body * 0.2);
-        c.lineTo(x, y - body * 0.16);
-        c.lineTo(x + body * 0.78, y - body * 0.26);
-        c.lineTo(x, y);
-        c.fill();
-      }
-    } else if (kind === fx.tide) {
-      for (let j = 0; j < 5; j++) {
-        const x = ox + w * (f * 1.4 - j * 0.117);
-        const r = body * (1.13 - j * 0.11);
-        c.save();
-        c.translate(x, floor);
-        c.scale(r, r);
-        for (let k = 0; k < 3; k++) {
-          c.fillStyle = ["#0775ca", "#14cfe9", "#fff8eb"][k];
-          c.beginPath();
-          c.moveTo(-1.1, 0);
-          c.bezierCurveTo(-0.49, -0.06, -0.31, -1.33, 0.41, -0.95);
-          c.bezierCurveTo(0.75, -0.81, 0.54, -0.58, 0.4, -0.52);
-          c.bezierCurveTo(0.44, -0.94, -0.19, -0.63, 0.23, 0);
-          c.fill();
-          c.scale(0.94, 0.91);
-        }
-        c.restore();
-      }
-    } else if (kind === fx.bloom) {
-      c.translate(ox, floor - body * 0.3);
-      for (let j = 0; j < 8; j++) {
-        c.rotate(tau / 8);
-        c.fillStyle = "#70ffb9";
-        c.beginPath();
-        c.ellipse(
-          0,
-          -body * (0.2 + f * 0.9),
-          body * 0.033,
-          body * 0.14,
-          0.3,
-          0,
-          tau,
-        );
-        c.fill();
-      }
-    }
-    c.restore();
-  }
-  function feedback(e: Mark, age: number, s: State) {
-    const k = e.kind;
-    if (k === fx.gate) return;
-    const hit = k === fx.hit;
-    const x = hit
-      ? ox
-      : ox + unit * (e.x - min(110, (s.distance - e.scroll) * 0.4));
-    const y = floor - body * (hit ? 0.52 : e.y);
-    if (k === fx.bolt && age < 0.31) {
-      c.globalAlpha = 1 - age / 0.31;
-      lightning(x, y, e.x + Math.floor(age * 11));
-      c.globalAlpha = 1;
-    }
-    if ((k === fx.ember || hit) && age < 0.16) {
-      const path = new Path2D();
-      path.moveTo(ox - body * 0.17, floor - body * 0.74);
-      path.lineTo(ox + e.x * unit, floor - body * e.y);
-      line(path, hit ? "#da2621" : "#ff7d00", body * 0.06);
-      line(path, "#fff1b9", body * 0.021);
-    }
-    if (k === fx.tide && !e.damage) return;
-    if (!e.damage && k !== fx.parry && k !== fx.bloom && !hit) return;
-    const crit = e.damage < 0;
-    const label =
-      k === fx.parry
-        ? "PARRY"
-        : hit && !e.damage
-          ? "BLOCK"
-          : k === fx.bloom && !e.damage
-            ? "GUARD"
-            : (hit ? "−" : k === fx.bloom ? "+" : "") +
-              abs(e.damage) +
-              (crit ? "!" : "");
-    const size = max(
-      body * (crit ? 0.295 : 0.205),
-      w * (portrait ? 0.041 : 0.016),
-    );
-    const ty =
-      y -
-      body *
-        (0.32 +
-          age * 0.73 +
-          sin(PI * min(age * 4, 1)) * 0.11 +
-          (k === fx.parry ? 0.48 : 0));
-    c.font = "italic 900 " + size + "px Barlow,sans-serif";
-    c.textAlign = "center";
-    c.globalAlpha = min(1, (0.81 - age) * 3);
-    c.lineWidth = size * 0.18;
-    c.lineJoin = "round";
-    c.strokeStyle = "#191626";
-    c.strokeText(label, x, ty);
-    c.fillStyle = crit
-      ? "#ffc328"
-      : k === fx.parry
-        ? "#40ebff"
-        : hit
-          ? "#ff7157"
-          : k === fx.bloom
-            ? "#70ffa9"
-            : "#fffbe9";
-    c.fillText(label, x, ty);
-    c.globalAlpha = 1;
-  }
-  function paint(s: State, fraction: number, dt: number) {
-    const t = (s.tick + fraction) / fps;
-    const prev = previousFrame?.distance ?? s.distance;
-    const scroll = prev + (s.distance - prev) * fraction;
-    const index = (s.stage - 1) % 3;
-    scenery(index, scroll, t, false);
-    c.save();
-    shake = reduced ? 0 : shake * Math.exp(-12 * dt);
-    c.translate(shake * sin(83 * t), shake * cos(71 * t));
-    const enemies = s.enemies.slice().sort((a, b) => b.x - a.x);
-    for (const e of enemies) actor(e, s, t, fraction);
-    runner(s, t);
-    slash(t, s);
-    marks = marks.filter((m) => t - m.start < 0.81);
-    let previous = 0;
-    for (const m of marks) {
-      if (
-        m.kind !== previous &&
-        [fx.dash, fx.tide, fx.bloom].some((k) => m.kind === k)
-      )
-        cast(m.kind, t - m.start);
-      previous = m.kind;
-    }
-    shards = shards.filter((p) => p.life > 0);
-    for (const p of shards) {
-      p.x += (p.vx * dt * body) / unit;
-      p.y += p.vy * dt;
-      p.vy -= dt * 8;
-      p.life -= dt;
-      c.globalAlpha = max(0, min(p.life * 6, 1));
-      c.fillStyle = p.color;
+
+  function strike(m: Mark, t: number, unit: number) {
+    const age = t - m.start,
+      k = m.kind;
+    const x = m.x * unit,
+      y = m.y;
+    if (
+      age < 0 ||
+      k === fx.gate ||
+      k === fx.banish ||
+      (!m.target && k === fx.dash)
+    )
+      return;
+    const incoming = k === fx.hit || k === fx.evade;
+    const color = colors[k] || gold;
+    if (incoming && age < 0.28 && m.attack === move.slam) {
+      const f = age / 0.28;
       c.save();
-      c.translate(ox + p.x * unit, floor - p.y * body);
-      c.rotate(p.vx * 1.7 + p.life * 10);
-      c.fillRect(-body * 0.035, 0, body * 0.07, body * 0.022);
+      c.globalAlpha = 1 - f;
+      const slam = k === fx.evade ? aqua : m.damage ? orange : jade;
+      glow(0.13, -0.13, 0.61, slam);
+      v.draw(cinders[2], 0.27, 0.055, 0.51 + ease(f * 3) * 0.55);
+      v.draw(cinders[4], 0.35, -0.1, 1.42 * ease(f * 2));
+      c.restore();
+    } else if (
+      incoming &&
+      age < 0.18 &&
+      (m.attack === move.pounce ||
+        m.attack === move.slash ||
+        m.attack === move.rush)
+    ) {
+      const f = age / 0.18;
+      c.save();
+      c.translate(0.21, -0.566);
+      c.rotate(m.attack === move.pounce ? -0.62 : 0.57);
+      c.globalAlpha = clamp(1 - f);
+      v.draw(cinders[3], -0.12 * f, 0.15, 0.31);
+      c.restore();
+    } else if (k === fx.bolt && age < 0.35) {
+      c.save();
+      c.globalAlpha = clamp(1.6 - age * 4.5);
+      arc(x + 0.4, y - 3.7, x, y, m.id + Math.floor(age * 12));
+      v.draw(elements[2], x, y + 0.71, 1.42);
+      c.restore();
+    } else if (
+      (k === fx.ember || k === fx.reflect || k === fx.riposte) &&
+      age < 0.247
+    ) {
+      const f = ease(age * 5.8);
+      c.save();
+      c.globalAlpha = clamp(2 - age * 8);
+      const sourceX = k === fx.ember ? -0.48 : 0.31,
+        sourceY = k === fx.ember ? -1.04 : -0.47;
+      const beam = new Path2D();
+      beam.moveTo(sourceX, sourceY);
+      beam.quadraticCurveTo(
+        x * 0.6,
+        y - 0.1,
+        mix(sourceX, x, f),
+        mix(sourceY, y, f),
+      );
+      v.line(beam, color, 0.083);
+      v.line(beam, "#fff8dd", 0.023);
+      glow(mix(sourceX, x, f), mix(sourceY, y, f), 0.28, color);
+      c.restore();
+    } else if (k === fx.break && age < 0.58) {
+      c.save();
+      c.globalAlpha = clamp(1 - age * 1.69);
+      const r = ease(age * 2.15);
+      for (let j = 0; j < 9; j++) {
+        const a = (j * tau) / 9 + age * 0.89;
+        ring(x, y, r * 1.38, gold, 0.11 * (1 - r) + 0.024, a, 0.47 - 0.39 * r);
+        star(x + r * 1.42 * cos(a), y + r * 1.42 * sin(a), 0.12, "#fff4ab", a);
+      }
       c.restore();
     }
-    c.globalAlpha = 1;
-    for (const m of marks) feedback(m, t - m.start, s);
+    if (k !== fx.bloom) v.burst(m, t, incoming ? 0 : x, incoming ? -0.53 : y);
+  }
+
+  type LabelBox = { x: number; y: number; half: number; size: number };
+  const occupied: LabelBox[] = [];
+  function label(m: Mark, t: number, s: State, unit: number) {
+    const k = m.kind,
+      age = t - m.start;
+    if (age < 0 || age > 0.78) return;
+    const incoming = k === fx.hit || k === fx.evade;
+    const text =
+      k === fx.parry
+        ? "PARRY"
+        : k === fx.evade
+          ? "DODGE"
+          : incoming && !m.damage
+            ? "BLOCK"
+            : k === fx.bloom && !m.damage
+              ? "GUARD"
+              : "";
+    if (!text && !m.damage) return;
+    const crit = m.damage < 0;
+    const value =
+      text ||
+      (incoming ? "−" : k === fx.bloom ? "+" : "") +
+        abs(m.damage) +
+        (crit ? "!" : "");
+    const color = crit
+      ? "#ffc328"
+      : k === fx.parry || k === fx.evade
+        ? "#57efff"
+        : incoming
+          ? "#ff7757"
+          : k === fx.bloom || k === fx.reflect
+            ? "#62ffb9"
+            : "#fff7dd";
+    const size =
+      (crit ? 0.286 : text ? 0.18 : 0.192) * (0.83 + 0.17 * ease(age * 14));
+    const drift = (s.distance - m.scroll) * 0.23;
+    const x =
+      incoming || !m.target
+        ? 0
+        : min((w - ox) / body - 0.28, (m.x - drift) * unit);
+    let y =
+      (incoming || !m.target ? -0.69 : m.y) -
+      0.245 -
+      age * 0.84 -
+      0.19 * ease(age * 6);
+    const half = value.length * size * 0.315;
+    // Draw new labels nearest the impact and push older, fading numbers
+    // upward when several elemental hits share the same target.
+    for (const box of occupied) {
+      if (
+        abs(box.x - x) < box.half + half &&
+        abs(box.y - y) < max(size, box.size) * 1.15
+      )
+        y = box.y - box.size * 1.21;
+    }
+    occupied.push({ x, y, half, size });
+    c.save();
+    c.translate(x, y);
+    // Keep a generous nominal font size for engines that round subpixel text.
+    c.scale(0.01, 0.01);
+    c.textAlign = "center";
+    c.font = "italic 900 " + size * 100 + "px Barlow,sans-serif";
+    c.globalAlpha = clamp((0.78 - age) * 4);
+    c.lineWidth = size * 18;
+    c.lineJoin = "round";
+    c.strokeStyle = "#191626";
+    c.strokeText(value, 0, 0);
+    c.fillStyle = color;
+    c.fillText(value, 0, 0);
     c.restore();
-    if (t - transition < 0.75) {
+  }
+
+  // Brake before the gate and leave it at the same road position after victory.
+  // Travel holds while the duel plays out. The effects clock keeps running.
+  function roadPosition({ travel, stage }: State) {
+    const ramp = 70;
+    const span = gateDistance - ramp;
+    const origin = (stage - 1) * span;
+    const remaining = gateDistance - travel;
+    if (stage > 1 && travel < ramp)
+      return origin + ramp / 2 + travel ** 2 / (2 * ramp);
+    if (remaining < ramp)
+      return origin + span + ramp / 2 - remaining ** 2 / (2 * ramp);
+    return origin + travel;
+  }
+
+  function paint(s: State, fraction: number, _dt: number) {
+    const t = (s.tick + fraction) / fps;
+    const scroll = mix(
+      roadPosition(previousFrame ?? s),
+      roadPosition(s),
+      fraction,
+    );
+    scenery(s.stage - 1, scroll, t, false);
+    marks = marks.filter((m) => t - m.start < 1);
+    const bossDown = marks.find((m) => m.target === -6);
+    const age = bossDown ? t - bossDown.start : 1;
+    if (bossDown && !reduced) {
+      c.fillStyle = "#150f22";
+      c.globalAlpha = clamp(1 - age * 1.45) * 0.48;
+      c.fillRect(0, 0, w, h);
+      c.globalAlpha = 1;
+    }
+    const hit = clamp(1 - (t - hurt) * 6);
+    const shake = reduced ? 0 : max(0.057 * hit, 0.077 * clamp(1 - age * 4));
+    const ratio = unit / body;
+    c.save();
+    c.translate(
+      ox + body * shake * sin(83 * t),
+      floor + body * shake * cos(71 * t),
+    );
+    c.scale(body, body);
+    const visible = s.enemies
+      .filter((e) => e.x * unit < w - ox + body)
+      .sort((a, b) => b.x - a.x);
+    const actors = visible.map((e) => {
+      const prev = previousFrame?.enemies.find((p) => p.id === e.id);
+      return { e, prev, p: pose(e, s.stage, t, fraction, prev) };
+    });
+    for (const { e, p } of actors) actor(e, p, t, fraction);
+    for (const m of marks)
+      if (m.pose) v.defeat(m, t, foes, flashes, ratio, elements[4], cinders);
+    for (const { e, p, prev } of actors)
+      if (e.shot >= 0) v.projectile(e, p, prev, t, fraction, cinders);
+    let mask = 0;
+    for (const m of marks) {
+      if (t < m.start) continue;
+      if (m.kind === fx.dash || m.kind === fx.tide || m.kind === fx.bloom) {
+        const flag = 1 << m.kind;
+        if (!(mask & flag))
+          cast(m.kind, (t - m.start) / (m.kind === fx.bloom ? 0.77 : 0.46));
+        mask |= flag;
+      }
+    }
+    runner(s, t, scroll, fraction);
+    slash(t);
+    for (const m of marks) strike(m, t, ratio);
+    occupied.length = 0;
+    for (const { e, p } of actors)
+      if (e.tell > 0) {
+        const r = e.kind === 6 ? 0.168 : 0.119;
+        occupied.push({
+          x: p.x,
+          y: p.y - p.size - r * 0.91,
+          half: r,
+          size: r * 2.2,
+        });
+      }
+    for (let i = marks.length - 1; i >= 0; i--) label(marks[i], t, s, ratio);
+    for (const { e, p } of actors)
+      if (e.tell > 0) v.telegraph(e, p, t, fraction);
+    c.restore();
+    if (t - transition < 0.65 && !reduced) {
       c.fillStyle = "#ffedd1";
-      c.globalAlpha = (1 - (t - transition) / 0.75) * 0.8;
+      c.globalAlpha = clamp(1 - (t - transition) / 0.65) * 0.72;
       c.fillRect(0, 0, w, h);
       c.globalAlpha = 1;
     }

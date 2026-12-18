@@ -1,0 +1,232 @@
+// Node 24: node games/ashen-vow/balance.ts [seed count]. The policies read
+// only HUD/visible combat information. No simulation state is overwritten.
+// Idle banks all upgrades, auto selects the first and casual also taps every
+// six seconds. Spam, timed and trained share upgrade priorities. Spam takes
+// the next available skill, while timed waits for attack tells and openings.
+// Trained uses the timed policy and a legal eight-point skill tree.
+// Optimized prioritizes Flow and Iron Heart, uses Dash/Bloom talents and
+// reacts to every imminent hit. It favors renewal and healing over damage.
+import { readFileSync } from "node:fs";
+import { battle, fps, fx, gate, type State } from "./sim.ts";
+
+const bytes = readFileSync(new URL("engine.wasm", import.meta.url));
+export const strategies = [
+  "idle",
+  "auto",
+  "casual",
+  "spam",
+  "timed",
+  "trained",
+  "optimized",
+] as const;
+type Strategy = (typeof strategies)[number];
+
+function pick(s: State, policy: Strategy) {
+  if (policy === "optimized") {
+    const order = [7, 5, 0, 3, 1, 2, 6, 4, 8];
+    return s.choices.indexOf(order.find((n) => s.choices.includes(n))!);
+  }
+  // Prioritize sustain, then a balanced build with damage and haste.
+  const weights = [12, 9, 10, 8, 13, 9, 11, 10, 11];
+  const score = (n: number) => weights[n] - 2 * s.ranks[n];
+  const best = Math.max(...s.choices.map(score));
+  return s.choices.findIndex((n) => score(n) === best);
+}
+
+function cast(s: State, policy: Strategy) {
+  if (policy === "idle" || policy === "auto") return -1;
+  const [dash, tide, bolt, bloom] = s.cooldown;
+  if (policy === "optimized") {
+    const lord = s.enemies.some((e) => e.kind === 6);
+    if (
+      !dash &&
+      s.shield <= 12 &&
+      s.enemies.some((e) => e.tell > 0 && e.tell <= 15)
+    )
+      return 0;
+    if (!bloom && s.hp < s.maxHp * 0.58) return 3;
+    if (!bolt && s.enemies.some((e) => e.soaked || (e.kind === 6 && e.open)))
+      return 2;
+    if (!tide && !s.shield && !s.dash && s.enemies.some((e) => e.tell > 0))
+      return 1;
+    if (
+      !bolt &&
+      !lord &&
+      tide > 55 &&
+      s.enemies.filter((e) => e.x <= 665).length >= 4
+    )
+      return 2;
+    return -1;
+  }
+  if (policy === "spam") {
+    if (!bloom && s.hp < s.maxHp) return 3;
+    return [0, 1, 2].find((i) => !s.cooldown[i] && s.enemies.length > 0) ?? -1;
+  }
+  if (!bloom && s.hp <= s.maxHp * 0.63) return 3;
+  const foes = s.enemies.filter((e) => e.x <= 665);
+  if (!foes.length) return -1;
+  if (policy === "casual") {
+    if (!tide) return 1;
+    if (!bolt) return 2;
+    return dash ? -1 : 0;
+  }
+  const lord = foes.find((e) => e.kind === 6);
+  if (lord) {
+    if (lord.tell > 0 && lord.windup - lord.tell >= 8) {
+      if (!tide) return 1;
+      if (lord.tell <= 13 && !dash) return 0;
+      if (lord.tell <= 11 && !bloom) return 3;
+    }
+    if (lord.open && !bolt) return 2;
+    if (lord.open && !dash && lord.open > 14) return 0;
+    return -1;
+  }
+  // Hold burst for the gatekeeper for the last few seconds.
+  if (s.travel > gate - 840) return -1;
+  if (!bolt && foes.some((e) => e.soaked)) return 2;
+  const threatening = foes.filter((e) => e.tell > 0 && e.windup - e.tell >= 8);
+  if (!s.shield && !dash && threatening.some((e) => e.tell <= 14)) return 0;
+  if (!tide && (threatening.length >= 1 || foes.length >= 5)) return 1;
+  if (!dash && foes.length >= 4) return 0;
+  if (!bolt && foes.some((e) => e.kind === 4 || e.kind === 5)) return 2;
+  return -1;
+}
+
+export function simulate(seed: number, policy: Strategy, seconds = 1800) {
+  const game = battle(bytes);
+  game.reset(
+    seed,
+    policy === "trained"
+      ? [1, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0]
+      : policy === "optimized"
+        ? [1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1]
+        : [],
+  );
+  let next = 10,
+    damage = 0,
+    first = 0,
+    taps = 0,
+    gates = 0,
+    bossHits = 0,
+    bossDamage = 0;
+  const stages: {
+    damage: number;
+    stage: number;
+    cleared: boolean;
+    seconds: number;
+    hits: number;
+  }[] = [];
+  let hits = 0;
+  for (;;) {
+    const s = game.read();
+    for (const e of s.effects)
+      if (e.kind === fx.hit && e.damage) {
+        damage += e.damage;
+        if (e.target === 6) {
+          bossHits++;
+          bossDamage += e.damage;
+        }
+        hits++;
+      }
+    const cleared = s.effects.some((e) => e.kind === fx.gate);
+    if (cleared || s.hp === 0 || s.tick >= seconds * fps) {
+      stages.push({
+        stage: gates + 1,
+        damage,
+        hits,
+        cleared,
+        seconds: Math.round(s.tick / fps),
+      });
+      damage = hits = 0;
+      if (cleared) gates++;
+    }
+    if (!s.hp || s.tick >= seconds * fps)
+      return {
+        stages,
+        bossHits,
+        bossDamage,
+        gates,
+        seconds: Math.round(s.tick / fps),
+        alive: s.hp > 0,
+        level: s.level,
+        taps,
+        kills: s.kills,
+        first,
+      };
+    if (s.bank) {
+      if (!first) first = s.tick / fps;
+      if (policy !== "idle")
+        game.choose(
+          policy === "auto" || policy === "casual" ? 0 : pick(s, policy),
+        );
+    }
+    let skill = -1;
+    if (s.tick >= next) {
+      skill = cast(s, policy);
+      if (skill >= 0) taps++;
+      next = s.tick + (policy === "casual" ? fps * 6 : skill < 0 ? 5 : 15);
+    }
+    game.advance(skill);
+  }
+}
+
+if (import.meta.main) {
+  const count = Number(process.argv[2] ?? 24);
+  if (!Number.isInteger(count) || count < 1)
+    throw Error("Expected positive seed count");
+  const average = (values: number[]) =>
+    Math.round(values.reduce((a, b) => a + b, 0) / values.length);
+  const rows = [],
+    checkpoints = [];
+  for (const policy of strategies) {
+    const runs = Array.from({ length: count }, (_, i) =>
+      simulate(i + 1, policy),
+    );
+    const seconds = runs.map((r) => r.seconds).sort((a, b) => a - b);
+    rows.push({
+      policy,
+      seeds: count,
+      shortest: seconds[0],
+      median:
+        (seconds[Math.floor(count / 2)] +
+          seconds[Math.floor((count - 1) / 2)]) /
+        2,
+      longest: seconds[count - 1],
+      gates: average(runs.map((r) => r.gates)),
+      best: Math.max(...runs.map((r) => r.gates)),
+      kills: average(runs.map((r) => r.kills)),
+      bossHits: runs.reduce((a, r) => a + r.bossHits, 0),
+      bossPct: Math.round(
+        (100 * runs.reduce((a, r) => a + r.bossDamage, 0)) /
+          runs.flatMap((r) => r.stages).reduce((a, e) => a + e.damage, 0),
+      ),
+      firstLevelSec: average(runs.map((r) => r.first)),
+      tapsPerMin: average(runs.map((r) => (r.taps * 60) / r.seconds)),
+      aliveAt30min: runs.filter((r) => r.alive).length,
+    });
+    if (
+      policy === "timed" ||
+      policy === "trained" ||
+      policy === "spam" ||
+      policy === "optimized"
+    ) {
+      for (const stage of [1, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30]) {
+        const samples = runs.flatMap((r) =>
+          r.stages.filter((x) => x.stage === stage),
+        );
+        if (samples.length)
+          checkpoints.push({
+            policy,
+            stage,
+            reached: samples.length,
+            cleared: samples.filter((x) => x.cleared).length,
+            avgHits: average(samples.map((x) => x.hits)),
+            avgDmg: average(samples.map((x) => x.damage)),
+            elapsedSec: average(samples.map((x) => x.seconds)),
+          });
+      }
+    }
+  }
+  console.table(rows);
+  console.table(checkpoints);
+}

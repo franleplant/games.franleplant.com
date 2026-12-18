@@ -186,6 +186,12 @@ form h2 svg {
   top: 0;
   transition: transform 0.55s;
 }
+#redline-meridian img {
+  object-position: 74% center;
+}
+#velvet-hour img {
+  object-position: 64% center;
+}
 .intro {
   display: flex;
   flex-direction: column;

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"
+    />
+    <meta name="theme-color" content="#100f1d" />
+    <!--style-->
+  </head>
+  <body>
+    <canvas
+      id="world"
+      aria-label="Redline Meridian, a 3D road combat campaign"
+    ></canvas>
+    <canvas id="hud" aria-hidden="true"></canvas>
+    <div id="radio" hidden></div>
+    <div id="coach" hidden></div>
+    <main id="ui"></main>
+    <nav>
+      <a href="../">‹ Arcade</a>
+      <button id="sound">Sound on</button>
+      <button id="pause" hidden>Pause</button>
+    </nav>
+    <div id="drive" hidden>
+      <span id="touch-steer">Drag to steer</span>
+      <button data-code="KeyF" id="fire">Auto</button>
+      <button data-code="KeyE">Pulse</button>
+      <button data-code="ShiftLeft">Boost</button>
+    </div>
+    <!--script-->
+  </body>
+</html>

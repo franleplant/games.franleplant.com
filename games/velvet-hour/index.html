@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"
+    />
+    <meta name="theme-color" content="#081322" />
+    <!--style-->
+  </head>
+  <body>
+    <div id="cover" aria-hidden="true"></div>
+    <div id="backdrop" aria-hidden="true" hidden><div></div></div>
+    <div class="haze" aria-hidden="true"></div>
+    <main id="game" hidden>
+      <div id="field">
+        <canvas
+          id="stage"
+          aria-label="Isometric heist board. Select a crew member and a highlighted tile."
+        ></canvas>
+        <div id="toast" role="status"></div>
+        <div id="tools"></div>
+        <div id="status" role="status"></div>
+      </div>
+      <section id="panel"></section>
+    </main>
+    <section id="scene"></section>
+    <nav>
+      <a href="../" aria-label="Return to arcade">‹ &nbsp; Arcade</a>
+      <div class="brand">The Velvet Hour</div>
+      <button data-act="journal" id="journal">Casebook</button>
+      <button data-act="help">How to play</button>
+      <button id="audio" data-act="audio" aria-label="Sound"></button>
+      <button id="menu" data-act="menu">Menu</button>
+    </nav>
+    <section id="shade" hidden></section>
+    <!--script-->
+  </body>
+</html>

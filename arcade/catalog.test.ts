@@ -47,26 +47,33 @@ test("New games appear first and each game has one card", () => {
   assert.equal(new Set(links).size, games.length + 1);
 });
 
-test("both PC campaigns lead the gallery with the same order as the sitemap", () => {
+test("the story campaigns lead the gallery in sitemap order, prioritizing the first row", () => {
   const games = [
     "far-choir",
     "petal-keep",
+    "velvet-hour",
     "wake-riot",
     "whales-of-vesper",
     "trestle-tide",
+    "redline-meridian",
     "cinderwake",
   ].map((slug) => readGame(slug, details));
   const { latest, more } = shelves(games);
   const html = library(games);
   const links = Array.from(html.matchAll(/class="(?:card|cover)" id="([^"]+)"/g), ([, id]) => id);
-  assert.deepEqual(links.slice(0, 2), ["whales-of-vesper", "far-choir"]);
+  const stories = ["redline-meridian", "velvet-hour", "whales-of-vesper", "far-choir"];
+  assert.deepEqual(links.slice(0, stories.length), stories);
   assert.deepEqual(
     links,
     [...latest, ...more].map(({ slug }) => slug),
   );
   assert.equal(new Set(links).size, games.length + 1);
   assert.equal(html.match(/Best with keyboard &amp; mouse/g)?.length, 2);
-  assert.equal(html.match(/class="cover"/g)?.length, 2);
+  assert.equal(html.match(/class="cover"/g)?.length, stories.length);
+  assert.deepEqual(
+    Array.from(html.matchAll(/src="([^"]+)\/cover\.jpg" fetchpriority="high"/g), ([, slug]) => slug),
+    stories.slice(0, 2),
+  );
 });
 
 test("Only publishable game names and complete metadata are accepted", () => {

@@ -137,8 +137,13 @@ function card(game: Game, featured: boolean) {
   </a>`;
 }
 
-const stories = ["whales-of-vesper", "far-choir"];
-const featured = [...stories, "correo-de-nube", "wake-riot", "cinderwake", "trestle-tide"];
+const stories = new Map([
+  ["redline-meridian", "6 chapters · 18 missions"],
+  ["velvet-hour", "7 heists · 3 endings"],
+  ["whales-of-vesper", "Best with keyboard & mouse"],
+  ["far-choir", "Best with keyboard & mouse"],
+]);
+const featured = [...stories.keys(), "correo-de-nube", "wake-riot", "cinderwake", "trestle-tide"];
 
 export function shelves(games: Game[]) {
   const latest = featured.flatMap((slug) => games.filter((game) => game.slug === slug));
@@ -149,24 +154,25 @@ export function shelves(games: Game[]) {
   };
 }
 
-function spotlight(game: Game) {
+function spotlight(game: Game, index: number) {
   const title = escape(game.name);
   const heading = title.replace(/ (\S+)$/, " <em>$1</em>");
+  const detail = stories.get(game.slug);
   return `<a class="cover" id="${game.slug}" href="${game.slug}/" aria-label="Play ${title}" aria-description="${escape(game.description)}">
-    <img src="${cover(game)}" fetchpriority="high" alt="">
+    <img src="${cover(game)}" ${index < 2 ? 'fetchpriority="high"' : 'loading="lazy"'} alt="">
     <div class="intro">
       <span class="genre"><i></i>${escape(game.genre)}</span>
       <h2>${heading}</h2>
       <p>${escape(game.description)}</p>
       <span class="start"><strong class="play"><svg><use href="#play"/></svg>Play now</strong>
-      ${stories.includes(game.slug) ? '<span class="devices">Best with keyboard &amp; mouse</span>' : ""}</span>
+      ${detail ? `<span class="devices">${escape(detail)}</span>` : ""}</span>
     </div>
   </a>`;
 }
 
 export function library(games: Game[]) {
   const { latest, more } = shelves(games);
-  const covers = latest.filter((game) => stories.includes(game.slug) || game === sky);
+  const covers = latest.filter((game) => stories.has(game.slug) || game === sky);
   const picks = latest.filter((game) => !covers.includes(game));
   const challenge = games.some((game) => game.slug === "lotus-leap")
     ? `<a class="daily" href="daily/" id="daily" aria-label="Play Lotus Leap Daily" aria-description="${escape(daily.description)}">

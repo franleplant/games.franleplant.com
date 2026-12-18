@@ -1,5 +1,5 @@
 // A blank makes a gap between packs. 0 beetle, 1 runner, 2 guard, 3 queen,
-// 4 mender, 5 charger, 6 empress. The first three gardens keep their original waves.
+// 4 mender, 5 charger, 6 empress, 7 Sun thief.
 const opening = [
   "0000 0000",
   "0000 111 111 000",
@@ -78,6 +78,43 @@ const paths = [
     "111111 3 24242 005500 222",
     "22402 6 111151111 20402 55005 22242",
   ],
+  [
+    "000400 10101",
+    "00500 111111 00400",
+    "22042 1111111 5500",
+    "11115111 24042 21112",
+    "220042 7 1111111 55005",
+    "545 1140111 22422 111115",
+    "22022 55455 1114111 24242",
+    "005400 3 1115111 22422 54005",
+    "1155511 22042 1140111 24542 555",
+    "24242 6 0054005 1115111 22022 545",
+  ],
+  [
+    "110011 00500",
+    "004000 555 111111",
+    "21112 115511 22004",
+    "55005 20202 1140111 555",
+    "1115111 24542 11115111 2202",
+    "202042 7 555 22422 1111111",
+    "005500 1140111 24242 55555",
+    "1115111 24542 3 55005 22222",
+    "22552 555 1114111 22422 1115111",
+    "555 6 22112 005405 111151111 24542",
+  ],
+  [
+    "00000 111511",
+    "11211 000400 111111",
+    "55005 22002 1140111",
+    "22242 1115111 005500 11111",
+    "0054005 22552 1111111 24242",
+    "1114111 22042 7 555 22112",
+    "22552 3 1115111 24242 005500",
+    "24242 005405 111151111 22422",
+    "55005 22112 1140111 24542 1115111",
+    "22242 3 0054005 111111 3 55005",
+    "20402 6 1115111 22422 545 3 111111",
+  ],
 ];
 export const nightWaves = 5;
 export const trials = [
@@ -90,6 +127,9 @@ export const trials = [
   ["High tide", "All bugs move 20% faster. Gust also freezes for 2 seconds."],
   ["Ash clouds", "Range falls by 0.45. Poppies deal 35% more damage."],
   ["Royal procession", "A Queen leads wave three. The Empress follows in wave five."],
+  ["Lantern light", "Linked flowers gain 1 range. Lone flowers lose 0.7 range."],
+  ["Riptide", "Gust deals 30% of each bug’s maximum health instead of pushing it back."],
+  ["Midnight sun", "A Sun thief races through every wave. It doubles its speed at half health."],
 ] as const;
 const nightPacks = [
   "11111511",
@@ -108,6 +148,7 @@ function moon(stage: number, wave: number) {
   return (
     pack(0) +
     (wave === nightWaves ? " 6 " : stage === 8 && wave === 3 ? " 3 " : " ") +
+    (stage === 11 ? "7 " : "") +
     pack(2) +
     " " +
     pack(4) +

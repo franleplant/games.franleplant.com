@@ -7,6 +7,7 @@ import {
   validPlan,
   stages,
   bugs,
+  sunThief,
   types,
   stats,
   rank,
@@ -22,7 +23,17 @@ import {
 import { View } from "./view.ts";
 import { atlas } from "./atlas.ts";
 import { nightWaves, blessings, trials } from "./waves.ts";
-import { campaign, nights, lastNight, moonOpen, persist, Sound, lastGarden } from "./progress.ts";
+import {
+  campaign,
+  nights,
+  lastNight,
+  moonOpen,
+  persist,
+  Sound,
+  lastGarden,
+  sails,
+  starfall,
+} from "./progress.ts";
 
 function byId<T extends HTMLElement = HTMLElement>(id: string) {
   return document.getElementById(id) as T;
@@ -34,6 +45,17 @@ const world = byId<HTMLCanvasElement>("world"),
   note = byId("note");
 const icon = (name: string) => '<svg aria-hidden="true"><use href="#' + name + '"/></svg>';
 const symbols = ["sun", "frost", "poppy"];
+const bugColors = [
+  "#ff5161",
+  "#e785ff",
+  "#8ab3ff",
+  "#ffcf4e",
+  "#63ffac",
+  "#ff943f",
+  "#caa4ff",
+  "#ffe169",
+];
+const thief = bugs[sunThief];
 const sound = new Sound();
 const view = createGraphics(() => new View(world, byId("overlay"), byId("arena")));
 let game: Garden;
@@ -58,6 +80,7 @@ let contextLost = false;
 type Modal =
   | "atlas"
   | "gift"
+  | "hunt"
   | "brief"
   | "help"
   | "pause"
@@ -81,11 +104,14 @@ const stars = (count: number) =>
 const action = (id: string, label: string, css = "", attrs = "") =>
   '<button data-action="' + id + '" class="' + css + '" ' + attrs + ">" + label + "</button>";
 
+const pauseSound = () => icon(sound.muted ? "mute" : "sound") + (sound.muted ? " Unmute" : " Mute");
 function drawAudio() {
   const el = byId("audio");
   el.title = sound.muted ? "Unmute (M)" : "Mute (M)";
   el.setAttribute("aria-label", sound.muted ? "Unmute" : "Mute");
   el.innerHTML = icon(sound.muted ? "mute" : "sound");
+  const button = dialog.querySelector('[data-action="audio"]');
+  if (button) button.innerHTML = pauseSound();
 }
 function toast(text: string, ms = 2800) {
   clearTimeout(noticeTimer);
@@ -126,7 +152,9 @@ function menu(index: number) {
     "<div><small>" +
     (moon() ? "Moonrise " : "Garden ") +
     (stage + 1) +
-    "/9 · " +
+    "/" +
+    stages.length +
+    " · " +
     (moon() ? nightWaves : map.waves) +
     " waves</small><h2>" +
     map.name +
@@ -156,11 +184,7 @@ function menu(index: number) {
           "disabled",
         ));
   demo();
-  view.load(
-    game,
-    true,
-    nights.every((r) => !!r.stars),
-  );
+  view.load(game, true, sails());
   currentGarden.save();
 }
 function checkpoint() {
@@ -178,11 +202,7 @@ function launch(save?: Plan) {
   game.emit = effect;
   history = [];
   cancelShop();
-  view.load(
-    game,
-    false,
-    nights.every((r) => !!r.stars),
-  );
+  view.load(game, false, sails());
   checkpoint();
   toast(
     save ? "Wave " + save.wave + " · Plan your defense" : "Protect the windmill from beetles",
@@ -199,10 +219,14 @@ function effect(e: Effect) {
   } else if (e.type === "bloom") {
     sound.chord(e.links.length ? [523, 659, 784, 1046] : [520, 650, 780]);
   } else if (e.type === "pop") {
-    sound.tone(810, 0.088, 0.019, 0, 1220);
+    if (e.kind === sunThief) {
+      sound.chord([784, 988, 1175, 1568]);
+      toast("Sun thief caught! +" + e.count + " coins", 2100);
+    } else sound.tone(810, 0.088, 0.019, 0, 1220);
     updateStats();
   } else if (e.type === "leak") {
     sound.tone(175, 0.36, 0.07, 0, 49);
+    if (e.kind === sunThief) toast("Sun thief escaped! −" + e.count + " hearts", 2100);
     updateStats();
     const el = byId("stats");
     el.classList.remove("hit");
@@ -234,6 +258,8 @@ function shortTip() {
     return ["Grow your Crowns", "Select a Crown for Power or Speed."];
   if (game.season) return [game.season.name, game.season.tip];
   const incoming = game.lineup;
+  if (incoming.includes(String(sunThief)))
+    return ["Sun thief", "Sprints at half health · 3 hearts"];
   if (incoming.includes("6")) return ["The Empress", "Hatches two broods · 8 hearts"];
   if (incoming.includes("3")) return ["Queen incoming", "A queen costs 6 hearts."];
   if (incoming.includes("4") && wave <= 3) return ["Menders", "Heal nearby bugs. Blast the pack."];
@@ -261,16 +287,11 @@ function controls() {
   }
   const plan = game.phase === "plan";
   const [title, desc] = shortTip();
+  const incoming = game.lineup;
   const roster = bugs
     .map((b, i) =>
-      game.lineup.includes(String(i))
-        ? '<span title="' +
-          b.name +
-          '" style="color:' +
-          ["#ff5161", "#e785ff", "#8ab3ff", "#ffcf4e", "#63ffac", "#ff943f", "#caa4ff"][i] +
-          '">' +
-          icon("bug") +
-          "</span>"
+      incoming.includes(String(i))
+        ? `<span title="${b.name}" style="color:${bugColors[i]}">${icon("bug")}</span>`
         : "",
     )
     .join("");
@@ -297,7 +318,11 @@ function controls() {
           icon("wind") +
           (game.ready ? " Gust" : " Used") +
           "</span><small>" +
-          (game.ready ? "Push bugs back" : "Once per wave") +
+          (game.ready
+            ? game.trial === 10
+              ? "Hit all for 30%"
+              : "Push bugs back"
+            : "Once per wave") +
           "</small>";
   dock.innerHTML =
     (plan && history.length
@@ -306,6 +331,14 @@ function controls() {
     '<div class="hint">' +
     hint +
     "</div>" +
+    (plan && game.endless
+      ? action(
+          "hunt",
+          `<span>${icon("bug")} Gold hunt</span><small>+${thief.coins}${icon("coin")} −${thief.harm}${icon("heart")}</small>`,
+          "huntButton",
+          (disabled ? "disabled " : "") + 'title="Gold hunt (H)"',
+        )
+      : "") +
     action(
       plan ? "wave" : game.canBloom ? "bloom" : "gust",
       label,
@@ -341,6 +374,7 @@ function battleHud() {
     if (tip.textContent !== name) tip.textContent = name;
     bar.firstElementChild!.setAttribute("style", "transform:scaleX(" + ratio + ")");
     bar.classList.toggle("brood", leader.kind === 6);
+    bar.classList.toggle("thief", leader.kind === sunThief);
   } else {
     const advice = game.canBloom ? "Bloom doubles fire for 4s." : "Select a plot to pause & plant.";
     if (tip.textContent !== advice) tip.textContent = advice;
@@ -461,7 +495,7 @@ function updateChoice(n: number) {
   let detail = "80% refund";
   if (growing) detail = "Power " + (old.powerRank ?? 0) + " · Speed " + (old.speedRank ?? 0);
   else if (preview) {
-    const range = game.range(preview);
+    const range = game.range(preview, cursor);
     detail =
       (linked ? "+" + Math.round(game.linkBonus * 100) + "% · " : "") +
       hitText(preview) +
@@ -546,17 +580,19 @@ function buy(index: number) {
     );
   if (!p) sound.chord([420, 320]);
 }
-function startWave() {
+function startWave(hunt = false) {
   if (game.phase !== "plan") return;
   accumulator = 0;
-  if (!game.start()) {
+  if (!game.start(hunt)) {
     toast("Plant a flower on a + plot first.");
     return;
   }
   history = [];
   cancelShop();
   sound.chord([328, 438, 657]);
-  if (game.state.wave === 1) toast("Use Gust once per wave to push bugs back.", 3400);
+  if (hunt) toast("Gold hunt! Save Gust for the Sun thief’s sprint.", 3500);
+  else if (game.trial === 10) toast("Gust hits every bug for 30% of its maximum health.", 3400);
+  else if (game.state.wave === 1) toast("Use Gust once per wave to push bugs back.", 3400);
 }
 function finishWave() {
   const record = book[stage];
@@ -625,6 +661,21 @@ function popup(name: Modal) {
         desc("Five waves. Five hearts. Build with 520 coins and stop the Empress.");
       buttons = go("begin", "Plant by moonlight") + back;
       break;
+    case "hunt":
+      content =
+        title("Gold hunt") +
+        `<div class="bounty">${icon("bug")}
+          <span>${icon("coin")} +${thief.coins}</span>
+          <span>${icon("heart")} −${thief.harm}</span>
+        </div>` +
+        desc(
+          "A <strong>Sun thief</strong> joins the second pack. It doubles its speed at half health.",
+        ) +
+        desc(
+          `Catch it for ${thief.coins} coins. Lose ${thief.harm} hearts if it reaches the mill.`,
+        );
+      buttons = go("sendHunt", icon("play") + " Send hunt") + action("cancel", "Go back");
+      break;
     case "gift":
       content =
         title("Choose a blessing") +
@@ -685,7 +736,11 @@ function popup(name: Modal) {
         ) +
         row(
           "moon",
-          "Clear all nine gardens to try <strong>Moonrise</strong>. Night trials start with 5 hearts. Win with all 5 for three stars.",
+          "Clear Starfall Peak to unlock <strong>Moonrise</strong>. Night trials start with 5 hearts. Win with all 5 for three stars.",
+        ) +
+        row(
+          "coin",
+          "Choose <strong>Gold hunt</strong> (H) before an Endless wave to add a Sun thief. It sprints at half health. Catch it for 120 coins or lose 3 hearts.",
         ) +
         row("view", "Drag to orbit or tilt the garden. Tap the view button to center it.") +
         '<p class="keys"><strong>Arrows / WASD</strong> move · <strong>Enter</strong> select · <strong>1–3</strong> buy · <strong>Esc</strong> back · <strong>Space</strong> send wave · <strong>G</strong> gust · <strong>U</strong> undo before wave · <strong>F</strong> speed · <strong>Q/E</strong> orbit · <strong>R</strong> center · <strong>P</strong> pause · <strong>M</strong> sound</p></section>';
@@ -716,6 +771,7 @@ function popup(name: Modal) {
       buttons =
         resume +
         (game.phase === "battle" ? action("retry", "Retry wave") : "") +
+        action("audio", pauseSound()) +
         action("help", "How to play") +
         action("restart", "Restart garden") +
         back;
@@ -724,17 +780,25 @@ function popup(name: Modal) {
       const final = stage === stages.length - 1;
       const nextTrial = nights.findIndex((r) => !r.stars);
       const complete = moon() && nextTrial < 0;
+      const trialCount = nights.filter((r) => r.stars).length;
       const msg = moon()
         ? complete
-          ? "Nine moon trials won. Your mills now fly golden sails."
-          : "Moonrise · " + nights.filter((r) => r.stars).length + " of 9 trials won."
+          ? "All Moonrise trials won. Your mills now fly prism sails."
+          : "Moonrise · " +
+            trialCount +
+            " of " +
+            nights.length +
+            " trials won." +
+            (trialCount === starfall + 1 ? " Your mills now fly golden sails." : "")
         : final
-          ? "The Empress has fallen. All nine Moonrise trials are open."
-          : stages[stage + 1].name + " is open!";
+          ? "All " + stages.length + " gardens defended. The Empress has fallen!"
+          : stages[stage + 1].name +
+            " is open!" +
+            (stage === starfall ? " Moonrise trials are open too." : "");
       content =
         title(
           complete
-            ? "Golden sails!"
+            ? "Prism sails!"
             : moon()
               ? "Dawn breaks!"
               : final
@@ -752,6 +816,9 @@ function popup(name: Modal) {
               ? go("moonrise", icon("moon") + " Explore Moonrise")
               : go("advance", "Next garden " + icon("next"))) +
             action("endless", "Continue endless")) +
+        (!moon() && stage === starfall
+          ? action("moonrise", icon("moon") + " Explore Moonrise")
+          : "") +
         action("new", "Play again") +
         (complete ? "" : back);
       break;
@@ -787,14 +854,17 @@ function popup(name: Modal) {
   dialog.scrollTop = 0;
 }
 function back() {
-  if (modal === "atlas" || modal === "brief") {
+  if (modal === "atlas" || modal === "brief" || modal === "hunt") {
     hideDialog();
     return;
   }
   if (modal === "help") {
     if (helpReturn === "pause") popup("pause");
     else hideDialog();
-  } else if (modal === "pause" || modal === "replace") hideDialog();
+  } else if (modal === "pause") {
+    hideDialog();
+    sound.tone(523);
+  } else if (modal === "replace") hideDialog();
   else if (modal === "restart" || modal === "retry") popup("pause");
   else if (!modal && !atHome) {
     if (shopping || cursor >= 0) cancelShop();
@@ -803,6 +873,11 @@ function back() {
 }
 function trigger(id: string) {
   if (contextLost) return;
+  if (id === "audio") {
+    sound.toggle();
+    drawAudio();
+    return;
+  }
   sound.unlock();
   if (id === "atlas" || id === "moonrise") {
     if (!atHome) {
@@ -829,11 +904,6 @@ function trigger(id: string) {
     }
     return;
   }
-  if (id === "audio") {
-    sound.toggle();
-    drawAudio();
-    return;
-  }
   if (id === "help") {
     popup("help");
     return;
@@ -847,6 +917,11 @@ function trigger(id: string) {
     return;
   }
   if (modal) {
+    if (modal === "hunt" && id === "sendHunt") {
+      hideDialog();
+      startWave(true);
+      return;
+    }
     if (["resume", "closeHelp", "cancel", "begin"].includes(id)) back();
     if (id.startsWith("trial-")) menu(Number(id.slice(6)));
     if (modal === "gift" && id.startsWith("gift-")) {
@@ -920,6 +995,8 @@ function trigger(id: string) {
       );
   }
   if (id === "wave") startWave();
+  if (id === "hunt" && game.phase === "plan" && game.endless && game.state.beds.some(Boolean))
+    popup("hunt");
   if (id === "undo" && game.phase === "plan" && history.length) {
     game.state = history.pop()!;
     checkpoint();
@@ -1074,6 +1151,7 @@ window.addEventListener("keydown", (e) => {
       "escape",
       "p",
       "g",
+      "h",
       "f",
       "u",
       "m",
@@ -1155,6 +1233,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (key === " ") trigger("wave");
   if (key === "g") trigger("gust");
+  if (key === "h") trigger("hunt");
   if (key === "b") trigger("bloom");
   if (key === "f") trigger("speed");
   if (key === "u") trigger("undo");
@@ -1256,11 +1335,7 @@ function resumeGarden() {
   speed = data.speed === 2 ? 2 : 1;
   history = data.history;
   cancelShop();
-  view.load(
-    game,
-    false,
-    nights.every((r) => !!r.stars),
-  );
+  view.load(game, false, sails());
   view.draw(game, 0, cursor, null);
   if (game.phase === "battle") popup("pause");
   else if (game.draft.length) popup("gift");

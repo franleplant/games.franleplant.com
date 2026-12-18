@@ -1,5 +1,5 @@
 import { validPlan, type Plan, type Shot, stages } from "./garden.ts";
-import { gameAudio, gameOutput, releaseGameAudio } from "../../src/audio-session.ts";
+import { closeGameAudio, gameAudio, gameOutput } from "../../src/audio-session.ts";
 
 export type RecordBook = { stars: number; cleared: number; save: Plan | null };
 function key(stage: number, night: boolean) {
@@ -27,7 +27,13 @@ function read(stage: number, night = false): RecordBook {
 }
 export const campaign = stages.map((_, i) => read(i));
 export const nights = stages.map((_, i) => read(i, true));
-export const moonOpen = () => campaign.every((entry) => entry.stars > 0);
+// Keep both original milestones when adding gardens beyond Starfall Peak.
+export const starfall = 8;
+export const moonOpen = () => campaign.slice(0, starfall + 1).every((entry) => entry.stars > 0);
+export function sails() {
+  const cleared = nights.filter((entry) => entry.stars).length;
+  return cleared === nights.length ? "prism" : cleared > starfall ? "gold" : "plain";
+}
 export function lastNight() {
   try {
     return moonOpen() && localStorage.getItem("petal-keep-mode") === "moon";
@@ -66,20 +72,39 @@ export class Sound {
     try {
       this.muted = localStorage.getItem("petal-keep-silent") === "1";
     } catch {}
+    const leave = () => this.sleep();
+    window.addEventListener("blur", leave);
+    window.addEventListener("pagehide", leave);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) leave();
+    });
+  }
+  private sleep() {
+    if (!this.ctx) return;
+    // Some interrupted sessions never resume. Start fresh on the next user gesture.
+    this.ctx = undefined;
+    closeGameAudio();
   }
   toggle() {
     this.muted = !this.muted;
     try {
       localStorage.setItem("petal-keep-silent", this.muted ? "1" : "0");
     } catch {}
-    if (this.muted) releaseGameAudio();
+    if (this.muted) this.sleep();
     else {
       this.unlock();
       this.tone(660, 0.14);
     }
   }
   unlock() {
-    if (!this.muted) this.ctx = gameAudio();
+    if (this.muted || document.hidden) return;
+    const ctx = gameAudio();
+    if (ctx !== this.ctx) {
+      // Shot throttles use the audio clock, which restarts at zero.
+      this.lastShot.fill(-1);
+      this.lastShatter = -1;
+      this.ctx = ctx;
+    }
   }
   tone(freq: number, duration = 0.09, volume = 0.037, delay = 0, end = freq * 1.06) {
     if (this.muted || !this.ctx || this.ctx.state === "closed") return;

@@ -4,6 +4,14 @@ import leviathanURL from "./leviathan.png";
 import oceanURL from "./ocean.jpg";
 import tempestURL from "./tempest.jpg";
 import abyssURL from "./abyss.jpg";
+import ice from "./ice.webp";
+import port from "./port.webp";
+import ringURL from "./ring.webp";
+import bosses from "./bosses.webp";
+import eclipse from "./eclipse.webp";
+import kitURL from "./kits.webp";
+import { chapters } from "./story.ts";
+import { chapterIndex, stormStart, trails as styles } from "./missions.ts";
 import type { Enemy, Pilot, State, Vec } from "./sim.ts";
 
 const tau = Math.PI * 2;
@@ -14,7 +22,9 @@ function texture(url: string) {
   img.src = url;
   return img;
 }
-const seas = [oceanURL, tempestURL, abyssURL].map(texture);
+const seas = [oceanURL, tempestURL, abyssURL, ice, port, ringURL].map(texture);
+const giants = texture(bosses),
+  fighters = texture(kitURL);
 const fleet = texture(fleetURL),
   hunters = texture(huntersURL),
   leviathan = texture(leviathanURL);
@@ -27,7 +37,41 @@ const frames: [HTMLImageElement, number, number, number, number][] = [
   [hunters, 50, 0, 178, 280],
   [hunters, 241, 0, 296, 280],
   [leviathan, 0, 0, 460, 460],
+  [giants, 0, 0, 498, 430],
+  [giants, 501, 0, 499, 431],
+  [giants, 54, 427, 395, 573],
+  [giants, 508, 434, 488, 566],
+  [texture(eclipse), 0, 0, 512, 512],
+  [fighters, 0, 22, 385, 309],
+  [fighters, 406, 0, 285, 350],
+  [fighters, 725, 17, 350, 324],
+  [fighters, 46, 348, 305, 370],
+  [fighters, 354, 367, 372, 342],
+  [fighters, 727, 361, 373, 352],
 ];
+export function preview(canvas: HTMLCanvasElement, id: number) {
+  const [img, x, y, w, h] = frames[id];
+  const size = (canvas.width = canvas.height = 256);
+  const ctx = canvas.getContext("2d")!;
+  const k = 244 / Math.max(w, h);
+  canvas.dataset.sprite = String(id);
+  const paint = () => {
+    if (canvas.dataset.sprite === String(id))
+      ctx.drawImage(
+        img,
+        x,
+        y,
+        w,
+        h,
+        (size - w * k) / 2,
+        (size - h * k) / 2,
+        w * k,
+        h * k,
+      );
+  };
+  if (img.naturalWidth) paint();
+  else img.addEventListener("load", paint, { once: true });
+}
 
 function halo(color: string) {
   const sheet = document.createElement("canvas");
@@ -103,7 +147,9 @@ export function scene(canvas: HTMLCanvasElement) {
     hit = 0;
   let portrait = false;
   const trails: (Vec & { age: number; angle: number })[][] = [[], []];
-  function reset() {
+  let trailStyle = 0;
+  function reset(style = 0) {
+    trailStyle = style;
     sparks = [];
     bursts = [];
     trails.forEach((t) => (t.length = 0));
@@ -211,7 +257,13 @@ export function scene(canvas: HTMLCanvasElement) {
     }
     c.restore();
   }
-  function wake(p: Pilot, side: number, dt: number) {
+  function wake(
+    p: Pilot,
+    side: number,
+    dt: number,
+    local: boolean,
+    time: number,
+  ) {
     const trail = trails[side];
     if (!p.hp) {
       trail.length = 0;
@@ -231,6 +283,39 @@ export function scene(canvas: HTMLCanvasElement) {
         strength = 1 - b.age / 0.44;
       if (Math.hypot(a.x - b.x, a.y - b.y) < 0.5) continue;
       c.globalAlpha = strength;
+      if (local && trailStyle) {
+        const shades = styles[trailStyle].colors;
+        const wave = (time - b.age) * 17;
+        const offset = Math.cos(wave) * 13;
+        const strand =
+          trailStyle === 6
+            ? "hsl(" + Math.floor((120 * wave) % 360) + " 96% 62%)"
+            : shades[0];
+        line(a.x, a.y, b.x, b.y, strand, 6 * strength);
+        for (const sign of [-1, 1]) {
+          const dx = Math.sin(b.angle) * sign,
+            dy = -Math.cos(b.angle) * sign;
+          const k = trailStyle === 5 ? 20 : offset;
+          line(
+            a.x + dx * k,
+            a.y + dy * k,
+            b.x + dx * k,
+            b.y + dy * k,
+            shades[1],
+            4 * strength,
+          );
+          if (!reduced.matches && i % 4 === 1) {
+            const r = trailStyle === 3 ? 3 : 1.8;
+            ring(
+              b.x + dx * (k + b.age * 26),
+              b.y + dy * (k + b.age * 26),
+              r,
+              shades[0],
+              1.5,
+            );
+          }
+        }
+      }
       line(a.x, a.y, b.x, b.y, color + "32", strength * (p.dash ? 38 : 20));
       for (const sign of [-1, 1]) {
         const x = Math.sin(b.angle) * sign,
@@ -262,11 +347,12 @@ export function scene(canvas: HTMLCanvasElement) {
     const [a, b] = s.pilots;
     if (!a.hp || !b.hp) return;
     const hot = s.overload > 0;
+    const surge = s.paired > 0;
     const width = hot ? 68 : a.dash || b.dash ? 44 : 12;
     const gradient = c.createLinearGradient(a.x, a.y, b.x, b.y);
     gradient.addColorStop(0, colors[0]);
-    gradient.addColorStop(0.45, "#75ffff");
-    gradient.addColorStop(0.58, "#fff3ad");
+    gradient.addColorStop(0.45, surge ? "#ff4dcd" : "#75ffff");
+    gradient.addColorStop(0.58, surge ? "#c079ff" : "#fff3ad");
     gradient.addColorStop(1, colors[1]);
     c.save();
     c.globalCompositeOperation = "lighter";
@@ -283,6 +369,13 @@ export function scene(canvas: HTMLCanvasElement) {
       dy = b.y - a.y;
     const length = Math.max(1, Math.hypot(dx, dy));
     const steps = Math.ceil(length / 17);
+    if (surge) {
+      const u = 1 - s.paired / 0.6;
+      for (const k of [u, 1 - u]) {
+        glow(a.x + dx * k, a.y + dy * k, 79, 3, 0.88);
+        ring(a.x + dx * k, a.y + dy * k, 19, "#ffacf2", 3);
+      }
+    }
     c.globalAlpha = 0.86;
     c.lineWidth = hot ? 3 : 1.5;
     c.strokeStyle = "white";
@@ -318,7 +411,7 @@ export function scene(canvas: HTMLCanvasElement) {
     c.translate(e.x, e.y);
     c.rotate(e.angle);
     c.globalAlpha = 0.3 + 0.7 * e.tell;
-    if (e.kind === 2) {
+    if (e.kind === 2 || (e.kind === 4 && (e.boss === 3 || e.boss === 5))) {
       c.fillStyle = "#ff17483b";
       c.fillRect(0, -22, 410, 44);
       for (const y of [-22, 22]) line(0, y, 410, y, "#ff5567", 2);
@@ -346,7 +439,20 @@ export function scene(canvas: HTMLCanvasElement) {
   function enemy(e: Enemy) {
     const size = e.r * (e.kind === 4 ? 2.82 : 2.65);
     glow(e.x + 3, e.y + 9, e.r * 1.9, e.kind === 1 ? 3 : 2, 0.39);
-    sprite(e.kind + 2, e, e.angle, size, e.flash);
+    sprite(e.kind === 4 ? 6 + e.boss : e.kind + 2, e, e.angle, size, e.flash);
+    if (e.runner) {
+      c.save();
+      c.translate(e.x, e.y);
+      c.rotate(Math.PI / 4);
+      c.strokeStyle = "#ffcc44";
+      c.lineWidth = 3;
+      c.setLineDash([14, e.r * 2 - 16, 14, 2]);
+      c.strokeRect(-e.r - 3, -e.r - 3, e.r * 2 + 6, e.r * 2 + 6);
+      c.restore();
+    }
+    if (e.kind === 4 && e.boss === 1 && !e.tell) {
+      ring(e.x, e.y, e.r + 3, "#ffd26b8c", 3);
+    }
     if (e.tell > 0.45 || e.kind === 4)
       glow(e.x, e.y, e.r * 0.67, 2, 0.36 + e.tell * 0.5);
     if (e.kind > 0 && e.kind < 4 && e.hp < e.maxHp) {
@@ -367,7 +473,7 @@ export function scene(canvas: HTMLCanvasElement) {
       ring(p.x, p.y, 37, "#041625dc", 8);
       ring(p.x, p.y, 37, "#67ffb7", 6, p.revive);
       c.globalAlpha = 0.35;
-      sprite(side, p, p.angle, 64);
+      sprite(p.kit ? 12 + p.kit : side, p, p.angle, 64);
       c.globalAlpha = 1;
       line(p.x - 12, p.y, p.x + 12, p.y, "#74ffbc", 7);
       line(p.x, p.y - 12, p.x, p.y + 12, "#74ffbc", 7);
@@ -378,7 +484,8 @@ export function scene(canvas: HTMLCanvasElement) {
       ring(p.x, p.y, 39, color, 2);
     }
     glow(p.x, p.y, 56, side, 0.48);
-    sprite(side, p, p.angle, local ? 76 : 66);
+    if (p.kit) ring(p.x, p.y, 34, color + "a6", 2);
+    sprite(p.kit ? 12 + p.kit : side, p, p.angle, local ? 76 : 66);
     for (const offset of [-5, 5]) {
       const x = p.x - Math.cos(p.angle) * 25 - Math.sin(p.angle) * offset;
       const y = p.y - Math.sin(p.angle) * 25 + Math.cos(p.angle) * offset;
@@ -440,6 +547,91 @@ export function scene(canvas: HTMLCanvasElement) {
     c.globalAlpha = 1;
     c.globalCompositeOperation = "source-over";
   }
+  function battlefield(s: State, dt: number) {
+    const { x: cx, y: cy } = s.current;
+    if (!reduced.matches && (cx || cy)) {
+      for (const point of flecks) {
+        const d = (point[2] + 1) * 0.45;
+        const x = (point[0] = (point[0] + cx * dt * d + 1280) % 1280);
+        const y = (point[1] = (point[1] + cy * dt * d + 720) % 720);
+        line(x, y, x + cx * 0.13 * d, y + cy * 0.13 * d, "#b4eaff36", 0.65 * d);
+      }
+    }
+    for (const { x, y, r, tell, active } of s.hazards) {
+      c.beginPath();
+      c.arc(x, y, r, 0, tau);
+      c.fillStyle = active ? "#fa2e4570" : "#ff16331f";
+      c.fill();
+      ring(x, y, r, active ? "#ffb789" : "#ff445e", active ? 5 : 2);
+      if (active) {
+        glow(x, y, r * 1.35, 2, 0.95);
+        for (let i = 0; i < 12; i++) {
+          const a = (i * tau) / 12 + s.time * 2;
+          glow(
+            x + r * 0.75 * Math.sin(a),
+            y + r * 0.75 * Math.cos(a),
+            r * 0.35,
+            1,
+            0.7,
+          );
+        }
+      } else {
+        ring(x, y, Math.max(1, r * (1 - tell)), "#ff696b", 3);
+        for (const sign of [-1, 1])
+          line(x - 8, y + 8 * sign, x + 8, y - 8 * sign, "#ff997e", 4);
+      }
+    }
+    if (s.beacon) {
+      const { x, y, r, charge } = s.beacon;
+      const size = r + (reduced.matches ? 3 : 4 * Math.sin(s.time * 5));
+      glow(x, y, r * 2.6, 4, 0.68);
+      ring(x, y, size + 12, "#8dffd772", 2);
+      ring(x, y, r, "#061d2ce0", 10);
+      ring(x, y, r, "#66ffbb59", 6);
+      ring(
+        x,
+        y,
+        r,
+        "#77ffbb",
+        7,
+        s.objective === "escort" ? s.integrity / 100 : charge,
+      );
+      c.save();
+      c.translate(x, y);
+      c.rotate(Math.PI / 4);
+      c.fillStyle = "#052932";
+      c.fillRect(-14, -14, 28, 28);
+      c.strokeStyle = "#72ffbd";
+      c.lineWidth = 3;
+      c.strokeRect(-14, -14, 28, 28);
+      c.restore();
+      glow(x, y, 14, 4);
+    }
+  }
+  function chain(s: State) {
+    for (const a of s.arcs) {
+      const dx = a.tx - a.x,
+        dy = a.ty - a.y;
+      const strength = Math.min(1, a.life * 7);
+      c.globalAlpha = strength;
+      line(a.x, a.y, a.tx, a.ty, "#aa55ff59", 16);
+      let x = a.x,
+        y = a.y;
+      for (let j = 1; j <= 10; j++) {
+        const offset =
+          j === 10 || reduced.matches
+            ? 0
+            : Math.sin(j * 543 + s.time * 91) * 0.06;
+        const x1 = a.x + (dx * j) / 10 - dy * offset,
+          y1 = a.y + (dy * j) / 10 + dx * offset;
+        line(x, y, x1, y1, "#c385ff", 5);
+        line(x, y, x1, y1, "#fff", 2);
+        x = x1;
+        y = y1;
+      }
+      glow(a.tx, a.ty, 40, 3, strength);
+    }
+  }
   function paint(
     s: State,
     prev: State | undefined,
@@ -450,6 +642,18 @@ export function scene(canvas: HTMLCanvasElement) {
     const dt = Math.min(0.08, elapsed);
     if (prev && prev !== s) {
       if (prev.wave === s.wave) {
+        if (
+          s.objective === "light" &&
+          prev.beacon &&
+          prev.progress < s.progress
+        )
+          blast(prev.beacon, 138, 4);
+        for (const zone of s.hazards)
+          if (
+            zone.active &&
+            !prev.hazards.some((h) => h.id === zone.id && h.active)
+          )
+            blast(zone, zone.r, 2);
         const current = new Set(s.enemies.map((e) => e.id));
         for (const e of prev.enemies) {
           if (!current.has(e.id)) {
@@ -499,11 +703,23 @@ export function scene(canvas: HTMLCanvasElement) {
       );
     trauma *= Math.exp(-15 * dt);
     c.lineCap = "round";
-    water(s.time, mission);
+    water(s.time, chapters[chapterIndex(mission)]?.sea ?? mission);
+    if (mission >= stormStart && !reduced.matches) {
+      c.fillStyle = "#42286326";
+      c.fillRect(-12, -12, 1304, 744);
+      const t = s.time;
+      for (let i = 0; i < 116; i++) {
+        const x = (((i * 9711 - 580 * t) % 1350) + 1350) % 1350,
+          y = (i * 637 + 1110 * t) % 750;
+        line(x, y, x - 9, y + 18, "#c5caf744", 1);
+      }
+    }
+    battlefield(s, dt);
     s.enemies.forEach(warning);
-    s.pilots.forEach((p, i) => wake(p, i, dt));
+    s.pilots.forEach((p, i) => wake(p, i, dt, i === side, s.time));
     s.enemies.forEach(enemy);
     wire(s);
+    chain(s);
     effects(dt);
     for (const b of s.bullets) {
       if (b.side === 2) {
@@ -516,6 +732,17 @@ export function scene(canvas: HTMLCanvasElement) {
         if (b.side === 3) {
           line(b.x - 46 * dx, b.y - 46 * dy, b.x, b.y, colors[3] + "9a", 12);
           glow(b.x, b.y, 24, 3);
+        } else if (b.r === 9) {
+          line(
+            b.x - 85 * dx,
+            b.y - 85 * dy,
+            b.x,
+            b.y,
+            colors[b.side] + "88",
+            13,
+          );
+          line(b.x - 60 * dx, b.y - 60 * dy, b.x, b.y, "#ffffffcc", 4);
+          glow(b.x, b.y, 28, b.side);
         }
         line(b.x - 24 * dx, b.y - 24 * dy, b.x, b.y, colors[b.side] + "88", 6);
         line(b.x - 14 * dx, b.y - 14 * dy, b.x, b.y, "#feffff", 3);

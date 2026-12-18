@@ -15,6 +15,14 @@
     "upstream_protocol": "http"
   },
   "vars": { "ARCADE_ORIGIN": "https://games.franleplant.com" },
-  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Squadron" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Squadron"] }]
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Squadron" },
+      { "name": "MATCHES", "class_name": "DailyQueue" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Squadron"] },
+    { "tag": "v2", "new_sqlite_classes": ["DailyQueue"] }
+  ]
 }

@@ -3,6 +3,7 @@
 export type Vec = { x: number; y: number };
 export type Input = Vec & { dash: boolean; overload: boolean };
 export type Pilot = Vec & {
+  kit: number;
   vx: number;
   vy: number;
   angle: number;
@@ -13,6 +14,9 @@ export type Pilot = Vec & {
   revive: number;
 };
 export type Enemy = Vec & {
+  boss: number;
+  mini: boolean;
+  runner: boolean;
   id: number;
   kind: number;
   angle: number;
@@ -28,7 +32,37 @@ export type Bullet = Vec & {
   angle: number;
   r: number;
 };
+const objectives = [
+  "classic",
+  "light",
+  "escort",
+  "intercept",
+  "survive",
+  "reflect",
+  "hunt",
+  "boss",
+] as const;
+export type Objective = (typeof objectives)[number];
+export type Hazard = Vec & {
+  id: number;
+  r: number;
+  tell: number;
+  active: boolean;
+};
+export type Arc = Vec & { tx: number; ty: number; life: number };
+export type Beacon = Vec & { r: number; charge: number };
 export type State = {
+  paired: number;
+  mission: number;
+  objective: Objective;
+  progress: number;
+  goal: number;
+  remaining: number;
+  integrity: number;
+  current: Vec;
+  beacon: Beacon | null;
+  hazards: Hazard[];
+  arcs: Arc[];
   time: number;
   wave: number;
   waveTime: number;
@@ -61,17 +95,30 @@ export function readState(bytes: ArrayBuffer): State {
     status = statuses[f[i++]],
     count = f[i++],
     shots = f[i++];
+  const base = 31 + count * 10 + shots * 6;
+  const legacy = f.length === base;
+  const storm = !legacy && f[base] >= 15;
+  const hazardCount = legacy ? 0 : f[base + 14],
+    arcCount = legacy ? 0 : f[base + 15];
   if (
     !status ||
     !Number.isInteger(count) ||
     count < 0 ||
     !Number.isInteger(shots) ||
     shots < 0 ||
-    f.length !== 31 + count * 10 + shots * 6
+    !Number.isInteger(hazardCount) ||
+    hazardCount < 0 ||
+    !Number.isInteger(arcCount) ||
+    arcCount < 0 ||
+    (!legacy &&
+      (!objectives[f[base + 1]] ||
+        f.length !==
+          base + 16 + count + hazardCount * 6 + arcCount * 5 + Number(storm)))
   )
     throw new RangeError("Invalid Stormline snapshot");
   function pilot(): Pilot {
     return {
+      kit: 0,
       x: f[i++],
       y: f[i++],
       vx: f[i++],
@@ -89,6 +136,9 @@ export function readState(bytes: ArrayBuffer): State {
   const bullets: Bullet[] = [];
   for (let j = 0; j < count; j++) {
     enemies.push({
+      boss: 0,
+      mini: false,
+      runner: false,
       id: f[i++],
       kind: f[i++],
       x: f[i++],
@@ -111,7 +161,54 @@ export function readState(bytes: ArrayBuffer): State {
       r: f[i++],
     });
   }
+  // Version 2 appends a compact trailer to the original wire format. Keep the
+  // prefix unchanged so two older browsers can still play classic rooms.
+  const mission = legacy ? 0 : f[i++],
+    objective = legacy ? "classic" : objectives[f[i++]],
+    progress = legacy ? 0 : f[i++],
+    goal = legacy ? 0 : f[i++],
+    remaining = legacy ? 0 : f[i++],
+    integrity = legacy ? 100 : f[i++],
+    current = legacy ? { x: 0, y: 0 } : { x: f[i++], y: f[i++] };
+  const hazards: Hazard[] = [],
+    arcs: Arc[] = [];
+  let beacon: Beacon | null = null;
+  if (!legacy) {
+    const mark = { x: f[i++], y: f[i++], r: f[i++], charge: f[i++] };
+    if (mark.r > 0) beacon = mark;
+    pilots[0].kit = f[i++];
+    pilots[1].kit = f[i++];
+    i += 2;
+    for (const enemy of enemies) {
+      const packed = f[i++];
+      enemy.boss = packed & 7;
+      enemy.mini = !!(packed & 8);
+      enemy.runner = !!(packed & 16);
+    }
+    for (let n = 0; n < hazardCount; n++)
+      hazards.push({
+        id: f[i++],
+        x: f[i++],
+        y: f[i++],
+        r: f[i++],
+        tell: f[i++],
+        active: !!f[i++],
+      });
+    for (let n = 0; n < arcCount; n++)
+      arcs.push({ x: f[i++], y: f[i++], tx: f[i++], ty: f[i++], life: f[i++] });
+  }
   return {
+    paired: storm ? f[i++] : 0,
+    mission,
+    objective,
+    progress,
+    goal,
+    remaining,
+    integrity,
+    current,
+    beacon,
+    hazards,
+    arcs,
     time,
     wave,
     waveTime,
@@ -130,7 +227,9 @@ export function readState(bytes: ArrayBuffer): State {
 export function createSim(
   wasm: BufferSource | WebAssembly.Module,
   seed = Math.random() * 0xffffffff,
-  difficulty = 0,
+  mission = 0,
+  kitA = 0,
+  kitB = 0,
 ) {
   const module =
     wasm instanceof WebAssembly.Module ? wasm : new WebAssembly.Module(wasm);
@@ -138,7 +237,7 @@ export function createSim(
     module,
   ).exports as {
     memory: WebAssembly.Memory;
-    reset(seed: number, difficulty: number): void;
+    reset(seed: number, mission: number, kitA: number, kitB: number): void;
     tick(
       x: number,
       y: number,
@@ -147,13 +246,13 @@ export function createSim(
       by: number,
       bButtons: number,
     ): void;
-    snapshot(): number;
+    snapshot(legacy: number): number;
     data(): number;
   };
-  reset(seed || 1, difficulty);
+  reset(seed || 1, mission, kitA, kitB);
   const ptr = data();
-  function bytes() {
-    const length = snapshot() * 4;
+  function bytes(legacy = false) {
+    const length = snapshot(Number(legacy)) * 4;
     return new Uint8Array(memory.buffer.slice(ptr, ptr + length));
   }
   const read = () => readState(bytes().buffer);
@@ -203,7 +302,18 @@ export function interpolate(a: State, b: State, t: number): State {
   }
   return {
     ...b,
+    beacon:
+      a.beacon &&
+      b.beacon &&
+      (a.objective === "escort" || a.progress === b.progress)
+        ? {
+            ...b.beacon,
+            x: lerp(a.beacon.x, b.beacon.x),
+            y: lerp(a.beacon.y, b.beacon.y),
+          }
+        : b.beacon,
     time: lerp(a.time, b.time),
+    paired: a.paired > b.paired ? lerp(a.paired, b.paired) : b.paired,
     waveTime: lerp(a.waveTime, b.waveTime),
     pilots: [
       smooth(a.pilots[0], b.pilots[0]),

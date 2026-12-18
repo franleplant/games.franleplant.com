@@ -10,7 +10,7 @@
 
 ## Stormline
 
-[Fly Stormline](https://games.franleplant.com/stormline/) with a friend or a computer pilot. Sweep an electric tether through enemy formations, dash to intercept incoming fire and rescue each other before Leviathan strikes. Choose from three seas with separate records and ranks. Refreshing ends the flight. [Development and room deployment](games/stormline/README.md).
+[Fly Stormline](https://games.franleplant.com/stormline/) with a friend, a matched pilot or a computer wingmate. Choose from six fighters and share an electric tether through 12 voiced chapters of The Lightkeepers. Take on Storm difficulty, fly the daily patrol or tackle three standalone arcade flights. [Campaign, controls and multiplayer setup](games/stormline/README.md).
 
 ## Pick up where you left off
 

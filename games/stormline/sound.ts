@@ -4,6 +4,7 @@ import {
   releaseGameAudio,
 } from "../../src/audio-session.ts";
 import type { State } from "./sim.ts";
+import { chapterIndex, stormStart } from "./missions.ts";
 
 let ctx: AudioContext | undefined, noise: AudioBuffer | undefined;
 let beat = 0,
@@ -71,17 +72,56 @@ export function start() {
 }
 const note = (n: number) => 55 * 2 ** (n / 12);
 // Twelve bars of syncopated bass and broken chords. A second ostinato joins in wave two.
-const roots = [2, 2, 10, 5, 2, 2, 0, -2, 10, 0, 2, 2];
-const lead = [12, 19, 24, 15, 22, 19, 26, 24, 12, 19, 22, 15, 24, 19, 26, 31];
+const scores = [
+  {
+    tempo: 134,
+    roots: [2, 2, 10, 5, 2, 2, 0, -2, 10, 0, 2, 2],
+    lead: [12, 19, 24, 15, 22, 19, 26, 24, 12, 19, 22, 15, 24, 19, 26, 31],
+  },
+  {
+    tempo: 128,
+    roots: [0, 0, 3, 3, -2, -2, 7, 7, 5, 5, 3, -2],
+    lead: [24, 19, 27, 19, 22, 24, 19, 12, 19, 31, 24, 22, 19, 24, 27, 31],
+  },
+  {
+    tempo: 119,
+    roots: [4, 4, 4, 4, 0, 0, 9, 9, 7, 7, 2, 4],
+    lead: [31, 26, 27, 24, 19, 15, 19, 22, 26, 22, 27, 26, 19, 24, 19, 15],
+  },
+  {
+    tempo: 146,
+    roots: [-2, -2, 5, -2, 1, 1, 8, 5, 3, 3, 1, 5],
+    lead: [12, 15, 19, 12, 15, 19, 22, 15, 19, 24, 22, 27, 19, 22, 15, 19],
+  },
+  {
+    tempo: 139,
+    roots: [2, 2, 2, 10, 2, 2, 5, 0, 10, 5, 0, 2],
+    lead: [12, 19, 24, 27, 26, 24, 22, 19, 15, 19, 24, 31, 34, 31, 27, 24],
+  },
+];
 function music(s: State) {
   if (!ctx) return;
-  const tick = 60 / (s.wave === 4 ? 158 : 134) / 4;
+  const act = s.mission < 3 ? 0 : 1 + Math.floor(chapterIndex(s.mission) / 3);
+  const { tempo, roots, lead } = scores[act];
+  const tick =
+    60 /
+    (tempo + (s.wave === 4 ? 24 : 0) + (s.mission >= stormStart ? 5 : 0)) /
+    4;
   if (next < ctx.currentTime - 0.08) next = ctx.currentTime;
   while (next < ctx.currentTime + 0.08) {
     const offset = Math.max(0, next - ctx.currentTime);
     const n = beat % 16;
     const base = roots[Math.floor(beat / 16) % roots.length];
     const tonic = note(base);
+    if (act === 2 && n % 4 === 0) {
+      const ice = note(base + lead[n] + 24);
+      tone(ice, ice, 1.4, 0.027, "sine", offset, n === 0 ? -0.64 : 0.64);
+    }
+    if (act === 3 && n % 4 === 3) tone(1800, 620, 0.082, 0.05, "noise", offset);
+    if (act === 4 && n % 8 === 0) {
+      tone(tonic * 4, tonic * 4.01, 1.4, 0.022, "sawtooth", offset);
+      tone(tonic * 6, tonic * 5.99, 1.4, 0.028, "triangle", offset);
+    }
     if (n % 4 === 0 || n === 11) {
       tone(158, 38, 0.25, 0.19, "sine", offset);
       tone(3400, 370, 0.06, 0.08, "noise", offset);
@@ -133,6 +173,30 @@ export function score(s: State, prev: State | undefined, side: number) {
   if (!ctx || document.hidden) return;
   if (s.status === "playing") music(s);
   if (!prev || prev === s) return;
+  if (s.paired > prev.paired) {
+    for (const f of [330, 495, 660]) tone(f / 2, f, 0.46, 0.085, "triangle");
+    tone(5100, 170, 0.5, 0.16, "noise");
+  }
+  if (
+    s.wave === prev.wave &&
+    s.progress > prev.progress &&
+    s.objective === "light"
+  ) {
+    for (let i = 0; i < 3; i++) {
+      const f = note(32 + s.progress * 2 + [0, 7, 12][i]);
+      tone(f, f, 0.75, 0.084, "sine", i * 0.085);
+    }
+  }
+  if (
+    s.hazards.some(
+      (h) =>
+        h.active && !prev.hazards.some((old) => old.id === h.id && old.active),
+    )
+  ) {
+    tone(74, 26, 0.34, 0.095);
+    tone(750, 88, 0.35, 0.1, "noise");
+  }
+  if (s.arcs.length && !prev.arcs.length) tone(3800, 100, 0.17, 0.054, "noise");
   if (s.wave !== prev.wave) {
     tone(80, 29, 1, 0.25);
     tone(260, 66, 0.92, 0.085, "sawtooth");
@@ -143,7 +207,11 @@ export function score(s: State, prev: State | undefined, side: number) {
       (b) => b.side === side && !prev.bullets.some((old) => old.id === b.id),
     )
   ) {
-    tone(810, 175, 0.12, 0.029, "triangle", 0, pan);
+    const kit = s.pilots[side].kit;
+    if (kit === 3) {
+      tone(1200, 72, 0.31, 0.068, "triangle", 0, pan);
+      tone(2900, 250, 0.13, 0.067, "noise", 0, pan);
+    } else tone(kit === 2 ? 490 : 810, 175, 0.12, 0.029, "triangle", 0, pan);
   }
   if (s.kills > prev.kills) {
     tone(1700, 70, 0.3, 0.21, "noise");

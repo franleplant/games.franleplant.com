@@ -70,6 +70,7 @@
       </defs>
     </svg>
     <div id="hangar">
+      <div id="panorama" aria-hidden="true" hidden><div></div></div>
       <canvas id="weather" aria-hidden="true"></canvas>
       <header>
         <a href="../"
@@ -118,7 +119,12 @@
           </h1>
           <p class="tagline">Two fighters. One electric tether.</p>
           <div class="choices">
-            <button id="online" class="action primary">
+            <button id="campaign" class="action primary">
+              <svg><use href="#bolt" /></svg>Campaign<svg>
+                <use href="#next" />
+              </svg>
+            </button>
+            <button id="online" class="action">
               <svg><use href="#players" /></svg>Play online<svg>
                 <use href="#next" />
               </svg>
@@ -128,9 +134,69 @@
                 <use href="#next" />
               </svg>
             </button>
-            <button id="help" class="text">
-              <svg><use href="#pad" /></svg>How to play
+            <div class="tools">
+              <button id="help" class="text">
+                <svg><use href="#pad" /></svg>How to play
+              </button>
+              <button class="text kit">
+                <svg><use href="#manta" /></svg>Hangar
+              </button>
+            </div>
+          </div>
+        </section>
+        <section id="chart" hidden>
+          <div id="chartTop">
+            <button class="text back">
+              <svg><use href="#arrow" /></svg>Main menu
             </button>
+            <div>
+              <button
+                id="difficulty"
+                aria-label="Switch campaign difficulty"
+                aria-pressed="false"
+              >
+                Normal</button
+              ><svg><use href="#medal" /></svg><b id="total"></b>
+            </div>
+          </div>
+          <div id="brief">
+            <div id="navigation">
+              <div class="eyebrow"><i></i>The Lightkeepers</div>
+              <h2 id="sector"></h2>
+              <div id="acts" aria-label="Select act"></div>
+              <div id="chapters" aria-label="Select chapter"></div>
+            </div>
+            <button
+              class="dialogue"
+              id="dialogue"
+              aria-label="Next radio message"
+            >
+              <i></i>
+              <div aria-live="polite"><b></b><span></span></div>
+              <svg><use href="#next" /></svg>
+            </button>
+          </div>
+          <div id="dispatch">
+            <canvas id="target" aria-hidden="true"></canvas>
+            <div id="route">
+              <b id="enemy"></b>
+              <div id="orders"></div>
+              <div id="badges"></div>
+            </div>
+            <div id="sortie">
+              <button class="text kit">
+                <svg><use href="#manta" /></svg><span></span
+                ><svg><use href="#next" /></svg>
+              </button>
+              <div class="row">
+                <button class="action primary" id="fly">
+                  <svg><use href="#manta" /></svg>Fly solo
+                </button>
+                <button class="action" id="coop">
+                  <svg><use href="#players" /></svg>Online
+                </button>
+              </div>
+            </div>
           </div>
         </section>
         <section id="match" class="sheet" hidden>
@@ -138,6 +204,23 @@
             <svg><use href="#arrow" /></svg>Back
           </button>
           <h2>Online co-op</h2>
+          <div id="patrol">
+            <canvas id="dailyTarget" aria-hidden="true"></canvas>
+            <div class="eyebrow">Daily patrol</div>
+            <b id="today"></b>
+            <div id="streak"></div>
+            <div class="row">
+              <button id="find" class="action primary">
+                <svg><use href="#players" /></svg>Find a pilot
+              </button>
+              <button id="practice" class="text">Fly solo</button>
+            </div>
+            <small
+              >Match with another player online. The patrol changes at midnight
+              UTC.</small
+            >
+          </div>
+          <div id="private" class="eyebrow">Private room</div>
           <p id="onlineInfo"></p>
           <button class="action primary" id="host">
             <svg><use href="#players" /></svg>Create room<svg>
@@ -163,6 +246,20 @@
           </form>
           <p id="error" role="alert"></p>
         </section>
+        <section id="queue" class="sheet" hidden>
+          <button class="text back">
+            <svg><use href="#arrow" /></svg>Back
+          </button>
+          <div class="eyebrow">Daily patrol</div>
+          <h2 id="dispatchName"></h2>
+          <div id="radar">
+            <canvas id="queueIcon" aria-hidden="true"></canvas>
+          </div>
+          <p id="progress" role="status"></p>
+          <p id="tip"></p>
+          <button class="action primary" id="tryAgain">Find a pilot</button>
+          <button class="action" id="substitute">Fly with CPU</button>
+        </section>
         <section id="room" class="sheet" hidden>
           <button class="text back">
             <svg><use href="#arrow" /></svg>Leave room
@@ -176,6 +273,10 @@
             <div><b>01 &nbsp; Cyan</b><span></span></div>
             <div><b>02 &nbsp; Gold</b><span></span></div>
           </div>
+          <button class="text kit">
+            <svg><use href="#manta" /></svg><span></span
+            ><svg><use href="#next" /></svg>
+          </button>
           <button class="action primary" id="ready">Ready</button>
           <p id="status" role="status"></p>
         </section>
@@ -185,7 +286,7 @@
           </button>
           <h2>How to play</h2>
           <p>
-            Clear three waves and slay Leviathan. Both fighters fire
+            Clear three waves and defeat the sea guardian. Both fighters fire
             automatically. If both go down, the flight ends.
           </p>
           <dl>
@@ -217,16 +318,58 @@
             Fly close to revive a wingmate. Tap the on-screen actions on touch
             devices. Press P to pause solo.
           </p>
+          <dl>
+            <dt>Campaign signals</dt>
+            <dd>
+              Run your wire over green buoys to light them and over moving
+              beacons to repair them. Stop gold diamonds before they reach the
+              beacon or the far edge. Leave red circles before they detonate.
+            </dd>
+            <dt>Chapter medals</dt>
+            <dd>
+              Win a chapter, finish with both ships at three or more hull points
+              and reach rank A. Collect medals across victories to unlock
+              contrails in the hangar.
+            </dd>
+            <dt>Storm difficulty</dt>
+            <dd>
+              Switch Normal to Storm on the campaign map for stronger currents,
+              mines and boss attacks. Dash within 0.6 seconds of your wingmate
+              for a surge of power. Your computer pilot follows when ready.
+            </dd>
+          </dl>
         </section>
         <section id="results" class="sheet" hidden>
           <div class="eyebrow" id="outcome"></div>
           <h2 id="resultTitle"></h2>
           <div id="resultScore"></div>
           <div id="report"></div>
+          <div id="dailyResult" hidden></div>
+          <div id="medals"></div>
+          <div id="reward" hidden></div>
+          <div id="transmission" class="dialogue" hidden>
+            <i></i>
+            <div><b></b><span></span></div>
+          </div>
           <p id="advice"></p>
+          <div id="choices" hidden>
+            <button class="action primary" id="family">
+              Call the families
+            </button>
+            <button class="action" id="answer">Answer Eclipse</button>
+          </div>
+          <div class="tools">
+            <button class="text kit">
+              <svg><use href="#manta" /></svg><span></span
+              ><svg><use href="#next" /></svg>
+            </button>
+            <span id="vote" role="status"></span>
+          </div>
+          <button class="action primary" id="advance">Next chapter</button>
           <button class="action primary" id="again">Fly again</button>
           <button class="text back">
-            <svg><use href="#arrow" /></svg>Main menu
+            <svg><use href="#arrow" /></svg
+            ><span id="returnLabel">Main menu</span>
           </button>
         </section>
       </main>
@@ -263,7 +406,8 @@
           aria-label="Steer your fighter to catch enemies in the electric line"
         ></canvas>
         <div id="announcement" hidden></div>
-        <div id="boss" hidden><span>Leviathan</span><i></i></div>
+        <div id="objective" hidden></div>
+        <div id="boss" hidden><span id="bossName">Leviathan</span><i></i></div>
       </div>
       <div id="commands">
         <button class="square" id="pause" aria-label="Flight menu">
@@ -281,6 +425,34 @@
       </div>
       <div id="stick" hidden><i></i></div>
     </section>
+    <dialog id="outfit" class="sheet">
+      <div class="eyebrow"><i></i>Hangar</div>
+      <h2>Choose a fighter</h2>
+      <div id="pilots" class="row">
+        <button>You</button><button>Wingmate · CPU</button>
+      </div>
+      <div id="fighters"></div>
+      <p id="stats" aria-live="polite"></p>
+      <div id="paint">
+        <label for="trail">Contrail</label
+        ><select id="trail"></select>
+      </div>
+      <button class="action primary" id="equip">Equip</button>
+    </dialog>
+    <dialog id="epilogue">
+      <div>
+        <div class="eyebrow">
+          <i></i>The Lightkeepers &nbsp; / &nbsp; Epilogue
+        </div>
+        <h2 id="resolution"></h2>
+        <button id="closing" class="dialogue">
+          <i></i>
+          <div aria-live="polite"><b></b><span></span></div>
+          <svg><use href="#next" /></svg>
+        </button>
+        <button class="text" id="credits">Return to results</button>
+      </div>
+    </dialog>
     <dialog id="overlay" class="sheet">
       <h2 id="pauseTitle"></h2>
       <p id="pauseNote"></p>

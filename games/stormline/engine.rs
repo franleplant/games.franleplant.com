@@ -3,6 +3,8 @@
 // All entity storage is fixed so a crowded room cannot cause a memory grow.
 use std::f32::consts::{PI, TAU};
 use std::ops::{Add, Mul, Sub};
+mod campaign;
+use campaign::{Arc, Campaign, ARCS, HAZARDS};
 
 const WIDTH: f32 = 1280.;
 const HEIGHT: f32 = 720.;
@@ -69,6 +71,7 @@ impl V {
 
 #[derive(Copy, Clone, Default)]
 struct Pilot {
+    kit: u32,
     pos: V,
     vel: V,
     angle: f32,
@@ -97,14 +100,20 @@ impl Pilot {
             }
             if self.hp > 0 && buttons & 1 != 0 && self.cooldown == 0 {
                 self.dash = 12;
-                self.cooldown = 120;
+                self.cooldown = if self.kit == 1 { 66 } else { 120 };
                 self.shield = self.shield.max(21);
                 self.vel = V::heading(self.angle) * 950.;
             } else {
                 // A disabled pilot can still drift into rescue range.
-                let speed = if self.hp == 0 { 95. } else { SPEED };
+                let speed = if self.hp == 0 {
+                    95.
+                } else if self.kit == 1 {
+                    391.
+                } else {
+                    SPEED
+                };
                 let desired = dir * (speed / strength.max(1.));
-                if self.vel.len() > SPEED {
+                if self.vel.len() > speed {
                     self.vel = desired;
                 }
                 self.vel = self.vel + (desired - self.vel) * 0.28;
@@ -124,6 +133,10 @@ impl Pilot {
 
 #[derive(Copy, Clone, Default)]
 struct Enemy {
+    boss: u32,
+    mini: bool,
+    runner: bool,
+    lunge: u32,
     id: u32,
     kind: u32,
     pos: V,
@@ -140,6 +153,7 @@ struct Enemy {
 }
 #[derive(Copy, Clone, Default)]
 struct Shot {
+    last_hit: u32,
     id: u32,
     side: u32,
     pos: V,
@@ -150,6 +164,8 @@ struct Shot {
 }
 
 struct Game {
+    campaign: Campaign,
+    arcs: [Arc; ARCS],
     rng: u32,
     difficulty: u32,
     next: u32,
@@ -212,16 +228,18 @@ impl Game {
         }
     }
     fn launch(&mut self, side: u32, pos: V, angle: f32, speed: f32, radius: f32) {
+        let storm = self.storm();
         if let Some(s) = self.shots.iter_mut().find(|s| s.life == 0) {
             self.next += 1;
             *s = Shot {
+                last_hit: 0,
                 id: self.next,
                 side,
                 pos,
                 vel: V::heading(angle)
                     * (speed / 60.)
                     * if side == 2 {
-                        1. + 0.08 * self.difficulty as f32
+                        1. + 0.08 * self.difficulty as f32 + if storm { 0.10 } else { 0. }
                     } else {
                         1.
                     },
@@ -232,6 +250,10 @@ impl Game {
         }
     }
     fn waves(&mut self) {
+        if self.campaign.mission >= 3 {
+            self.chapter();
+            return;
+        }
         if self.stage == 4 {
             if self.age == 1 {
                 self.spawn(BOSS, V(640., -80.));
@@ -296,11 +318,15 @@ impl Game {
             let cost = (dest - me.pos).len() * 0.72
                 + (e.pos - me.pos).len() * 0.48
                 + delta.len() * 0.5
-                + (dest - far).len() * 2.5;
+                + (dest - far).len() * 2.5
+                - if e.runner { 300. } else { 0. };
             if cost < best {
                 best = cost;
                 goal = dest;
             }
+        }
+        if self.campaign.mission >= 3 {
+            goal = self.guide(goal);
         }
         if friend.hp == 0 {
             goal = friend.pos;
@@ -309,6 +335,18 @@ impl Game {
         steering = steering * (1. / steering.len().max(1.));
         let mut danger = false;
         if me.shield == 0 {
+            for h in self
+                .campaign
+                .hazards
+                .iter()
+                .filter(|h| h.life > 0 && h.life < 68)
+            {
+                let v = me.pos - h.pos;
+                if v.len() < h.radius + 38. {
+                    steering = steering + v.unit() * 1.45;
+                    danger |= h.life < 42;
+                }
+            }
             for shot in self.shots.iter().filter(|s| s.life > 0 && s.side == 2) {
                 let v = me.pos - shot.pos;
                 if v.len() > 125. || shot.vel.dot(v) < 0. {
@@ -350,20 +388,32 @@ impl Game {
                     s.life = 0;
                 }
             }
+            let healing = self.pilots.iter().any(|p| p.kit == 4 && p.hp > 0);
             for p in &mut self.pilots {
                 p.shield = 240;
+                if healing && p.hp > 0 {
+                    p.hp = (p.hp + 1).min(5);
+                }
             }
         }
         for (i, (dir, buttons)) in inputs.into_iter().enumerate() {
             self.pilots[i].drive(dir, buttons);
+            if self.campaign.mission >= 3 && self.pilots[i].dash == 0 {
+                self.pilots[i].pos =
+                    (self.pilots[i].pos + self.campaign.current * (1. / 60.)).bounds(29.);
+            }
         }
         for i in 0..2 {
             let p = self.pilots[i];
             if p.hp == 0 {
                 let near = (self.pilots[1 - i].pos - p.pos).len() < 105.;
                 self.pilots[i].revive += if near {
-                    8
-                } else if self.difficulty == 2 {
+                    if self.pilots[1 - i].kit == 4 {
+                        16
+                    } else {
+                        8
+                    }
+                } else if self.campaign.mission == 2 {
                     0
                 } else {
                     1
@@ -390,19 +440,32 @@ impl Game {
                     }
                 }
                 if let Some(pos) = target {
-                    self.launch(i as u32, p.pos, (pos - p.pos).angle(), 1040., 5.);
-                    self.pilots[i].reload = if self.overload > 0 { 7 } else { 12 };
+                    let angle = (pos - p.pos).angle();
+                    let (radius, speed, reload, fast) = match p.kit {
+                        2 => (4., 990., 15, 9),
+                        3 => (9., 1550., 28, 16),
+                        5 => (6., 1040., 14, 8),
+                        _ => (5., 1040., 12, 7),
+                    };
+                    self.launch(i as u32, p.pos, angle, speed, radius);
+                    if p.kit == 2 {
+                        for offset in [-0.20, 0.20] {
+                            self.launch(i as u32, p.pos, angle + offset, speed, radius);
+                        }
+                    }
+                    self.pilots[i].reload = if self.overload > 0 { fast } else { reload };
                 }
             }
         }
     }
     fn hit(&mut self, i: usize) {
+        let protection = if self.storm() { 68 } else { 80 };
         let p = &mut self.pilots[i];
         if self.status != 0 || p.hp == 0 || p.shield > 0 || self.overload > 0 {
             return;
         }
         p.hp -= 1;
-        p.shield = if p.hp > 0 { 80 } else { 0 };
+        p.shield = if p.hp > 0 { protection } else { 0 };
         if p.hp == 0 {
             p.vel = V::default();
         }
@@ -415,12 +478,15 @@ impl Game {
             // link slowly. Extra foes at higher difficulties carry less charge.
             let moving = self.pilots.iter().all(|p| p.vel.len() > 70.);
             let gain = if moving { 1.12 } else { 0.46 };
-            self.charge =
-                (self.charge + amount * gain / (1. + 0.24 * self.difficulty as f32)).min(100.);
+            self.charge = (self.charge
+                + amount * gain
+                    / (1. + 0.24 * self.difficulty as f32 + if self.storm() { 0.7 } else { 0. }))
+            .min(100.);
         }
     }
     fn damage(&mut self, e: &mut Enemy, dmg: f32, link: bool) {
-        e.hp -= dmg;
+        let shell = e.kind == BOSS && e.boss == 1 && e.tell == 0. && e.link == 0 && !link;
+        e.hp -= if shell { dmg * 0.45 } else { dmg };
         e.flash = 6;
         if e.hp > 0. {
             return;
@@ -436,8 +502,17 @@ impl Game {
         };
         self.score += value * self.combo * if link { 2 } else { 1 };
         self.energy(if link { 5. } else { 1.5 });
+        if e.runner {
+            self.runner_killed();
+        }
         if e.kind == BOSS {
-            self.status = 1;
+            if self.campaign.mission < 3 {
+                self.status = 1;
+            } else {
+                // Settle the objective after all hits on this tick. At least
+                // one pilot must survive the final salvo to clear a chapter.
+                self.campaign.progress = 1;
+            }
             self.score += self.pilots.iter().map(|p| p.hp * 500).sum::<u32>();
         }
     }
@@ -455,6 +530,14 @@ impl Game {
 
     fn attack(&mut self, e: &mut Enemy, target: V) {
         e.age += 1;
+        if e.runner {
+            self.runner_move(e);
+            return;
+        }
+        if e.kind == BOSS && e.boss != 0 {
+            self.boss_attack(e, target);
+            return;
+        }
         let delta = target - e.pos;
         let dir = delta.unit();
         e.tell = 0.;
@@ -463,7 +546,10 @@ impl Game {
             e.angle = delta.angle();
             e.pos = e.pos
                 + (dir + dir.turn() * drift * 0.38)
-                    * (1.82 + self.stage as f32 * 0.35 + self.difficulty as f32 * 0.19);
+                    * (1.82
+                        + self.stage as f32 * 0.35
+                        + self.difficulty as f32 * 0.19
+                        + if self.storm() { 0.28 } else { 0. });
             return;
         }
         let phase = (e.hp < e.max_hp * 2. / 3.) as u32 + (e.hp < e.max_hp / 3.) as u32;
@@ -565,7 +651,15 @@ impl Game {
             } else {
                 a
             };
+            let volley = e.volley;
             self.attack(&mut e, target.pos);
+            if self.storm() && e.kind == BOSS && e.volley != volley {
+                self.flank(&e);
+            }
+            if e.hp <= 0. {
+                self.enemies[i] = e;
+                continue;
+            }
             // Keep formations readable even as they converge on the same pilot.
             if e.kind != BOSS {
                 for (j, other) in self.enemies.iter().enumerate() {
@@ -595,7 +689,8 @@ impl Game {
                     } else {
                         1.
                     };
-                    self.damage(&mut e, boost * if first { 32. } else { 5. }, true);
+                    let paired = if self.campaign.paired > 0 { 2. } else { 1. };
+                    self.damage(&mut e, paired * boost * if first { 32. } else { 5. }, true);
                     self.energy(0.65);
                 }
             }
@@ -632,6 +727,7 @@ impl Game {
                     // Dash catches can be slung at another attacker. Reuse the
                     // projectile slot so a dense fan cannot exhaust the pool.
                     if self.pilots.iter().any(|p| p.dash > 0) {
+                        self.counterfire();
                         let mut nearest = f32::MAX;
                         let mut target = s.vel * -1.;
                         for e in self.enemies.iter().filter(|e| e.hp > 0.) {
@@ -662,9 +758,16 @@ impl Game {
             } else {
                 for j in 0..FOES {
                     let mut e = self.enemies[j];
-                    if e.hp > 0. && (e.pos - s.pos).len() < e.radius + s.radius {
+                    if e.hp > 0.
+                        && s.last_hit != e.id
+                        && (e.pos - s.pos).len() < e.radius + s.radius
+                    {
                         let dmg = if s.side == 3 {
                             35.
+                        } else if s.radius == 9. {
+                            23.
+                        } else if s.radius == 4. {
+                            5.
                         } else if e.kind == ELITE {
                             3.
                         } else {
@@ -672,7 +775,14 @@ impl Game {
                         };
                         self.damage(&mut e, dmg, false);
                         self.enemies[j] = e;
-                        s.life = 0;
+                        if s.side != 3 && s.radius == 6. {
+                            self.chain(j);
+                        }
+                        if s.side != 3 && s.radius == 9. {
+                            s.last_hit = e.id;
+                        } else {
+                            s.life = 0;
+                        }
                         break;
                     }
                 }
@@ -686,6 +796,9 @@ impl Game {
         }
         self.tick += 1;
         self.age += 1;
+        for arc in &mut self.arcs {
+            arc.life = arc.life.saturating_sub(1);
+        }
         if self.streak > 0 {
             self.streak -= 1;
             if self.streak == 0 {
@@ -693,10 +806,24 @@ impl Game {
             }
         }
         self.waves();
-        let b = if b.1 < 0 { self.wingman() } else { b };
+        let b = if b.1 < 0 {
+            let mut ai = self.wingman();
+            if self.storm() && self.mirror_dash(a.1) {
+                ai.1 |= 1;
+            }
+            ai
+        } else {
+            b
+        };
         self.pilots([a, b]);
+        if self.storm() {
+            self.pair_dashes();
+        }
         self.enemies();
         self.projectiles();
+        if self.campaign.mission >= 3 && self.status == 0 {
+            self.resolve_chapter();
+        }
         if self.status == 0 && self.pilots.iter().all(|p| p.hp == 0) {
             self.status = 2;
         }
@@ -706,21 +833,36 @@ impl Game {
 // Plain numeric fields, no pointers. The host enters the module synchronously
 // and the module has no imports, so no calls can re-enter while borrowed.
 static mut GAME: Game = unsafe { std::mem::zeroed() };
-static mut OUTPUT: [f32; 31 + FOES * 10 + SHOTS * 6] = [0.; 31 + FOES * 10 + SHOTS * 6];
+const WORDS: usize = 31 + FOES * 10 + SHOTS * 6 + 17 + FOES + HAZARDS * 6 + ARCS * 5;
+static mut OUTPUT: [f32; WORDS] = [0.; WORDS];
 
 #[no_mangle]
-pub extern "C" fn reset(seed: u32, difficulty: u32) {
+pub extern "C" fn reset(seed: u32, mission: u32, kit_a: u32, kit_b: u32) {
     let game = unsafe { &mut *(&raw mut GAME) };
     *game = unsafe { std::mem::zeroed() };
     game.rng = seed.max(1);
-    game.difficulty = difficulty.min(2);
+    let mission = if mission <= 26 { mission } else { 0 };
+    game.campaign.mission = mission;
+    game.campaign.integrity = 100;
+    let base = if game.storm() { mission - 12 } else { mission };
+    game.difficulty = match base {
+        0..=2 => mission,
+        3..=6 => 0,
+        7..=11 => 1,
+        _ => 2,
+    };
     game.stage = 1;
     game.combo = 1;
     for (i, p) in game.pilots.iter_mut().enumerate() {
+        let kit = [kit_a, kit_b][i];
+        p.kit = if kit <= 5 { kit } else { 0 };
         p.pos = V(400. + 480. * i as f32, 360.);
         p.angle = if i == 0 { 0. } else { PI };
         p.hp = 5;
         p.shield = 90;
+    }
+    if mission >= 3 {
+        game.begin_wave();
     }
 }
 #[no_mangle]
@@ -733,7 +875,7 @@ pub extern "C" fn data() -> *const f32 {
     (&raw const OUTPUT).cast()
 }
 #[no_mangle]
-pub extern "C" fn snapshot() -> usize {
+pub extern "C" fn snapshot(legacy: u32) -> usize {
     let g = unsafe { &*(&raw const GAME) };
     let out = unsafe { &mut *(&raw mut OUTPUT) };
     let seconds = |t: u32| t as f32 / 60.;
@@ -741,7 +883,7 @@ pub extern "C" fn snapshot() -> usize {
         seconds(g.tick),
         g.stage as f32,
         seconds(g.age),
-        (g.score * (2 + g.difficulty) / 2) as f32,
+        (g.score * (2 + g.difficulty) * if g.storm() { 3 } else { 2 } / 4) as f32,
         g.combo as f32,
         g.charge,
         seconds(g.overload),
@@ -793,6 +935,9 @@ pub extern "C" fn snapshot() -> usize {
             s.radius,
         ]);
         i += 6;
+    }
+    if legacy == 0 {
+        i += g.trailer(&mut out[i..]);
     }
     i
 }

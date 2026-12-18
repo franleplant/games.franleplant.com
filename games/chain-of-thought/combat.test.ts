@@ -1,3 +1,6 @@
+import { Armory } from "./armor.ts";
+import { daySeed } from "./memory.ts";
+import { trace, turn } from "./spectral.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Fight, advance, chapters, dist, nearLine, pos, start, valid } from "./combat.ts";
@@ -269,5 +272,198 @@ test("crossfire locks the previous hero position and respects the warning time",
     if (move) f.evade({ x: 6, z: 0 });
     tick(f, 25);
     assert.equal(f.run.life, move ? 6 : 5);
+  }
+});
+
+function defense(bounds = roof, assist = false) {
+  return new Fight({ ...start(assist, false, 20261218), stage: 2, memory: true }, bounds);
+}
+
+test("Last Memory changes at midnight UTC and never qualifies as a campaign save", () => {
+  assert.equal(daySeed(new Date("2026-12-18T20:59:59-03:00")), 20261218);
+  assert.equal(daySeed(new Date("2026-12-18T21:00:00-03:00")), 20261219);
+  const a = defense(),
+    b = defense();
+  assert.ok(!valid(a.run));
+  tick(a, 510);
+  tick(b, 510);
+  assert.deepEqual(a.units, b.units);
+  assert.equal(a.memory?.integrity, 3);
+  const story = defense(roof, true);
+  tick(story, 510);
+  assert.equal(story.memory?.integrity, 6);
+});
+
+test("defense deadlines and focus slow together on both arena shapes", () => {
+  for (const b of [roof, { x: 3.7, z: 7.8 }]) {
+    const f = defense(b);
+    f.begin();
+    tick(f, 100);
+    assert.ok(Math.abs(f.memory!.time - 0.4) < 1e-6);
+    assert.ok(Math.abs(f.units[0].breach! - 4.45) < 1e-6);
+    f.release();
+    tick(f, 440);
+    assert.equal(f.memory!.breaches, 0);
+    tick(f, 10);
+    assert.equal(f.memory!.breaches, 1);
+    tick(f, 2000);
+    assert.equal(f.result, "lost");
+    assert.equal(f.memory!.integrity, 0);
+    assert.equal(f.run.life, f.run.max);
+  }
+});
+test("crossing twice in one cut costs one seal even after Burst and an early escape", () => {
+  const f = defense();
+  f.units = [];
+  f.add("blade", { x: 0, z: -3 });
+  f.add("blade", { x: 0, z: 3 });
+  f.begin();
+  for (const u of f.units) f.mark(u.id);
+  assert.ok(f.risking);
+  f.release();
+  tick(f, 65);
+  assert.ok(f.threat?.sealed);
+  f.run.charge = 4;
+  f.burst();
+  assert.equal(f.echoes.length, 1);
+  f.evade({ x: 4, z: 4 });
+  tick(f, 161);
+  assert.equal(f.run.life, f.run.max);
+  assert.equal(f.memory!.breaches, 1);
+  assert.equal(f.reversals, 0);
+});
+test("at 120 Hz a reversal remains committed even at the opening of the white flash", () => {
+  const f = defense();
+  f.units = [];
+  f.add("blade", { x: 0, z: -4 });
+  cut(f, [f.serial]);
+  const e = f.threat!;
+  const before = f.run.score;
+  e.time = e.delay - 0.267;
+  assert.ok(f.canReverse(e));
+  assert.ok(f.evade({ x: 5, z: 0 }));
+  assert.equal(f.threat, undefined);
+  for (let i = 0; i < 62; i++) f.tick(1 / 120, idle);
+  assert.ok(e.reversed);
+  assert.equal(f.reversals, 1);
+  assert.equal(f.memory!.integrity, 4);
+  assert.equal(f.run.score, before + 1000);
+});
+test("the committed cut interrupts imminent breaches and keeps the previewed route", () => {
+  const f = defense();
+  f.units = [];
+  for (const p of [
+    { x: 1.34, z: 0 },
+    { x: -3, z: 3 },
+  ]) {
+    f.add("blade", p);
+    f.units.at(-1)!.breach = 0.05;
+  }
+  f.begin();
+  for (const u of f.units) f.mark(u.id);
+  const preview = f.risking;
+  f.release();
+  tick(f, 68);
+  assert.equal(f.run.kills, 2);
+  assert.equal(f.memory!.breaches, 0);
+  assert.equal(f.echoes[0].crossing, preview);
+});
+test("a vanished mark does not discard later targets or count a kill", () => {
+  const f = fight();
+  f.begin();
+  for (const u of f.units) f.mark(u.id);
+  f.release();
+  f.units.shift();
+  tick(f, 85);
+  assert.equal(f.run.kills, 2);
+  assert.equal(f.trail.length, 3);
+});
+test("a dash blocked by the edge leaves keyboard targeting intact", () => {
+  const f = fight();
+  f.hero.x = roof.x;
+  f.begin();
+  f.auto(idle);
+  assert.equal(f.evade({ x: 100, z: f.hero.z }), false);
+  assert.ok(f.focus && f.marks.length === 1);
+});
+test("damage lands as the enemy reaches the player and the previous heading holds on impact", () => {
+  const f = fight();
+  f.units = [];
+  f.add("blade", { x: 0, z: f.hero.z - 3.2 });
+  const u = f.units[0],
+    h = f.hero;
+  f.attack(u);
+  f.enemy(u, 0.025);
+  assert.equal(f.run.life, 6);
+  assert.ok(u.z > u.launch.z && u.z < h.z);
+  f.enemy(u, 0.132);
+  assert.equal(f.run.life, 5);
+  const g = fight();
+  g.begin();
+  for (const v of g.units) g.mark(v.id);
+  g.release();
+  const first = g.hero.face;
+  for (let i = 0; i < 30 && !g.hitstop; i++) g.tick(0.01, idle);
+  assert.ok(g.hitstop > 0 && g.dash);
+  assert.equal(first, g.hero.face);
+  assert.ok(Math.abs(turn(3.1, -3.1, 0.5) - Math.PI) < 1e-6);
+});
+test("phantoms follow the recorded distances and the predicted escape, in either direction", () => {
+  const e = {
+    path: [idle, { x: 3, z: 0 }],
+    prediction: { x: 3, z: 5 },
+    time: 0,
+    delay: 1,
+    fired: false,
+  };
+  assert.deepEqual(pos(trace(e, 0.5)), { x: 3, z: 1 });
+  assert.deepEqual(pos(trace({ ...e, reversed: true }, 0)), e.prediction);
+  assert.deepEqual(pos(trace({ ...e, reversed: true }, 1)), idle);
+});
+test("cosmetic rewards are distinct, persistent in a session and cannot equip locked suits", () => {
+  const j = start();
+  const a = new Armory(null);
+  a.equip(4);
+  assert.equal(a.equipped, 0);
+  assert.equal(a.earn({ ...j, endless: true }), undefined);
+  assert.equal(a.earn(j), "Frostbite");
+  assert.equal(a.earn(j), undefined);
+  assert.equal(a.earn({ ...j, stage: 4 }), "Nightshade");
+  assert.equal(a.earn({ ...j, stage: 4, duel: true }), "Sunbreaker");
+  assert.equal(a.earn({ ...j, stage: 2, memory: true }), "Golden Crane");
+  a.equip(4);
+  assert.equal(a.equipped, 4);
+  assert.equal(a.unlocked.size, 5);
+  assert.deepEqual(j.mods, []);
+});
+test("Last Memory is winnable on both layouts by chaining, waiting and dashing on white", () => {
+  for (const b of [roof, { x: 3.9, z: 8 }]) {
+    const f = defense(b);
+    let delay = 0;
+    for (let i = 0; i < 9500 && f.result === "fight"; i++) {
+      if (!f.dash && f.echoes.some((e) => f.canReverse(e) && e.delay - e.time < 0.13)) {
+        f.evade({ x: f.hero.x + (f.hero.x > 0 ? -4 : 4), z: f.hero.z + (f.hero.z > 0 ? -4 : 4) });
+      } else if (
+        f.ready &&
+        !f.focus &&
+        f.units.length &&
+        !f.echoes.some((e) => !e.fired && !e.counter)
+      ) {
+        f.begin();
+        f.auto(idle);
+        delay = 0;
+      }
+      if (f.focus) {
+        if (++delay % 23 === 0) f.auto(idle);
+        if (delay >= 23 * (Math.min(f.capacity, f.units.length) - 1) + 13) f.release();
+      }
+      f.tick(0.01, idle);
+    }
+    assert.equal(f.result, "clear");
+    assert.ok(f.reversals > 8);
+    assert.equal(f.memory!.remaining, 0);
+    const score = f.run.score;
+    tick(f, 20);
+    assert.equal(f.run.score, score);
   }
 });

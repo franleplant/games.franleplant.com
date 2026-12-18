@@ -59,6 +59,10 @@ function noiseHit(hz: number, end: number, duration: number, volume: number, del
   n.start(t);
   n.stop(t + duration);
 }
+export function reverseCue() {
+  note(1760, 1760, 0.18, 0.081);
+  note(2637, 2637, 0.24, 0.056, "sine", 0.033);
+}
 export function sound(e: Effect) {
   switch (e.kind) {
     case "mark": {
@@ -100,6 +104,15 @@ export function sound(e: Effect) {
       note(185, 740, 0.88, 0.079, "triangle");
       noiseHit(140, 3300, 0.86, 0.2);
       break;
+    case "breach":
+      noiseHit(7600, 320, 0.66, 0.36);
+      note(659, 112, 0.7, 0.17, "triangle");
+      note(196, 62, 0.56, 0.23, "triangle", 0.085);
+      break;
+    case "saved":
+      for (const [i, hz] of [1318.51, 1760, 2217.46].entries())
+        note(hz, hz, 1.25, 0.058, "sine", 0.11 + i * 0.094);
+      break;
     case "echo":
       note(610, 110, 0.24, 0.031, "sawtooth");
       break;
@@ -124,20 +137,26 @@ export function gong(won: boolean) {
   }
   noiseHit(1200, 90, 0.88, 0.27);
 }
-// Five short pentatonic phrases change timbre and register as the network destabilizes.
+// Each arena has its own pentatonic phrase.
 const themes = [
   [4, 6, 8, 9, 12, 9, 8, 6],
   [6, 8, 12, 13.45, 12, 9, 8, 6],
   [8, 12, 9, 6, 8, 6, 4, 6],
   [4, 4.5, 6, 8, 9, 8, 6, 4.5],
   [8, 9, 12, 16, 18, 16, 12, 9],
+  [12, 16, 18, 24, 18, 16, 12, 8],
 ];
 export function music(slow: boolean, boss: boolean, stage: number, phase: boolean) {
   if (!ctx || ctx.currentTime + 0.07 < next) return;
   if (next < ctx.currentTime) next = ctx.currentTime;
   const delay = next - ctx.currentTime;
   const s = step++ % 32;
-  const region = stage % 5;
+  const region = stage === -1 ? 5 : stage % 5;
+  if (region === 5 && s % 8 === 1) {
+    const pitch = [659.25, 587.33, 440, 392][Math.floor(s / 8)];
+    note(pitch, pitch, 1.8, 0.061, "sine", delay);
+    note(pitch * 2.012, pitch * 2, 0.84, 0.027, "triangle", delay + 0.065);
+  }
   const base = [55, 55, 41.203, 48.999][Math.floor(s / 8)];
   if (s % 8 === 0 || s % 8 === 3 || s % 8 === 6) {
     note(148, 29, 0.28, slow ? 0.08 : 0.24, "sine", delay);

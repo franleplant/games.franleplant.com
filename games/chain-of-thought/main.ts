@@ -12,10 +12,22 @@ import {
   type Journey,
   type Point,
 } from "./combat.ts";
+import { armor, Armory } from "./armor.ts";
+import { daySeed } from "./memory.ts";
+import grove from "./grove.jpg";
 import { View } from "./view.ts";
-import { audio, gong, music, sound } from "./sound.ts";
+import { audio, gong, music, reverseCue, sound } from "./sound.ts";
 
-type Mode = "title" | "playing" | "pause" | "help" | "lost" | "upgrade" | "won" | "clear";
+type Mode =
+  | "armory"
+  | "title"
+  | "playing"
+  | "pause"
+  | "help"
+  | "lost"
+  | "upgrade"
+  | "won"
+  | "clear";
 let finishing = 0,
   elapsed = 0,
   menuTime = 0;
@@ -27,6 +39,11 @@ let campaign: Journey | null = null;
 const store = checkpoint<Journey>("chain-of-thought", () => campaign);
 if (store.initial && valid(store.initial) && !store.initial.endless) campaign = store.initial;
 saved = campaign;
+const closet = new Armory(campaign);
+let suit = closet.equipped,
+  yaw = -0.37,
+  turn: { id: number; x: number } | undefined;
+let returnTo = "start";
 const touch = matchMedia("(pointer:coarse)").matches;
 let assist = saved?.assist ?? false,
   enabled = true,
@@ -44,11 +61,13 @@ let keyboard = false,
   autoTime = 0;
 let last = performance.now();
 const title = (j: Journey) =>
-  j.duel
-    ? "Boss duel"
-    : j.endless
-      ? "Endless " + pad(j.stage + 1)
-      : pad(j.stage + 1) + " / " + chapters[j.stage].name;
+  j.memory
+    ? "Last Memory"
+    : j.duel
+      ? "Boss duel"
+      : j.endless
+        ? "Endless " + pad(j.stage + 1)
+        : pad(j.stage + 1) + " / " + chapters[j.stage].name;
 function updateButtons() {
   el("sound").setAttribute("aria-label", enabled ? "Mute" : "Unmute");
   find("#sound use").setAttribute("href", enabled ? "#soundon" : "#soundoff");
@@ -58,6 +77,7 @@ function updateButtons() {
   find("#start span").textContent = campaign
     ? "Continue · " + pad(campaign.stage + 1)
     : "Start run";
+  el("owned").textContent = closet.unlocked.size + " / " + armor.length;
   el("fresh").hidden = !campaign;
 }
 function cancel() {
@@ -72,20 +92,29 @@ function cancel() {
 }
 function set(next: Mode) {
   cancel();
+  if (mode === "title") returnTo = document.activeElement?.id || "start";
   mode = next;
   document.body.dataset.mode = next;
   const active = mode === "playing";
   el("titleScreen").hidden = mode !== "title" && mode !== "help";
+  el("titleScreen").inert = mode === "help";
+  document.getElementById("arcade-help")?.toggleAttribute("inert", mode !== "title");
+  el("showroom").hidden = mode !== "armory";
+  el("unlocked").hidden = true;
+  el("closePanel").hidden = mode !== "help";
+  delete el("panel").dataset.brief;
   el("hud").hidden = el("pause").hidden = !active;
-  el("panel").hidden = active || mode === "title" || mode === "clear";
+  el("panel").hidden = active || mode === "title" || mode === "clear" || mode === "armory";
   el("clear").hidden = mode !== "clear";
   if (!active) audio(false);
   updateButtons();
 }
 function home() {
-  if (campaign) assist = campaign.assist;
+  const back = mode === "help" || mode === "armory";
+  if (!back && campaign) assist = campaign.assist;
+  turn = undefined;
   set("title");
-  el("start").focus({ preventScroll: true });
+  el(back && document.getElementById(returnTo) ? returnTo : "start").focus({ preventScroll: true });
 }
 type Option = [string, () => void, string?, number?];
 function panel(mode: Mode, tag: string, name: string, text: string, options: Option[]) {
@@ -96,23 +125,18 @@ function panel(mode: Mode, tag: string, name: string, text: string, options: Opt
   const results = mode === "upgrade" || mode === "won" || mode === "lost";
   el("report").hidden = !results;
   if (results) {
+    const hits = f.damageTaken + (f.memory?.breaches ?? 0);
     const rank =
-      f.result === "lost"
-        ? "—"
-        : f.damageTaken === 0
-          ? "S"
-          : f.damageTaken <= 2
-            ? "A"
-            : f.damageTaken <= 4
-              ? "B"
-              : "C";
+      f.result === "lost" ? "—" : hits === 0 ? "S" : hits <= 2 ? "A" : hits <= 4 ? "B" : "C";
     el("report").innerHTML =
       "<strong>" +
       rank +
       "</strong><span>Time<b>" +
-      elapsed.toFixed(1) +
-      "s</b></span><span>Hits taken<b>" +
-      f.damageTaken +
+      (f.memory ? f.memory.time : elapsed).toFixed(1) +
+      "s</b></span><span>" +
+      (f.memory ? "Seals left" : "Hits taken") +
+      "<b>" +
+      (f.memory?.integrity ?? f.damageTaken) +
       "</b></span><span>Reversals<b>" +
       f.reversals +
       "</b></span>";
@@ -161,14 +185,15 @@ function resume() {
 function launch(j: Journey) {
   view ??= createGraphics(() => new View(canvas, over));
   saved = j;
-  if (!j.endless && !j.duel) {
+  if (!j.endless && !j.duel && !j.memory) {
     campaign = j;
     store.save();
   }
   f = new Fight(j, view.bounds);
   elapsed = menuTime = 0;
   document.body.dataset.stage = String(j.stage % 5);
-  view.reset(j.stage);
+  view.outfit(closet.equipped);
+  view.reset(j.memory ? -1 : j.stage);
   resume();
   gong(false);
   el("level").textContent = title(j);
@@ -219,11 +244,13 @@ function celebrate() {
   audio(enabled);
   gong(true);
   finishing = 0;
-  find("#clear span").textContent = f.run.endless
-    ? "Sector clear"
-    : f.run.stage === 4
-      ? "System offline"
-      : "Trial " + pad(f.run.stage + 1) + " clear";
+  find("#clear span").textContent = f.memory
+    ? "Memory secured"
+    : f.run.endless
+      ? "Sector clear"
+      : f.run.stage === 4
+        ? "System offline"
+        : "Trial " + pad(f.run.stage + 1) + " clear";
   view!.emit({ kind: "kill", x: f.hero.x, z: f.hero.z, size: 1.65, angle: 0 });
 }
 function pause() {
@@ -242,7 +269,7 @@ function pause() {
       " Burst clears enemy fire and violet replays. Time your dash to reverse a red replay.",
     [
       ["Resume", resume],
-      ["Retry trial", retry],
+      [f.memory ? "Retry" : "Retry trial", retry],
       ["Title screen", home],
     ],
   );
@@ -256,13 +283,39 @@ function finish() {
       " kills &nbsp; / &nbsp; " +
       j.high +
       " best chain";
-  if (!j.duel && record < j.score) {
+  if (!j.duel && !j.memory && record < j.score) {
     record = j.score;
     try {
       localStorage.setItem("cot:arcadeRecord", String(record));
     } catch {}
   }
-  if (f.result === "lost") {
+  if (f.memory) {
+    const won = f.result === "clear";
+    const name = won ? "Memory secured" : f.memory.integrity ? "Signal lost" : "Crane lost";
+    const hint = won
+      ? (f.memory.integrity * 750).toLocaleString() + " pts for intact seals"
+      : "Stop attackers before they reach the crane. Dash when the ring flashes white to reverse a red cut.";
+    let best = "";
+    try {
+      const k = memoryKey(j.seed, j.assist);
+      const prior = Number(localStorage.getItem(k)) || 0;
+      if (won && j.score > prior) localStorage.setItem(k, String(j.score));
+      if (won || prior)
+        best =
+          (won ? " · " : " ") +
+          (won && j.score > prior ? "New daily best" : "Daily best " + prior.toLocaleString());
+    } catch {}
+    panel(
+      won ? "won" : "lost",
+      "Last Memory  /  " + (j.assist ? "Story" : "Standard"),
+      name,
+      "<p>" + hint + best + "</p>" + stats,
+      [
+        [won ? "Play again" : "Retry", retry],
+        ["Title screen", home],
+      ],
+    );
+  } else if (f.result === "lost") {
     const hint = f.copy
       ? "Dash when the ring flashes white to reverse a replay. Red replays resist Burst."
       : touch
@@ -331,9 +384,109 @@ function finish() {
       choices,
     );
   }
+  if (f.result === "clear") {
+    const reward = closet.earn(j);
+    if (reward) {
+      el("unlocked").textContent = "Armor unlocked  /  " + reward;
+      el("unlocked").hidden = false;
+    }
+  }
   audio(enabled);
   if (f.result === "lost") gong(false);
 }
+function memoryKey(seed: number, story: boolean) {
+  return "cot:memory:" + seed + (story ? ":story" : ":standard");
+}
+el("memory").onclick = () => {
+  const seed = daySeed();
+  let best = 0;
+  try {
+    best = Number(localStorage.getItem(memoryKey(seed, assist)));
+  } catch {}
+  panel(
+    "help",
+    "Daily defense  /  " + (assist ? "Story" : "Standard"),
+    "Last Memory",
+    "<p>Guard the golden crane for <b>60 seconds</b>. Cut down the invaders before they break its seals.</p>" +
+      "<p>Cross the crane and the AI will replay your cut through it. Burst can’t erase red trails. Stay on the trail and <b>dash when the ring flashes white</b> to save the crane and earn 1,000 points.</p>" +
+      "<p>" +
+      (best ? "Best today  /  " + best.toLocaleString() + "  ·  " : "") +
+      "New attack pattern at midnight UTC.</p>",
+    [
+      ["Defend", () => launch({ ...start(assist, false, seed), stage: 2, memory: true })],
+      ["Back", home],
+    ],
+  );
+  el("panel").dataset.brief = "crane";
+  el("panel").style.setProperty("--grove", "url(" + grove + ")");
+};
+el("closePanel").onclick = home;
+const swatches = armor.map((a, i) => {
+  const b = document.createElement("button");
+  b.setAttribute("aria-label", a.name);
+  b.style.setProperty("--trim", "#" + a.trim.toString(16).padStart(6, "0"));
+  b.style.setProperty("--shell", "#" + a.shell.toString(16).padStart(6, "0"));
+  b.onclick = () => preview(i, true);
+  el("swatches").append(b);
+  return b;
+});
+function preview(n: number, focus = false) {
+  suit = n;
+  const a = armor[n],
+    locked = !closet.unlocked.has(n),
+    worn = closet.equipped === n;
+  view!.outfit(n);
+  view!.reset(a.region);
+  write("suitName", a.name);
+  write("armCount", closet.unlocked.size + " / " + armor.length + " unlocked");
+  write(
+    "requirement",
+    locked ? a.goal : worn ? "Equipped for every mode." : "Available in every mode.",
+  );
+  const equip = find<HTMLButtonElement>("#equip");
+  equip.disabled = worn || locked;
+  equip.textContent = locked ? "Locked" : worn ? "Equipped" : "Equip";
+  swatches.forEach((b, i) => {
+    b.classList.toggle("locked", !closet.unlocked.has(i));
+    b.classList.toggle("worn", closet.equipped === i);
+    if (n === i) b.setAttribute("aria-describedby", "requirement");
+    else b.removeAttribute("aria-describedby");
+    b.setAttribute("aria-pressed", String(n === i));
+    b.setAttribute(
+      "aria-label",
+      armor[i].name +
+        (closet.equipped === i ? " equipped" : closet.unlocked.has(i) ? "" : " locked"),
+    );
+  });
+  if (focus) swatches[n].focus({ preventScroll: true });
+}
+el("armory").onclick = () => {
+  view ??= createGraphics(() => new View(canvas, over));
+  set("armory");
+  yaw = -0.37;
+  menuTime = 0;
+  if (touch) write("rotate", "Drag to turn");
+  preview(closet.equipped, true);
+};
+el("equip").onclick = () => {
+  closet.equip(suit);
+  preview(suit, true);
+};
+el("leave").onclick = home;
+const room = el("showroom");
+room.onpointerdown = (e) => {
+  if (turn || e.button || (e.target as Element).closest("button")) return;
+  turn = { id: e.pointerId, x: e.clientX };
+  room.setPointerCapture(e.pointerId);
+};
+room.onpointermove = (e) => {
+  if (turn?.id !== e.pointerId) return;
+  yaw += (e.clientX - turn.x) * 0.013;
+  turn.x = e.clientX;
+};
+room.onlostpointercapture = (e) => {
+  if (turn?.id === e.pointerId) turn = undefined;
+};
 el("start").onclick = play;
 el("endless").onclick = endless;
 el("duel").onclick = duel;
@@ -346,7 +499,7 @@ el("guide").onclick = () =>
     "<p><b>Chain.</b> Hold to slow time. Draw through enemies and release to cut them in order. On a keyboard, hold Space to mark, aim with WASD or arrows and release to slash.</p>" +
       "<p><b>Evade.</b> Dash with Shift or tap empty ground. Leave the violet trail before the AI replays your cut. Dash as the ring flashes white to reverse it for two links. Vary your escape so it can’t predict you.</p>" +
       "<p><b>Burst.</b> Each extra target in a cut adds a link. Tap Burst, right-click or press E to clear fire and echoes. Red replays resist Burst. Destroy both Mirrors to disable the Architect’s shield.</p>" +
-      "<p>Story difficulty gives extra health and slower enemies. Pause with P or Esc. M toggles sound. Endless and the timed Boss duel keep your campaign save intact.</p>",
+      "<p>Story difficulty gives extra health and slower enemies. Pause with P or Esc. M toggles sound. Endless, Boss Duel and Last Memory keep your campaign save intact.</p>",
     [
       ["Back", home],
       [campaign ? "Continue" : "Start run", play],
@@ -375,25 +528,43 @@ el("fullscreen").onclick = () => {
   ).catch(() => {});
 };
 function burst() {
-  if (mode !== "playing" || f.run.charge < f.cost || f.dash) return;
+  if (mode !== "playing" || f.dash) return;
+  if (f.run.charge < f.cost) {
+    const n = f.cost - f.run.charge;
+    f.say("Burst needs " + n + " more link" + (n === 1 ? "" : "s"));
+    return;
+  }
   drag = undefined;
   keyboard = false;
   f.burst();
 }
-el("burst").onclick = burst;
+function actionButton(id: string, action: () => void) {
+  const b = el(id);
+  b.onpointerdown = (e) => {
+    if (!e.button) {
+      e.preventDefault();
+      action();
+    }
+  };
+  b.onclick = (e) => {
+    if (!e.detail) action();
+  };
+}
+actionButton("burst", burst);
 function dash() {
   if (mode !== "playing" || f.dash) return;
-  drag = undefined;
-  keyboard = false;
   const dir = direction(),
     h = f.hero;
   if (!dir.x && !dir.z) {
     dir.x = h.x > 0 ? -1 : 1;
     dir.z = h.z > 0 ? -1 : 1;
   }
-  f.evade({ x: h.x + dir.x * 4, z: h.z + dir.z * 4 });
+  if (f.evade({ x: h.x + dir.x * 4, z: h.z + dir.z * 4 })) {
+    drag = undefined;
+    keyboard = false;
+  }
 }
-el("evade").onclick = dash;
+actionButton("evade", dash);
 function bar(id: string, n: number, max: number) {
   const box = el(id);
   if (box.dataset.amount === n + "/" + max) return;
@@ -427,18 +598,30 @@ function render(dt: number) {
   el("burst").classList.toggle("ready", ready);
   el("burst").setAttribute(
     "aria-label",
-    ready ? "Burst ready" : "Burst needs " + (f.cost - j.charge) + " more hits",
+    ready ? "Burst ready" : "Burst needs " + (f.cost - j.charge) + " more links",
   );
   write(
     "wave",
-    j.duel
-      ? elapsed.toFixed(1) + " s"
-      : f.arrivals && !f.units.length
-        ? "Incoming"
-        : "Wave " + f.wave + " / " + f.waves.length,
+    f.memory
+      ? Math.floor(Math.ceil(f.memory.remaining) / 60) +
+          ":" +
+          pad(Math.ceil(f.memory.remaining) % 60)
+      : j.duel
+        ? elapsed.toFixed(1) + " s"
+        : f.arrivals && !f.units.length
+          ? "Incoming"
+          : "Wave " + f.wave + " / " + f.waves.length,
   );
+  el("core").hidden = !f.memory;
+  if (f.memory) {
+    const core = f.memory;
+    write("coreLife", "◆".repeat(core.integrity) + "◇".repeat(core.max - core.integrity));
+    el("core").setAttribute("aria-label", "Crane seals " + core.integrity + " of " + core.max);
+    el("core").classList.toggle("risk", core.damaged > 0 || f.risking || !!f.threat);
+  }
   write("cost", j.charge + "/8");
-  const primed = f.echoes.some((e) => !e.fired && e.delay - e.time < 0.27 && f.inPath(e, f.hero));
+  const primed = f.echoes.some((e) => f.canReverse(e));
+  if (primed && !el("evade").classList.contains("primed")) reverseCue();
   el("evade").classList.toggle("primed", primed);
   find("#evade span").textContent = primed ? "Reverse" : "Dash";
   write(
@@ -464,47 +647,51 @@ function render(dt: number) {
     }
     el("combo").style.setProperty("--chain", (f.chainTime / 2.5) * 100 + "%");
   }
-  const intro = j.endless
-    ? "Dodge your violet replay. Burst to clear the roof."
-    : chapters[j.stage].intro;
-  const count = f.marks.length,
-    available = Math.min(f.units.length, f.capacity);
-  const marked =
-    count === available
-      ? count === f.units.length
-        ? "All marked"
-        : "Chain full"
-      : count + " / " + available + " marked";
-  write(
-    "hint",
-    f.messageTime
-      ? f.message
-      : f.focus && available
-        ? count
-          ? marked + "   ·   Release to cut"
-          : "Sweep across enemies"
-        : f.dash
-          ? ""
-          : !j.kills && !j.endless && !j.duel && !j.stage
-            ? touch
-              ? "Swipe across enemies. Lift to cut."
-              : "Drag across enemies or hold Space. Release to cut."
-            : f.shielded
-              ? "Destroy the pink Mirrors to break the shield."
-              : f.time < 4.5 && (j.stage !== 0 || j.endless)
-                ? intro
-                : !j.stage && ready
-                  ? touch
-                    ? "Tap Burst to blast nearby enemies."
-                    : "Burst charged. Tap Burst or press E."
-                  : !j.stage && f.wave === 2
-                    ? "Each extra target charges Burst."
-                    : !j.stage && f.wave === 3
-                      ? touch
-                        ? "Tap empty ground to dash."
-                        : "Tap empty ground or press Shift to dash."
-                      : "",
-  );
+  write("hint", combatHint(ready));
+}
+
+function combatHint(ready: boolean) {
+  const j = f.run,
+    threat = f.threat;
+  if (threat) {
+    if (f.canReverse(threat)) return touch ? "Tap Reverse now!" : "Press Shift now!";
+    if (!f.inPath(threat, f.hero)) return "Return to the red trail!";
+    return "Stay on red. Wait for white.";
+  }
+  if (f.focus && f.units.length) {
+    if (f.risking) return "Red route · Reverse after cutting";
+    const count = f.marks.length,
+      available = Math.min(f.units.length, f.capacity);
+    if (!count) return "Sweep across enemies";
+    if (touch && innerWidth < 440) return count + " marked · Lift to cut";
+    const marked =
+      count < available
+        ? count + " / " + available + " marked"
+        : count === f.units.length
+          ? "All marked"
+          : "Chain full";
+    return marked + "   ·   Release to cut";
+  }
+  if (f.messageTime) return f.message;
+  if (f.dash) return "";
+  if (!j.kills && !j.endless && !j.duel && (!j.stage || j.memory)) {
+    return touch
+      ? "Swipe across enemies. Lift to cut."
+      : "Drag across enemies or hold Space. Release to cut.";
+  }
+  if (f.shielded) return "Destroy the pink Mirrors to break the shield.";
+  if (f.time < 4.5 && (j.stage || j.endless)) {
+    if (j.memory) return "Stop the attackers. Protect the crane.";
+    return j.endless
+      ? "Dodge your violet replay. Burst to clear the roof."
+      : chapters[j.stage].intro;
+  }
+  if (j.stage) return "";
+  if (f.wave === 3)
+    return touch ? "Tap empty ground to dash." : "Tap empty ground or press Shift to dash.";
+  if (ready)
+    return touch ? "Tap Burst to blast nearby enemies." : "Burst charged. Tap Burst or press E.";
+  return f.wave === 2 ? "Each extra target charges Burst." : "";
 }
 function direction() {
   const key = (a: string, b: string) => Number(pressed.has(a) || pressed.has(b));
@@ -550,7 +737,13 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (e.code === "Escape" || e.code === "KeyP") {
-    if (!e.repeat) mode === "help" ? home() : pause();
+    if (!e.repeat) mode === "help" || mode === "armory" ? home() : pause();
+    return;
+  }
+  if (mode === "armory" && ["ArrowLeft", "ArrowRight"].includes(e.code)) {
+    e.preventDefault();
+    if (!e.repeat)
+      preview((suit + (e.code === "ArrowRight" ? 1 : -1) + armor.length) % armor.length, true);
     return;
   }
   if (mode !== "playing") {
@@ -598,8 +791,11 @@ function resize() {
   rain.height = innerHeight;
   if (view) {
     view.resize();
-    f.resize(view.bounds);
-    view.draw(f, 0);
+    if (mode === "armory") view.reset(armor[suit].region);
+    else if (f) {
+      f.resize(view.bounds);
+      view.draw(f, 0);
+    }
   }
 }
 function weather(now: number) {
@@ -608,7 +804,16 @@ function weather(now: number) {
     h = rain.height,
     t = now / 1000;
   ink.clearRect(0, 0, w, h);
-  const region = mode === "title" || mode === "help" ? 0 : f.run.stage % 5;
+  const region =
+    mode === "title" || mode === "help"
+      ? 0
+      : mode === "armory"
+        ? armor[suit].region === -1
+          ? 4
+          : armor[suit].region
+        : f.memory
+          ? 4
+          : f.run.stage % 5;
   if (region) {
     // Snow, cherry petals, embers, then suspended gold dust.
     const count = [0, 132, 68, 119, 86][region];
@@ -659,6 +864,11 @@ function frame(now: number) {
   const dt = Math.min(0.085, Math.max(0, (now - last) / 1000));
   last = now;
   weather(now);
+  if (mode === "armory") {
+    menuTime += dt;
+    view!.exhibit(still ? 0 : menuTime, dt, yaw);
+    return;
+  }
   if ((mode === "upgrade" || mode === "won") && !still) {
     finishing += dt;
     if ((menuTime += dt) > 0.045) {
@@ -687,7 +897,7 @@ function frame(now: number) {
     drag = undefined;
     keyboard = false;
   }
-  music(!!f.focus, !!f.boss, f.run.stage, f.secondPhase);
+  music(!!f.focus, !!f.boss, f.memory ? -1 : f.run.stage, f.secondPhase);
   render(dt);
   if (f.result === "clear") celebrate();
   if (f.result === "lost") finish();

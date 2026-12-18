@@ -1,3 +1,5 @@
+import { armor } from "./armor.ts";
+import { Crane, Phantom, turn } from "./spectral.ts";
 import { Scarf, SwordTrail, Shards } from "./motion.ts";
 import * as T from "three";
 import { Fight, clamp, nearLine, type Point, type Unit, type Effect } from "./combat.ts";
@@ -12,8 +14,8 @@ const plane = new T.Plane(new T.Vector3(0, 1, 0));
 const ray = new T.Raycaster();
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const scale = (u: Unit) => (u.kind === "god" ? 1.72 : u.kind === "guard" ? 1.22 : 1);
-function actor(kind: Model["kind"]) {
-  const rig = model(kind);
+function actor(kind: Model["kind"], style = 0) {
+  const rig = model(kind, style);
   const group = new T.Group();
   const shadow = new T.Mesh(
     new T.PlaneGeometry(3.25, 3.6),
@@ -27,7 +29,11 @@ function actor(kind: Model["kind"]) {
   );
   shadow.rotation.x = -PI / 2;
   shadow.position.set(0.06, 0.024, 0.18);
-  const light = glow(kind === "hero" ? 0xff1c00 : kind === "guard" ? 0xff8a13 : 0x00bfff, 2.1, 0.6);
+  const light = glow(
+    kind === "hero" ? armor[style].trim : kind === "guard" ? 0xff8a13 : 0x00bfff,
+    2.1,
+    0.6,
+  );
   light.position.y = 0.12;
   group.add(rig.root, shadow, light);
   return { rig, group, light };
@@ -60,6 +66,51 @@ export class View {
   camera = new T.PerspectiveCamera(35, 1, 0.15, 100);
   aim = new T.Vector3();
   hero = actor("hero");
+  style = 0;
+  suits = new Map([[0, this.hero]]);
+  outfit(n: number) {
+    this.style = n;
+    if (!this.suits.has(n)) this.suits.set(n, actor("hero", n));
+    this.roof.scene.remove(this.hero.group);
+    this.hero = this.suits.get(n)!;
+    for (const ghost of this.ghosts) ghost.wear(n);
+    this.roof.scene.add(this.hero.group);
+    this.trail.color.setHex(armor[n].trim);
+    for (const [k, t] of this.scarf.tails.entries()) {
+      const mat = t.mesh.material as T.MeshPhongMaterial;
+      mat.color.setHex(armor[n].silk).multiplyScalar(k ? 0.65 : 1);
+      mat.emissive.copy(mat.color).multiplyScalar(0.09);
+    }
+    this.scarf.clear();
+  }
+  exhibit(time: number, dt: number, yaw: number) {
+    this.canvas.getContext("2d")!.clearRect(0, 0, this.width, this.height);
+    if (this.crane) this.crane.root.visible = false;
+    const wide = this.camera.aspect > 1.09;
+    const compact = clamp((820 - this.height) / 250, 0, 1);
+    const frameHeight = 5.85 + compact * 1.55;
+    const distance = frameHeight / (2 * Math.tan((this.camera.fov * PI) / 360));
+    this.aim.set(wide ? -1.22 : 0, wide ? 1.27 : 0.47 - compact * 0.34, 0);
+    this.camera.position.set(
+      this.aim.x,
+      wide ? 1.92 : 1.28,
+      wide ? 5.6 : Math.max(distance, 2.74 / this.camera.aspect),
+    );
+    this.camera.lookAt(this.aim);
+    this.hero.group.position.set(0, 0, 0);
+    this.hero.group.rotation.y = yaw;
+    this.hero.light.material.opacity = 0.6;
+    pose(this.hero.rig, { step: 0, time, run: 0, wind: 0.17, victory: 1 });
+    this.scarf.update(this.hero.rig, time, dt);
+    this.trail.mesh.visible = false;
+    this.fx(0);
+    this.shards.update(0);
+    this.roof.render(this.renderer, this.camera, this.aim, time);
+  }
+  crane?: Crane;
+  ghosts: Phantom[] = [];
+  previousCut = 0;
+  falling: { actor: ReturnType<typeof actor>; age: number; dx: number; dz: number }[] = [];
   actors = new Map<number, ReturnType<typeof actor>>();
   pool: ReturnType<typeof actor>[] = [];
   scarf = new Scarf();
@@ -140,6 +191,15 @@ export class View {
   }
   reset(stage: number) {
     this.shards.chips = [];
+    this.previousCut = 0;
+    this.walk = this.lastStep = 0;
+    this.clearFallen(10);
+    for (const ghost of this.ghosts) ghost.rig.root.visible = false;
+    if (stage === -1 && !this.crane) {
+      this.crane = new Crane();
+      this.roof.scene.add(this.crane.root);
+    }
+    if (this.crane) this.crane.root.visible = stage === -1;
     this.roof.region(stage, this.bounds, this.camera.aspect);
     for (const [id, a] of this.actors) this.recycle(id, a);
     this.scarf.clear();
@@ -152,6 +212,26 @@ export class View {
     this.roof.scene.remove(a.group);
     this.pool.push(a);
     this.actors.delete(id);
+  }
+  clearFallen(dt: number) {
+    this.falling = this.falling.filter((o) => {
+      const a = o.actor;
+      o.age += dt;
+      const t = o.age / 0.245;
+      if (t >= 1) {
+        this.roof.scene.remove(a.group);
+        a.group.rotation.set(0, 0, 0);
+        this.pool.push(a);
+        return false;
+      }
+      a.group.position.x += o.dx * dt * 2.95;
+      a.group.position.z += o.dz * dt * 2.95;
+      a.group.position.y = 0.23 * Math.sin(t * PI);
+      a.group.rotation.x = -t * 1.3;
+      a.group.rotation.z = t * 0.47;
+      a.rig.root.scale.setScalar(1 - t * t);
+      return true;
+    });
   }
   screen(p: Point, y = 0) {
     vec.set(p.x, y, p.z).project(this.camera);
@@ -189,12 +269,17 @@ export class View {
     const { kind, size, x, z } = e;
     if (kind === "mark") return;
     const attack = kind === "impact" || kind === "kill" || kind === "armor";
-    const pulse = kind === "pulse" || kind === "shatter" || kind === "reverse";
+    const pulse =
+      kind === "pulse" ||
+      kind === "shatter" ||
+      kind === "reverse" ||
+      kind === "breach" ||
+      kind === "saved";
     if (kind === "kill" || kind === "armor" || kind === "shatter") this.shards.scatter(x, z, size);
     const spawn = kind === "spawn";
     const cyan = kind === "fire" || spawn;
     const col =
-      kind === "reverse"
+      kind === "reverse" || kind === "saved"
         ? 0xffe858
         : kind === "shatter"
           ? 0xff3050
@@ -319,13 +404,21 @@ export class View {
     this.camera.updateMatrixWorld();
     this.hero.group.position.set(h.x, 0, h.z);
     const to = -0.38 + Math.min(1.7, finish) * 0.235 - 0.54;
-    const turn = Math.atan2(Math.sin(to - h.face), Math.cos(to - h.face));
-    this.hero.group.rotation.y = h.face + turn * (1 - Math.pow(1 - clamp(finish / 0.83, 0, 1), 3));
+    const finishTurn = Math.atan2(Math.sin(to - h.face), Math.cos(to - h.face));
+    this.hero.group.rotation.y =
+      h.face + finishTurn * (1 - Math.pow(1 - clamp(finish / 0.83, 0, 1), 3));
     this.hero.light.material.opacity = h.inv > 0 ? 1.3 : 0.5;
     this.walk += ((this.lastStep === h.step ? 0 : 1) - this.walk) * Math.min(1, dt * 17);
     this.lastStep = h.step;
     const stroke = f.dash ? Math.max(0.001, f.dash.time / f.dash.length) : 0;
-    const active = !!f.dash?.id;
+    const hold = !!f.hitstop && !!h.cut && f.dash?.time === 0;
+    const active = !!f.dash?.id && !hold;
+    if (active && f.strikes > 0 && stroke < 0.48)
+      this.hero.group.rotation.y = turn(f.impactHeading, h.face, stroke / 0.48);
+    if (active && this.previousCut !== f.lastCut) {
+      this.trail.history = [];
+      this.previousCut = f.lastCut;
+    }
     pose(this.hero.rig, {
       step: h.step,
       time: f.time + finish,
@@ -340,7 +433,29 @@ export class View {
     });
     this.scarf.update(this.hero.rig, f.time + finish, dt);
     this.trail.update(this.hero.rig, dt, !finish && (active || h.cut > 0.085));
-    for (const [id, a] of this.actors) if (!f.units.some((u) => u.id === id)) this.recycle(id, a);
+    this.clearFallen(dt);
+    for (const [id, a] of this.actors)
+      if (!f.units.some((u) => u.id === id)) {
+        if (reduce || finish) this.recycle(id, a);
+        else {
+          this.actors.delete(id);
+          this.falling.push({ actor: a, age: 0, dx: Math.sin(h.face), dz: Math.cos(h.face) });
+        }
+      }
+    let shown = 0;
+    for (const e of f.echoes) {
+      if (reduce || e.delay - e.time > 0.5 || finish) continue;
+      if (!this.ghosts[shown]) {
+        const ghost = new Phantom();
+        ghost.wear(this.style);
+        this.roof.scene.add(ghost.rig.root);
+        this.ghosts.push(ghost);
+      }
+      this.ghosts[shown++].show(e);
+    }
+    for (let i = shown; i < this.ghosts.length; i++) this.ghosts[i].rig.root.visible = false;
+    if (f.memory && this.crane)
+      this.crane.update(f.time + finish, f.risking || !!f.threat, f.memory.damaged, finish);
     for (const u of f.units) {
       let a = this.actors.get(u.id);
       if (!a) {
@@ -350,11 +465,7 @@ export class View {
         this.roof.scene.add(a.group);
       }
       const { group, rig, light } = a;
-      const back =
-        u.kind === "blade" || u.kind === "guard" || u.kind === "mirror"
-          ? Math.max(0, (u.swing - 0.147) / 0.163) ** 2
-          : 0;
-      group.position.set(u.x + (u.launch.x - u.x) * back, 0, u.z + (u.launch.z - u.z) * back);
+      group.position.set(u.x, 0, u.z);
       group.rotation.y = u.face;
       group.scale.setScalar(scale(u));
       rig.root.scale.setScalar(0.15 + 0.85 * (1 - Math.pow(1 - clamp(u.age * 4, 0, 1), 3)));
@@ -364,7 +475,7 @@ export class View {
         step: u.step,
         time: f.time,
         run: u.wind || u.swing ? 0 : 0.78,
-        wind: u.wind ? 1 - u.wind * 0.87 : 0,
+        wind: u.breach !== undefined ? clamp(1 - u.breach, 0, 1) : u.wind ? 1 - u.wind * 0.87 : 0,
         attack: u.swing > 0.147 ? 1 - (u.swing - 0.147) / 0.163 : 0,
         recovery: u.swing / 0.31,
         hit: u.hit / 0.32,

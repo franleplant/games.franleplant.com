@@ -58,18 +58,20 @@ export class Scarf {
 
 // A history of two blade sockets forms a continuous, tapering sheet in world space.
 export class SwordTrail {
+  color = new T.Color(0xff3316);
   mesh = strip(
     new T.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       blending: T.AdditiveBlending,
+      uniforms: { hue: { value: this.color } },
       side: T.DoubleSide,
       vertexShader: `varying vec2 v; void main(){v=uv; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.0);}`,
-      fragmentShader: `varying vec2 v;
+      fragmentShader: `varying vec2 v; uniform vec3 hue;
     void main(){
       float rim=smoothstep(.87,.984,v.x);
       float streak=.42+.15*cos(v.x*48.0)+.07*sin(v.x*149.);
-      gl_FragColor=vec4(mix(vec3(1.,.118,.015),vec3(1.,.9,.67),rim),v.y*v.y*(rim+streak*v.x));}`,
+      gl_FragColor=vec4(mix(hue,vec3(1.,.9,.67),rim),v.y*v.y*(rim+streak*v.x));}`,
     }),
   );
   history: { a: T.Vector3; b: T.Vector3; age: number }[] = [];

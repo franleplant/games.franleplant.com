@@ -1,3 +1,4 @@
+import { origin, radius } from "./memory.ts";
 import type { View } from "./view.ts";
 import { type Fight, type Point, clamp } from "./combat.ts";
 
@@ -62,13 +63,24 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     }
   }
   c.globalAlpha = 1;
+  const threat = f.threat;
+  const cue =
+    threat ?? f.echoes.find((e) => !e.harmless && !e.fired && !e.counter && f.inPath(e, f.hero));
   for (const echo of f.echoes) {
     const t = clamp(echo.time / echo.delay, 0, 1);
     const path = echo.path.map((p) => v.screen(p, 0.12));
     const last = path.at(-1)!;
+    if (echo.harmless) {
+      line(path, "#88ddff53", 2);
+      continue;
+    }
     c.globalAlpha = echo.fired ? clamp(1 - (echo.time - echo.delay) / 0.32, 0, 1) : 1;
-    line(path, echo.sealed ? "#fc1e395a" : "#ab3eff4f", px * 1.36);
-    line(path, echo.fired ? "white" : echo.sealed ? "#ff283f" : "#c578fa", echo.fired ? 7 : 2);
+    line(path, echo.counter ? "#ffb82780" : echo.sealed ? "#fc1e395a" : "#ab3eff4f", px * 1.36);
+    line(
+      path,
+      echo.counter ? "#ffdf70" : echo.fired ? "white" : echo.sealed ? "#ff283f" : "#c578fa",
+      echo.fired ? 7 : 2,
+    );
     c.setLineDash([8, 16]);
     c.lineDashOffset = -echo.time * 118;
     line(path, "#fff0ff", 2);
@@ -81,18 +93,24 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       c.setLineDash([]);
       label("PREDICTED", end, "#ffaddf", 12);
     }
-    if (!echo.fired) {
-      const now = echo.delay - echo.time <= 0.27;
+    if (!echo.fired && !echo.counter) {
+      const now = f.canReverse(echo);
       ring(
         last,
         px * (1.74 - t),
         now ? "#fff7ce" : echo.sealed ? "#ff3a50" : "#df91ff",
         now ? 6 : 3,
       );
-      if (f.inPath(echo, f.hero))
+      if (cue === echo)
         label(
-          now ? "DASH!" : "EVADE",
-          { x: clamp(hero.x, 33, w - 33), z: Math.min(h - 88, hero.z + px * 1.29 + 16) },
+          now
+            ? "DASH NOW"
+            : echo.crossing
+              ? f.inPath(echo, f.hero)
+                ? "WAIT FOR WHITE"
+                : "RETURN TO RED"
+              : "EVADE",
+          { x: clamp(hero.x, 65, w - 65), z: Math.min(h - 88, hero.z + px * 1.29 + 16) },
           now ? "#fff6a6" : echo.sealed ? "#ff8899" : "#f5baff",
           14,
         );
@@ -109,6 +127,18 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     const p = v.center(u),
       s = v.pixels(u);
     const r = s * (u.kind === "god" ? 1.67 : u.kind === "guard" ? 1.19 : 1);
+    if (u.breach !== undefined) {
+      const q = v.screen(u, 0.06),
+        core = v.screen(origin, 0.06);
+      const tint = u.breach < 1.45 ? "#ff4552" : "#ffd675";
+      const b = Math.min(0.93, radius / Math.max(0.001, Math.hypot(u.x, u.z)));
+      const end = { x: q.x + (core.x - q.x) * (1 - b), z: q.z + (core.z - q.z) * (1 - b) };
+      c.setLineDash([4, 9]);
+      c.lineDashOffset = -f.time * 46;
+      line([q, end], tint + "a8", 1.5);
+      c.setLineDash([]);
+      if (u.breach < 1.65) ring(p, r, tint, 2.5, 1 - u.breach / 1.65);
+    }
     if (u.wind > 0) {
       if (u.kind === "god" || u.kind === "eye") {
         for (const ray of f.volley(u)) {
@@ -186,8 +216,19 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   if (marks.length || f.focus) {
     const path = [hero, ...marks.map((u) => v.center(u))];
     if (f.focus && pointer) path.push(pointer);
-    line(path, "#fc311693", 6);
+    line(path, f.memory ? "#ffba337e" : "#fc311693", 6);
     line(path, "#fff5e9", 1.65);
+    if (f.memory) {
+      const chain = [f.hero, ...marks];
+      for (let i = 1; i < chain.length; i++)
+        if (f.crosses([chain[i - 1], chain[i]])) {
+          const warning = path.slice(i - 1, i + 1);
+          line(warning, "#ff1246bb", 8);
+          c.setLineDash([4, 7]);
+          line(warning, "#ffebbe", 2);
+          c.setLineDash([]);
+        }
+    }
     marks.forEach((u, i) => {
       const p = v.center(u);
       const r = Math.max(20, v.pixels(u) * (u.kind === "god" ? 1.57 : 1));
@@ -202,6 +243,10 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         ring(p, r + 7, "#ffb441", 2);
       label(String(i + 1 + f.strikes * Number(!!f.dash)), { x: p.x, z: p.z - r }, "white", 15);
     });
+  }
+  if (f.memory && (f.risking || threat)) {
+    const p = v.screen(origin, 1.7);
+    label("AT RISK", { x: p.x, z: p.z - 11 }, "#ffe3bd", 12);
   }
   c.globalCompositeOperation = "lighter";
   for (const b of f.bolts) {

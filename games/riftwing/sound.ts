@@ -1,0 +1,65 @@
+import { gameAudio, gameOutput, releaseGameAudio } from "../../src/audio-session.ts";
+import { F } from "./sim.ts";
+
+export class Sound {
+  ctx?: AudioContext;
+  hum?: OscillatorNode;
+  muted = false;
+  stop() {
+    this.hum?.stop();
+    this.hum = undefined;
+    this.ctx = undefined;
+    releaseGameAudio();
+  }
+  start() {
+    if (this.muted || this.hum) return;
+    const ctx = (this.ctx = gameAudio());
+    if (!ctx) return;
+    const gain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 260;
+    gain.gain.value = 0.071;
+    this.hum = ctx.createOscillator();
+    this.hum.type = "sawtooth";
+    this.hum.frequency.value = 54;
+    this.hum.connect(filter).connect(gain).connect(gameOutput(ctx));
+    this.hum.start();
+    this.tone(85, 355, 0.61, 0.12);
+  }
+  tone(hz: number, end: number, seconds: number, level: number) {
+    const c = this.ctx;
+    if (!c) return;
+    const osc = c.createOscillator(),
+      amp = c.createGain(),
+      now = c.currentTime;
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(hz, now);
+    osc.frequency.exponentialRampToValueAtTime(end, now + seconds);
+    amp.gain.setValueAtTime(0.001, now);
+    amp.gain.exponentialRampToValueAtTime(level, now + 0.009);
+    amp.gain.exponentialRampToValueAtTime(0.001, now + seconds);
+    osc.connect(amp).connect(gameOutput(c));
+    osc.start();
+    osc.stop(now + seconds);
+  }
+  update(f: Int32Array) {
+    if (!this.hum || !this.ctx) return;
+    const t = f[F.tick];
+    if (t % 4 === 0)
+      this.hum.frequency.setTargetAtTime(
+        45 + Math.abs(f[F.vx]) * 0.41 + f[F.vy] * 0.24,
+        this.ctx.currentTime,
+        0.09,
+      );
+    if (t % 9 === 0 && f[F.locked]) this.tone(940, 140, 0.12, 0.08);
+    if (t % 18 === 0)
+      this.tone([82, 82, 123, 110, 73, 73, 110, 98][Math.floor(t / 36) % 8], 63, 0.29, 0.09);
+    if (f[F.pulse] === 72) this.tone(90, 1490, 0.77, 0.27);
+    if (f[F.shield] === 90) this.tone(243, 24, 0.57, 0.4);
+    if (f[F.transition] === 112) {
+      this.tone(182, 25, 1.59, 0.56);
+      this.tone(630, 45, 0.95, 0.22);
+    }
+  }
+}

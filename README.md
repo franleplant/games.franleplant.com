@@ -33,6 +33,7 @@ All four campaigns support keyboard, pointer and touch controls. Progress stays 
 
 ## Other 3D games
 
+- [Riftwing](https://games.franleplant.com/riftwing/) sends you after three carriers over the Ember Strait. Choose Benchmark to compare Rust/WebAssembly and JavaScript on the same flight with up to 1,048,576 drones. See the [Riftwing development notes](games/riftwing/README.md) for the build and measurement details.
 - [Wake Riot](https://games.franleplant.com/wake-riot/) pits you against six powerboats on nine coastal circuits. Jump across a wake, fire turbo as your bow drops and replay the landing from three angles. Time Trial and Daily Tide save your best ghost.
 - [Cinderwake](https://games.franleplant.com/cinderwake/) follows a sword-wielding fox through three mountain regions. Break the seals, find the hidden foxes and choose your relics and vows. Pick Gentle for unlimited revivals or unlock Ascent by completing a pilgrimage.
 - [Trestle & Tide](https://games.franleplant.com/trestle-tide/) has 16 railway crossings, a daily dispatch and a free-build workshop. Test your bridge with heavy freight, then scrub through the crossing to see which beam failed first.
@@ -53,6 +54,7 @@ All four campaigns support keyboard, pointer and touch controls. Progress stays 
 
 | Game | Touch and pointer | Keyboard |
 | --- | --- | --- |
+| Riftwing | Drag to steer. Tap Pulse or right-click to clear incoming fire. | WASD or arrows steer, Space triggers Pulse, P pauses and M toggles sound. |
 | Chain of Thought | Tap a word per layer, then Run model. In Glitch Run, tap a replacement and choose Check fix. | Use arrows and Space or 1–3 for the next empty campaign layer. Enter checks, Z undoes, H gives a campaign hint, R resets choices and M toggles sound. |
 | Tiger Dojang | Tocá tu cinturón para ver todos los grados. En Parejas, elegí una palabra y su significado. | Flechas para elegir cinturón o ficha, 1–3 y Enter para el simulacro. Escape vuelve al menú. |
 | El correo de Nube | Tocá un dibujo o arrastrá el avión en el vuelo de vuelta. Tocá a Nube para repetir la palabra. | 1, 2 o 3 para elegir, o flechas y Enter. R para repetir, H para una pista y M para el sonido. |
@@ -93,6 +95,8 @@ Use `/sky-rush/?course=9` to link to an individual course. To fly offline, open 
 Use Node.js 24 LTS (`nvm use`). Run `npm ci`, `npm test`, then `npm run build`. Run `npm run serve` to preview the site at http://127.0.0.1:4173/.
 
 All scripts are TypeScript. Node runs the build, preview server and tests directly. `npm test` runs strict type checking before the tests. The build bundles browser scripts into the static HTML.
+
+Riftwing includes a compiled Rust simulation alongside its TypeScript implementation. Rebuild the module with `npm run build:wasm` after editing `games/riftwing/engine.rs`. This step requires Rust with the `wasm32-unknown-unknown` target. Regular builds and tests use the bundled module.
 
 Sky Rush lives in `src/`. Its routes and difficulty settings are in `src/courses.ts`. The arcade home page lives in `arcade/` and other games in `games/`. See the [Bump Bay guide](games/bump-bay/README.md) to run the multiplayer Worker locally. Edit the source templates and rebuild to update the generated HTML in `site/`.
 

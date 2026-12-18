@@ -48,6 +48,7 @@ const bundle = await build({
     ".png": "dataurl",
     ".jpg": "dataurl",
     ".mp3": "base64",
+    ".wasm": "binary",
   },
 });
 function asset(name: string) {

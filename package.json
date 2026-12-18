@@ -7,6 +7,7 @@
   },
   "scripts": {
     "build": "node build.ts",
+    "build:wasm": "node games/riftwing/compile.ts",
     "test": "npm run typecheck && node --test",
     "serve": "node serve.ts",
     "typecheck": "tsc --noEmit"

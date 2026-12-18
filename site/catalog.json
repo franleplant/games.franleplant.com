@@ -502,6 +502,30 @@
       "tip": "Mix nearby flowers for bonus damage. Crown an upgraded flower from wave six in later gardens. Clear Starfall Peak to unlock Moonrise. In Endless, select a Crown to keep raising Power or Speed. Each flower starts at 120 coins and costs 30 more per upgrade."
     },
     {
+      "slug": "riftwing",
+      "name": "Riftwing",
+      "genre": "3D flight combat",
+      "description": "Hunt three carriers over the Ember Strait. Dodge diving swarms, line up the glowing core and unleash a pulse.",
+      "language": "en",
+      "url": "https://games.franleplant.com/riftwing/",
+      "guide": "https://games.franleplant.com/guides/#riftwing",
+      "markdown": "https://games.franleplant.com/riftwing/index.md",
+      "image": "https://games.franleplant.com/riftwing/cover.jpg",
+      "players": [
+        1
+      ],
+      "modes": [
+        "single-player"
+      ],
+      "requiresWebGL2": true,
+      "start": "Choose Launch mission. Steer the white sight onto the carrier core. Your cannons fire automatically when the sight turns cyan.",
+      "controls": {
+        "keyboard": "Steer with WASD or the arrow keys. Space triggers a pulse. P or Escape pauses and M toggles sound.",
+        "pointerAndTouch": "Drag in the direction you want to fly. Tap Pulse or right-click to clear incoming fire."
+      },
+      "tip": "Pulse while locked on for extra damage. Destroying a carrier restores two hull segments. Open Benchmark to compare Rust and JavaScript on the same flight."
+    },
+    {
       "slug": "tiger-dojang",
       "name": "Tiger Dojang",
       "genre": "Taekwondo · ES / EN",

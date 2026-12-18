@@ -17,21 +17,29 @@
         ><svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7" /></svg>Arcade</a
       >
       <div class="row">
-        <button class="icon" id="guide" aria-label="How to play">
+        <button class="icon" id="controls" aria-label="Controls" title="Controls">
+          <svg viewBox="0 0 24 24">
+            <path d="M8 5h8q4 0 5 6l1 5c.5 3-2 4-4 2l-3-3H9l-3 3c-2 2-4.5 1-4-2l1-5q1-6 5-6Z" />
+            <path d="M5 10h6m-3-3v6m7-2v2m3-5v2" />
+          </svg>
+        </button>
+        <button class="icon" id="guide" aria-label="How to play" title="How to play">
           <svg viewBox="0 0 24 24">
             <circle cx="12" cy="12" r="9" />
             <path d="M9 9a3 3 0 1 1 4 3c-1 .4-1 1-1 2m0 2v1" />
           </svg>
         </button>
-        <button class="icon" id="mute" aria-label="Sound">
+        <button class="icon" id="mute" aria-label="Sound" title="Sound (M)">
           <svg viewBox="0 0 24 24">
             <path d="M4 9h4l5-4v14l-5-4H4z" />
             <path id="on" d="M16 8q4 4 0 8m3-11q7 7 0 14" />
             <path id="off" d="m16 9 6 6m0-6-6 6" />
           </svg>
         </button>
-        <button class="icon" id="full" aria-label="Full screen">
-          <svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6" /></svg>
+        <button class="icon" id="full" aria-label="Full screen" title="Full screen">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6" />
+          </svg>
         </button>
       </div>
     </header>
@@ -55,20 +63,25 @@
         </svg>
       </h1>
       <p>Break the blockade. Bring the convoy home.</p>
-      <div class="actions">
+      <div class="hangar">
         <button class="primary" id="start" disabled>
-          Launch mission <svg viewBox="0 0 24 24"><path d="m4 4 8 8-8 8m9-16 8 8-8 8" /></svg>
+          <svg viewBox="0 0 24 24"><path d="m4 4 8 8-8 8m9-16 8 8-8 8" /></svg>
+          Launch mission
+          <kbd class="keys" aria-hidden="true">Enter</kbd>
+          <kbd class="pad" aria-hidden="true">A</kbd>
+        </button>
+        <button id="log" disabled>
+          <svg viewBox="0 0 24 24">
+            <path d="m5 3 7 8 7-8M3 3h5l4 5 4-5h5" />
+            <circle cx="12" cy="16" r="5" /></svg
+          >Flight log <span></span>
         </button>
         <button id="bench" disabled>
-          <svg viewBox="0 0 24 24"><path d="M3 19h18M5 16v-5m7 5V4m7 12V8" /></svg>Benchmark
+          <svg viewBox="0 0 24 24">
+            <path d="M3 19h18M5 16v-5m7 5V4m7 12V8" /></svg
+          >Benchmark
         </button>
       </div>
-      <button id="log" disabled>
-        <svg viewBox="0 0 24 24">
-          <path d="m5 3 7 8 7-8M3 3h5l4 5 4-5h5" />
-          <circle cx="12" cy="16" r="5" /></svg
-        >Flight log <span></span>
-      </button>
     </main>
     <footer>
       <button id="config" disabled>
@@ -83,29 +96,43 @@
     </footer>
     <div id="hud" hidden>
       <div id="stats">
-        <small>Hull</small>
+        <small id="integrity">Hull</small>
         <div id="hull"></div>
         <strong id="score"></strong>
         <small id="chain"></small>
       </div>
+      <div id="drive">
+        <small id="power">Overdrive</small>
+        <div id="charge"><i></i><i></i><i></i></div>
+      </div>
       <div id="enemy">
         <small id="sector"></small>
-        <div><div id="health"></div></div>
+        <div class="track"><div id="health"></div></div>
         <small id="task"></small>
       </div>
       <button id="pause" class="icon" aria-label="Pause">
-        <svg viewBox="0 0 24 24"><path d="M8 4v16m8-16v16" stroke-width="4" /></svg>
+        <svg viewBox="0 0 24 24">
+          <path d="M8 4v16m8-16v16" stroke-width="4" />
+        </svg>
       </button>
       <div id="target"></div>
       <div id="second"></div>
-      <div id="aim"><i></i></div>
+      <div id="aim">
+        <svg viewBox="0 0 60 60">
+          <path d="M0 30h15m30 0h15M30 9v6m0 30v6" />
+          <circle cx="30" cy="30" r="19" stroke-dasharray="24 5.85" transform="rotate(8 30 30)" />
+          <circle cx="30" cy="30" r="2" fill="currentColor" />
+        </svg>
+      </div>
       <div id="notice"></div>
-      <button id="roll">
-        <svg viewBox="0 0 24 24"><path d="m8 4-5 5 5 4M4 9c16-14 22 14 4 10" /></svg
-        ><span>Roll</span>
+      <button id="roll" aria-label="Roll">
+        <svg viewBox="0 0 24 24">
+          <path d="m8 4-5 5 5 4M4 9c16-14 22 14 4 10" /></svg
+        ><span>Roll</span><kbd id="rollkey"></kbd>
       </button>
-      <button id="pulse">
-        <svg viewBox="0 0 24 24"><path d="m14 1-11 13h7l-1 9 12-14h-8z" /></svg><span>Pulse</span>
+      <button id="pulse" aria-label="Pulse">
+        <svg viewBox="0 0 24 24"><path d="m14 1-11 13h7l-1 9 12-14h-8z" /></svg><span>Pulse</span
+        ><kbd id="pulsekey"></kbd>
       </button>
       <div id="stick" hidden><div></div></div>
       <div id="meter"></div>

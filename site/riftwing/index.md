@@ -2,7 +2,7 @@
 
 [Play Riftwing](https://games.franleplant.com/riftwing/) · 3D flight combat · 1 player
 
-Link relay gates, intercept bombers and brave a minefield. Refit your fighter between battles and break three carriers’ defenses.
+Skim incoming fire to charge Overdrive. Intercept bombers, thread minefields and break three carriers’ defenses across six flight routes.
 
 Free in a browser with JavaScript. No account required. WebGL 2 required.
 
@@ -12,14 +12,14 @@ Choose Launch mission and fly through the cyan rings. Pick a refit before each c
 
 ## Keyboard
 
-Steer with WASD or the arrows. Shift rolls, Space triggers Pulse and 1–3 choose a refit. P or Escape pauses and M toggles sound.
+Use WASD or arrows and hold C for precision. Shift rolls, Space fires Pulse and 1–3 choose a refit. P or Escape pauses. Gamepads use the left stick, B to roll and A for Pulse.
 
 ## Mouse and touch
 
-Drag to steer. Tap Roll to evade, then tap Pulse or right-click to block incoming fire. Tap an upgrade to install it.
+Move the mouse to steer, left-click to roll and right-click for Pulse. On touchscreens, drag anywhere and tap Roll or Pulse with your other thumb.
 
 ## Tip
 
-Wait for a gold Counter cue to reflect damage through shields. Five medals or a victory unlock the Wraith in Flight log. Benchmark compares Rust and JavaScript on the same flight.
+Thread the gold centers, dodge at the last second or time a Pulse counter. Three charges boost cannon fire on your next lock. Beat Leviathan to unlock Elite in Flight log.
 
 [Franleplant Arcade](https://games.franleplant.com/) · [Game guide](https://games.franleplant.com/guides/#riftwing)

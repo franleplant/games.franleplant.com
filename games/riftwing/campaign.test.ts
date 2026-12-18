@@ -4,7 +4,9 @@ import { test } from "node:test";
 import {
   badgeCount,
   beamLane,
+  centerRadius,
   dive,
+  driveLength,
   fly,
   maxHull,
   passage,
@@ -179,6 +181,7 @@ test("a timed counter pierces armour and repairs hull, Pulse scores actual damag
   f[F.shots + 2] = 600;
   tick(s, e, true);
   assert.equal(s.perfect, 1);
+  assert.equal(s.charge, 1);
   assert.equal(s.core, 440);
   assert.equal(f[F.hull], 4);
   assert.equal(f[F.score], 1350);
@@ -190,6 +193,112 @@ test("a timed counter pierces armour and repairs hull, Pulse scores actual damag
   assert.equal(f[F.score], 2100);
   assert.equal(s.core, 365);
   assert.equal(maxHull(sortie(true)), 4);
+});
+
+test("a precise pass earns charge that survives refits and drives the next lock", () => {
+  const { s, f, e } = setup();
+  for (const wave of [0, 1, 2, 3, 4, 5]) {
+    f[F.age] = (wave + 1) * 140 - 1;
+    const gate = passage(f, s);
+    f[F.x] = gate.x + (wave === 0 ? centerRadius + 10 : 0);
+    f[F.y] = gate.y;
+    tick(s, e);
+    assert.equal(s.charge, Math.min(3, wave));
+  }
+  assert.equal(s.phase, "refit");
+  refit(s, f, 0);
+  tick(s, e);
+  assert.equal(s.charge, 3);
+  assert.equal(s.overdrive, 0);
+  f[F.age] = 80;
+  f[F.x] = 810;
+  f[F.y] = 330;
+  tick(s, e);
+  assert.equal(s.charge, 0);
+  assert.equal(s.overdrive, driveLength);
+  assert.equal(s.core, 538);
+  s.overdrive = 1;
+  tick(s, e);
+  assert.equal(s.core, 537);
+});
+
+test("grazing a volley counts once and only a well-timed roll can earn charge through a shield", () => {
+  for (const variant of ["near", "hit", "roll", "early", "shield", "far"]) {
+    const { s, e, f } = setup();
+    const x = variant === "near" ? 205 : variant === "far" ? 400 : 0;
+    if (variant === "shield") f[F.shield] = 64;
+    if (variant === "early") {
+      tick(s, e, false, true);
+      for (let i = 0; i < 15; i++) tick(s, e);
+    }
+    for (const p of [F.shots, F.shots + 6]) {
+      f[p] = x;
+      f[p + 2] = 120;
+    }
+    tick(s, e, false, variant === "roll");
+    tick(s, e);
+    tick(s, e);
+    assert.equal(f[F.hull], variant === "hit" ? 5 : 6, variant);
+    assert.equal(s.grazes, Number(variant === "near" || variant === "roll"), variant);
+    assert.equal(s.charge, s.grazes);
+  }
+});
+
+test("all six routes have distinct relay paths and mine openings on the visible grid", () => {
+  const { f } = setup();
+  const paths = new Set<string>();
+  const minefields = new Set<string>();
+  for (let route = 0; route < 6; route++) {
+    const s = sortie(false, route);
+    const path = [],
+      gaps = [];
+    for (s.wave = 0; s.wave < 6; s.wave++) {
+      f[F.stage] = 1;
+      f[F.age] = (s.wave + 1) * 140;
+      const relay = passage(f, s);
+      path.push([relay.x, relay.y]);
+      f[F.stage] = 3;
+      const gap = passage(f, s);
+      assert.ok([-750, 0, 750].includes(gap.x));
+      assert.equal(Math.abs(gap.y), 315);
+      gaps.push([gap.x, gap.y]);
+    }
+    paths.add(JSON.stringify(path));
+    minefields.add(JSON.stringify(gaps));
+  }
+  assert.equal(paths.size, 6);
+  assert.equal(minefields.size, 6);
+});
+
+test("Elite shortens the approach, adds flak, and telegraphs the first double beam accurately", () => {
+  const { e, f } = setup();
+  const s = sortie(false, 3, true);
+  const gate = passage(f, s);
+  assert.ok(gate.duration < 140 && gate.r < 365);
+  f[F.age] = 19;
+  tick(s, e);
+  assert.equal(s.shots, 3);
+  s.phase = "refit";
+  f[F.stage] = 3;
+  s.kit.push("optics", "arc");
+  refit(s, f, 0);
+  f[F.age] = 23;
+  tick(s, e);
+  const lane = beamLane(s, f)!;
+  assert.equal(lane.both, true);
+  assert.equal(lane.ticks, 74);
+  for (let i = 0; i < lane.ticks; i++) tick(s, e);
+  assert.deepEqual(s.body, { x: lane.x, y: lane.y });
+});
+
+test("old checkpoints resume on the original route, invalid new fields are rejected", () => {
+  const saved = JSON.parse(JSON.stringify(sortie()));
+  for (const key of ["elite", "route", "charge", "overdrive", "grazes"]) delete saved[key];
+  assert.ok(validSortie(saved, 1));
+  assert.deepEqual(saved, sortie());
+  assert.equal(validSortie({ ...saved, route: 6 }, 1), false);
+  assert.equal(validSortie({ ...saved, charge: 4 }, 1), false);
+  assert.equal(validSortie({ ...saved, overdrive: -1 }, 1), false);
 });
 
 test("clearing the Viper batteries stops their attacks and opens the core", () => {
@@ -210,4 +319,46 @@ test("clearing the Viper batteries stops their attacks and opens the core", () =
   assert.equal(vulnerable(s, f), true);
   for (let i = 0; i < 6; i++) tick(s, e);
   for (let i = F.shots; i < F.leaders; i += 6) assert.equal(f[i + 2], 0);
+});
+
+test("Viper’s left battery leads the fighter while its right battery fires a fan", () => {
+  const { s, e, f } = setup(2);
+  s.phase = "refit";
+  refit(s, f, 0);
+  f[F.age] = 42;
+  f[F.vx] = 20;
+  tick(s, e);
+  assert.equal(s.shots, 1);
+  // With 59 ticks of flight remaining, the round should land ahead of the jet.
+  const aim = f[F.shots] + 59 * f[F.shots + 3];
+  assert.ok(Math.abs(aim - 480) < 60);
+  f[F.age] = 97;
+  tick(s, e);
+  assert.equal(s.shots, 6);
+  const first = F.shots + 6;
+  const last = first + 4 * 6;
+  assert.ok(f[first + 3] < f[last + 3]);
+  assert.ok(f[first + 4] < f[last + 4]);
+});
+
+test("the fighter keeps steering and finishes its roll and Pulse while a carrier explodes", () => {
+  const { s, e, f } = setup();
+  s.phase = "refit";
+  refit(s, f, 0);
+  s.core = 1;
+  f[F.age] = 80;
+  f[F.x] = 800;
+  f[F.y] = 320;
+  s.overdrive = 50;
+  tick(s, e, true, true);
+  assert.equal(s.phase, "clear");
+  assert.equal(s.roll, 28);
+  for (let i = 0; i < 92; i++) fly(s, e, count, -100, 0, false, false);
+  assert.ok(f[F.x] < 0);
+  assert.equal(s.roll + s.overdrive + f[F.shield] + f[F.pulse], 0);
+  assert.equal(f[F.transition], 20);
+  assert.equal(f[F.stage], 1);
+  for (let i = 0; i < 20; i++) tick(s, e);
+  assert.equal(f[F.stage], 2);
+  assert.equal(s.phase, "approach");
 });

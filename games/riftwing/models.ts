@@ -1,4 +1,5 @@
 import * as T from "three";
+import { surfaces } from "./surfaces.ts";
 
 type V = [number, number, number];
 type Section = [z: number, width: number, bottom: number, top: number];
@@ -82,7 +83,7 @@ export class Hull {
     for (let i = 0; i < n; i++)
       this.face(c, pt(i, z, r), pt(i + 1, z, r), pt(i + 1, z2, r2), pt(i, z2, r2));
   }
-  mesh(sky: T.Texture) {
+  mesh(sky: T.Texture, kind: "fighter" | "ship" | "tower" = "ship") {
     const geometry = new T.BufferGeometry();
     geometry.setAttribute("position", new T.Float32BufferAttribute(this.positions, 3));
     geometry.setAttribute("paint", new T.Float32BufferAttribute(this.paint, 4));
@@ -92,42 +93,89 @@ export class Hull {
     return new T.Mesh(
       geometry,
       new T.ShaderMaterial({
-        uniforms: { sky: { value: sky }, wraith: { value: false } },
+        uniforms: {
+          ...surfaces(sky),
+          sky: { value: sky },
+          wraith: { value: false },
+          drive: { value: false },
+          isTower: { value: kind === "tower" },
+          isFighter: { value: kind === "fighter" },
+        },
         side: T.DoubleSide,
         vertexShader: `
         attribute vec4 paint;
-        uniform bool wraith;
+        uniform bool wraith,isFighter,isTower;
         varying vec4 coat;
-        varying vec3 n, p;
+        varying vec3 n, p, local, tangent;
+        varying vec2 panel;
         void main(){
           coat=paint;
           if(wraith && paint.a==0.){
             if(paint.r>.9 && paint.g>.9)coat.rgb=vec3(.23,.25,.41);
             else if(paint.r>.9)coat.rgb=vec3(.86,.34,1.);
           }
+          // Project each flat polygon along its dominant axis. Project in
+          // object space so both the reflection and rivets track a barrel roll.
+          vec3 axis=abs(normal);
+          bool side=axis.x>max(axis.z,axis.y);
+          tangent=mat3(modelMatrix)*(side?vec3(0.,0.,1.):vec3(1.,0.,0.));
+          panel=(side?position.zy:(axis.y>axis.z?position.xz:position.xy));
+          panel=panel/(isTower?10.:isFighter?2.6:4.)+vec2(.06,.14);
+          local=position;
           n=mat3(modelMatrix)*normal;
           p=(modelMatrix*vec4(position,1.)).xyz;
           gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
         }`,
         fragmentShader: `
-        uniform sampler2D sky;
+        uniform sampler2D sky,plates;
+        uniform bool isTower,isFighter,wraith,drive;
+        uniform float sector;
         varying vec4 coat;
-        varying vec3 n,p;
+        varying vec3 n,p,local,tangent;
+        varying vec2 panel;
         void main(){
+          if(isTower && p.y< -18.)discard;
           vec3 V=normalize(cameraPosition-p);
           vec3 N=normalize(n);
           if(dot(N,V)<0.) N=-N;
+          vec3 detail=texture2D(plates,panel).rgb;
+          vec3 U=normalize(tangent);
+          if(coat.a<.1) N=normalize(N+(U*(detail.g-.5)+cross(N,U)*(detail.b-.5))*.58);
           vec3 L=normalize(vec3(.55,.45,-.9));
           vec3 R=reflect(-V,N);
           vec3 env=texture2D(sky,vec2(.5+.46*R.x,.19+.78*abs(R.y))).rgb;
           float fresnel=pow(1.-clamp(dot(V,N),0.,1.),3.);
-          float spec=pow(max(dot(R,L),0.),32.);
-          vec3 sun=vec3(1.,.64,.33);
-          vec3 tint=mix(vec3(.22,.29,.38),vec3(.92,1.,1.05),N.y*.5+.5);
-          vec3 col=coat.rgb*(tint+sun*max(dot(N,L),0.)*.84);
-          col+=sun*spec*.9+env*(.08+fresnel*.5+coat.a*.79);
-          col+=vec3(.32,.61,.85)*pow(max(dot(R,normalize(vec3(-.7,.8,.2))),0.),20.)*.46;
-          gl_FragColor=vec4(coat.a>.9?coat.rgb:col,1.);
+          float spec=pow(max(dot(R,L),0.),36.);
+          vec3 sun=sector==2.?vec3(.33,.86,1.):sector==3.?vec3(1.,.32,.12):vec3(1.,.68,.37);
+          vec3 tint=mix(vec3(.18,.22,.31),vec3(.77,.84,.95),N.y*.5+.5);
+          env=mix(env,env.bgr,sector==2.?.82:0.);
+          vec3 paint=coat.rgb;
+          if(coat.a<.1) paint*=.25+detail.r;
+          vec3 col=paint*(tint+sun*max(dot(N,L),0.)*.52);
+          col+=sun*spec*.91+env*(.045+fresnel*.32+coat.a*.90);
+          col+=vec3(.32,.61,.85)*pow(max(dot(R,normalize(vec3(-.7,.8,.2))),0.),20.)*.42;
+          if(isFighter){
+            vec3 pos=vec3(abs(local.x),local.yz);
+            float root=length(pos.xy-vec2(1.14,.19));
+            col*=mix(.58,1.,smoothstep(.14,.63,root));
+            float engine=length(pos-vec3(.91,0.,3.08));
+            vec3 thrust=drive?vec3(1.,.49,.03):wraith?vec3(.7,.09,.86):vec3(.04,.74,1.);
+            col+=thrust*exp(-4.*max(0.,engine-.26));
+            if(coat.a>.9 && engine<.51) {
+              gl_FragColor=vec4(mix(thrust,vec3(1.),smoothstep(.35,.95,coat.r)),1.);
+              return;
+            }
+          }
+          // Compress sunlit white paint to preserve highlights and seams.
+          vec3 peak=max(col-.80,vec3(0.));
+          col-=peak-peak/(1.+peak*4.);
+          if(coat.a>.9) col=coat.rgb;
+          if(isTower){
+            if(coat.a>.9 && sector==2.)col=vec3(.26,.89,1.);
+            float haze=1.-exp(-.0045*length(cameraPosition-p));
+            col=mix(col,sector==2.?vec3(.23,.44,.57):vec3(.56,.37,.34),haze);
+          }
+          gl_FragColor=vec4(col,1.);
         }`,
       }),
     );
@@ -194,6 +242,24 @@ export function fighter(sky: T.Texture) {
     m.plate(pearl, 0.094, pt(0.58, -1.73), pt(3.26, 1.02), pt(3.25, 1.96), pt(0.75, 1.66));
     m.plate(ember, 0.085, pt(3.29, 1.05), pt(3.85, 1.63), pt(3.85, 2.3), pt(3.29, 2.18));
     m.plate(alloy, 0.07, pt(3.91, 1.7), pt(4.44, 2.21), pt(4.44, 2.5), pt(3.91, 2.39));
+    // Squadron identification bands and a slim beacon on the wingtip.
+    for (const w of [3.02, 3.13])
+      m.face(
+        black,
+        pt(w, 0.95, 0.244),
+        pt(w + 0.057, 1.01, 0.244),
+        pt(w + 0.057, 1.94, 0.244),
+        pt(w, 1.94, 0.244),
+      );
+    m.face(
+      ember,
+      pt(1.57, 0.48, 0.249),
+      pt(1.84, 0.69, 0.249),
+      pt(2.31, 1.7, 0.249),
+      pt(2.17, 1.68, 0.249),
+    );
+    m.box(black, s * 4.27, -0.088, 2.58, 0.29, 0.11, 0.19);
+    m.box(cyan, s * 4.27, -0.086, 2.68, 0.22, 0.051, 0.034);
     m.plate(
       shadow,
       0.044,
@@ -230,6 +296,15 @@ export function fighter(sky: T.Texture) {
       [2.53, 0.093, -0.18, 0.02],
     );
     m.box(cyan, s * 1.92, 0.076, 1.65, 0.1, 0.04, 0.44);
+    m.loft(
+      black,
+      s * 1.92,
+      [-1.51, 0.066, -0.094, 0.041],
+      [-0.56, 0.085, -0.15, 0.061],
+      [0.16, 0.125, -0.22, 0.106],
+    );
+    m.box(alloy, s * 1.92, -0.035, -1.24, 0.197, 0.174, 0.13);
+    m.box(cyan, s * 1.92, -0.033, -1.52, 0.122, 0.086, 0.058);
     m.loft(
       black,
       x,
@@ -272,6 +347,22 @@ export function fighter(sky: T.Texture) {
         fin(1.42, 2.444, h),
         fin(1.19, 2.4, h),
       );
+      // Twin chevrons on both sides of the canted fin.
+      const mark = (u: number, z: number) => fin(u, z, h + Math.sign(h) * 0.012);
+      m.face(shadow, mark(0.18, 1.88), mark(1.13, 2.21), mark(1.13, 2.33), mark(0.18, 2.108));
+      for (const offset of [0, 0.205]) {
+        const tip = mark(0.71 + offset, 1.785 + offset * 0.62);
+        const notch = mark(0.57 + offset, 1.785 + offset * 0.62);
+        for (const side of [-1, 1])
+          m.face(
+            offset ? ember : black,
+            tip,
+            notch,
+            mark(0.36 + offset, 1.785 + offset * 0.62 + side * 0.22),
+            mark(0.5 + offset, 1.785 + offset * 0.62 + side * 0.22),
+          );
+      }
+      m.face(ember, mark(0.21, 1.1), mark(0.21, 1.62), mark(0.25, 1.62), mark(0.25, 1.14));
     }
     // Concentric turbine petals.
     m.ring(black, x, 0, 2.22, 0.5, 2.86, 0.451);
@@ -286,23 +377,47 @@ export function fighter(sky: T.Texture) {
         0.49 - j * 0.014,
       );
     m.ring(shadow, x, 0, 2.94, 0.45, 2.95, 0.37);
+    for (let k = 0; k < 16; k++) {
+      const nozzle = (j: number, z: number, r: number): V => [
+        x + Math.cos(((k + j) * Math.PI) / 8) * r,
+        Math.sin(((k + j) * Math.PI) / 8) * r,
+        z,
+      ];
+      m.face(
+        k % 2 ? alloy : shadow,
+        nozzle(0, 2.49, 0.527),
+        nozzle(0.78, 2.49, 0.527),
+        nozzle(0.78, 2.96, 0.46),
+        nozzle(0, 2.96, 0.46),
+      );
+      m.face(
+        steel,
+        nozzle(0, 2.96, 0.46),
+        nozzle(0.78, 2.96, 0.46),
+        nozzle(0.78, 2.96, 0.388),
+        nozzle(0, 2.96, 0.388),
+      );
+    }
     m.ring(cyan, x, 0, 2.95, 0.37, 2.95, 0.322);
     m.ring(black, x, 0, 2.95, 0.32, 2.89, 0.265);
     m.ring(-0xe2ffff, x, 0, 2.89, 0.27, 2.89, 0);
     m.box(hot, s * 0.426, 0.205, 2.39, 0.1, 0.07, 0.59);
   }
-  return m.mesh(sky);
+  return m.mesh(sky, "fighter");
 }
 
 export function carrier(sky: T.Texture, stage: number) {
   const m = new Hull();
+  const trim = stage === 1 ? 0xe65521 : stage === 2 ? 0x8277bf : 0xb52011;
   m.loft(black, 0, [-6, 1, -0.35, 0.6], [-1, 2, -1.6, 1.85], [1, 1.3, -1.1, 1.12]);
+  m.ring(shadow, 0, 0, 0.5, 2.58, 1.07, 1.65, 12);
+  m.ring(trim, 0, 0, 0.7, 2.28, 0.83, 2.07, 12);
   m.ring(steel, 0, 0, 0.8, 1.68, 1.48, 1.3, 12);
   m.ring(hot, 0, 0, 1.5, 1.31, 1.5, 1.19);
   m.ring(black, 0, 0, 1.52, 1.19, 1.33, 0.8);
   m.ring(light, 0, 0, 1.34, 0.82, 1.34, 0);
   for (const s of [-1, 1]) {
-    const h = stage === 1 ? 0.37 : stage === 2 ? -0.78 : 0.92;
+    const h = stage === 1 ? 0.32 : stage === 2 ? -0.61 : 0.72;
     for (const k of [-1, 1]) {
       const scale = k < 0 ? 0.8 : 1;
       const p = (w: number, z: number, offset = 0): V => [
@@ -312,7 +427,38 @@ export function carrier(sky: T.Texture, stage: number) {
       ];
       m.plate(black, 0.69, p(1, -3), p(6, -4), p(9.7, 1.8), p(6, 1), p(2, 0.15));
       m.plate(steel, 0.35, p(1, -3, 0.15), p(5.8, -4, 0.15), p(9.3, 1.6, 0.15), p(5.2, -1, 0.15));
-      m.plate(ember, 0.28, p(5.1, -2, 0.22), p(5.8, -2.37, 0.22), p(8.57, 1, 0.22));
+      m.plate(trim, 0.28, p(5.1, -2, 0.22), p(5.8, -2.37, 0.22), p(8.57, 1, 0.22));
+      // Sweep the armour out from the core in overlapping radial blades.
+      m.face(
+        steel,
+        p(1.5, 0.5, 0.55),
+        p(9.6, 1.9, 0.22),
+        p(7.8, 1.81, -0.62),
+        p(2.35, 0.73, -1.13),
+      );
+      m.face(
+        trim,
+        p(5.74, 1.5, 0.29),
+        p(9.48, 1.98, 0.17),
+        p(8.16, 1.92, -0.42),
+        p(5.91, 1.62, -0.33),
+      );
+      if (stage === 1) {
+        m.face(
+          alloy,
+          p(6.17, 1.66, 0.43),
+          p(10.9, 2.4, -0.07),
+          p(9.12, 2.29, -0.49),
+          p(6.2, 1.93, -1.14),
+        );
+        m.face(
+          trim,
+          p(6.25, 2.25, -0.6),
+          p(9.5, 2.4, -0.21),
+          p(7.62, 2.34, -0.74),
+          p(6.21, 2.23, -1.11),
+        );
+      }
       for (let i = 0; i < 5; i++) {
         const [x, y, z] = p(2.2 + i * 0.8, i * 0.16);
         m.box(shadow, x, y, z, 0.66, 0.93, 0.97);
@@ -322,6 +468,38 @@ export function carrier(sky: T.Texture, stage: number) {
     m.loft(shadow, s * 3.4, [-6, 0.24, -1, 1], [-0.8, 0.83, -1.55, 1.55], [1.91, 0.5, -0.8, 0.8]);
     m.box(hot, s * 3.4, 0, 1.94, 0.3, 1.14, 0.12);
     m.box(steel, s * 1.67, 0.5, -2, 0.68, 4.25, 1.28);
+    if (stage === 2) {
+      // Forked outriggers frame Viper's destructible gun batteries.
+      m.ring(shadow, s * 6.36, 0, -1.3, 3.66, 0.12, 3.28, 12);
+      m.ring(0x605983, s * 6.36, 0, 0.12, 3.28, 0.31, 2.97, 12);
+      m.ring(-0xc977ff, s * 6.36, 0, 0.31, 2.97, 0.32, 2.91, 12);
+      m.loft(
+        steel,
+        s * 9.58,
+        [-6, 0.25, -0.41, 0.4],
+        [-1, 0.72, -1.3, 1.7],
+        [3, 0.28, -0.51, 0.76],
+      );
+      m.box(trim, s * 9.58, 0, 3.05, 0.46, 0.85, 0.14);
+    }
+    if (stage === 3) {
+      // Leviathan's twin broadside arrays rise well above the bridge.
+      for (let i = 0; i < 3; i++) {
+        const x = s * (6.05 + i * 1.15),
+          height = 5.64 + i * 1.38;
+        m.loft(
+          black,
+          x,
+          [-4, 0.23, -height * 0.54, height * 0.83],
+          [0, 0.86, -height * 0.93, height],
+          [2.24, 0.43, -height * 0.77, height * 0.91],
+        );
+        m.box(trim, x, height * 0.38, 2.35, 0.88, height * 0.75, 0.75);
+        m.box(steel, x, -height * 0.44, 2.35, 0.93, height * 0.57, 0.75);
+        m.box(hot, x, 0, 2.82, 0.54, 1.98, 0.22);
+        m.box(hot, x, height * 0.84, 2.3, 0.32, 0.41, 0.24);
+      }
+    }
   }
   return m.mesh(sky);
 }

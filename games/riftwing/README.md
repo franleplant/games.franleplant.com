@@ -2,19 +2,34 @@
 
 [Play locally](http://127.0.0.1:4173/riftwing/) after starting the arcade with `npm run serve`. The generated `site/riftwing/index.html` also works offline in a WebGL 2 browser.
 
-Steer with WASD, the arrow keys or a drag. Keep the white sight on an orange diamond to fire. Use Shift or **Roll** to evade a hit. Space, right-click or **Pulse** clears flak and briefly shields the fighter. Pulse while locked for extra damage, or wait for the gold **Counter** cue to reflect damage through armour.
+Keep the white sight on an orange diamond to fire. Roll to evade a hit. Pulse clears flak and briefly shields the fighter. Pulse while locked for extra damage, or wait for the gold **Counter** cue to reflect damage through armour.
+
+| Input | Fly | Roll | Pulse |
+| --- | --- | --- | --- |
+| Keyboard | WASD or arrows, hold C for fine steering | Shift | Space |
+| Mouse | Move to steer | Left click | Right click |
+| Touch | Drag anywhere on the scene | Tap Roll | Tap Pulse |
+| Standard gamepad | Left stick or D-pad, hold RB for fine steering | B or LT | A or RT |
+
+Press P, Escape or the controller Menu button to pause. **Flight controls** in the pause menu or on the title screen lets you tune steering, invert pitch, adjust the controller dead zone and steady the camera. Mouse Stick mode uses a drag to steer and Shift to roll. Settings are saved on the device.
 
 ## Campaign
+
+Each launch picks one of six routes. The routes change the relay paths, bomber formations, mine openings and carrier movement. After a flight, retry the same route to learn its patterns or choose a different one.
+
+**Overdrive** rewards precision. Pass through the gold center of a gate, skim a volley, roll at the last moment or counter to earn a cell. Fill all three and the next lock adds one point of cannon damage per tick for four seconds. Charged cells carry through a refit.
 
 | Sector | Approach | Carrier |
 | --- | --- | --- |
 | Ember Strait | Fly through six cyan relays. Each one shortens the Pulse cooldown. | Kestrel opens its shields after firing a fan of flak. |
-| Glass Reach | Intercept three bomber pairs. Clear a pair early and fly through the supply crate to repair and recharge. | Break both of Viper’s wing guns to open its core. Each gun you destroy stops its volley. |
+| Glass Reach | Intercept three bomber pairs. Clear a pair early and fly through the supply crate to repair and recharge. | Break both of Viper’s guns to open its core. The left predicts your movement and the right fires a spread. Choose which one to silence first. |
 | Ash Divide | Steer through the gold gap in each mine wall. Roll through a mine if you miss the gap. | Leviathan marks a lane before firing. Below half health it fires crossing beams through the core’s path. |
 
 Four successful passes or interceptions earn a medal, one repair and 1,500 points. After each approach, choose one of three upgrades with the pointer or keys 1–3. Upgrades last through the end of the flight. Gates, supply pickups, kills and counters build a chain up to ×5. Cannon and Pulse hits earn points for damage dealt. Carrier kills award bonuses for speed and avoiding hits.
 
 **Flight log** tracks three medals per sector for the approach, carrier and a no-hit clear. Five medals or a victory unlocks the Wraith. It trades two hull segments for 50% more base cannon damage. A saved flight includes refits, current targets, active hazards and pending upgrade decisions.
+
+Defeat Leviathan to unlock **Elite** in Flight log. Expect shorter approaches, tighter gates, heavier flak and crossing beams from the start of the final battle. Elite has a separate high score.
 
 ## Comparing engines
 
@@ -30,6 +45,10 @@ Keep the browser in the foreground and the window size fixed. Run several trials
 - Each pass warms up for 64 ticks, times 96 more ticks in batches, then renders 90 frames at one tick per frame. The CPU measurement includes the scripted input, engine call and simulation. Batching reduces the effect of browser clock precision, which still matters for small swarms.
 - FPS uses elapsed time between animation callbacks. The p95 frame time is the 95th percentile of those intervals. Both include scheduling, presentation limits and the shared Three.js/WebGL 2 renderer. They do not measure GPU time directly. Live play advances a fixed 60 ticks per second and may perform multiple ticks per frame.
 - The game stores scores and a small checkpoint locally. A reload restores the pilot, carrier, shots and swarm leaders. Individual drone positions regenerate to keep the save small.
+
+## Overdrive update on Apple M4 Pro
+
+Two local Chrome comparisons at 1320 × 780 with 1,048,576 drones produced identical final states in both engines. The Rust simulation took 2.490 and 2.442 ms per tick. JavaScript took 3.428 and 3.480 ms. Both reached 60 FPS in both runs. These are short reference encounters using the updated renderer. Campaign frame rates and physical phone performance may differ.
 
 ## Original release measurements on Apple M4 Pro
 

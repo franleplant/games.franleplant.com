@@ -2,17 +2,14 @@ import * as T from "three";
 import { F } from "./sim.ts";
 import { carrier, fighter } from "./models.ts";
 import { coast, horizon } from "./world.ts";
-import { glow, sparks, streaks, swarm } from "./effects.ts";
+import { fireball, flakTrails, glow, shockwave, sparks, streaks, swarm } from "./effects.ts";
+import { afterburner, Wake } from "./exhaust.ts";
 import image from "./sky.jpg";
 import { Encounters } from "./encounters.ts";
-import { passage, targets, type Sortie } from "./campaign.ts";
+import { driveLength, passage, targets, type Sortie } from "./campaign.ts";
 
-const colors = [
-  new T.Vector3(1, 1, 1),
-  new T.Vector3(0.8, 0.85, 1.32),
-  new T.Vector3(1.26, 0.71, 0.64),
-];
 export class View {
+  steady = false;
   renderer: T.WebGLRenderer;
   scene = new T.Scene();
   camera = new T.PerspectiveCamera(50, 1, 0.18, 620);
@@ -20,7 +17,19 @@ export class View {
   sky = horizon(this.texture);
   cliffs = coast(this.texture);
   jet = fighter(this.texture);
-  engines = [glow(0x18ceff, 2.75), glow(0x18ceff, 2.75)];
+  engines = [glow(0x18ceff, 2.28), glow(0x18ceff, 2.28)];
+  plumes = [afterburner(0.91), afterburner(-0.91)];
+  wake = new Wake();
+  fire = fireball();
+  pressure = shockwave();
+  ripple = shockwave();
+  flak = flakTrails();
+  flash = glow(0xffac55, 2, 10);
+  tint = new T.Color();
+  up = new T.Vector3(0, 1, 0);
+  muzzle = new T.Vector3();
+  direction = new T.Vector3();
+  tracer = new T.Object3D();
   streak = streaks();
   ships = [1, 2, 3].map((i) => carrier(this.texture, i));
   encounters = new Encounters(this.texture);
@@ -77,6 +86,12 @@ export class View {
       ...this.bolts,
       this.beam,
       this.burst,
+      this.wake.mesh,
+      this.fire,
+      this.pressure,
+      this.ripple,
+      this.flak.mesh,
+      this.flash,
       this.shield,
       this.encounters.group,
       this.secondary,
@@ -85,22 +100,10 @@ export class View {
     this.engines.forEach((engine, i) => {
       const x = i ? -0.91 : 0.91;
       engine.position.set(x, 0, 3.03);
-      const line = glow(0x12bdff, 0.6, 10);
+      const line = glow(0x79dbff, 0.31, 17);
       line.position.set(x, 0, 3.05);
-      const plume = new T.Mesh(
-        new T.ConeGeometry(0.31, 2.6, 16, 1, true),
-        new T.ShaderMaterial({
-          transparent: true,
-          depthWrite: false,
-          side: T.DoubleSide,
-          blending: T.AdditiveBlending,
-          vertexShader: `varying float a;void main(){a=1.-uv.y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-          fragmentShader: `varying float a;void main(){gl_FragColor=vec4(.1,.73,1.,a*a*.6);}`,
-        }),
-      );
-      plume.rotation.x = Math.PI / 2;
-      plume.position.set(x, 0, 4.24);
-      this.jet.add(engine, line, plume);
+      line.material.opacity = 0.5;
+      this.jet.add(engine, line, this.plumes[i]);
     });
     for (const bolt of this.bolts) {
       const center = glow(0xffde72, 1.74);
@@ -122,13 +125,22 @@ export class View {
       stage = f[F.stage] || 1;
     const playTime = tick / 60;
     const t = menu ? time : playTime;
+    const drive = mission?.overdrive ?? 0;
+    const boost = Math.min(1, drive / 26, (driveLength - drive) / 11);
+    const turn = menu ? 0 : Math.min(1, Math.hypot(f[F.vx], f[F.vy]) / 32);
+    const roll = mission?.roll ? Math.sin((Math.PI * mission.roll) / 28) : 0;
+    const hit = Math.max(0, Math.min(1, (f[F.shield] - 75) / 15));
+    const blast = f[F.transition] ? Math.max(0, (f[F.transition] - 82) / 30) : 0;
+    const pulse = Math.max(0, (f[F.pulse] - 50) / 22);
+    const kick = this.steady ? 0 : hit * 0.22 + blast * 0.25;
     const travel = menu ? 80 + Math.sin(t * 0.073) * 12 : 80 + t * 52;
     sky.material.uniforms.travel.value = travel;
-    sky.material.uniforms.tint.value = colors[menu ? 0 : stage - 1];
+    sky.material.uniforms.sector.value = menu ? 1 : stage;
     this.cliffs[0].position.z = ((travel - 30) % 640) + 30;
     this.cliffs[1].position.z = this.cliffs[0].position.z - 640;
     this.streak.material.uniforms.travel.value = travel;
-    this.streak.visible = !menu;
+    this.streak.visible = !menu && !this.steady;
+    this.streak.material.uniforms.energy.value = boost + roll;
 
     const x = f[F.x] / 100,
       y = f[F.y] / 100;
@@ -151,17 +163,20 @@ export class View {
         "YXZ",
       );
     } else {
-      camera.fov = portrait ? 68 : 51;
+      camera.fov = (portrait ? 68 : 51) + (this.steady ? 0 : boost * 4 + roll * 3 + pulse * 3);
       camera.position.set(
-        x * (portrait ? 0.81 : 0.59),
-        y * 0.59 + (portrait ? 5.9 : 3.42),
+        x * (portrait ? 0.81 : 0.59) + kick * Math.sin(tick * 2.1),
+        y * 0.59 + (portrait ? 5.9 : 3.42) + kick * Math.cos(tick * 1.7),
         portrait ? 20 : 15,
       );
-      camera.rotation.set(-0.053, 0, -f[F.vx] * 0.00096);
+      camera.rotation.set(-0.053, 0, this.steady ? 0 : -f[F.vx] * 0.00135);
       jet.position.set(x, y, 0);
       jet.scale.setScalar(portrait ? 0.64 : 0.73);
       jet.rotation.set(f[F.vy] * 0.008, -f[F.vx] * 0.0055, -f[F.vx] * 0.016);
-      if (mission?.roll) jet.rotation.z += ((mission.direction * mission.roll) / 28) * Math.PI * 2;
+      if (mission?.roll) {
+        const bank = mission.roll / 28;
+        jet.rotation.z += mission.direction * bank * bank * (3 - 2 * bank) * Math.PI * 2;
+      }
       if (this.selected !== f || count !== this.count) {
         if (this.drones) {
           scene.remove(this.drones.points);
@@ -179,10 +194,25 @@ export class View {
     sky.material.uniforms.zoom.value =
       Math.min(0.94 / (2 * aspect), menu ? 0.342 : 0.483) / Math.tan((camera.fov * Math.PI) / 360);
     jet.material.uniforms.wraith.value = menu ? this.wraith : !!mission?.wraith;
-    this.engines.forEach((e) => {
-      e.material.opacity = 0.92 + Math.sin(t * 43) * 0.079;
-      e.material.color.set(mission?.wraith || (menu && this.wraith) ? 0xd572ff : 0x18ceff);
+    jet.material.uniforms.drive.value = !!drive;
+    this.tint.set(
+      drive ? 0xffb526 : mission?.wraith || (menu && this.wraith) ? 0xd572ff : 0x31caff,
+    );
+    this.engines.forEach((e, i) => {
+      e.material.opacity = 0.73 + Math.sin(t * 43) * 0.07;
+      e.material.color.copy(this.tint);
+      const flame = this.plumes[i];
+      flame.material.uniforms.time.value = t + i;
+      flame.material.uniforms.tint.value.copy(this.tint);
+      flame.scale.y =
+        (menu ? 2.9 : 4.7) + turn * 1.5 + boost * 2 + roll * 1.9 + Math.sin(37 * t) * 0.22;
+      flame.position.z = 2.94 + flame.scale.y * 0.5;
     });
+    this.wake.mesh.visible = !menu;
+    if (!menu) {
+      jet.updateMatrixWorld();
+      this.wake.update(jet, tick, this.tint, boost, Math.max(turn, roll));
+    } else this.wake.last = -1;
     if (this.drones) {
       this.drones.points.visible = !menu;
       this.drones.points.material.uniforms.scale.value = this.renderer.domElement.height * 0.67;
@@ -214,7 +244,7 @@ export class View {
             ? 0x5bffff
             : 0xff4914,
     );
-    this.core.scale.setScalar(explosion ? 55 * (1 - progress) : 10 + Math.sin(t * 20) * 1.44);
+    this.core.scale.setScalar(explosion ? 47 * (1 - progress) ** 3 : 9 + Math.sin(t * 20) * 1.44);
     this.burst.visible = !menu && (explosion || !!mission?.blast);
     this.burst.position.copy(this.core.position);
     this.burst.material.uniforms.progress.value = progress;
@@ -224,10 +254,38 @@ export class View {
       this.burst.material.uniforms.progress.value = 1 - mission.blast / 36;
       this.burst.scale.setScalar(0.38);
     }
+    const size = this.burst.scale.x,
+      burn = this.burst.material.uniforms.progress.value;
+    this.fire.visible = this.burst.visible && burn < 0.88;
+    this.pressure.visible = this.burst.visible && burn < 0.6;
+    this.flash.visible = this.burst.visible && burn < 0.32;
+    if (this.burst.visible) {
+      this.fire.position.copy(this.burst.position);
+      this.fire.scale.setScalar(size * 13);
+      this.fire.material.uniforms.progress.value = burn;
+      this.fire.material.uniforms.size.value = this.renderer.domElement.height * size * 0.26;
+      this.flash.position.copy(this.burst.position);
+      this.flash.scale.set(120 * size, 5 * size, 1);
+      this.flash.material.opacity = Math.max(0, 1 - burn * 3.15);
+      this.pressure.position.copy(this.burst.position);
+      this.pressure.scale.setScalar(size * (4 + Math.sqrt(burn) * 53));
+      this.pressure.material.uniforms.progress.value = burn / 0.6;
+      this.pressure.material.uniforms.tint.value.set(0xff8041);
+    }
+    this.ripple.visible = !menu && pulse > 0;
+    if (this.ripple.visible) {
+      this.ripple.position.copy(jet.position);
+      this.ripple.position.z -= 1;
+      this.ripple.scale.setScalar(3 + (1 - pulse) * 22);
+      this.ripple.material.uniforms.progress.value = 1 - pulse;
+      this.ripple.material.uniforms.tint.value.set(0x55eaff);
+    }
     this.shield.position.copy(jet.position);
     this.shield.visible = !menu && f[F.shield] > 0;
-    this.shield.material.uniforms.fade.value = Math.min(1, f[F.shield] / 24);
-    this.shield.scale.setScalar(jet.scale.x * (1 + Math.pow(f[F.pulse] / 72, 8) * 4));
+    this.shield.material.uniforms.fade.value = Math.min(0.66, f[F.shield] / 29);
+    this.shield.scale.setScalar(jet.scale.x * (1 + roll * 0.08 + 0.12 * pulse));
+    this.flak.mesh.visible = !menu;
+    if (!menu) this.flak.update(f);
     this.bolts.forEach((bolt, i) => {
       const p = F.shots + i * 6;
       bolt.visible = !menu && f[p + 2] > 0;
@@ -246,18 +304,17 @@ export class View {
     }
     this.beam.visible = !menu && !!f[F.locked];
     if (this.beam.visible) {
-      jet.updateMatrixWorld();
-      const m = new T.Object3D(),
-        up = new T.Vector3(0, 1, 0);
+      const m = this.tracer;
+      this.beam.material.color.set(drive ? 0xffdc65 : 0xafffff);
       for (let i = 0; i < 8; i++) {
-        const origin = new T.Vector3(i % 2 ? 1.92 : -1.92, 0, -1).applyMatrix4(jet.matrixWorld);
-        const delta = (this.secondary.visible && i % 2 ? this.secondary.position : this.shotPoint)
-          .clone()
+        const origin = this.muzzle.set(i % 2 ? 1.92 : -1.92, 0, -1).applyMatrix4(jet.matrixWorld);
+        const delta = this.direction
+          .copy(this.secondary.visible && i % 2 ? this.secondary.position : this.shotPoint)
           .sub(origin);
         m.position.copy(origin).addScaledVector(delta, ((i >> 1) + (tick % 5) / 5) / 4);
-        const rail = mission?.kit.includes("focus") && mission.focus >= 60 ? 2.5 : 1;
-        m.scale.set(rail, 4, rail);
-        m.quaternion.setFromUnitVectors(up, delta.normalize());
+        const rail = mission?.kit.includes("focus") && mission.focus >= 60 ? 2.5 : drive ? 1.9 : 1;
+        m.scale.set(rail, drive ? 6 : 4, rail);
+        m.quaternion.setFromUnitVectors(this.up, delta.normalize());
         m.updateMatrix();
         this.beam.setMatrixAt(i, m.matrix);
       }

@@ -1,4 +1,4 @@
-import { F, type Engine } from "./sim.ts";
+import { clamp, F, type Engine } from "./sim.ts";
 
 export const sectors = [
   {
@@ -14,7 +14,8 @@ export const sectors = [
     approach: "Convoy rescue",
     boss: "Viper",
     task: "Intercept 4 bombers",
-    brief: "Knock out both wing guns to expose the core. Each destroyed gun stops a volley.",
+    brief:
+      "The left gun leads your movement. The right sprays flak. Destroy both to expose Viper’s core.",
     hp: 510,
   },
   {
@@ -52,8 +53,14 @@ export const choices: Module[][] = [
 export type Target = { x: number; y: number; hp: number; max: number };
 export type Phase = "approach" | "refit" | "boss" | "clear";
 export type Sortie = ReturnType<typeof sortie>;
-export function sortie(wraith = false) {
+export const driveLength = 240;
+export const centerRadius = 165;
+const flight = { route: 0, elite: false, charge: 0, overdrive: 0, grazes: 0 };
+export function sortie(wraith = false, route = 0, elite = false) {
   return {
+    ...flight,
+    route,
+    elite,
     phase: "approach" as Phase,
     wraith,
     kit: [] as Module[],
@@ -110,38 +117,87 @@ export function validSortie(s: Sortie | undefined, level: number): s is Sortie {
     return false;
   for (const key of ["body", "spot", "cross", "burst"] as const)
     if (!Number.isInteger(s[key]?.x) || !Number.isInteger(s[key]?.y)) return false;
+  // Pre-Overdrive flights used the original route and stock difficulty.
+  if (!("route" in s)) Object.assign(s, flight);
   const defaults = sortie();
   for (const k of Object.keys(defaults) as (keyof Sortie)[]) {
     if (typeof s[k] !== typeof defaults[k]) return false;
     if (typeof s[k] === "number" && !Number.isInteger(s[k])) return false;
   }
-  return s.wave >= 0 && s.wave <= 6;
+  return (
+    s.wave >= 0 &&
+    s.wave <= 6 &&
+    s.route >= 0 &&
+    s.route < 6 &&
+    s.charge >= 0 &&
+    s.charge <= 3 &&
+    s.overdrive >= 0 &&
+    s.overdrive <= driveLength &&
+    s.grazes >= 0
+  );
 }
 
 export const approachLength = [140, 340, 166];
-const gates = [
-  [275, 100],
-  [-580, 355],
-  [-860, -305],
-  [700, 170],
-  [90, 430],
-  [760, -340],
+const eliteLength = [104, 264, 116];
+// Each route has a mirrored partner. A flight's route also determines
+// the carriers' attack direction and the bomber formations.
+const courses = [
+  {
+    gates: [
+      [275, 100],
+      [-580, 355],
+      [-860, -305],
+      [700, 170],
+      [90, 430],
+      [760, -340],
+    ],
+    gaps: [1, 2, 5, 0, 4, 3],
+  },
+  {
+    gates: [
+      [-90, 265],
+      [600, -380],
+      [845, 330],
+      [-255, 395],
+      [-870, -240],
+      [150, -440],
+    ],
+    gaps: [2, 5, 1, 4, 3, 0],
+  },
+  {
+    gates: [
+      [140, -225],
+      [790, 320],
+      [-625, -410],
+      [-750, 330],
+      [245, -280],
+      [890, 265],
+    ],
+    gaps: [5, 3, 0, 2, 1, 4],
+  },
 ];
-const gaps = [
-  [-750, 315],
-  [0, -315],
-  [750, 315],
-  [-750, -315],
-  [750, -315],
-  [0, 315],
-];
+const mirror = (s: Sortie) => (s.route % 2 === 0 ? 1 : -1);
+const waveTime = (s: Sortie, level: number) => (s.elite ? eliteLength : approachLength)[level - 1];
 export function passage(f: Int32Array, s: Sortie) {
   const level = f[F.stage],
-    duration = approachLength[level - 1];
-  const [x, y] =
-    level === 2 ? [s.spot.x, s.spot.y] : (level === 3 ? gaps : gates)[Math.min(5, s.wave)];
-  const left = Math.max(0, (s.wave + 1) * duration - f[F.age]);
-  return { x, y, left, z: -left * 0.39, r: level === 3 ? 318 : 365 };
+    duration = waveTime(s, level),
+    left = Math.max(0, (s.wave + 1) * duration - f[F.age]),
+    wave = Math.min(5, s.wave),
+    course = courses[Math.floor(s.route / 2)];
+  let { x, y } = s.spot;
+  if (level === 1) {
+    const [cx, cy] = course.gates[wave];
+    // Ease to a stop on the flight plane so the pilot can finish aiming.
+    const sway = wave || s.elite ? Math.sin((Math.PI * left) / duration) ** 2 : 0;
+    x = mirror(s) * Math.round(cx * (1 - sway * (s.elite ? 1.35 : 0.68)));
+    y = Math.round(cy * (1 - sway * 0.62));
+  } else if (level === 3) {
+    const gap = course.gaps[wave];
+    x = (Math.floor(gap / 2) - 1) * 750 * mirror(s);
+    y = gap % 2 ? 315 : -315;
+  }
+  const r = level === 2 ? 365 : s.elite ? 255 : level === 3 ? 318 : 365;
+  return { x, y, left, duration, z: -left * 0.39, r };
 }
 
 function distance(f: Int32Array, p: { x: number; y: number }) {
@@ -225,13 +281,32 @@ export function vulnerable(s: Sortie, f: Int32Array) {
 // Wings and bombers are independently hittable. The nearest live one gets lock.
 export function targets(s: Sortie, f: Int32Array): Target[] {
   if (f[F.stage] !== 2 || s.phase === "clear" || s.phase === "refit") return [];
-  const age = f[F.age],
+  const age = f[F.age] * (s.elite ? 1.15 : 1),
     escort = s.phase === "approach";
   return s.wing.map((hp, i) => {
     const sign = i ? 1 : -1;
+    // Each flight encounters a wide pair, a scissor and a high/low split.
+    const formation = (s.wave + Math.floor(s.route / 2)) % 3;
+    const t = age * 0.021 + s.route;
+    let x = s.body.x + sign * 510,
+      y = s.body.y + sign * 115;
+    if (escort) {
+      if (formation === 0) {
+        x = sign * (595 + 316 * Math.sin(age * 0.029 + i));
+        y = 425 * Math.cos(t + i * 2);
+      } else if (formation === 1) {
+        x = sign * 835 * Math.sin(t);
+        y = sign * 415 * Math.cos(t);
+      } else {
+        x = 710 * Math.sin(t) + sign * 270;
+        y = sign * (305 + 140 * Math.sin(t * 2 + i));
+      }
+      x = Math.round(x * mirror(s));
+      y = Math.round(y);
+    }
     return {
-      x: escort ? sign * Math.round(595 + 316 * Math.sin(age * 0.029 + i)) : s.body.x + sign * 510,
-      y: escort ? Math.round(425 * Math.cos(age * 0.021 + i * 2)) : s.body.y + sign * 115,
+      x,
+      y,
       hp,
       max: escort ? 64 : 125,
     };
@@ -244,14 +319,17 @@ function fire(
   origin: { x: number; y: number },
   spread: number,
   tilt: number,
+  lead = 0,
 ) {
+  const x = clamp(f[F.x] + f[F.vx] * lead, 1160);
+  const y = clamp(f[F.y] + f[F.vy] * lead, 600);
   for (let i = -spread; i <= spread; i++) {
     const p = F.shots + (s.shots++ % 32) * 6;
     f[p] = origin.x;
     f[p + 1] = origin.y;
     f[p + 2] = 3600;
-    f[p + 3] = Math.trunc((f[F.x] - origin.x) / 60) + i * 5;
-    f[p + 4] = Math.trunc((f[F.y] - origin.y) / 60) + i * tilt;
+    f[p + 3] = Math.trunc((x - origin.x) / 60) + i * 5;
+    f[p + 4] = Math.trunc((y - origin.y) / 60) + i * tilt;
   }
 }
 
@@ -284,30 +362,85 @@ function hit(f: Int32Array) {
   }
 }
 
+function charge(s: Sortie) {
+  if (s.charge < 3) s.charge++;
+}
+
+// Flak disappears on impact. Check for a whole passing volley on its
+// last visible tick, then only award it if the pilot survived unscathed.
+function passingFlak(f: Int32Array) {
+  for (let p = F.shots; p < F.leaders; p += 6) {
+    if (f[p + 2] === 60 && (f[p] - f[F.x]) ** 2 + (f[p + 1] - f[F.y]) ** 2 < 315 ** 2) return true;
+  }
+  return false;
+}
+
+function graze(s: Sortie, f: Int32Array, flak: boolean) {
+  // Allow only a fresh roll. Holding a shield after a hit, Pulse or a
+  // premature roll cannot farm charge by standing in a beam.
+  const timed = s.roll >= 16 && s.roll === f[F.shield];
+  if (f[F.shield] && !timed) return;
+  const lane = beamLane(s, f);
+  const closeBeam =
+    lane?.ticks === 0 &&
+    (((lane.vertical || lane.both) && Math.abs(f[F.x] - lane.x) < 450) ||
+      (lane.horizontal && Math.abs(f[F.y] - lane.y) < 370));
+  let close = flak || closeBeam;
+  for (let p = F.leaders; !close && p < F.swarm; p += 6) {
+    if (f[p + 2] === 0 && (f[p + 3] - f[F.x]) ** 2 + (f[p + 4] - f[F.y]) ** 2 < 495 ** 2)
+      close = true;
+  }
+  if (!close) return;
+  s.grazes++;
+  const label = timed ? "Perfect roll" : "Near miss";
+  // A pilot cannot circle an armoured carrier forever farming points.
+  if (s.charge === 3 && s.phase === "boss") {
+    message(s, label);
+    return;
+  }
+  charge(s);
+  reward(s, f, timed ? 200 : 100, label);
+}
+
+function flightPath(s: Sortie, level: number, tick: number) {
+  const speed = level === 1 ? 0.015 : level === 2 ? 0.021 : 0.024;
+  const t = tick * (s.elite ? 1.17 : 1);
+  const offset = Math.floor(s.route / 2);
+  // Ease Viper into a wider orbit after the last gun explodes.
+  const span = s.wing.some(Boolean) ? 510 : 860 - (350 * s.blast) / 36;
+  return {
+    x: Math.round(Math.sin(t * speed + offset) * span * mirror(s)),
+    y: Math.round(Math.sin(t * 0.018 * level + offset * 2) * 335),
+  };
+}
+
 function prepare(s: Sortie, f: Int32Array) {
   const level = f[F.stage],
     t = f[F.age],
+    wave = t % waveTime(s, level),
     boss = s.phase === "boss";
-  if (!boss && level === 2 && t % 340 === 0) s.wing = [64, 64];
+  if (!boss && level === 2 && wave === 0) s.wing = [64, 64];
+  if (!boss && level !== 2 && s.elite && wave === 19) {
+    // A volley from the hoop forces an evasive move, then a return to center.
+    fire(s, f, passage(f, s), 1, s.wave % 2 ? -3 : 3);
+  }
   if (boss) {
-    const speed = level === 1 ? 0.015 : level === 2 ? 0.021 : 0.024;
-    s.body.x = Math.round(Math.sin(t * speed) * (s.wing.some(Boolean) ? 510 : 860));
-    s.body.y = Math.round(Math.sin(t * 0.018 * level) * 335);
-    if (level === 1 && t % 246 === 65) fire(s, f, s.body, 2, Math.floor(t / 246) % 2 ? 3 : -3);
-    if (level === 2 && !s.wing.some(Boolean) && t % 112 === 50) fire(s, f, s.body, 2, -3);
+    s.body = flightPath(s, level, t);
+    if (level === 1) {
+      const tilt = (Math.floor(t / 246) % 2 ? 3 : -3) * mirror(s);
+      if (t % 246 === 65) fire(s, f, s.body, 2, tilt);
+      if (s.elite && t % 246 === 145) fire(s, f, s.body, 3, -tilt);
+    }
+    if (level === 2 && !s.wing.some(Boolean) && t % (s.elite ? 84 : 112) === 50)
+      fire(s, f, s.body, 2, Math.floor(t / 112) % 2 ? 3 : -3);
     // Latch the footprint when the warning first appears. Crossing half
     // health during a blast must never add another lane without warning.
     if (level === 3 && (t % 230 === 23 || (s.dual && t % 230 === 125))) {
-      if (t % 230 === 23) s.dual = s.core <= 340;
-      const strike = t + 74;
-      s.cross = s.dual
-        ? {
-            x: Math.round(Math.sin(strike * speed) * 860),
-            y: Math.round(Math.sin(strike * 0.054) * 335),
-          }
-        : { x: f[F.x], y: f[F.y] };
+      if (t % 230 === 23) s.dual = s.elite || s.core <= 340;
+      s.cross = s.dual ? flightPath(s, level, t + 74) : { x: f[F.x], y: f[F.y] };
     }
     if (level === 3 && t % 230 === 140) fire(s, f, s.body, 2, 3);
+    if (level === 3 && s.elite && t % 230 === 35) fire(s, f, s.body, 2, -3);
   }
   const units = targets(s, f);
   let nearest = Infinity;
@@ -319,8 +452,12 @@ function prepare(s: Sortie, f: Int32Array) {
       idx = i;
       nearest = d;
     }
-    if (boss ? t % 130 === 42 + 55 * i : t % 340 === 105 + 110 * i)
-      fire(s, f, unit, boss ? 1 : 0, i ? 4 : -4);
+    if (boss && t % 130 === 42 + 55 * i) {
+      if (i === 0) fire(s, f, unit, s.elite ? 1 : 0, -4, 24);
+      else fire(s, f, unit, s.elite ? 3 : 2, 4);
+    } else if (!boss && wave === (s.elite ? 54 : 105) + 110 * i) {
+      fire(s, f, unit, s.elite ? 1 : 0, i ? 4 : -4);
+    }
   }
   if (s.selected !== idx) s.focus = 0;
   s.selected = idx;
@@ -350,6 +487,12 @@ function resolveShot(s: Sortie, f: Int32Array, reflected: boolean) {
     f[F.score] += loss * 10;
   };
   if (f[F.locked]) {
+    if (s.charge === 3 && !s.overdrive && f[F.hp]) {
+      s.charge = 0;
+      s.overdrive = driveLength;
+      message(s, "Overdrive");
+    }
+    if (s.overdrive) damage(1);
     if (s.wraith && s.focus % 2 === 0) damage(1);
     if (s.kit.includes("focus") && s.focus >= 60) damage(1);
     if (s.kit.includes("blast") && f[F.pulse] === 72) damage(75);
@@ -378,12 +521,13 @@ function resolveShot(s: Sortie, f: Int32Array, reflected: boolean) {
 
 function approach(s: Sortie, f: Int32Array) {
   const level = f[F.stage],
-    duration = approachLength[level - 1];
+    duration = waveTime(s, level);
   if (f[F.age] % duration !== 0) return;
   if (level === 2) {
     if (s.wing.some(Boolean)) {
       message(s, "Bomber escaped");
       s.chain = 0;
+      s.wing = [0, 0];
     }
     if (s.cache && f[F.hull] > 0 && distance(f, s.spot) <= 365 ** 2) {
       reward(s, f, 200, "Supply recovered");
@@ -394,9 +538,13 @@ function approach(s: Sortie, f: Int32Array) {
     s.rescued = s.successes;
   } else {
     const gate = passage(f, s);
-    if (distance(f, gate) <= gate.r ** 2) {
+    const d = distance(f, gate);
+    if (d <= gate.r ** 2) {
       s.successes++;
-      reward(s, f, 150, level === 1 ? "Relay linked" : "Clean pass");
+      if (d <= centerRadius ** 2) {
+        charge(s);
+        reward(s, f, 250, "Dead center");
+      } else reward(s, f, 150, level === 1 ? "Relay linked" : "Clean pass");
       f[F.cooldown] = Math.max(0, f[F.cooldown] - 60);
     } else {
       s.chain = 0;
@@ -419,26 +567,33 @@ export function fly(
   const f = engine.data,
     level = f[F.stage];
   if (f[F.won] || !f[F.hull] || s.phase === "refit") return;
+  if (s.overdrive) s.overdrive--;
+  if (s.rollWait) s.rollWait--;
+  if (s.roll) s.roll--;
   if (s.phase === "clear") {
-    f[F.tick]++;
-    if (--f[F.transition] === 0) {
-      if (level === 3) {
-        f[F.won] = 1;
-        f[F.score] += f[F.hull] * 500;
-        return;
-      }
-      f[F.stage]++;
-      f[F.hull] = Math.min(maxHull(s), f[F.hull] + 2);
-      s.hits = s.successes = 0;
-      resetPhase(s, f, "approach");
+    s.counter = false;
+    // Fly through the explosion. Resolve the final transition tick here
+    // because the stock benchmark doesn't know about refits or the Wraith.
+    if (f[F.transition] > 1) {
+      engine.step(count, dx, dy, 0, -1);
+      return;
     }
+    f[F.tick]++;
+    f[F.transition] = 0;
+    if (level === 3) {
+      f[F.won] = 1;
+      f[F.score] += f[F.hull] * 500;
+      return;
+    }
+    f[F.stage]++;
+    f[F.hull] = Math.min(maxHull(s), f[F.hull] + 2);
+    s.hits = s.successes = 0;
+    resetPhase(s, f, "approach");
     return;
   }
   if (s.display) s.display--;
   if (s.blast) s.blast--;
   if (s.streak && !--s.streak) s.chain = 0;
-  if (s.rollWait) s.rollWait--;
-  if (s.roll) s.roll--;
   if (roll && !s.rollWait) {
     s.roll = 28;
     s.rollWait = rollTime(s);
@@ -447,6 +602,7 @@ export function fly(
     if (s.kit.includes("slip")) f[F.cooldown] = Math.max(0, f[F.cooldown] - 60);
   }
   const radius = prepare(s, f);
+  const flak = passingFlak(f);
   const reflected = pulse && !f[F.cooldown] && incoming(s, f);
   s.ready = f[F.cooldown] === 1;
   const beforeShield = f[F.shield];
@@ -454,6 +610,7 @@ export function fly(
   if (f[F.pulse] === 72) f[F.cooldown] = pulseTime(s);
   if (reflected) {
     s.perfect++;
+    charge(s);
     reward(s, f, 350, "Counter");
     if (s.kit.includes("leech")) f[F.hull] = Math.min(maxHull(s), f[F.hull] + 1);
   }
@@ -461,6 +618,7 @@ export function fly(
   resolveShot(s, f, reflected);
   const lane = beamLane(s, f);
   if (lane && lane.ticks <= 0 && inBeam(f, lane)) hit(f);
+  graze(s, f, flak);
   if (s.phase === "approach") approach(s, f);
   if (beforeShield <= 1 && f[F.shield] === 90) {
     s.hits++;
@@ -487,6 +645,7 @@ export function fly(
     if (!s.hits) s.marks[level - 1] |= 4;
     f[F.score] += 2000 + (s.hits ? 0 : 2000) + Math.max(0, 2400 - f[F.age]);
     s.phase = "clear";
+    s.counter = false;
     f[F.transition] = 112;
     f[F.locked] = 0;
     f.fill(0, F.shots, F.leaders);

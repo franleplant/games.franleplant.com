@@ -1,7 +1,15 @@
 import * as T from "three";
-import { beamLane, dive, passage, targets, vulnerable, type Sortie } from "./campaign.ts";
+import {
+  beamLane,
+  centerRadius,
+  dive,
+  passage,
+  targets,
+  vulnerable,
+  type Sortie,
+} from "./campaign.ts";
 import { F } from "./sim.ts";
-import { glow } from "./effects.ts";
+import { glow, shockwave } from "./effects.ts";
 import { Hull } from "./models.ts";
 
 function ring(color: number, width: number, radius = 1) {
@@ -14,6 +22,38 @@ function relay(sky: T.Texture, gold: boolean) {
   m.ring(0x243643, 0, 0, -0.22, 1.15, 0.2, 1.12, 24);
   m.ring(0xacbcca, 0, 0, 0.2, 1.12, 0.24, 1.04, 24);
   m.ring(-color, 0, 0, 0.25, 1.035, 0.25, 1, 64);
+  for (let i = 0; i < 24; i++) {
+    const angle = (Math.PI * i) / 12;
+    const p = (a: number, r: number, z: number): [number, number, number] => [
+      r * Math.cos(a),
+      r * Math.sin(a),
+      z,
+    ];
+    m.plate(
+      -color,
+      0.008,
+      p(angle - 0.063, 1.078, 0.25),
+      p(angle + 0.055, 1.078, 0.25),
+      p(angle + 0.045, 1.099, 0.25),
+      p(angle - 0.075, 1.099, 0.25),
+    );
+    if (i % 6 === 0) {
+      m.face(
+        0x394552,
+        p(angle - 0.12, 1.034, 0.28),
+        p(angle - 0.047, 1.22, 0.32),
+        p(angle + 0.047, 1.22, 0.32),
+        p(angle + 0.12, 1.034, 0.28),
+      );
+      m.face(
+        -color,
+        p(angle - 0.051, 1.135, 0.34),
+        p(angle, 1.18, 0.34),
+        p(angle + 0.051, 1.135, 0.34),
+        p(angle, 1.075, 0.34),
+      );
+    }
+  }
   const model = m.mesh(sky);
   model.add(ring(color, 0.02, 0.945));
   for (let i = 0; i < 4; i++) {
@@ -22,6 +62,62 @@ function relay(sky: T.Texture, gold: boolean) {
     model.add(lamp);
   }
   return model;
+}
+
+function precisionGate() {
+  const gate = new T.Mesh(
+    new T.PlaneGeometry(2.5, 2.5),
+    new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: { aligned: { value: 0 } },
+      vertexShader: `varying vec2 p;void main(){
+      p=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    }`,
+      fragmentShader: `varying vec2 p;uniform float aligned;
+    void main(){
+      float r=length(p),d=abs(r-1.);
+      float aa=max(.014,fwidth(r));
+      float arc=fract(atan(p.y,p.x)*1.27324+.41);
+      float line=1.-smoothstep(.019,.019+aa,d);
+      float glow=exp(-d*10.);
+      float alpha=(.94*line+.29*glow)*step(.18,arc);
+      vec3 tint=mix(vec3(1.,.69,.11),vec3(1.,.95,.52),aligned);
+      gl_FragColor=vec4(mix(vec3(.18,.083,.02),tint,line),alpha+.09*aligned*step(r,1.));
+    }`,
+    }),
+  );
+  gate.scale.setScalar(centerRadius / 100);
+  return gate;
+}
+
+function diveMarker() {
+  const mesh = new T.Mesh(
+    new T.PlaneGeometry(7.6, 7.6),
+    new T.ShaderMaterial({
+      uniforms: { left: { value: 1 } },
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `varying vec2 p; void main(){
+      p=position.xy/3.35;
+      gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    }`,
+      fragmentShader: `varying vec2 p;uniform float left;void main(){
+      float r=length(p), aa=fwidth(r);
+      float angle=atan(p.y,p.x);
+      float dash=step(.25,fract(angle*3.81972));
+      float boundary=1.-smoothstep(.011,.011+aa,abs(1.-r));
+      float close=1.-smoothstep(.008,.008+aa,abs(r-left));
+      float danger=.36+.64*(1.-left);
+      float halo=exp(-abs(1.-r)*17.);
+      float stripe=step(.6,fract(angle*6.3662+r*.6-left*1.8));
+      float fill=step(r,1.)*danger*(.095+.22*stripe*smoothstep(.78,.97,r));
+      vec3 c=mix(vec3(1.,.19,.09),vec3(1.,.83,.3),close*.83);
+      gl_FragColor=vec4(c,fill+.32*halo+boundary*(.5+.5*dash)+close*.96);
+    }`,
+    }),
+  );
+  return mesh;
 }
 
 function bomber(sky: T.Texture) {
@@ -133,23 +229,36 @@ function stripe() {
 export class Encounters {
   group = new T.Group();
   gate;
+  center = precisionGate();
+  exit = shockwave();
   gold;
   bombers;
   guns;
   mines;
   crate;
   convoy;
-  circle = ring(0xff4728, 0.024);
-  closing = ring(0xffb736, 0.022);
+  circle = diveMarker();
   walls = [stripe(), stripe()];
   bubble = new T.Mesh(
     new T.SphereGeometry(3, 20, 12),
-    new T.MeshBasicMaterial({
-      color: 0x9e83ff,
-      wireframe: true,
+    new T.ShaderMaterial({
       transparent: true,
-      opacity: 0.32,
       depthWrite: false,
+      vertexShader: `varying vec3 n,p; void main(){
+        vec4 mv=modelViewMatrix*vec4(position,1.);
+        p=normalize(-mv.xyz);n=normalMatrix*normal;
+        gl_Position=projectionMatrix*mv;
+      }`,
+      fragmentShader: `varying vec3 n,p;void main(){
+        vec2 q=n.xy*4.5;
+        vec2 stepSize=vec2(1.,1.73205);
+        vec2 a=mod(q,stepSize)-stepSize*.5,b=mod(q-stepSize*.5,stepSize)-stepSize*.5;
+        vec2 h=abs(dot(a,a)<dot(b,b)?a:b);
+        float edge=max(h.x,dot(h,vec2(.5,.866)));
+        float rim=pow(1.-max(0.,dot(normalize(n),normalize(p))),1.4);
+        float grid=smoothstep(.43,.51,edge);
+        gl_FragColor=vec4(.44+rim,.24+grid*.38,1.,.18+grid*.26+rim*.81);
+      }`,
     }),
   );
   constructor(sky: T.Texture) {
@@ -166,6 +275,8 @@ export class Encounters {
     this.mines = Array.from({ length: 5 }, () => hazard.clone());
     this.group.add(
       this.gate,
+      this.center,
+      this.exit,
       this.gold,
       this.crate,
       ...this.convoy,
@@ -173,7 +284,6 @@ export class Encounters {
       ...this.bombers,
       ...this.mines,
       this.circle,
-      this.closing,
       ...this.walls,
       this.bubble,
     );
@@ -207,6 +317,22 @@ export class Encounters {
       hoop.position.set(g.x / 100, g.y / 100, g.z);
       hoop.scale.setScalar(g.r / 100);
       hoop.rotation.z = f[F.tick] * 0.017;
+      this.center.visible = true;
+      this.center.position.copy(hoop.position);
+      this.center.rotation.z = -f[F.tick] * 0.011;
+      this.center.material.uniforms.aligned.value = Number(
+        (f[F.x] - g.x) ** 2 + (f[F.y] - g.y) ** 2 <= centerRadius ** 2,
+      );
+      // Leave a brief energy wake where the last gate crossed the plane.
+      const since = g.duration - g.left;
+      if (s.wave > 0 && since < 20) {
+        const last = passage(f, { ...s, wave: s.wave - 1 });
+        this.exit.visible = true;
+        this.exit.position.set(last.x / 100, last.y / 100, since * 0.39);
+        this.exit.scale.setScalar(last.r / 84 + since * 0.12);
+        this.exit.material.uniforms.progress.value = since / 20;
+        this.exit.material.uniforms.tint.value.set(level === 1 ? 0x24ffeb : 0xffc02c);
+      }
       if (level === 3) {
         let n = 0;
         for (const x of [-750, 0, 750])
@@ -232,12 +358,9 @@ export class Encounters {
     }
     const attack = dive(f);
     if (attack) {
-      for (const ring of [this.circle, this.closing]) {
-        ring.visible = true;
-        ring.position.set(attack.x / 100, attack.y / 100, 0.5);
-      }
-      this.circle.scale.setScalar(3.35);
-      this.closing.scale.setScalar((3.35 * attack.ticks) / 48);
+      this.circle.visible = true;
+      this.circle.position.set(attack.x / 100, attack.y / 100, 0.5);
+      this.circle.material.uniforms.left.value = attack.ticks / 48;
     }
     const lane = beamLane(s, f);
     if (lane)

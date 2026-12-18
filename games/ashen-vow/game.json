@@ -1,9 +1,9 @@
 {
   "name": "Ashen Vow",
-  "genre": "Dark fantasy action RPG",
-  "description": "Hold the cathedral against an endless horde. Your knight fights in place while you call down meteors, freeze the dead and choose blessings.",
-  "start": "Select Enter battle. Your sword automatically sweeps through nearby enemies. Survive as many waves as you can. A Bone King enters every third wave.",
-  "keyboard": "Press 1–4 for Meteor, Frost, Storm and Heal. Pick a blessing with 1–3. P or Escape pauses and M toggles sound.",
-  "pointer": "Tap the four spells as they recharge. Choose a blessing at each level or enable Auto-pick to keep fighting. Pause to change it.",
-  "tip": "Freeze enemies for three seconds of double damage, then cast Storm. Heal blocks all damage for two seconds, even at full health."
+  "genre": "Side-scrolling action RPG",
+  "description": "Race through the mountain passes as a fox-masked swordsman. Cut through spirits, chain elemental skills and challenge the three gatekeepers.",
+  "start": "Choose Start run. You sprint and swing automatically. Every third strike sweeps the road. Defeat each gatekeeper to reach the next region.",
+  "keyboard": "Use 1–4 for Dash, Tide, Bolt and Bloom. Press U to spend an upgrade and 1–3 to choose. P or Escape pauses and M toggles sound.",
+  "pointer": "Tap the four skills along the bottom. Tap Upgrade to spend a level or turn on Auto-select upgrades from Pause.",
+  "tip": "Use Tide when a red warning appears to interrupt the attack. Follow with Bolt to hit every soaked enemy."
 }

@@ -6,108 +6,97 @@
       name="viewport"
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
-    <meta name="theme-color" content="#0a090b" />
+    <meta name="theme-color" content="#0a1522" />
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='6' fill='%2320080a'/%3E%3Cpath fill='%23ffd679' d='M20 2 36 10 32 25 23 36 22 19 32 12 20 15 8 12 18 19 17 36 8 25 4 10z'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='7' fill='%23de3724'/%3E%3Cpath fill='%23ffefd4' d='M4 3 16 13 24 13 36 3 34 24 20 37 6 24z'/%3E%3Cpath fill='%23152733' d='M7 18l10 6v3l-7-3zm26 0-10 6v3l7-3z'/%3E%3C/svg%3E"
     />
     <!--style-->
   </head>
   <body>
-    <svg style="position: absolute" width="0" height="0" aria-hidden="true">
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
       <defs>
-        <symbol id="speaker" viewBox="0 0 24 24">
-          <path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor" />
+        <symbol id="volume" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M3 9h4l5-4v14l-5-4H3z" />
           <path d="M16 8q4 4 0 8m3-11q7 7 0 14" />
         </symbol>
-        <symbol id="silent" viewBox="0 0 24 24">
-          <path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor" />
-          <path d="M16 9l6 6m0-6-6 6" />
+        <symbol id="quiet" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M3 9h4l5-4v14l-5-4H3z" />
+          <path d="m16 9 6 6m0-6-6 6" />
         </symbol>
-        <symbol id="skull" viewBox="0 0 24 24">
+        <symbol id="arrow" viewBox="0 0 24 24">
+          <path d="M3 12h17l-7-7m0 14 7-7" />
+        </symbol>
+        <symbol id="up" viewBox="0 0 24 24">
+          <path d="M4 12l8-8 8 8M4 20l8-8 8 8" />
+        </symbol>
+        <symbol id="gate" viewBox="0 0 24 24">
+          <path d="M2 4q10 3 20 0M5 7h14M3 12h18M6 8 5 21m13-13 1 13M12 7v4" />
+        </symbol>
+        <symbol id="swords" viewBox="0 0 24 24">
           <path
-            fill="currentColor"
-            fill-rule="evenodd"
-            stroke="none"
-            d="M12 1C0 1-1 16 6 17l1 5h2v-3h2v3h2v-3h2v3h2l1-5C25 16 24 1 12 1M5 10q1-2 6 2-6 6-6-2m14 0q-1-2-6 2 6 6 6-2m-7 4-2 3h4z"
-          />
-        </symbol>
-        <symbol id="glass" viewBox="0 0 24 24">
-          <path d="M5 2h14M5 22h14M7 2v4l5 6 5-6V2M7 22v-4l5-6 5 6v4" />
-          <path fill="currentColor" d="m12 15-4 5h8zM9 6h6l-3 4z" />
-        </symbol>
-        <symbol id="book" viewBox="0 0 24 24">
-          <path
-            d="M2 5q6-2 10 1 4-3 10-1v14q-6-2-10 1-4-3-10-1zM12 6v14M5 9l4 1m6 0 4-1m-4 4 4-1M5 12l4 1"
+            d="M3 3l4 1 12 13-2 2L4 7zM15 20l5-5m-2 3 3 3M3 21l6-6m6-6 6-6-1 4-4 4M4 15l5 5"
           />
         </symbol>
       </defs>
     </svg>
     <main>
-      <section id="home">
-        <div class="splash">
-          <h1><img src="" alt="Ashen Vow" id="logo" /></h1>
-          <button id="enter" class="primary" disabled>
-            <span>Enter battle</span>
+      <canvas id="world" aria-label="The mountain road"></canvas>
+      <section id="title">
+        <a href="../" class="ink" id="arcade"
+          ><svg><use href="#arrow" /></svg>Arcade</a
+        >
+        <h1><img id="logo" alt="Ashen Vow" /></h1>
+        <div class="start">
+          <button id="begin" class="brush" disabled>
+            Start run <svg><use href="#arrow" /></svg>
           </button>
-          <button class="link" id="help">
-            <svg><use href="#book" /></svg>How to play
-          </button>
+          <button class="light" id="help" disabled>How to play</button>
           <p id="record" hidden></p>
         </div>
-        <a id="back" href="../"
-          ><svg viewBox="0 0 24 24"><path d="M21 12H3l7-7m-7 7 7 7" /></svg
-          >Arcade</a
-        >
       </section>
-      <section id="fight" hidden aria-label="Cathedral">
-        <canvas id="arena"></canvas>
-        <div id="hurt"></div>
-        <header>
-          <div class="hero">
-            <div class="portrait"><span id="level"></span></div>
-            <div class="bars">
-              <div class="hp"><i></i><b id="hp"></b></div>
-              <div class="xp"><i></i><b id="xp"></b></div>
-            </div>
+      <section id="hud" hidden>
+        <div id="health">
+          <div class="track"><i id="life"></i><span id="hp"></span></div>
+          <div class="track small"><i id="xp"></i></div>
+          <div class="rank"><span>LV</span><strong id="level"></strong></div>
+          <div class="counters">
+            <svg><use href="#swords" /></svg><b id="kills"></b
+            ><span id="meters"></span>
           </div>
-          <div class="progress">
-            <div class="ornament" id="wave"></div>
-            <div class="stats">
-              <svg><use href="#skull" /></svg><span id="kills"></span>
-              <svg><use href="#glass" /></svg><span id="clock"></span>
-            </div>
-            <div id="boss" hidden>
-              <span>Bone King</span>
-              <div><i></i></div>
-            </div>
+        </div>
+        <div id="journey">
+          <strong id="area"></strong>
+          <div class="track">
+            <i id="progress"></i><svg><use href="#gate" /></svg>
           </div>
-        </header>
-        <div id="notice" aria-live="polite"></div>
-        <div id="spells" role="group" aria-label="Spells"></div>
-      </section>
-      <canvas id="embers" aria-hidden="true"></canvas>
-      <nav>
-        <button class="metal" id="sound" aria-label="Mute sound">
-          <svg><use href="#speaker" /></svg>
+          <span id="cue" aria-live="polite"></span>
+        </div>
+        <button class="brush" id="upgrade" hidden>
+          <svg><use href="#up" /></svg><span id="upgradeLabel"></span>
         </button>
-        <button class="metal" id="pause" aria-label="Pause" hidden>
+        <div id="skills" role="group" aria-label="Skills"></div>
+      </section>
+      <nav>
+        <button id="audio" class="ink" aria-label="Mute">
+          <svg><use href="#volume" /></svg>
+        </button>
+        <button id="pause" class="ink" aria-label="Pause" hidden>
           <svg viewBox="0 0 24 24">
-            <path fill="currentColor" d="M6 5h3v14H6zM15 5h3v14h-3z" />
+            <path d="M8 5v14m8-14v14" stroke-width="4" />
           </svg>
         </button>
       </nav>
-      <dialog id="popup" aria-labelledby="heading">
-        <div class="panel">
-          <div class="ornament" id="caption"></div>
+      <dialog id="panel" aria-labelledby="heading">
+        <div class="paper">
           <h2 id="heading"></h2>
-          <div id="details"></div>
-          <div id="options"></div>
-          <label id="automatic"
-            ><input type="checkbox" id="auto" />Auto-pick blessings</label
+          <p id="sub"></p>
+          <div id="actions"></div>
+          <label id="autoLabel"
+            ><input type="checkbox" id="auto" />Auto-select upgrades</label
           >
-          <button class="primary" id="confirm"><span></span></button>
-          <button id="secondary" class="link"></button>
+          <button id="ok" class="brush"></button>
+          <button id="cancel"></button>
         </div>
       </dialog>
     </main>

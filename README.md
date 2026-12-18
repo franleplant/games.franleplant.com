@@ -6,7 +6,7 @@
 
 ## Ashen Vow
 
-[Play Ashen Vow](https://games.franleplant.com/ashen-vow/). Your knight holds the center of a ruined cathedral and fights automatically. Freeze the horde, call down meteors and time a healing ward to survive the Bone King. Pick a blessing each level or let the game choose. [Rust and WebAssembly development notes](games/ashen-vow/README.md).
+[Play Ashen Vow](https://games.franleplant.com/ashen-vow/). Run through mountain passes as a fox-masked swordsman. Your blade attacks automatically. Time a dash, interrupt a gatekeeper with Tide and follow with lightning. Choose upgrades whenever you like or let the game pick. [Rust and WebAssembly development notes](games/ashen-vow/README.md).
 
 ## Stormline
 
@@ -53,7 +53,7 @@ Redline Meridian’s conversations and radio calls and The Velvet Hour’s heist
 - [Chain of Thought](https://games.franleplant.com/chain-of-thought/) is a 3D action game about a machine samurai escaping a training simulation. Draw a chain of sword cuts, dodge the AI’s replay and turn its prediction against it. Choose upgrades across five trials or take on Endless. The campaign saves at the start of each trial in this browser.
 - [Bellbound](https://games.franleplant.com/bellbound/) takes you across six flooded gardens. Leap between islands, ring the bells and find hidden butterflies.
 - [Orbit Putt](https://games.franleplant.com/orbit-putt/) lets you bank shots, chip across gaps and collect stars on 12 floating mini golf courses.
-- [Petal Keep](https://games.franleplant.com/petal-keep/) has nine gardens and 75 campaign waves. Stop the Empress at Starfall Peak to unlock nine Moonrise trials. Each trial has a special rule, five waves and five hearts. Clear all nine for golden sails. In Endless, choose a blessing every three waves and spend coins on Crowns or Super Bloom. Select a crowned flower to keep upgrading Power or Speed. Upgrades start at 120 coins and rise by 30 per purchase on that flower.
+- [Petal Keep](https://games.franleplant.com/petal-keep/) has 12 gardens and 106 campaign waves. Stop the Empress at Starfall Peak to unlock Moonrise and continue to Lantern Fen, Coral Crown and Aurora Vale. Each Moonrise trial has a special rule, five waves and five hearts. Win nine trials for golden sails and all 12 for prism sails. In Endless, choose a blessing every three waves. Gold hunt adds a Sun thief that doubles its speed at half health. Catch it for 120 coins or lose three hearts. Spend coins on Super Bloom or upgrade a Crown’s Power or Speed. Upgrades start at 120 coins and rise by 30 per purchase on that flower.
 - [Banner Isles](https://games.franleplant.com/banner-isles/) lets you command a fleet against a rival captain.
 - [Bump Bay](https://games.franleplant.com/bump-bay/) lets two players share a room or one player practice against the computer.
 - [Lotus Leap](https://games.franleplant.com/lotus-leap/) has 24 ponds to solve.
@@ -64,7 +64,7 @@ Redline Meridian’s conversations and radio calls and The Velvet Hour’s heist
 
 | Game | Touch and pointer | Keyboard |
 | --- | --- | --- |
-| Ashen Vow | Tap Meteor, Frost, Storm or Heal. Pick a blessing or enable Auto-pick. | 1–4 cast spells, 1–3 choose blessings, P or Escape pauses and M toggles sound. |
+| Ashen Vow | Tap Dash, Tide, Bolt or Bloom. Tap Upgrade to choose a perk or enable Auto-select. | 1–4 cast skills, U opens upgrades, 1–3 chooses one, P or Escape pauses and M toggles sound. |
 | Riftwing | Drag to steer. Tap Roll to dodge or Pulse to counter. Tap a refit to install it. | WASD or arrows steer, Shift rolls, Space triggers Pulse, 1–3 pick a refit, P pauses and M toggles sound. |
 | Chain of Thought | Hold and drag across enemies, then release to cut. Tap empty ground to dash. Tap Burst or right-click to blast nearby enemies and erase incoming fire and echoes. | Move with WASD or arrows. Hold Space to mark targets and release to cut. Shift dashes, E triggers Burst, P or Escape pauses and M toggles sound. |
 | Tiger Dojang | Tocá tu cinturón para ver todos los grados. En Parejas, elegí una palabra y su significado. | Flechas para elegir cinturón o ficha, 1–3 y Enter para el simulacro. Escape vuelve al menú. |
@@ -78,7 +78,7 @@ Redline Meridian’s conversations and radio calls and The Velvet Hour’s heist
 | Trestle & Tide | Tap two joints or drag between them. Tap a beam to refund it. | WASD or arrows move the cursor. Enter selects. 1 to 3 pick materials. Z/Y undo and redo. H shows a hint, G toggles freight, Space dispatches and I inspects. |
 | Bellbound | Tap a nearby island or drag to steer. Tap Chime or right-click to ring a bell. | WASD or arrows hop. Space or E chimes. P opens the pause map and R restarts. |
 | Orbit Putt | Drag toward the target and release. Drag farther for power. Return to the starting point to cancel. | Arrows or WASD aim and adjust power. Hold Shift for fine adjustments. C toggles chip shots, Space shoots, P pauses and R restarts. |
-| Petal Keep | Tap a plot to plant or upgrade. Drag to rotate the garden. | Arrows or WASD select plots. Enter opens a plot, 1 to 3 buy flowers, Space sends a wave, G triggers Gust, B triggers Super Bloom in Endless, T opens Gardens from the title and P pauses. |
+| Petal Keep | Tap a plot to plant or upgrade. Drag to rotate the garden. Choose Gold hunt before an Endless wave. | Arrows or WASD select plots. Enter opens a plot, 1 to 3 buy flowers, Space sends a wave, G triggers Gust, T opens Gardens from the title, P pauses and M toggles sound. In Endless, H opens Gold hunt and B triggers Super Bloom. |
 | Moonfang | Click or tap a spirit. Hold to slow time, aim and release to dash. | Tap WASD or arrows to dash, combine for diagonals, hold to aim, or press Space to target a spirit. P pauses and R restarts. |
 | Lotus Leap | Tap a glowing pad or swipe across the pond. | WASD or arrows hop, Z undoes, H gives a hint and R restarts. |
 | Banner Isles | Select a blue island, then a highlighted destination. | Arrows focus an island, Enter selects it, U undoes and E ends the turn. |

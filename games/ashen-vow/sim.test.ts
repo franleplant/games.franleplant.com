@@ -1,168 +1,148 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { battle, fps, waveTicks } from "./sim.ts";
+import test from "node:test";
+import { battle, fps, fx, gate, type State } from "./sim.ts";
 
-const wasm = readFileSync(new URL("engine.wasm", import.meta.url));
-function game(seed = 42) {
-  const sim = battle(wasm);
-  sim.reset(seed);
-  return sim;
+const bytes = readFileSync(new URL("engine.wasm", import.meta.url));
+function create(seed = 1) {
+  const game = battle(bytes);
+  game.reset(seed);
+  return game;
+}
+function until(
+  game: ReturnType<typeof battle>,
+  done: (s: State) => boolean,
+  limit = 1800,
+) {
+  for (let i = 0; i < limit; i++) {
+    const s = game.read();
+    if (done(s)) return s;
+    assert.ok(s.hp > 0, "the runner died before the expected encounter");
+    game.advance();
+  }
+  assert.fail("expected encounter did not arrive");
 }
 
-test("A fresh knight is surrounded and sweeps and crits without input", () => {
-  const sim = game();
-  assert.ok(sim.read().enemies.length >= 20);
-  let crit = false,
-    cleave = false;
-  for (let i = 0; i < 8 * fps; i++) {
-    sim.advance();
-    const s = sim.read();
-    crit ||= s.effects.some((e) => e.value < 0);
-    cleave ||= s.effects.some((e) => e.kind === 2);
-  }
-  assert.ok(crit && cleave);
-  assert.ok(sim.read().kills >= 20);
-});
-
-test("Frost roots the whole pack, doubles Storm damage and cannot be spammed", () => {
-  const frozen = game(),
-    normal = game();
-  const before = frozen.read();
-  frozen.advance(1);
-  normal.advance();
-  assert.deepEqual(
-    frozen.read().enemies.map((e) => e.radius),
-    before.enemies.map((e) => e.radius),
-  );
-  assert.ok(frozen.read().enemies.every((e) => e.ice > 0));
-  for (const sim of [frozen, normal]) sim.advance(2);
-  const hits = (sim: ReturnType<typeof game>) =>
-    sim
-      .read()
-      .effects.filter((e) => e.kind === 5)
-      .map((e) => e.value);
-  assert.equal(hits(frozen).length, 8);
-  assert.deepEqual(
-    hits(frozen),
-    hits(normal).map((v) => 2 * v),
-  );
-  frozen.advance(1);
-  assert.equal(frozen.read().cooldown[1], 10 * fps - 2);
-  assert.ok(!frozen.read().effects.some((e) => e.kind === 4));
-});
-
-test("Meteor impacts the marked packs after a delay, even across a reload", () => {
-  const sim = game();
-  sim.advance(0);
-  assert.equal(sim.read().effects.filter((e) => e.kind === 3).length, 3);
-  assert.equal(sim.read().kills, 0);
-  for (let i = 0; i < 6; i++) sim.advance();
-  const copy = game(7);
-  assert.ok(copy.restore(sim.save()));
-  for (let i = 0; i < 6; i++) {
-    sim.advance();
-    copy.advance();
-  }
-  assert.deepEqual(copy.read(), sim.read());
-  assert.equal(sim.read().effects.filter((e) => e.kind === 7).length, 3);
-  assert.ok(sim.read().effects.some((e) => e.kind === 8 && e.target < 0));
-});
-
-test("Leveling suspends time, offers three distinct blessings and records only one choice", () => {
-  const sim = game();
-  for (let i = 0; i < 20 * fps; i++) sim.advance();
-  const s = sim.read();
-  assert.equal(s.level, 2);
-  assert.equal(new Set(s.choices).size, 3);
-  assert.ok(s.choices.every((n) => n >= 0 && n < 9));
-  sim.advance(1);
-  sim.choose(3);
-  assert.deepEqual(sim.read(), s);
-  const copy = game(7);
-  assert.ok(copy.restore(sim.save()));
-  assert.deepEqual(copy.read(), s);
-  sim.choose(1);
-  sim.choose(2);
-  assert.equal(sim.read().ranks[s.choices[1]], 1);
+test("the road advances, auto-attacks crit, and the third cut sweeps the pack", () => {
+  const game = create();
+  const first = until(game, (s) => s.combo === 1);
+  assert.ok(first.distance > 0);
+  assert.ok(first.effects.some((e) => e.kind === fx.cut));
+  const third = until(game, (s) => s.combo === 3);
+  assert.ok(third.effects.some((e) => e.kind === fx.finish));
+  assert.ok(third.kills > 0);
+  until(game, (s) => s.effects.some((e) => e.damage < 0));
+  const up = until(game, (s) => s.bank === 1);
+  assert.ok(up.tick < fps * 15);
+  assert.equal(new Set(up.choices).size, 3);
+  const later = until(game, (s) => s.bank === 2);
+  assert.ok(later.distance > up.distance);
+  assert.deepEqual(later.choices, up.choices);
+  game.choose(2);
+  game.choose(0);
+  assert.equal(game.read().bank, 0);
+  assert.ok(game.read().ranks[up.choices[2]] >= 1);
   assert.equal(
-    sim.read().ranks.reduce((a, b) => a + b),
-    1,
+    game.read().ranks.reduce((a, b) => a + b),
+    2,
   );
-  sim.advance(3);
-  assert.equal(sim.read().tick, s.tick + 1);
-  assert.ok(copy.restore(sim.save()));
-  assert.deepEqual(copy.read(), sim.read());
 });
-
-test("Heal restores health and absorbs incoming damage. Death stops time and reset clears the run", () => {
-  const sim = game(1);
-  let healed = false,
-    absorbed = false;
-  for (let i = 0; i < 150 * fps; i++) {
-    const s = sim.read();
-    if (!s.hp) break;
-    if (s.choices[0] >= 0) sim.choose(0);
-    if (!healed && s.hp < 220) {
-      sim.advance(3);
-      const after = sim.read();
-      assert.equal(
-        after.hp,
-        Math.min(after.maxHp, s.hp + Math.floor(s.maxHp * 0.4)),
-      );
-      assert.equal(after.ward, 2 * fps);
-      healed = true;
-    } else sim.advance();
-    absorbed ||= sim.read().effects.some((e) => e.kind === 9 && e.value === 0);
+test("Dash carries the runner forward after a pack dies and observes its cooldown", () => {
+  const game = create();
+  game.advance(1);
+  game.advance(2);
+  assert.equal(game.read().enemies.length, 0);
+  game.advance(0);
+  const dash = game.read();
+  assert.equal(dash.dash, 10);
+  assert.equal(dash.cooldown[0], 5 * fps);
+  game.advance(0);
+  assert.equal(game.read().distance - dash.distance, 20);
+  assert.equal(game.read().cooldown[0], 5 * fps - 1);
+});
+test("Tide cancels an incoming strike and shortens the lightning cooldown", () => {
+  const game = create();
+  game.advance(2);
+  const before = until(game, (s) => s.enemies.some((e) => e.tell > 0));
+  assert.ok(before.cooldown[2] > 60);
+  game.advance(1);
+  const after = game.read();
+  assert.ok(after.effects.some((e) => e.kind === fx.parry));
+  assert.equal(after.hp, before.hp);
+  assert.ok(after.cooldown[2] <= before.cooldown[2] - 61);
+  assert.ok(after.enemies.every((e) => !e.tell));
+});
+test("lightning hits a soaked gatekeeper twice as hard and forks to wet enemies", () => {
+  const game = create();
+  const boss = until(game, (s) =>
+    s.enemies.some((e) => e.kind === 6 && e.tell > 0),
+  );
+  assert.equal(boss.travel, gate);
+  game.advance(1);
+  const wet = game.read();
+  assert.ok(wet.enemies.find((e) => e.kind === 6)?.soaked);
+  game.advance(2);
+  const bolt = game
+    .read()
+    .effects.find((e) => Math.abs(e.target) === 6 && e.kind === fx.bolt)!;
+  assert.ok(Math.abs(bolt.damage) > 300);
+  const pack = create(5);
+  until(
+    pack,
+    (s) => s.enemies.filter((e) => e.x <= 665 && e.hp > 33).length >= 2,
+  );
+  pack.advance(1);
+  const soaked = pack.read().enemies.filter((e) => e.soaked);
+  assert.ok(soaked.length > 1);
+  pack.advance(2);
+  for (const e of soaked)
+    assert.ok(
+      pack
+        .read()
+        .effects.some((hit) => hit.kind === fx.bolt && hit.id === e.id),
+    );
+});
+test("Bloom heals and guards against an incoming hit", () => {
+  const game = create();
+  const before = until(
+    game,
+    (s) => s.hp < s.maxHp && s.swing > 1 && s.enemies.some((e) => e.tell === 1),
+  );
+  game.advance(3);
+  const after = game.read();
+  assert.equal(after.shield, fps * 2);
+  assert.equal(
+    after.hp,
+    Math.min(before.maxHp, before.hp + Math.floor(before.maxHp * 0.4)),
+  );
+  assert.ok(after.effects.some((e) => e.kind === fx.hit && e.damage === 0));
+});
+test("all three gates cycle into a harder run, with deterministic recovery and a clean end", () => {
+  const game = create(4);
+  let gates = 0;
+  for (let i = 0; i < 6000; i++) {
+    const s = game.read();
+    if (s.bank) game.choose(0);
+    if (s.effects.some((e) => e.kind === fx.gate)) gates++;
+    if (gates === 3) break;
+    game.advance();
   }
-  assert.ok(healed && absorbed);
-  const end = sim.read();
-  assert.equal(end.hp, 0);
-  sim.advance(3);
-  assert.deepEqual(sim.read(), end);
-  sim.reset(42);
-  assert.deepEqual(sim.read(), game().read());
-});
-
-test("Timed casts survive a boss wave and replay deterministically", () => {
-  const sim = game(5);
-  const kinds = new Set<number>();
-  let defeated = false;
-  for (let i = 0; i < 4 * waveTicks; i++) {
-    const s = sim.read();
-    assert.ok(s.hp > 0);
-    if (s.choices[0] >= 0) sim.choose(0);
-    for (const enemy of s.enemies) {
-      kinds.add(enemy.kind);
-      if (enemy.kind === 5) assert.equal(s.wave, 3);
-    }
-    defeated ||= s.effects.some((e) => e.target === -5);
-    const skill =
-      i % fps === 0
-        ? [3, 1, 0, 2].find(
-            (n) => s.cooldown[n] === 0 && (n !== 3 || s.hp < 0.7 * s.maxHp),
-          )
-        : undefined;
-    sim.advance(skill);
-  }
-  assert.deepEqual([...kinds].sort(), [1, 2, 3, 4, 5]);
-  assert.ok(defeated);
-  assert.ok(sim.read().wave >= 4);
-  const copy = game();
-  assert.ok(copy.restore(sim.save()));
-  assert.deepEqual(copy.read(), sim.read());
-});
-
-test("Malformed or impossible action journals cannot hang restoration", () => {
-  const sim = game();
-  const start = sim.save();
-  for (const bad of [
-    { ticks: -1 },
-    { ticks: 10 ** 8 },
-    { ticks: 900 },
-    { ticks: 9, actions: [4] },
-    { ticks: 9, actions: [1, 1] },
-    { ticks: 2, actions: [9] },
-  ])
-    assert.equal(sim.restore({ ...start, ...bad }), false);
+  assert.equal(gates, 3);
+  assert.equal(game.read().stage, 4);
+  game.advance(0);
+  game.advance(3);
+  const other = create();
+  const saved = game.save();
+  assert.ok(other.restore(saved));
+  assert.deepEqual(other.read(), game.read());
+  assert.equal(
+    other.restore({ ...saved, version: 1 } as unknown as typeof saved),
+    false,
+  );
+  assert.equal(other.restore({ ...saved, actions: [-1] }), false);
+  assert.equal(other.restore({ ...saved, ticks: Infinity }), false);
+  const end = until(game, (s) => s.hp === 0, 10000);
+  game.advance(3);
+  assert.deepEqual(game.read(), end);
+  assert.equal(other.restore(game.save()), false);
 });

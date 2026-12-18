@@ -41,26 +41,34 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     ring(hero, px * 1.42, "#fff4d8", 3, 1 - f.focus / f.focusTime);
   }
   if (f.hero.hurt > 0) {
-    const vignette = c.createRadialGradient(
-      w / 2,
-      h / 2,
-      h * 0.13,
-      w / 2,
-      h / 2,
-      Math.max(w, h) * 0.56,
-    );
-    vignette.addColorStop(0, "transparent");
-    vignette.addColorStop(1, "rgba(255,0,0," + f.hero.hurt * 2.5 + ")");
-    c.fillStyle = vignette;
+    const top = hero.z < h / 2 ? 0 : h;
+    const edge = c.createLinearGradient(0, top, 0, top === 0 ? h * 0.26 : h * 0.74);
+    edge.addColorStop(0, "rgba(255,39,10," + f.hero.hurt * 1.85 + ")");
+    edge.addColorStop(1, "transparent");
+    c.fillStyle = edge;
     c.fillRect(0, 0, w, h);
   }
+  for (const r of f.rifts) {
+    const path = [v.screen(r.a, 0.11), v.screen(r.b, 0.11)];
+    const t = clamp(r.time / 1.15, 0, 1);
+    c.globalAlpha = r.fired ? clamp(1 - (r.time - 1.15) / 0.29, 0, 1) : 1;
+    line(path, "#ff642253", px * 1.45);
+    line(path, r.fired ? "#fff3ae" : "#ff9628", r.fired ? px * 0.82 : 1 + t * 3);
+    if (!r.fired) {
+      c.setLineDash([13, 11]);
+      c.lineDashOffset = -r.time * 85;
+      line(path, "#fffabe", 1.5);
+      c.setLineDash([]);
+    }
+  }
+  c.globalAlpha = 1;
   for (const echo of f.echoes) {
     const t = clamp(echo.time / echo.delay, 0, 1);
     const path = echo.path.map((p) => v.screen(p, 0.12));
     const last = path.at(-1)!;
     c.globalAlpha = echo.fired ? clamp(1 - (echo.time - echo.delay) / 0.32, 0, 1) : 1;
-    line(path, "#ab3eff4f", px * 1.36);
-    line(path, echo.fired ? "white" : "#c578fa", echo.fired ? 7 : 2);
+    line(path, echo.sealed ? "#fc1e395a" : "#ab3eff4f", px * 1.36);
+    line(path, echo.fired ? "white" : echo.sealed ? "#ff283f" : "#c578fa", echo.fired ? 7 : 2);
     c.setLineDash([8, 16]);
     c.lineDashOffset = -echo.time * 118;
     line(path, "#fff0ff", 2);
@@ -75,12 +83,17 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     }
     if (!echo.fired) {
       const now = echo.delay - echo.time <= 0.27;
-      ring(last, px * (1.74 - t), now ? "#fff7ce" : "#df91ff", now ? 6 : 3);
+      ring(
+        last,
+        px * (1.74 - t),
+        now ? "#fff7ce" : echo.sealed ? "#ff3a50" : "#df91ff",
+        now ? 6 : 3,
+      );
       if (f.inPath(echo, f.hero))
         label(
           now ? "DASH!" : "EVADE",
-          { x: last.x, z: last.z + px + 12 },
-          now ? "#fff6a6" : "#f5baff",
+          { x: clamp(hero.x, 33, w - 33), z: Math.min(h - 88, hero.z + px * 1.29 + 16) },
+          now ? "#fff6a6" : echo.sealed ? "#ff8899" : "#f5baff",
           14,
         );
     }
@@ -97,26 +110,51 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       s = v.pixels(u);
     const r = s * (u.kind === "god" ? 1.67 : u.kind === "guard" ? 1.19 : 1);
     if (u.wind > 0) {
-      const start = v.screen(u, 0.38);
-      const length = u.kind === "guard" ? 5.5 : u.kind === "eye" ? 20 : 3.4;
-      const end = v.screen(
-        { x: u.x + Math.sin(u.face) * length, z: u.z + Math.cos(u.face) * length },
-        0.38,
-      );
-      if (u.kind !== "god") {
-        line([start, end], "#26e4ff42", u.kind === "eye" ? 9 : s * 1.2);
-        line([start, end], "#8cffff", 1.4);
-      } else ring(start, s * 2.4, "#ffb135", 4);
-      ring(p, r, "#ff953a", 3, 1 - u.wind);
+      if (u.kind === "god" || u.kind === "eye") {
+        for (const ray of f.volley(u)) {
+          const sample = (d: number) =>
+            v.screen({ x: u.x + Math.sin(ray.angle) * d, z: u.z + Math.cos(ray.angle) * d }, 0.94);
+          const boss = u.kind === "god",
+            inner = boss ? 1.32 : 0.29;
+          const end = boss ? (ray.speed < 4 ? 2.68 : 3.75) : 13;
+          const path = [sample(inner), sample(end)];
+          line(path, boss ? "#ffad3445" : "#14cffe40", boss ? 4 : 6);
+          line(path, boss ? "#ffce74" : "#8fffff", 1.25);
+          if (boss) line([sample(end - 0.21), sample(end)], "#fffabc", 3);
+        }
+      } else {
+        const length = u.kind === "guard" ? 5.5 : 3.4;
+        const p = [
+          v.screen(u, 0.18),
+          v.screen(
+            { x: u.x + Math.sin(u.face) * length, z: u.z + Math.cos(u.face) * length },
+            0.18,
+          ),
+        ];
+        line(p, "#26e4ff39", s * (u.kind === "guard" ? 2.4 : 1.65));
+        line(p, "#aafcff", 1.45);
+      }
+      if (u.kind !== "god") ring(p, r, "#ff953a", 2, 1 - u.wind);
     }
-    if (u.kind === "guard") {
-      for (let i = 0; i < 2; i++)
+    if (u.kind === "god" && f.shielded) {
+      ring(p, r * 1.28, "#ff487ec2", 3);
+      ring(p, r * 1.33, "#ff7ebd94", 1);
+      for (const other of f.units)
+        if (other.kind === "mirror") {
+          c.setLineDash([3, 8]);
+          c.lineDashOffset = -f.time * 26;
+          line([p, v.center(other)], "#ff69a9", 2);
+          c.setLineDash([]);
+        }
+    }
+    if (u.kind === "guard" || u.kind === "mirror") {
+      for (let i = 0; i < u.max; i++)
         line(
           [
             { x: p.x - 14 + 15 * i, z: p.z - r },
             { x: p.x - 4 + 15 * i, z: p.z - r },
           ],
-          u.hp > i ? "#ffbc56" : "#15171a",
+          u.hp > i ? (u.kind === "mirror" ? "#ff4484" : "#ffbc56") : "#15171a",
           4,
         );
     }
@@ -140,8 +178,8 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   }
   if (f.dash) {
     const path = [...f.trail.map((p) => v.screen(p, 0.95)), hero];
-    line(path, "#ff120855", px * 0.64);
-    line(path, "#ff4622", px * 0.22);
+    line(path, "#ff120844", px * 0.43);
+    line(path, "#ff4622", px * 0.115);
     line(path, "#fff4d5", px * 0.07);
   }
   const marks = f.marks.map((id) => f.units.find((u) => u.id === id)!).filter(Boolean);
@@ -153,7 +191,8 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     marks.forEach((u, i) => {
       const p = v.center(u);
       const r = Math.max(20, v.pixels(u) * (u.kind === "god" ? 1.57 : 1));
-      ring(p, r, "#e82b17", 4);
+      ring(p, r, "#311915d9", 5);
+      ring(p, r, "#ff4927", 2.7);
       ring(p, r + 4, "#fff1da", 1);
       c.beginPath();
       c.arc(p.x, p.z - r, 12, 0, tau);
@@ -167,11 +206,18 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   c.globalCompositeOperation = "lighter";
   for (const b of f.bolts) {
     const p = v.screen(b, 0.94),
-      r = v.pixels(b) * 0.205;
+      r = v.pixels(b) * (w < h ? 0.155 : 0.19);
     const tail = v.screen({ x: b.x - b.vx * 0.09, z: b.z - b.vz * 0.09 }, 0.94);
-    line([p, tail], "#008eff8a", r * 3.1);
+    line([p, tail], "#008eff72", r * 2.47);
     line([p, tail], "#09d9ff", r * 1.41);
     ring(p, r, "#b8ffff", r);
+  }
+  c.globalCompositeOperation = "source-over";
+  if (!f.dash && (f.boss || f.bolts.length || w < h)) {
+    const p = v.screen(f.hero, 2.54);
+    const marker = [{ x: p.x - 7, z: p.z - 6 }, p, { x: p.x + 7, z: p.z - 6 }];
+    line(marker, "#230e12", 6);
+    line(marker, "#fff4cb", 2.9);
   }
   c.restore();
 }

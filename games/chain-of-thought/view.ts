@@ -1,3 +1,4 @@
+import { Scarf, SwordTrail, Shards } from "./motion.ts";
 import * as T from "three";
 import { Fight, clamp, nearLine, type Point, type Unit, type Effect } from "./combat.ts";
 import { glow, model, pose, type Model } from "./models.ts";
@@ -5,25 +6,17 @@ import { Roof } from "./rooftop.ts";
 import { drawWarnings } from "./warnings.ts";
 
 const PI = Math.PI;
+const easeOut = (finish: number) => clamp((finish - 0.8) / 0.83, 0, 1);
 const vec = new T.Vector3();
 const plane = new T.Plane(new T.Vector3(0, 1, 0));
 const ray = new T.Raycaster();
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const scale = (u: Unit) => (u.kind === "god" ? 1.72 : u.kind === "guard" ? 1.22 : 1);
-function ribbon() {
-  const geometry = new T.PlaneGeometry(1, 1, 1, 19);
-  const mesh = new T.Mesh(
-    geometry,
-    new T.MeshBasicMaterial({ color: 0xff1e16, side: T.DoubleSide }),
-  );
-  mesh.frustumCulled = false;
-  return mesh;
-}
 function actor(kind: Model["kind"]) {
   const rig = model(kind);
   const group = new T.Group();
   const shadow = new T.Mesh(
-    new T.PlaneGeometry(3.1, 2.3),
+    new T.PlaneGeometry(3.25, 3.6),
     new T.MeshBasicMaterial({
       map: glow(0, 1).material.map,
       color: 0,
@@ -33,7 +26,7 @@ function actor(kind: Model["kind"]) {
     }),
   );
   shadow.rotation.x = -PI / 2;
-  shadow.position.y = 0.024;
+  shadow.position.set(0.06, 0.024, 0.18);
   const light = glow(kind === "hero" ? 0xff1c00 : kind === "guard" ? 0xff8a13 : 0x00bfff, 2.1, 0.6);
   light.position.y = 0.12;
   group.add(rig.root, shadow, light);
@@ -69,8 +62,9 @@ export class View {
   hero = actor("hero");
   actors = new Map<number, ReturnType<typeof actor>>();
   pool: ReturnType<typeof actor>[] = [];
-  scarf = ribbon();
-  tail: T.Vector3[] = [];
+  scarf = new Scarf();
+  trail = new SwordTrail();
+  shards = new Shards();
   flash = glow(0xff4613, 5);
   arcs: Slash[] = [];
   points = new Float32Array(600 * 6);
@@ -106,7 +100,14 @@ export class View {
       }),
     );
     shower.frustumCulled = false;
-    this.roof.scene.add(shower, this.hero.group, this.scarf, this.flash);
+    this.roof.scene.add(
+      shower,
+      this.hero.group,
+      ...this.scarf.tails.map((t) => t.mesh),
+      this.trail.mesh,
+      this.shards.mesh,
+      this.flash,
+    );
     this.resize();
   }
   resize() {
@@ -117,7 +118,7 @@ export class View {
     this.camera.aspect = aspect;
     this.camera.fov = 35 + t * 14;
     this.angle = 0.69 + 0.41 * t;
-    const z = 5.48 + 2.53 * t;
+    const z = 5.48 + 1.92 * t;
     const x = Math.min(
       12,
       (this.distance - z * Math.cos(this.angle)) *
@@ -134,11 +135,15 @@ export class View {
     this.canvas.height = Math.round(innerHeight * d);
     this.ctx.setTransform(d, 0, 0, d, 0, 0);
     this.roof.resize(this.bounds, aspect);
-    this.tail = [];
+    this.scarf.clear();
+    this.trail.history = [];
   }
-  reset() {
+  reset(stage: number) {
+    this.shards.chips = [];
+    this.roof.region(stage, this.bounds, this.camera.aspect);
     for (const [id, a] of this.actors) this.recycle(id, a);
-    this.tail = [];
+    this.scarf.clear();
+    this.trail.history = [];
     this.sparks = [];
     this.clearArcs(10);
     this.zoom = this.shake = this.impact = 0;
@@ -184,11 +189,22 @@ export class View {
     const { kind, size, x, z } = e;
     if (kind === "mark") return;
     const attack = kind === "impact" || kind === "kill" || kind === "armor";
-    const pulse = kind === "pulse";
+    const pulse = kind === "pulse" || kind === "shatter" || kind === "reverse";
+    if (kind === "kill" || kind === "armor" || kind === "shatter") this.shards.scatter(x, z, size);
     const spawn = kind === "spawn";
     const cyan = kind === "fire" || spawn;
     const col =
-      kind === "echo" ? 0xbf3bff : cyan ? 0x36ebff : kind === "hurt" ? 0xff1414 : 0xff5214;
+      kind === "reverse"
+        ? 0xffe858
+        : kind === "shatter"
+          ? 0xff3050
+          : kind === "echo"
+            ? 0xbf3bff
+            : cyan
+              ? 0x36ebff
+              : kind === "hurt"
+                ? 0xff1414
+                : 0xff5214;
     if (attack || pulse || kind === "hurt") {
       this.shake = reduce ? 0 : pulse ? 0.23 : kind === "hurt" ? 0.21 : 0.139;
       this.impact = pulse ? 1.5 : 1;
@@ -272,34 +288,11 @@ export class View {
     this.flash.material.opacity = this.impact;
     this.impact = Math.max(0, this.impact - dt * 6);
   }
-  cloth(f: Fight, dt: number) {
-    const h = f.hero;
-    const geo = this.scarf.geometry.attributes.position;
-    const neck = new T.Vector3(h.x - Math.sin(h.face) * 0.18, 1.72, h.z - Math.cos(h.face) * 0.18);
-    if (!this.tail.length)
-      for (let i = 0; i < 20; i++)
-        this.tail.push(neck.clone().add(new T.Vector3(-i * 0.11, 0, i * 0.04)));
-    this.tail[0].copy(neck);
-    for (let i = 0; i < 20; i++) {
-      const p = this.tail[i],
-        t = i / 20;
-      if (i) {
-        const last = this.tail[i - 1];
-        p.x -= dt * 2.6;
-        p.z += dt * (1.38 + Math.sin(f.time * 8 - i * 0.38) * 1.9);
-        p.y += (1.65 + 0.35 * Math.sin(f.time * 6 - i * 0.22) - p.y) * dt * 7;
-        p.sub(last).setLength(0.145).add(last);
-      }
-      const w = 0.145 * (1 - t * 0.68);
-      geo.setXYZ(2 * i, p.x, p.y + w, p.z + w * 0.65);
-      geo.setXYZ(2 * i + 1, p.x, p.y - w, p.z - w * 0.65);
-    }
-    geo.needsUpdate = true;
-  }
   draw(f: Fight, real: number, pointer?: Point, finish = 0) {
     const h = f.hero;
     const dt = real * (f.hitstop > 0 ? 0.2 : f.focus ? 0.22 : 1);
     this.fx(dt);
+    this.shards.update(dt);
     this.zoom += ((f.focus ? 0.34 : f.dash ? 0.82 : 0) - this.zoom) * Math.min(1, real * 11);
     this.shake *= Math.exp(-18 * real);
     const distance = this.distance - (reduce ? 0 : this.zoom);
@@ -311,9 +304,12 @@ export class View {
     );
     if (finish) {
       const t = 1 - Math.pow(1 - clamp(finish / 0.73, 0, 1), 4);
-      const orbit = -0.31 + finish * 0.48;
+      const orbit = -0.38 + Math.min(1.7, finish) * 0.235;
       const radius = 5.3 + Math.max(0, 1.5 - this.camera.aspect) * 1.4;
-      this.aim.lerp(vec.set(h.x, 1.28, h.z), t);
+      this.aim.lerp(
+        vec.set(h.x - (this.camera.aspect > 1.2 ? 1.45 * easeOut(finish) : 0), 1.29, h.z),
+        t,
+      );
       this.camera.position.lerp(
         vec.set(h.x + Math.sin(orbit) * radius, 2.1, h.z + Math.cos(orbit) * radius),
         t,
@@ -322,21 +318,28 @@ export class View {
     this.camera.lookAt(this.aim);
     this.camera.updateMatrixWorld();
     this.hero.group.position.set(h.x, 0, h.z);
-    this.hero.group.rotation.y = finish
-      ? -0.42 + Math.pow(1 - clamp(finish / 0.84, 0, 1), 3) * Math.PI * 2
-      : h.face;
+    const to = -0.38 + Math.min(1.7, finish) * 0.235 - 0.54;
+    const turn = Math.atan2(Math.sin(to - h.face), Math.cos(to - h.face));
+    this.hero.group.rotation.y = h.face + turn * (1 - Math.pow(1 - clamp(finish / 0.83, 0, 1), 3));
     this.hero.light.material.opacity = h.inv > 0 ? 1.3 : 0.5;
     this.walk += ((this.lastStep === h.step ? 0 : 1) - this.walk) * Math.min(1, dt * 17);
     this.lastStep = h.step;
-    pose(
-      this.hero.rig,
-      h.step,
-      f.time + finish,
-      this.walk,
-      finish ? Math.max(0.08, 1 - finish) : f.dash ? 1 : h.cut / 0.24,
-      f.focus ? 0.72 : 0,
-    );
-    this.cloth(f, dt);
+    const stroke = f.dash ? Math.max(0.001, f.dash.time / f.dash.length) : 0;
+    const active = !!f.dash?.id;
+    pose(this.hero.rig, {
+      step: h.step,
+      time: f.time + finish,
+      run: this.walk,
+      wind: f.focus ? 0.78 : 0,
+      attack: active ? stroke : 0,
+      recovery: active ? 0 : h.cut / 0.24,
+      direction: (f.lastCut + Number(active)) % 2 === 0 ? -1 : 1,
+      dodge: active ? 0 : stroke,
+      victory: finish,
+      hit: h.hurt / 0.36,
+    });
+    this.scarf.update(this.hero.rig, f.time + finish, dt);
+    this.trail.update(this.hero.rig, dt, !finish && (active || h.cut > 0.085));
     for (const [id, a] of this.actors) if (!f.units.some((u) => u.id === id)) this.recycle(id, a);
     for (const u of f.units) {
       let a = this.actors.get(u.id);
@@ -347,13 +350,27 @@ export class View {
         this.roof.scene.add(a.group);
       }
       const { group, rig, light } = a;
-      group.position.set(u.x, 0, u.z);
+      const back =
+        u.kind === "blade" || u.kind === "guard" || u.kind === "mirror"
+          ? Math.max(0, (u.swing - 0.147) / 0.163) ** 2
+          : 0;
+      group.position.set(u.x + (u.launch.x - u.x) * back, 0, u.z + (u.launch.z - u.z) * back);
       group.rotation.y = u.face;
       group.scale.setScalar(scale(u));
-      rig.root.scale.y = clamp(u.age * 5, 0.06, 1);
-      rig.root.position.y = u.hit * 0.95;
+      rig.root.scale.setScalar(0.15 + 0.85 * (1 - Math.pow(1 - clamp(u.age * 4, 0, 1), 3)));
+      rig.root.position.y = u.hit * 0.5 + 1.56 * Math.pow(1 - clamp(u.age * 4, 0, 1), 2);
       light.material.opacity = u.wind ? 1.4 : 0.44;
-      pose(rig, u.step, f.time, u.wind ? 0 : 0.78, u.hit * 2.15, u.wind ? 1 - u.wind * 0.89 : 0);
+      pose(rig, {
+        step: u.step,
+        time: f.time,
+        run: u.wind || u.swing ? 0 : 0.78,
+        wind: u.wind ? 1 - u.wind * 0.87 : 0,
+        attack: u.swing > 0.147 ? 1 - (u.swing - 0.147) / 0.163 : 0,
+        recovery: u.swing / 0.31,
+        hit: u.hit / 0.32,
+        broken: u.hp === 1,
+        charged: f.secondPhase,
+      });
     }
     this.roof.render(this.renderer, this.camera, this.aim, f.time);
     if (finish) this.ctx.clearRect(0, 0, this.width, this.height);

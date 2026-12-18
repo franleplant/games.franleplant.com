@@ -52,12 +52,12 @@
             <span>Start run</span><svg><use href="#arrow" /></svg>
           </button>
           <button id="fresh" hidden>New run</button>
-          <button id="endless">Endless</button>
+          <button id="endless">Endless</button><button id="duel">Boss duel</button>
           <button id="guide">How to play</button>
         </div>
         <button id="assist" aria-pressed="false">Difficulty <b>Standard</b><span>⇄</span></button>
       </main>
-      <footer><span id="best"></span><span>CoT &nbsp; // &nbsp; 01</span></footer>
+      <footer><span id="best"></span><span>CoT &nbsp; // &nbsp; 02</span></footer>
     </section>
     <div id="hud" hidden>
       <div id="stats">
@@ -71,14 +71,18 @@
         <div id="tally"><b id="wave"></b><span id="score"></span></div>
       </div>
       <div id="enemy" hidden>
-        The Architect
+        <strong id="bossState">The Architect</strong>
         <div><i></i></div>
       </div>
       <div id="combo" hidden><strong></strong><span>Chain</span></div>
       <div id="hint"></div>
+      <button id="evade">
+        <svg viewBox="0 0 24 24"><path d="m10 5 6 7-9 7M17 5l6 7-9 7M0 10h7m-6 4h4" /></svg
+        ><span>Dash</span><kbd>Shift</kbd>
+      </button>
       <button id="burst">
         <span
-          ><svg><use href="#mark" /></svg> Burst <kbd>E</kbd></span
+          ><svg><use href="#mark" /></svg> Burst <b id="cost"></b> <kbd>E</kbd></span
         ><span id="meter"></span>
       </button>
     </div>
@@ -88,6 +92,7 @@
         <div class="overline" id="status"></div>
         <h2 id="headline"></h2>
         <div id="copy"></div>
+        <div id="report" hidden></div>
         <div id="options"></div>
       </article>
     </section>

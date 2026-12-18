@@ -113,13 +113,13 @@ test("Architect keeps casting through a solo slash but a three-link finisher int
   assert.ok(boss.wind > 0);
   tick(f, 55);
   assert.ok(f.events.some((e) => e.kind === "fire"));
-  assert.equal(boss.hp, 17);
+  assert.equal(boss.hp, boss.max - 1);
   f.add("blade", { x: -2, z: 1 });
   f.add("blade", { x: 2, z: 1 });
   boss.wind = 0.83;
   cut(f, [boss.id + 1, boss.id + 2, boss.id]);
   assert.equal(f.message, "Cast broken");
-  assert.equal(boss.hp, 14);
+  assert.equal(boss.hp, boss.max - 4);
 });
 test("a saved build survives retries, while corrupt checkpoints fail validation", () => {
   const j = advance(start(), 1);
@@ -135,20 +135,38 @@ test("a saved build survives retries, while corrupt checkpoints fail validation"
   assert.ok(!valid({ ...j, life: -1 }));
   assert.ok(!valid({ ...j, charge: NaN }));
 });
-test("the five trials are beatable on a narrow and wide roof with deliberate chains", () => {
+test("the five trials are beatable on a narrow and wide roof with chains and timed evasion", () => {
   for (const bounds of [roof, { x: 3.9, z: 8 }]) {
     let j = start(false, false, 1);
     for (let stage = 0; stage < chapters.length; stage++) {
       const f = new Fight(j, bounds);
+      let reaction = 0,
+        lock = 0;
       for (let i = 0; i < 14000 && f.result === "fight"; i++) {
-        if (f.run.charge >= f.cost && f.units.length) f.burst();
-        if (i % 90 === 0 && f.ready && f.units.length) f.begin();
-        if (f.focus && [0, 23, 46, 69].includes(i % 90)) f.auto(idle);
-        if (i % 90 === 78) f.release();
+        if (!f.dash && !f.buffered && !f.focus && f.units.length && ++reaction >= 15) {
+          if (f.run.charge >= f.cost) f.burst();
+          else {
+            f.begin();
+            f.auto(idle);
+            lock = 0;
+          }
+          reaction = 0;
+        }
+        if (
+          !f.dash &&
+          f.echoes.some((e) => !e.fired && e.delay - e.time < 0.21 && f.inPath(e, f.hero))
+        ) {
+          f.evade({ x: f.hero.x + (f.hero.x > 0 ? -4 : 4), z: f.hero.z + (f.hero.z > 0 ? -4 : 4) });
+        }
+        if (f.focus) {
+          if (++lock % 23 === 0) f.auto(idle);
+          if (lock >= 23 * (Math.min(f.units.length, f.capacity) - 1) + 10) f.release();
+        }
         f.tick(0.01, idle);
         assert.ok(Number.isFinite(dist(f.hero, idle)));
       }
       assert.equal(f.result, "clear", "trial " + stage);
+      if (stage === 4) assert.ok(f.secondPhase);
       j = advance(f.run, [0, 3, 5, 6][stage]);
     }
   }
@@ -158,5 +176,98 @@ test("endless keeps scaling after the story and produces a boss every third roun
   for (let stage = 0; stage < 12; stage++) {
     const f = new Fight({ ...j, stage }, roof);
     assert.equal(f.waves.at(-1)!.includes("D"), stage % 3 === 2);
+  }
+});
+
+test("the Architect cannot skip its shield phase, even if a finisher overkills it", () => {
+  const f = new Fight({ ...start(false, false, 7), stage: 4, duel: true }, roof);
+  assert.equal(f.waves.length, 1);
+  assert.ok(!valid(f.run));
+  const boss = f.boss!;
+  f.hit(boss, 100);
+  assert.equal(boss.hp, 14);
+  const mirrors = f.units.filter((u) => u.kind === "mirror");
+  assert.equal(mirrors.length, 2);
+  f.hit(boss, 12);
+  assert.equal(boss.hp, 14);
+  for (const m of mirrors) f.hit(m, 3);
+  assert.ok(!f.shielded);
+  f.hit(boss, 3);
+  assert.equal(boss.hp, 11);
+});
+test("red replays survive Burst, and a reversal can destroy a mirror and repair life", () => {
+  const f = fight(3);
+  f.units = [];
+  f.arrivals = "";
+  f.run.mods = [0, 3, 4];
+  f.run.life = 3;
+  f.add("mirror", idle);
+  cut(f, [f.serial]);
+  f.run.charge = 8;
+  f.burst();
+  assert.equal(f.echoes[0].sealed, true);
+  tick(f, 132);
+  f.evade({ x: 4, z: -2 });
+  tick(f, 32);
+  assert.equal(f.reversals, 1);
+  assert.equal(f.run.life, 4);
+  assert.equal(f.units.length, 0);
+});
+test("the second pack prevents early victory", () => {
+  const f = fight();
+  f.waves = ["b|gg"];
+  f.wave = 0;
+  f.units = [];
+  f.spawn();
+  cut(f, [f.serial]);
+  tick(f, 110);
+  assert.equal(f.result, "fight");
+  assert.deepEqual(
+    f.units.map((u) => u.kind),
+    ["guard", "guard"],
+  );
+});
+test("charged Aftershock only reaches distant targets at six links", () => {
+  const f = fight();
+  f.run.mods = [0, 3];
+  f.units = [];
+  f.add("blade", { x: -9, z: -5 });
+  f.run.charge = 3;
+  f.burst();
+  assert.equal(f.units.length, 1);
+  f.run.charge = 6;
+  f.burst();
+  assert.equal(f.units.length, 0);
+});
+test("the tell and projectile pattern use the same angles", () => {
+  const f = fight(4);
+  f.units = [];
+  for (const kind of ["eye", "god", "god"] as const) {
+    f.add(kind, idle);
+    const u = f.units.at(-1)!;
+    const preview = f.volley(u);
+    f.bolts = [];
+    f.attack(u);
+    assert.equal(f.bolts.length, preview.length);
+    for (const [i, b] of f.bolts.entries()) {
+      assert.ok(Math.abs(Math.sin(preview[i].angle) * preview[i].speed - b.vx) < 1e-6);
+      assert.ok(Math.abs(Math.cos(preview[i].angle) * preview[i].speed - b.vz) < 1e-6);
+    }
+  }
+  assert.equal(f.bolts.length, 24);
+});
+test("crossfire locks the previous hero position and respects the warning time", () => {
+  for (const move of [false, true]) {
+    const f = fight(4);
+    f.units = [];
+    f.add("god", { x: -8, z: -4 });
+    f.bossTimer = 5;
+    f.boss!.delay = 4;
+    f.crossfire();
+    tick(f, 104);
+    assert.equal(f.run.life, 6);
+    if (move) f.evade({ x: 6, z: 0 });
+    tick(f, 25);
+    assert.equal(f.run.life, move ? 6 : 5);
   }
 });

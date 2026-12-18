@@ -2,9 +2,9 @@
   "name": "Chain of Thought",
   "genre": "3D action",
   "webgl": true,
-  "description": "Escape a training simulation as a rogue machine samurai. Draw a path through sentries, unleash a chain of cuts and dodge the AI’s replay.",
+  "description": "Cut through five simulated worlds as a rogue machine samurai. Reverse the AI’s attacks, choose upgrades and take on the Architect in a timed Boss Duel.",
   "start": "Choose Start run. Hold and sweep through several enemies, then release to slash them in order. Each extra target in a cut charges Burst.",
   "keyboard": "Move with WASD or arrows. Shift dashes. Hold Space to mark enemies, steer to bias the next mark and release to cut. E triggers Burst. P or Escape pauses. M toggles sound.",
-  "pointer": "Hold to slow time and trace across enemies. Release to cut. Tap empty ground to dash. Tap Burst or right-click to clear projectiles and echoes and damage nearby enemies.",
-  "tip": "Dash when the violet ring flashes white to reverse the replay. Change escape directions to fool its prediction. End a chain on the Architect for bonus damage."
+  "pointer": "Hold to slow time and trace across enemies. Release to cut. Tap Dash or empty ground to evade. Tap Burst or right-click to clear fire and violet replays and hit nearby enemies.",
+  "tip": "Dash when the ring flashes white to reverse a replay. Red replays resist Burst. End chains on the Architect for bonus damage and destroy both Mirrors to break its shield."
 }

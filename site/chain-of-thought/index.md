@@ -2,7 +2,7 @@
 
 [Play Chain of Thought](https://games.franleplant.com/chain-of-thought/) · 3D action · 1 player
 
-Escape a training simulation as a rogue machine samurai. Draw a path through sentries, unleash a chain of cuts and dodge the AI’s replay.
+Cut through five simulated worlds as a rogue machine samurai. Reverse the AI’s attacks, choose upgrades and take on the Architect in a timed Boss Duel.
 
 Free in a browser with JavaScript. No account required. WebGL 2 required.
 
@@ -16,10 +16,10 @@ Move with WASD or arrows. Shift dashes. Hold Space to mark enemies, steer to bia
 
 ## Mouse and touch
 
-Hold to slow time and trace across enemies. Release to cut. Tap empty ground to dash. Tap Burst or right-click to clear projectiles and echoes and damage nearby enemies.
+Hold to slow time and trace across enemies. Release to cut. Tap Dash or empty ground to evade. Tap Burst or right-click to clear fire and violet replays and hit nearby enemies.
 
 ## Tip
 
-Dash when the violet ring flashes white to reverse the replay. Change escape directions to fool its prediction. End a chain on the Architect for bonus damage.
+Dash when the ring flashes white to reverse a replay. Red replays resist Burst. End chains on the Architect for bonus damage and destroy both Mirrors to break its shield.
 
 [Franleplant Arcade](https://games.franleplant.com/) · [Game guide](https://games.franleplant.com/guides/#chain-of-thought)

@@ -85,6 +85,21 @@ export function sound(e: Effect) {
     case "dodge":
       noiseHit(500, 5400, 0.24, 0.25);
       break;
+    case "reverse":
+      noiseHit(500, 9200, 0.24, 0.38);
+      for (const [i, hz] of [293.66, 440, 587.33, 880].entries())
+        note(hz * 1.03, hz, 0.76, 0.11, "triangle", i * 0.045);
+      break;
+    case "shatter":
+      note(168, 26, 1.7, 0.51);
+      noiseHit(5100, 260, 0.91, 0.61);
+      for (const [i, hz] of [110, 164.81, 220, 329.63].entries())
+        note(hz, hz * 0.87, 1.54, 0.052, "sawtooth", 0.13 * i);
+      break;
+    case "rift":
+      note(185, 740, 0.88, 0.079, "triangle");
+      noiseHit(140, 3300, 0.86, 0.2);
+      break;
     case "echo":
       note(610, 110, 0.24, 0.031, "sawtooth");
       break;
@@ -109,11 +124,20 @@ export function gong(won: boolean) {
   }
   noiseHit(1200, 90, 0.88, 0.27);
 }
-export function music(slow: boolean, boss: boolean) {
+// Five short pentatonic phrases change timbre and register as the network destabilizes.
+const themes = [
+  [4, 6, 8, 9, 12, 9, 8, 6],
+  [6, 8, 12, 13.45, 12, 9, 8, 6],
+  [8, 12, 9, 6, 8, 6, 4, 6],
+  [4, 4.5, 6, 8, 9, 8, 6, 4.5],
+  [8, 9, 12, 16, 18, 16, 12, 9],
+];
+export function music(slow: boolean, boss: boolean, stage: number, phase: boolean) {
   if (!ctx || ctx.currentTime + 0.07 < next) return;
   if (next < ctx.currentTime) next = ctx.currentTime;
   const delay = next - ctx.currentTime;
   const s = step++ % 32;
+  const region = stage % 5;
   const base = [55, 55, 41.203, 48.999][Math.floor(s / 8)];
   if (s % 8 === 0 || s % 8 === 3 || s % 8 === 6) {
     note(148, 29, 0.28, slow ? 0.08 : 0.24, "sine", delay);
@@ -123,8 +147,19 @@ export function music(slow: boolean, boss: boolean) {
   if (s % 8 === 4) noiseHit(2120, 137, 0.37, 0.1, delay);
   if (!slow && s % 2 === 1) noiseHit(8800, 5400, 0.09, 0.045, delay);
   if (!slow && (boss || s % 4 === 2)) {
-    const lead = base * [4, 6, 8, 9, 12, 9, 8, 6][s % 8];
+    const lead = base * themes[region][s % 8];
     note(lead, lead, 0.22, 0.031, "triangle", delay);
   }
-  next += slow ? 0.31 : boss ? 0.106 : 0.136;
+  if (s % 4 === 0) {
+    const bell = 55 * themes[region][Math.floor(s / 4)];
+    note(bell * 1.006, bell, 1.25, 0.057, "sine", delay);
+    note(2.011 * bell, bell * 2, 0.82, 0.037, "sine", delay);
+    note(2.99 * bell, bell * 3, 0.42, 0.013, "sine", delay);
+    if (boss) note(bell / 4, bell / 4, 1.05, 0.084, "triangle", delay);
+  }
+  if (phase && s % 4 === 2) {
+    noiseHit(980, 120, 0.36, 0.2, delay);
+    note(192, 47, 0.28, 0.21, "triangle", delay);
+  }
+  next += slow ? 0.31 : boss ? (phase ? 0.094 : 0.106) : 0.14 - 0.003 * region;
 }

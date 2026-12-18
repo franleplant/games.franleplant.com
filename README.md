@@ -6,7 +6,7 @@
 
 ## Ashen Vow
 
-[Play Ashen Vow](https://games.franleplant.com/ashen-vow/) as a fox-masked swordsman. Parry the Red Oni’s slam, reflect the River Spirit’s volley and dodge the Ashen Lord’s rush. Break three seals at each gate and carry Mastery XP into your next run. [Skills, counters and development notes](games/ashen-vow/README.md).
+[Play Ashen Vow](https://games.franleplant.com/ashen-vow/) as a fox-masked swordsman. Dash through leaping wolves, break shield walls with Tide and turn a lantern barrage back on its casters. At the gates, reflect the River Spirit’s Skyfall and wait out the Ashen Lord’s Feint. Carry Mastery XP into your next run. [Skills, counters and development notes](games/ashen-vow/README.md).
 
 ## Stormline
 

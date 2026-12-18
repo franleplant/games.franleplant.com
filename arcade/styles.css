@@ -147,18 +147,17 @@ form h2 svg {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   margin-top: var(--gap);
 }
-.stories .cover:only-child,
-.stories #stormline {
+.stories .cover:first-child:nth-last-child(odd) {
   grid-column: 1/-1;
 }
 #stormline img {
   object-position: 70% 40%;
 }
 @media (min-width: 761px) {
-  #stormline:before {
+  .stories .cover:first-child:nth-last-child(odd):before {
     background: linear-gradient(90deg, #041128ed, #06112e99 36%, transparent 67%);
   }
-  #stormline .intro {
+  .stories .cover:first-child:nth-last-child(odd) .intro {
     max-width: 49%;
     padding: clamp(28px, 3.5vw, 64px);
   }

@@ -2,7 +2,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { simulate } from "./balance.ts";
-import { battle, fps, fx, gate, move, type State } from "./sim.ts";
+import {
+  battle,
+  canCast,
+  canTarget,
+  fps,
+  fx,
+  gate,
+  move,
+  type State,
+} from "./sim.ts";
 
 const bytes = readFileSync(new URL("engine.wasm", import.meta.url));
 function create(seed = 1) {
@@ -134,12 +143,14 @@ test("Dash intercepts the leaping slam, refunds half its cooldown and sends a ri
   assert.ok(after.cooldown[0] <= after.duration[0] / 2);
 });
 test("Tide preserves its cooldown on a spent guard but can still interrupt the windup", () => {
-  const game = create(6);
+  const game = create(1);
   until(game, (s) => s.enemies.some((e) => e.kind === 6 && e.x <= 665));
   game.advance(2);
   game.advance(0);
   const boss = game.read().enemies.find((e) => e.kind === 6)!;
   assert.equal(boss.hp, (boss.maxHp * 2) / 3 + 1);
+  assert.equal(canCast(game.read(), 1), false);
+  assert.equal(canTarget(boss, 2), false);
   game.advance(1);
   assert.equal(game.read().cooldown[1], 0);
   until(game, (s) => s.enemies.some((e) => e.kind === 6 && e.tell > 0));
@@ -187,7 +198,7 @@ test("all three gates cycle into a harder run, with deterministic recovery and a
     if (s.bank) game.choose(0);
     if (s.effects.some((e) => e.kind === fx.gate)) gates++;
     if (gates === 3) break;
-    game.advance();
+    game.advance(!s.cooldown[3] && s.hp < s.maxHp * 0.65 ? 3 : -1);
   }
   assert.equal(gates, 3);
   assert.equal(game.read().stage, 4);
@@ -226,15 +237,15 @@ test("each keeper shows a distinct sequence with two seal breaks and a full KO i
     }
     if (s.effects.some((e) => e.kind === fx.break)) breaks[s.stage - 1]++;
     if (s.effects.some((e) => e.target === -6)) ko = s.tick;
-    game.advance();
+    game.advance(!s.cooldown[3] && s.hp < s.maxHp * 0.65 ? 3 : -1);
   }
   assert.deepEqual(breaks, [2, 2, 2]);
   assert.deepEqual(
     patterns.map((row) => row.slice(0, 3)),
     [
       [move.slam, move.wave, move.rush],
-      [move.orb, move.volley, move.volley],
-      [move.rush, move.rush, move.wave],
+      [move.orb, move.volley, move.rain],
+      [move.rush, move.feint, move.wave],
     ],
   );
 });
@@ -298,9 +309,9 @@ test("matching the returning Oni's counter skips its second attack", () => {
   const lord = (s: State) => s.enemies.find((e) => e.kind === 6)!;
   for (let t = 0; t < 7000; t++) {
     const s = game.read();
-    if (lord(s)?.chain) break;
+    if (s.stage === 4 && lord(s)?.chain) break;
     if (s.bank) game.choose(0);
-    game.advance(!s.cooldown[3] && s.hp < s.maxHp * 0.58 ? 3 : -1);
+    game.advance(!s.cooldown[3] && s.hp < s.maxHp * 0.65 ? 3 : -1);
   }
   const start = game.read();
   assert.equal(start.stage, 4);
@@ -324,4 +335,176 @@ test("matching the returning Oni's counter skips its second attack", () => {
     lord(game.read()).open ||
       game.read().effects.some((e) => e.kind === fx.break),
   );
+});
+
+function formation(
+  game: ReturnType<typeof create>,
+  attack: number,
+  remaining = 48,
+) {
+  const state = until(game, (s) =>
+    s.enemies.some(
+      (e) =>
+        e.leader === e.id &&
+        e.move === attack &&
+        e.tell > 0 &&
+        e.tell <= remaining,
+    ),
+  );
+  const group = state.enemies.filter((e) => e.leader !== 0);
+  assert.equal(group.length, 4);
+  const lead = group.find((e) => e.leader === e.id)!;
+  assert.ok(lead.windup >= 39 && lead.windup <= 48);
+  for (const e of group) {
+    assert.equal(e.leader, lead.id);
+    assert.equal(e.tell, lead.tell);
+    assert.equal(e.move, lead.move);
+  }
+  return lead;
+}
+function checkRout(game: ReturnType<typeof create>, leader: number) {
+  const moment = game.read();
+  assert.ok(
+    moment.effects.some(
+      (e) => e.kind === fx.rout && e.id === leader && e.target > 0,
+    ),
+  );
+  const falls: number[] = [];
+  for (let t = 0; t < 12; t++) {
+    game.advance();
+    const s = game.read();
+    for (const e of s.effects) {
+      if (e.kind === fx.rout && e.target < 0) falls.push(e.id);
+      assert.ok(e.kind !== fx.hit || e.id !== leader);
+    }
+  }
+  assert.deepEqual(
+    falls.sort((a, b) => a - b),
+    [leader, leader + 1, leader + 2, leader + 3],
+  );
+  assert.ok(game.read().enemies.every((e) => e.leader !== leader));
+}
+test("wolf line holds until the leap, then the right Dash sweeps every slot", () => {
+  const game = create(23);
+  const lead = formation(game, move.howl);
+  assert.ok(game.read().tick < 12 * fps);
+  assert.equal(lead.kind, 2);
+  const initial = game.save();
+  game.advance(0);
+  assert.ok(!game.read().effects.some((e) => e.kind === fx.rout));
+  assert.ok(game.restore(initial));
+  formation(game, move.howl, 8);
+  assert.ok(
+    game
+      .read()
+      .enemies.filter((e) => e.leader === lead.id)
+      .every((e) => e.leap > 0),
+  );
+  game.advance(0);
+  checkRout(game, lead.id);
+});
+test("Tide knocks the ogre through its sheltered followers", () => {
+  const game = create(17);
+  const lead = formation(game, move.wall);
+  assert.equal(lead.kind, 4);
+  game.advance(2);
+  assert.ok(
+    game.read().enemies.filter((e) => e.leader === lead.id).length === 4,
+  );
+  game.advance(1);
+  const checkpoint = game.save();
+  checkRout(game, lead.id);
+  assert.ok(game.restore(checkpoint));
+  game.advance();
+  assert.ok(game.read().enemies.find((e) => e.id === lead.id)!.x > lead.x);
+});
+test("barrage can be reflected with Bloom or overloaded with a Tide and Bolt combo", () => {
+  const game = create(1);
+  const lead = formation(game, move.barrage);
+  assert.equal(lead.kind, 5);
+  const ready = game.save();
+  game.advance(1);
+  assert.ok(
+    game
+      .read()
+      .enemies.filter((e) => e.leader === lead.id)
+      .every((e) => e.soaked && e.tell),
+  );
+  game.advance(2);
+  checkRout(game, lead.id);
+  assert.ok(game.restore(ready));
+  formation(game, move.barrage, 13);
+  assert.ok(
+    game
+      .read()
+      .enemies.filter((e) => e.leader === lead.id)
+      .every((e) => e.shot >= 0),
+  );
+  game.advance(3);
+  until(game, (s) => s.effects.some((e) => e.kind === fx.rout), 16);
+  checkRout(game, lead.id);
+});
+test("missing a formation exposes the entire line for automatic ripostes", () => {
+  const game = create(16);
+  const lead = formation(game, move.howl, 1);
+  game.advance();
+  const state = game.read();
+  assert.ok(state.effects.some((e) => e.kind === fx.hit && e.id === lead.id));
+  assert.ok(
+    state.enemies
+      .filter((e) => e.id >= lead.id && e.id < lead.id + 4)
+      .every((e) => e.leader === 0 && e.open > 0),
+  );
+  until(
+    game,
+    (s) =>
+      s.effects.some(
+        (e) => e.kind === fx.riposte && e.id >= lead.id && e.id < lead.id + 4,
+      ),
+    20,
+  );
+});
+test("overlapping high-level attacks leave at least half of full health over half a second", () => {
+  for (const policy of ["spam", "optimized", "patient"] as const) {
+    const result = simulate(17, policy, 1200);
+    assert.ok(result.peak <= 0.48);
+    assert.ok(result.earlyHits > 0);
+  }
+});
+
+test("later roads shuffle captains by seed without a repeat at the gate", () => {
+  function route(seed: number) {
+    const game = create(seed);
+    const roads: number[][] = [[], [], [], []];
+    for (let i = 0; i < 7000; i++) {
+      const s = game.read();
+      if (!s.hp || s.stage > roads.length) break;
+      const lead = s.enemies.find(
+        (e) => e.leader === e.id && e.tell === e.windup - 1,
+      );
+      if (lead) roads[s.stage - 1].push(lead.move);
+      if (s.bank) game.choose(0);
+      game.advance(!s.cooldown[3] && s.hp < s.maxHp * 0.65 ? 3 : -1);
+    }
+    return roads;
+  }
+  const tutorial = [move.howl, move.wall, move.barrage];
+  const routes = [1, 2, 3, 4].map(route);
+  for (const roads of routes) {
+    assert.deepEqual(roads[0].slice(0, 3), tutorial);
+    for (let i = 1; i < roads.length; i++) {
+      const order = roads[i].slice(0, 3);
+      assert.deepEqual(
+        [...order].sort((a, b) => a - b),
+        tutorial,
+      );
+      assert.notEqual(order[0], roads[i - 1].at(-1));
+      assert.notDeepEqual(order, roads[i - 1].slice(0, 3));
+    }
+  }
+  assert.equal(
+    new Set(routes.map((roads) => JSON.stringify(roads))).size,
+    routes.length,
+  );
+  assert.deepEqual(route(1), routes[0]);
 });

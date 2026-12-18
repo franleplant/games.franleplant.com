@@ -5,6 +5,12 @@ const tau = PI * 2;
 export const clamp = (n: number) => min(1, max(0, n));
 export const ease = (n: number) => 1 - (1 - clamp(n)) ** 3;
 export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+// Measure to the leading tongue of flame so a close-range cast still has
+// a visible approach. Remaining runs from one at release to zero at impact.
+export function fireWaveEdge(caster: number, remaining: number) {
+  return mix(0.078, max(1.81, caster - 0.84), remaining ** 0.76);
+}
+
 export const jade = "#46ffac",
   orange = "#ff7b21",
   aqua = "#25dbff",
@@ -46,6 +52,9 @@ export type Mark = Effect & {
   pose?: Pose;
   attack?: number;
   before?: Pose;
+  held?: Enemy;
+  flight?: number;
+  cause?: number;
   tick: number;
   order: number;
 };
@@ -170,7 +179,8 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     if (age >= 1) return;
     const f = clamp(age),
       impact = clamp((f - 0.047) * 4);
-    const color = colors[m.kind] || gold;
+    const cause = m.cause ?? m.kind;
+    const color = colors[cause] || gold;
     const { sprite } = p;
     const fallen = f > 0.052;
     const frame = fallen ? 2 : p.frame;
@@ -184,36 +194,63 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       mask = flashes[sprite][frame];
     // Pin the defeated body for a beat, then carry its momentum into a
     // knockback arc or collapse before the silhouette scatters into cinders.
-    const lift =
-      m.kind === fx.tide
-        ? 0.59
-        : sprite === 2
-          ? 0.48
-          : m.kind === fx.dash
-            ? 0.34
-            : 0.23;
-    const shatter = clamp((f - (boss ? 0.46 : 0.357)) * (boss ? 2.77 : 2.46));
+    const swept = !boss && cause === fx.tide;
+    const crumple = !boss && cause === fx.bolt;
+    const skid = !boss && cause === fx.dash && p.y > -0.2;
+    const shatter = clamp(
+      (f - (boss ? 0.46 : swept ? 0.41 : 0.357)) * (boss ? 2.77 : 2.46),
+    );
     const recoil = ease(impact);
-    const spacing = clamp(m.order * 0.3) * 0.59;
+    const spacing = clamp(m.order * 0.3) * (crumple ? 0.12 : 0.48);
     const x =
       max(p.x, m.x * unit) +
       spacing * recoil +
       size *
         recoil *
-        (boss ? 0.04 : m.kind === fx.dash ? 0.53 : 0.31 + 0.082 * (m.id % 3));
+        (boss ? 0.04 : crumple ? 0.024 : skid ? 0.78 : swept ? 0.64 : 0.35);
+    const lift = skid
+      ? 0.064
+      : crumple
+        ? 0
+        : swept
+          ? 0.94
+          : sprite === 2
+            ? 0.38
+            : 0.23;
+    const ground = crumple ? 1 - impact ** 2 : boss ? 1 - recoil : 1;
+    const squash = crumple ? 1 - recoil * 0.42 : 1;
     const y =
-      p.y * (1 - (boss ? recoil : 0)) -
-      (sprite === 2 ? 0.28 * recoil : 0) -
-      size * (boss ? 0 : lift * sin(impact * PI * 0.88)) -
-      size * 0.5;
+      p.y * ground -
+      size * lift * sin(impact * PI * (swept ? 0.73 : 1)) -
+      size * squash * 0.5;
+    if (skid && f < 0.37 && !reduced) {
+      c.save();
+      c.globalAlpha = 1 - f / 0.37;
+      draw(cinders[4], x - size * 0.43, 0.14, 0.64);
+      for (let i = 1; i < 6; i++)
+        ellipse(
+          x - i * 0.132 * recoil,
+          -0.026 * i * recoil,
+          0.079,
+          0.017,
+          gold,
+        );
+      c.restore();
+    }
     if (shatter < 1) {
       c.save();
       c.translate(x, y);
-      c.scale(size, size);
-      if (!reduced)
-        c.rotate(
-          mix(p.angle, boss ? -0.04 : 0.21 + (m.id % 4) * 0.097, recoil),
-        );
+      c.scale(size, size * squash);
+      const fall = boss
+        ? -0.04
+        : skid
+          ? -0.18
+          : crumple
+            ? 0.09
+            : swept
+              ? 1.39
+              : 0.21 + (m.id % 4) * 0.097;
+      if (!reduced) c.rotate(mix(p.angle, fall, swept ? impact : recoil));
       const a = 1 - shatter;
       c.globalAlpha = a;
       if (!shatter || reduced) {
@@ -283,7 +320,8 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const k = m.kind;
     const heavy =
       m.damage < 0 || m.target === -6 || k === fx.riposte || k === fx.reflect;
-    const color = colors[k] || gold;
+    const color =
+      k === fx.hit && !m.damage ? jade : colors[m.cause ?? k] || gold;
     const count = reduced ? 0 : m.target === -6 ? 28 : heavy ? 14 : 7;
     c.save();
     c.translate(x, y);
@@ -311,40 +349,81 @@ export function canvasArt(c: Gfx, reduced: boolean) {
   }
 
   function spellColor(e: Enemy) {
-    return e.move === move.orb
-      ? aqua
-      : e.move === move.volley
-        ? violet
-        : orange;
+    if (e.move === move.orb || e.move === move.rain || e.move === move.wall)
+      return aqua;
+    if (e.move === move.barrage) return jade;
+    return e.move === move.volley ? violet : orange;
   }
-  function telegraph(e: Enemy, p: Pose, t: number, fraction: number) {
-    const f = clamp(1 - (e.tell - fraction) / max(1, e.windup));
+  function telegraph(
+    e: Enemy,
+    p: Pose,
+    t: number,
+    fraction: number,
+    primary: boolean,
+  ) {
+    const left = e.tell - fraction;
+    const f = clamp(1 - left / max(1, e.windup));
     const color = spellColor(e);
     const boss = e.kind === 6;
-    const r = boss ? 0.168 : 0.119;
-    const x = p.x,
-      y = p.y - p.size - r * 1.52;
+    const rain = e.move === move.rain;
+    const feint = e.move === move.feint && left > 15;
+    const wave = e.move === move.wave;
+    const shot =
+      wave ||
+      rain ||
+      e.move === move.orb ||
+      e.move === move.volley ||
+      e.move === move.barrage;
     c.save();
-    if (
-      e.shot < 0 &&
-      (e.move === move.orb || e.move === move.volley || e.move === move.wave)
-    ) {
-      const r = 0.06 + 0.17 * f;
-      const ox = x - p.size * 0.36,
-        oy = p.y - p.size * 0.56;
-      glow(ox, oy, r * 1.8, color);
-      star(ox, oy, r, "white", t * 5);
-      ring(ox, oy, r * 1.27, color, 0.018, -t * 5, PI * 1.5);
+    if (shot && e.shot < 0) {
+      const charge = clamp(f * 2);
+      const radius = (e.leader ? 0.12 : 0.2) * charge + 0.034;
+      const x =
+        p.x - (rain ? 0 : wave ? 0.24 : p.frame === 1 ? 0.52 : 0.29) * p.size;
+      const y = p.y - p.size * (rain ? 0.86 : wave ? 0.72 : 0.57);
+      glow(x, y, radius * 1.85, color);
+      star(x, y, radius, "#fffdf0", t * 4);
+      if (!reduced) {
+        for (let j = 0; j < 8; j++) {
+          const a = (j * 0.37 + t * 1.45) % 1;
+          const r = radius * (1 + 2.85 * a),
+            angle = t * 3 + j * 2.4;
+          ellipse(
+            x + r * cos(angle),
+            y + r * sin(angle),
+            0.045,
+            0.016,
+            j % 2 ? color : "#fff5bf",
+            angle,
+          );
+        }
+      }
     }
-    if (boss || e.move === move.slam) {
-      const flash = clamp(f * 7);
-      c.globalAlpha = flash * (0.54 + 0.09 * sin(t * 17));
-      const width = min(1.56, x);
-      ellipse(0, 0, width * 0.5, 0.07, red);
-      ellipse(0, 0, width * f * 0.5, 0.032, "#fff0a0");
+    if (rain && e.shot < 0) {
+      const charge = ease(f * 2);
+      const y = -2.11;
+      c.globalAlpha = charge;
+      for (let i = -1; i <= 1; i++) {
+        const x = i * 0.41;
+        glow(x, y - i * i * 0.09, 0.25, aqua);
+        star(x, y - i * i * 0.09, 0.12, "#fff", PI / 2);
+        ellipse(x, y + 0.23, 0.012, 0.21, "#b3fdffa3");
+      }
+    }
+    if (!primary) {
+      c.restore();
+      return;
+    }
+    if (boss || e.leader || e.move === move.slam) {
+      c.globalAlpha = clamp(f * 6) * (0.67 + 0.093 * sin(t * 17));
+      const width = feint ? 0.42 : 0.73;
+      ellipse(0, 0, width, 0.066, feint ? violet : red);
+      ellipse(0, 0, width * f, 0.031, "#fff0a0");
       c.globalAlpha = 1;
     }
-    // Link the two warning rings on the opening beat of a chained attack.
+    const r = boss ? 0.165 : e.leader ? 0.151 : 0.121;
+    const x = p.x,
+      y = p.y - p.size - r * (e.chain ? 1.83 : 1.43);
     if (boss && e.chain) {
       const link = e.chain === 1 ? orange : e.chain === 2 ? aqua : jade;
       ring(x, y, r * 1.41, link, 0.03, -t * 3, PI * 0.79);
@@ -352,57 +431,87 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       star(x - r * 1.47, y, 0.069, link);
       star(x + r * 1.47, y, 0.069, link);
     }
-    // The shrinking perimeter shows exactly how long is left to counter.
-    ellipse(x, y, r * 1.11, r * 1.11, "#35181e");
-    ellipse(x, y, r * 0.82, r * 0.82, f > 0.78 ? "#ff3618" : "#bd2414");
-    ring(x, y, r * 1.03, "#ffe095", r * 0.18, -PI / 2, (1 - f) * tau);
+    if (e.leader) {
+      for (const side of [-1, 1]) {
+        c.fillStyle = color;
+        c.beginPath();
+        c.moveTo(x + side * r * 0.8, y);
+        c.lineTo(x + side * r * 2.05, y - r * 0.78);
+        c.lineTo(x + side * r * 1.45, y + r * 0.16);
+        c.lineTo(x + side * r * 0.74, y + r * 0.49);
+        c.fill();
+      }
+    }
+    ellipse(x, y, r * 1.13, r * 1.13, "#35181e");
+    ellipse(
+      x,
+      y,
+      r * 0.82,
+      r * 0.82,
+      feint ? "#7a389d" : f > 0.78 ? "#ff3618" : "#bd2414",
+    );
+    ring(x, y, r * 1.03, "#ffe095", r * 0.17, -PI / 2, (1 - f) * tau);
     c.fillStyle = "white";
     c.translate(x, y);
     c.scale(0.01, 0.01);
     c.font = "900 " + r * 151 + "px sans-serif";
     c.textAlign = "center";
-    c.fillText("!", 0, r * 53.5);
+    c.fillText(feint ? "?" : "!", 0, r * 53.5);
     c.restore();
   }
+
   function projectile(
     e: Enemy,
     p: Pose,
-    prev: Enemy | undefined,
     t: number,
     fraction: number,
     cinders: Sprite[],
   ) {
-    const u =
-      prev && prev.shot >= 0 ? mix(prev.shot, e.shot, fraction) : e.shot;
-    const a = clamp(u / max(e.x, 1));
-    const wave = e.move === move.wave;
-    // Travel from the weapon's contact point, not the actor's center.
-    const x = mix(0.09, p.x - p.size * (wave ? 0.615 : 0.41), a);
-    const y = wave
-      ? 0
-      : mix(-0.47, p.y - p.size * 0.55, a) - 0.24 * sin(PI * a);
+    // The windup clock already includes this tick's movement. Interpolate
+    // toward the next position so the leading edge arrives on the hit tick.
+    const rain = e.move === move.rain,
+      wave = e.move === move.wave,
+      barrage = e.move === move.barrage;
+    const frames = rain || wave ? 21 : e.move === move.volley ? 16 : 22;
+    const a = clamp((e.tell - fraction) / frames);
     const color = spellColor(e);
     c.save();
-    c.translate(x, y);
-    if (wave) {
-      const rise = ease((1 - a) * 4);
-      const size = 0.46 + 0.43 * rise + 0.056 * sin(t * 22);
-      glow(0.19, -0.21, 0.51, orange);
-      draw(cinders[1], 0, 0, size, 0.18);
-      draw(cinders[4], 0.38, 0.05, size * 1.34);
+    if (rain) {
+      for (let i = -1; i <= 1; i++) {
+        const x = i * (0.1 + 0.31 * a);
+        const y = mix(-0.49, -2.11 - i * i * 0.09, 1 - (1 - a) ** 2);
+        const size = i ? 0.32 : 0.5;
+        glow(x, y, size * 0.88, aqua);
+        draw(cinders[5], x, y + 0.043, size);
+        star(x, y, size * 0.22, "#fff8da", PI / 2);
+      }
       c.restore();
       return;
-    } else {
-      for (let i = 9; i > 0; i--) {
-        const r = 0.18 - i * 0.017;
-        ellipse(
-          i * 0.075,
-          0.038 * sin(i * 0.42 + 13 * t),
-          r,
-          r * 0.72,
-          i > 2 ? color + "9c" : color,
-        );
-      }
+    }
+    if (wave) {
+      const x = fireWaveEdge(p.x, a);
+      const rise = ease((1 - a) * 4);
+      const size = 0.41 + 0.47 * rise + 0.044 * sin(t * 22);
+      glow(x + 0.31, -0.21, 0.5, orange);
+      draw(cinders[1], x, 0, size, 0);
+      draw(cinders[4], x + 0.49, 0.05, size * 1.19);
+      c.restore();
+      return;
+    }
+    const x = mix(0.09, max(0.85, p.x - p.size * 0.5), a ** 0.82);
+    const height = barrage ? 0.19 + 0.11 * e.slot : 0.24;
+    const y = mix(-0.5, p.y - p.size * 0.55, a) - height * sin(PI * a);
+    c.translate(x, y);
+    if (barrage) c.scale(0.71, 0.71);
+    for (let i = 9; i > 0; i--) {
+      const r = 0.18 - i * 0.017;
+      ellipse(
+        i * 0.075,
+        0.038 * sin(i * 0.42 + 13 * t),
+        r,
+        r * 0.72,
+        i > 2 ? color + "9c" : color,
+      );
     }
     glow(0, 0, 0.42, color);
     ring(0, 0, 0.17, "#401834", 0.034);

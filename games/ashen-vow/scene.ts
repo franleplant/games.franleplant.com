@@ -1,8 +1,21 @@
 import oniAtlas from "./oni.webp";
+import lordAtlas from "./lord.webp";
+import huntAtlas from "./hunt.webp";
+import ritesAtlas from "./rites.webp";
+import { enemyPose, recoverPose, visibleBoss, waveStep } from "./foes.ts";
 import stepAtlas from "./footwork.webp";
+import { heroCels } from "./hero-cels.ts";
+import {
+  cutTime,
+  imminentSwing,
+  tideTime,
+  waveFront,
+  spellPose,
+  dashPose,
+  type Cast,
+} from "./hero-motion.ts";
 import cinderAtlas from "./cinders.webp";
 import fallen from "./defeat.webp";
-import strideAtlas from "./stride.webp";
 import cutAtlas from "./katana.webp";
 import elementAtlas from "./elements.webp";
 import hero from "./hero.webp";
@@ -38,7 +51,6 @@ import {
   aqua,
   violet,
   jade,
-  red,
 } from "./combat-fx.ts";
 
 const { cos, sin, PI, min, max, abs } = Math;
@@ -85,13 +97,10 @@ function white(sprite: HTMLCanvasElement) {
   return c.canvas;
 }
 // Registration and scale align the mask and grounded foot across the cels.
-const strideSize = [0.872, 0.86, 0.914, 0.879, 0.872, 0.925];
-const strideAnchor = [0.574, 0.636, 0.636, 0.586, 0.613, 0.608];
-const oniSize = [1.478, 1.372, 1.516, 1.176, 1.218, 1.354];
-const oniAnchor = [0.56, 0.53, 0.48, 0.58, 0.596, 0.453];
 const cutSize = [0.726, 0.97, 0.808, 0.852, 0.86, 0.855];
 const cutAnchor = [0.59, 0.452, 0.42, 0.602, 0.42, 0.65];
 async function art() {
+  const heroArt = heroCels();
   const [
     fox,
     a,
@@ -99,12 +108,14 @@ async function art() {
     land,
     props,
     ko,
-    run,
     stroke,
     effect,
     demon,
     foot,
     coals,
+    lord,
+    hunt,
+    rites,
     ...skies
   ] = [
     hero,
@@ -113,12 +124,14 @@ async function art() {
     road,
     maple,
     fallen,
-    strideAtlas,
     cutAtlas,
     elementAtlas,
     oniAtlas,
     stepAtlas,
     cinderAtlas,
+    lordAtlas,
+    huntAtlas,
+    ritesAtlas,
     pass,
     dusk,
     snow,
@@ -134,12 +147,14 @@ async function art() {
       land,
       props,
       ko,
-      run,
       stroke,
       effect,
       demon,
       foot,
       coals,
+      lord,
+      hunt,
+      rites,
       ...skies,
     ].map((img) => img.decode()),
   );
@@ -229,14 +244,6 @@ async function art() {
   ) {
     return cells.map((rect) => sprite(atlas, ...rect));
   }
-  const strides = sheet(run, [
-    [9, 21, 240, 205],
-    [257, 19, 218, 215],
-    [519, 19, 220, 218],
-    [8, 276, 238, 214],
-    [257, 274, 210, 225],
-    [516, 274, 213, 225],
-  ]);
   const cuts = sheet(stroke, [
     [15, 71, 191, 168],
     [249, 28, 260, 213],
@@ -278,30 +285,6 @@ async function art() {
     [254, 254, 209, 241],
     [506, 253, 181, 240],
   ]);
-  const stride = strides.map((img, i) => ({
-    img,
-    size: strideSize[i],
-    anchor: strideAnchor[i],
-  }));
-  const contact = {
-    img: sprite(fox, 513, 27, 210, 206),
-    size: 0.874,
-    anchor: 0.615,
-  };
-  const footwork = [
-    stride[0],
-    contact,
-    { img: steps[0], size: 0.862, anchor: 0.61 },
-    stride[1],
-    stride[2],
-    { img: steps[2], size: 0.91, anchor: 0.616 },
-    stride[3],
-    contact,
-    { img: steps[1], size: 0.861, anchor: 0.623 },
-    stride[4],
-    stride[5],
-    { img: steps[2], size: 0.91, anchor: 0.616 },
-  ];
   foes[3].push(
     ...sheet(demon, [
       [23, 25, 214, 228],
@@ -312,9 +295,56 @@ async function art() {
       [536, 277, 232, 214],
     ]),
   );
+  foes[5].push(
+    ...sheet(lord, [
+      [17, 68, 237, 174],
+      [254, 45, 251, 197],
+      [553, 0, 211, 222],
+    ]),
+    sprite(
+      lord,
+      0,
+      306,
+      285,
+      170,
+      [0, 306, 285, 306, 285, 406, 274, 447, 274, 476, 0, 476],
+    ),
+    ...sheet(lord, [
+      [276, 302, 245, 173],
+      [528, 260, 240, 215],
+    ]),
+  );
+  foes[1].push(
+    ...sheet(hunt, [
+      [16, 48, 220, 156],
+      [256, 42, 244, 186],
+      [516, 24, 252, 202],
+    ]),
+  );
+  foes[0].push(
+    ...sheet(hunt, [
+      [36, 286, 195, 203],
+      [251, 288, 233, 182],
+      [493, 289, 269, 168],
+    ]),
+  );
+  foes[4].push(
+    ...sheet(rites, [
+      [42, 54, 170, 192],
+      [252, 0, 202, 247],
+      [460, 55, 308, 166],
+    ]),
+  );
+  foes[3].push(
+    ...sheet(rites, [
+      [15, 255, 211, 247],
+      [238, 255, 232, 246],
+      [538, 271, 212, 230],
+    ]),
+  );
   return {
+    skills: await heroArt,
     poses,
-    footwork,
     steps,
     cinders,
     cuts,
@@ -341,8 +371,8 @@ export async function scene(canvas: HTMLCanvasElement) {
   const v = canvasArt(c, reduced);
   const { glow, ellipse, ring, star } = v;
   const {
+    skills,
     poses,
-    footwork,
     steps,
     cinders,
     cuts,
@@ -363,6 +393,8 @@ export async function scene(canvas: HTMLCanvasElement) {
     ox = 1,
     portrait = true;
   let marks: Mark[] = [];
+  let casts: Cast[] = [];
+  let lastStop = -100;
   let lastCut = -100,
     transition = -100,
     hurt = -100,
@@ -389,6 +421,8 @@ export async function scene(canvas: HTMLCanvasElement) {
     lastCut = transition = -100;
 
     marks = [];
+    casts = [];
+    lastStop = -100;
     hurt = -100;
     combo = 0;
     reach = 1;
@@ -538,12 +572,17 @@ export async function scene(canvas: HTMLCanvasElement) {
       size * 0.47,
     );
   }
-  // All effect coordinates share a continuous clock even between combat ticks.
-  // A bigger enemy is kept clear of the hero's body on very narrow screens.
-  const heights = [0.68, 0.56, 0.54, 1.16, 0.9, 1.46];
-  const baseAnchors = [0.45, 0.5, 0.53, 0.5, 0.55, 0.58];
-  const attackAnchors = [0.42, 0.56, 0.5, 0.59, 0.61, 0.5];
-  const heightsAttacking = [1.24, 0.95, 1, 0.8, 0.76, 1.24];
+  function pain(e: Enemy, t: number) {
+    const wound = marks.findLast(
+      (m) =>
+        m.id === e.id &&
+        m.target > 0 &&
+        m.damage &&
+        m.kind !== fx.hit &&
+        t >= m.start,
+    );
+    return wound ? t - wound.start : 1;
+  }
   function pose(
     e: Enemy,
     stage: number,
@@ -551,133 +590,76 @@ export async function scene(canvas: HTMLCanvasElement) {
     fraction: number,
     prev?: Enemy,
   ): Pose {
-    const k = e.kind;
-    const sprite = k === 6 ? 3 + ((stage - 1) % 3) : k - 1;
-    const phase = t * (k === 2 ? 16 : 12) + e.id * 1.8;
-    const tell = e.tell > 0,
-      airborne = sprite === 2 || sprite === 4;
-    const leap = mix(prev?.leap ?? e.leap, e.leap, fraction) / 100;
-    const step =
-      reduced || airborne || tell || e.open || e.stun ? 0 : max(0, sin(phase));
-    const lift = airborne
-      ? (sprite === 2 ? 1.04 : k === 6 ? 0.32 : 0.79) +
-        (reduced ? 0 : sin(t * 4 + e.id) * 0.091)
-      : 0;
-    // Different enemies hold their silhouette through the windup, then
-    // commit to the strike on different beats.
-    let attack = false;
-    switch (sprite) {
-      case 0:
-        attack = tell && e.tell > 3;
-        break;
-      case 1:
-        attack = tell ? e.tell > 9 : step > 0.34;
-        break;
-      case 2:
-        attack = sin(phase) > 0;
-        break;
-      case 3:
-        attack = !!e.open || (tell && e.tell < 4);
-        break;
-      case 4:
-        attack = tell && e.tell < e.windup * 0.75;
-        break;
-      case 5:
-        attack = tell && e.tell > 7;
-        break;
-    }
-    let frame = Number(attack);
-    const height = heights[k - 1];
-    let size = height * (attack ? heightsAttacking[sprite] : 1);
-    let anchor = (attack ? attackAnchors : baseAnchors)[sprite];
-    const left = mix(prev?.x ?? e.x, e.x, fraction);
-    const rest = max(
-      airborne ? 0.74 : k === 6 ? 1.45 : 0.88,
-      (left * unit) / body,
-    );
-
-    // Stage distance controls the approach. At contact use a body-relative
-    // socket so a claw reaches the fox's mask at any screen aspect ratio.
-    const timing = e.tell - fraction;
     const landed = marks.findLast(
-      (m) => m.id === e.id && (m.kind === fx.hit || m.kind === fx.evade),
+      (m) =>
+        m.id === e.id &&
+        t >= m.start &&
+        (m.kind === fx.hit || m.kind === fx.evade),
     );
-    const incoming = landed ? t - landed.start : 1;
-    const target =
-      k === 3 ? 0.283 : k === 2 ? 0.51 : k === 1 ? 0.54 : k === 4 ? 1.06 : 1.27;
-    const windup = e.move === move.pounce ? 8 : e.move === move.slam ? 9 : 6;
-    const melee =
-      e.move === move.pounce ||
-      e.move === move.rush ||
-      e.move === move.slam ||
-      e.move === move.slash;
-    const forward = tell
-      ? clamp(1 - timing / windup) ** 1.6
-      : 1 - ease((incoming - 0.04) / 0.28);
-    const contact = melee ? forward : 0;
-    const wound = marks.findLast(
-      (m) => m.id === e.id && m.damage && m.kind !== fx.hit,
+    const age = pain(e, t);
+    const live = enemyPose({
+      e,
+      stage,
+      time: t,
+      fraction,
+      ratio: unit / body,
+      prev,
+      reduced,
+      incoming: landed ? t - landed.start : 1,
+      recoil: ease(age / 0.059) * (1 - ease((age - 0.063) / 0.21)),
+    });
+    if (e.kind !== 6 || e.tell) return live;
+    const last = marks.findLast(
+      (m) => m.id === e.id && m.held && m.before && m.start <= t,
     );
-    const pain = wound ? t - wound.start : 1;
-    const recoil =
-      ease(pain / 0.059) * (1 - ease((pain - 0.063) / 0.21)) * (1 - contact);
-    const x = mix(rest, target, contact) + recoil * (k === 6 ? 0.08 : 0.17);
-    let y = -lift - leap - step * 0.056;
-    if (k === 3) {
-      y = mix(y, -0.392, contact);
-      if (contact > 0.31) frame = 0;
-    }
-    if (k === 2 && contact > 0.04) y -= 0.087 * contact;
-    if (k === 1 && contact > 0.16) {
-      frame = 1;
-      size = 0.8;
-      anchor = 0.44;
-      y -= 0.039 * contact;
-    }
-    if (k === 6 && sprite === 3) {
-      // The Oni has a separate, heavier set of cels for jumping, charging
-      // and the planted release of the flame wave.
-      const stance =
-        e.retreat || recoil > 0.45
-          ? 5
-          : e.open ||
-              e.shot >= 0 ||
-              (tell && e.move === move.slam && timing < 2)
-            ? 3
-            : !tell
-              ? 0
-              : e.move === move.rush && timing < 12
-                ? 4
-                : (e.move === move.slam && timing < 18) ||
-                    (e.move === move.wave && timing < 30)
-                  ? 2
-                  : 1;
-      frame = 3 + stance;
-      size = oniSize[stance];
-      anchor = oniAnchor[stance];
-      if (e.retreat > 0)
-        y -= sin(PI * clamp((e.retreat - fraction) / 18)) * 0.22;
-    } else if (k === 6 && sprite === 5 && e.shot >= 0) {
-      frame = 0;
-      size = height;
-      anchor = 0.58;
-    }
-    // A countered leap can return to the ground at a different time than
-    // an unopposed lunge. Keep the stun and landing planted in either case.
-    const angle = reduced
-      ? 0
-      : k === 3
-        ? -0.49 * contact + 0.4 * recoil
-        : (k === 6 ? 0.085 : 0.29) * recoil -
-          (k === 1 ? 0.66 : k === 2 ? 0.19 : 0) * contact;
-    return { x, y, sprite, size, anchor, frame, angle };
+    return last?.before ? recoverPose(live, last.before, t - last.start) : live;
   }
+
+  type Actor = { e: Enemy; p: Pose };
+  function drawLinks(actors: Actor[], t: number) {
+    for (const { e, p } of actors) {
+      if (!e.leader || e.stun) continue;
+      const color =
+        e.move === move.howl ? orange : e.move === move.wall ? aqua : jade;
+      if (!e.slot) {
+        glow(p.x, p.y - p.size * 0.5, p.size * 0.81, color);
+        continue;
+      }
+      const next = actors.find(
+        (a) => a.e.leader === e.leader && a.e.slot === e.slot - 1,
+      );
+      if (!next) continue;
+      const a = next.p;
+      const link = new Path2D();
+      const y = p.y - p.size * 0.69,
+        end = a.y - a.size * 0.69;
+      link.moveTo(p.x, y);
+      link.quadraticCurveTo((p.x + a.x) / 2, min(y, end) - 0.41, a.x, end);
+      v.line(link, "#160f2bba", 0.06);
+      v.line(link, color, 0.036);
+      v.line(link, "#ffffdb", 0.011);
+      const f = reduced ? 0.5 : (t * 1.9 + e.slot * 0.17) % 1;
+      star(
+        mix(p.x, a.x, f),
+        mix(y, end, f) - 4 * f * (1 - f) * (0.205 + abs(y - end) * 0.25),
+        0.084,
+        "white",
+      );
+    }
+  }
+
   function actor(e: Enemy, p: Pose, t: number, fraction: number) {
     const { x, y, sprite, size, anchor, frame } = p;
     const img = foes[sprite][frame];
     const boss = e.kind === 6;
     if (sprite !== 2 && sprite !== 4)
-      ellipse(x, 0, (size * 0.39) / (1 - y * 0.42), size * 0.048, "#26172b99");
+      ellipse(
+        x,
+        max(-0.14, y),
+        (size * 0.39) / (1 - y * 0.42),
+        size * 0.048,
+        "#26172b99",
+      );
     if (boss && sprite === 3 && !e.open) {
       const pulse = reduced ? 1 : 1 + 0.045 * sin(5 * t);
       const center = x + 0.13;
@@ -692,9 +674,21 @@ export async function scene(canvas: HTMLCanvasElement) {
       ellipse(x, 0, 0.6, 0.082, "#ffb300aa");
       ellipse(x, 0, 0.59, 0.05, "#fff1a0");
     }
-    if (!reduced && e.tell > 0 && e.move === move.rush && e.tell < 11) {
+    const timing = e.tell - fraction;
+    const rush = e.move === move.rush || e.move === move.feint;
+    const backstep = boss ? waveStep(e, fraction) : 1;
+    if (!reduced && backstep > 0 && backstep < 1) {
+      c.save();
+      const speed = sin(PI * backstep);
       for (let i = 3; i > 0; i--) {
-        c.globalAlpha = 0.37 - i * 0.092;
+        c.globalAlpha = (0.28 - i * 0.063) * speed;
+        v.draw(img, x - 0.13 * i * speed, y + 0.033 * i * speed, size, anchor);
+      }
+      c.restore();
+    }
+    if (!reduced && e.tell && rush && timing < 10) {
+      for (let i = 3; i > 0; i--) {
+        c.globalAlpha = (0.37 - i * 0.092) * clamp((10 - timing) * 0.7);
         v.draw(img, x + i * 0.22, y, size, anchor);
       }
       c.globalAlpha = 1;
@@ -703,11 +697,51 @@ export async function scene(canvas: HTMLCanvasElement) {
     c.translate(x, y);
     c.rotate(p.angle);
     v.draw(img, 0, 0, size, anchor);
-    if (e.flash) {
-      c.globalAlpha = max(0, e.flash - fraction) * 0.088;
+    const flash = clamp(1 - pain(e, t) * 7.5);
+    if (flash) {
+      c.globalAlpha = flash * 0.57;
       v.draw(flashes[sprite][frame], 0, 0, size, anchor);
     }
     c.restore();
+    if (sprite === 5 && frame === 6 && (rush || backstep === 0)) {
+      // Follow the katana from its high guard through the actual thrust.
+      const f = clamp(1 - timing / 2.4);
+      const tip = x - 1.11;
+      c.save();
+      c.translate(tip, y - 0.54);
+      c.rotate(0.52);
+      c.globalAlpha = 0.42 + 0.32 * f;
+      v.draw(cinders[3], 0, 0.27, 0.49, 0.02);
+      c.restore();
+      glow(tip, y - 0.54, 0.17, orange);
+    }
+    if (e.leader && !e.stun && e.move === move.wall && !e.slot && e.tell > 3) {
+      // The ward travels with the captain until the club clears it.
+      const strength = clamp((timing - 3) / 6);
+      c.save();
+      c.translate(x - 0.5, y - 0.6);
+      c.scale(0.415 * strength, 1);
+      c.globalAlpha = strength;
+      const sheen = c.createLinearGradient(-0.59, 0, 0.59, 0);
+      sheen.addColorStop(0, "#b9ffff");
+      sheen.addColorStop(0.25, "#22dfffdc");
+      sheen.addColorStop(0.71, "#0968de83");
+      sheen.addColorStop(1, "#23169955");
+      c.fillStyle = sheen;
+      c.beginPath();
+      c.arc(0, 0, 0.59, 0, tau);
+      c.fill();
+      ring(0, 0, 0.59, "#15275f", 0.075);
+      ring(0, 0, 0.59, aqua, 0.042);
+      ring(0, 0, 0.52, "#e5ffff", 0.016);
+      for (let i = 0; i < 4; i++) {
+        const a = (i * PI) / 2 + (reduced ? 0 : t * 1.9);
+        ring(0, 0, 0.41, "#83f5ff", 0.062, a, 0.96);
+        star(0.59 * cos(a), 0.59 * sin(a), 0.1, "white", a);
+      }
+      v.draw(elements[1], 0, 0.28, 0.56);
+      c.restore();
+    }
     if (e.soaked) {
       for (let i = 0; i < 6; i++) {
         const r = (t * 1.7 + i * 0.37) % 1;
@@ -720,14 +754,7 @@ export async function scene(canvas: HTMLCanvasElement) {
         );
       }
     }
-    if (e.hp < e.maxHp && !boss) {
-      const track = sprite >= 3 ? 0.71 : 0.51,
-        top = y - size - 0.056;
-      c.fillStyle = "#201b24";
-      c.fillRect(x - track / 2, top, track, 0.049);
-      c.fillStyle = e.soaked ? aqua : "#ff572f";
-      c.fillRect(x - track / 2, top, (track * e.hp) / e.maxHp, 0.034);
-    }
+
     if (e.open && boss) {
       for (let i = 0; i < 3; i++) {
         const a = t * 5 + (i * tau) / 3;
@@ -735,16 +762,23 @@ export async function scene(canvas: HTMLCanvasElement) {
       }
     }
   }
-  function runner(s: State, t: number, scroll: number, fraction: number) {
+  function runner(s: State, t: number, scroll: number) {
     const advance = scroll / 141 + t * 0.48;
     const age = t - lastCut;
-    const ready = s.swing <= 4 && s.enemies.some((e) => e.x < 274 || e.open);
+    const ready = imminentSwing(s, previousFrame?.enemies);
     const settling =
       s.travel === gateDistance && !s.enemies.some((e) => e.kind === 6);
     const guarding = s.enemies.some((e) => e.kind === 6 || e.x < 287 || e.open);
     const sinceHit = t - hurt;
     const stagger = sinceHit < 0.135;
-    const dash = clamp((s.dash - fraction) / 15);
+    const dash = casts.findLast((c) => c.kind === fx.dash && t - c.start < 0.5);
+    const magic = casts.findLast((c) => spellPose(c.kind, t - c.start) >= 0);
+    const blocked = marks.findLast(
+      (m) => m.kind === fx.hit && !m.damage && t - m.start < 0.148,
+    );
+    const evade = marks.findLast(
+      (m) => m.kind === fx.evade && t >= m.start && t - m.start < 0.19,
+    );
     const recoil = ease(sinceHit / 0.04) * (1 - ease((sinceHit - 0.09) / 0.17));
     const follow = ease(age / 0.05) * (1 - ease((age - 0.1) / 0.18));
     const leap = combo === 3 || attackY < -0.93;
@@ -752,7 +786,8 @@ export async function scene(canvas: HTMLCanvasElement) {
     const jump = leap
       ? sin(PI * clamp(age / touchdown)) * (attackY < -0.93 ? 0.49 : 0.22)
       : 0;
-    let x = dash ? sin(dash * PI) * 0.44 : 0.17 * follow - 0.17 * recoil;
+    let x = 0.17 * follow - 0.17 * recoil,
+      turn = 0;
     let y = -jump;
     let img = poses[0],
       size = 1,
@@ -763,11 +798,27 @@ export async function scene(canvas: HTMLCanvasElement) {
       size = 0.91;
       anchor = 0.54;
       y = 0;
-    } else if (dash && !settling) {
-      img = poses[2];
-      size = 0.74;
-      anchor = 0.45;
-      y = -0.046;
+    } else if (dash) {
+      const phase = t - dash.start;
+      const p = dashPose(dash, phase, reduced);
+      ({ x, y, turn } = p);
+      ({ img, size, anchor } = skills.dash[p.frame]);
+      if (phase > 0.235 && phase < 0.364) glow(x, -0.36, 0.8, gold);
+      if (!reduced && phase > 0.055 && phase < 0.47) {
+        c.save();
+        for (let i = 4; i >= 1; i--) {
+          const tail = dashPose(dash, phase - i * 0.014, false);
+          const cel = skills.dash[tail.frame];
+          c.globalAlpha = 0.37 - i * 0.069;
+          v.draw(cel.img, tail.x, tail.y, cel.size, cel.anchor);
+        }
+        c.restore();
+      }
+    } else if (blocked || magic) {
+      const frame = blocked ? 5 : spellPose(magic!.kind, t - magic!.start);
+      ({ img, size, anchor } = skills.channeling[frame]);
+      x = blocked ? -0.045 : 0;
+      y = 0;
     } else if (age >= 0 && age < (leap ? 0.345 : 0.28)) {
       if (age < (leap ? touchdown : 0.15)) {
         const frame = leap ? 4 : combo === 1 ? 1 : 2;
@@ -801,18 +852,21 @@ export async function scene(canvas: HTMLCanvasElement) {
       img = steps[4];
       size = 0.978;
       anchor = 0.63;
+      if (!reduced) turn = 0.026 * sin(t * 6.1);
     } else {
       running = true;
-      const beat = advance % 1;
-      const i = Math.floor(beat * footwork.length);
-      const cel = footwork[i];
-      img = cel.img;
-      anchor = cel.anchor;
-      size = cel.size;
-      const cycle = (beat * 2 + 0.898) % 1;
-      const air = sin(PI * clamp((cycle - 0.5) * 2));
-      y = reduced ? 0 : -air * 0.08;
-      x += 0.024 * sin(cycle * tau);
+      const beat = (advance * 2) % 1;
+      const i = Math.floor((advance % 1) * skills.stride.length);
+      ({ img, size, anchor } = skills.stride[i]);
+      // Counter the road motion under the planted foot and release at toe-off.
+      const phase = (beat * 5) % 1;
+      const airborne = sin(PI * clamp((beat - 0.45) / 0.55));
+      y = reduced ? 0 : -airborne * 0.092;
+      if (!reduced)
+        x +=
+          beat < 0.6
+            ? (0.5 - phase) * min(0.084, (unit / body) * 11)
+            : 0.017 * airborne;
     }
     ellipse(x, 0, 0.39 / (1 - y), 0.055, "#26172baa");
     if (s.shield) {
@@ -833,18 +887,22 @@ export async function scene(canvas: HTMLCanvasElement) {
         star(x + r * cos(a), y - 0.48 + r * sin(a), 0.057, "#eaffdc", a);
       }
     }
-    if (!stagger && !settling && (dash || follow > 0.1)) {
+    if (!stagger && !settling && !magic && !dash && !blocked && follow > 0.1) {
       c.save();
       for (let i = 3; i > 0; i--) {
-        c.globalAlpha = (0.35 - i * 0.09) * (dash ? 1 : follow);
-        v.draw(
-          img,
-          x - i * (dash ? 0.22 : 0.106),
-          y + i * jump * 0.18,
-          size,
-          anchor,
-        );
+        c.globalAlpha = (0.35 - i * 0.09) * follow;
+        v.draw(img, x - i * 0.106, y + i * jump * 0.18, size, anchor);
       }
+      c.restore();
+    }
+    if (evade) {
+      const a = clamp((t - evade.start) / 0.19);
+      c.save();
+      c.globalAlpha = 0.57 * (1 - a);
+      v.draw(steps[4], -0.18 * a, 0, 0.95, 0.63);
+      c.globalAlpha = 1 - a;
+      ring(0, -0.45, 0.29 + 0.4 * ease(a), aqua, 0.043 * (1 - a));
+      star(-0.08, -0.53, 0.316 * (1 - a), "#e0fffa", -PI / 4);
       c.restore();
     }
     if (s.ranks[8]) {
@@ -857,7 +915,11 @@ export async function scene(canvas: HTMLCanvasElement) {
       v.draw(elements[5], 0, 0.095, 0.19);
       c.restore();
     }
-    v.draw(img, x, y, size, anchor);
+    c.save();
+    c.translate(x, y - size / 2);
+    if (turn) c.rotate(turn);
+    v.draw(img, 0, size / 2, size, anchor);
+    c.restore();
     if (running && !reduced) {
       for (let j = 0; j < 6; j++) {
         const f = (advance * 2 + j * 0.16) % 1;
@@ -874,41 +936,103 @@ export async function scene(canvas: HTMLCanvasElement) {
     }
   }
 
+  // Skill decisions stay immediate. Schedule each visible wound, its label and
+  // any hit stop against the exact same point on the traveling blade or wave.
   function update(s: State, previous: State) {
     previousFrame = previous;
     const tick = s.tick / fps;
     if (s.effects.some((e) => e.kind === fx.hit && e.damage)) hurt = tick;
-    // Resolve all game events on their actual tick. Only the presentation
-    // follows the blade from the closest victim to the furthest victim.
+    const edge = (w - ox) / body;
     const kills = s.effects
       .filter((e) => e.target < 0 && e.kind !== fx.banish)
       .sort((a, b) => a.x - b.x);
     const swing = max(tick, hurt + 0.135);
+    const spell = s.effects.find(
+      (e) => e.kind >= fx.dash && e.kind <= fx.bloom,
+    );
+    if (spell) {
+      // Leave room for the extended front foot and the whole braking skid.
+      const limit = edge - 0.77;
+      let end = min(limit, 1.64),
+        crest = 1,
+        lift = 0;
+      for (const e of s.effects) {
+        if (e.kind !== spell.kind) continue;
+        const source = previous.enemies.find((a) => a.id === e.id);
+        const p = source ? pose(source, previous.stage, tick, 1) : undefined;
+        const x = p?.x ?? (e.x * unit) / body;
+        end = min(limit, max(end, x + 0.38));
+        const altitude = p ? -p.y + p.size * 0.5 - 0.7 : 0;
+        if (altitude > lift) {
+          lift = altitude;
+          crest = x;
+        }
+      }
+      casts.push({
+        kind: spell.kind,
+        start: tick,
+        end,
+        crest,
+        lift: min(0.87, lift),
+      });
+    }
+    const dash = casts.findLast(
+      (c) => c.kind === fx.dash && tick - c.start < 0.5,
+    );
+    const delays: number[] = [];
     for (const e of s.effects) {
       const k = e.kind;
       const blade = k === fx.cut || k === fx.finish || k === fx.riposte;
       const order = e.target < 0 ? kills.indexOf(e) : 0;
-      const delay = order > 0 ? min(0.18, order * 0.062) : 0;
-      const start = (blade ? swing : tick) + delay;
       const source = previous.enemies.find((a) => a.id === e.id);
-      const shape = source ? pose(source, previous.stage, start, 1) : undefined;
-      const before =
-        source && e.target < 0 && start > tick
-          ? pose(source, previous.stage, tick, 1)
-          : undefined;
+      const shape = source ? pose(source, previous.stage, tick, 1) : undefined;
       const y = shape ? shape.y - shape.size * 0.54 : -0.5;
       const x = shape ? (shape.x * body) / unit : e.x;
-      if (blade) {
+      const distance = (x * unit) / body;
+      const prior = marks.findLast(
+        (m) =>
+          m.id === e.id &&
+          (m.damage || m.kind === fx.tide) &&
+          m.kind !== fx.hit,
+      );
+      let start = blade ? swing : tick;
+      let flight: number | undefined;
+      if (k === fx.dash && dash) start += cutTime(distance, dash.end);
+      else if (k === fx.tide || k === fx.parry)
+        start += tideTime(distance, edge);
+      else if (k === fx.bolt) start += 0.122 + min(0.078, distance * 0.015);
+      else if (k === fx.reflect || k === fx.ember || k === fx.riposte) {
+        flight = start;
+        start += 0.046 + min(0.164, distance * 0.036);
+      } else if (blade) start += 0.036 + min(0.146, 0.052 * order);
+      else if (k === fx.evade && prior?.kind === fx.dash && prior.target < 0)
+        start += 0.06;
+      if (
+        prior &&
+        (k === fx.break ||
+          k === fx.bolt ||
+          blade ||
+          k === fx.ember ||
+          k === fx.reflect)
+      )
+        start = max(start, prior.start + (k === fx.break ? 0 : 0.033));
+      // Use the same fixed tick for the boss HP, contact frame and sound.
+      if (abs(e.target) === 6 && start > tick)
+        start = Math.ceil(start * fps - 1e-8) / fps;
+      if (blade && !dash) {
         if (swing !== lastCut) {
           reach = 0;
           attackY = 0;
         }
         lastCut = swing;
         combo = s.combo;
-        reach = max(reach, x);
+        reach = max(reach, k === fx.riposte ? min(173, x) : x);
         attackY = min(attackY, y);
       }
       if (k === fx.gate) transition = tick;
+      delays.push(start - tick);
+      const cause =
+        k === fx.rout ? casts.findLast((c) => tick - c.start <= 0.45)?.kind : k;
       marks.push({
         ...e,
         x,
@@ -918,10 +1042,44 @@ export async function scene(canvas: HTMLCanvasElement) {
         pose: e.target < 0 ? shape : undefined,
         attack: source?.move,
         tick,
-        before,
         order,
+        flight,
+        cause,
+        held:
+          (e.target > 0 || e.target === -6) &&
+          start > tick &&
+          (e.damage || k === fx.tide || k === fx.dash || k === fx.bolt)
+            ? source
+            : undefined,
+        before: shape,
       });
     }
+    return delays;
+  }
+  function contactStop(s: State) {
+    // Once per combination. Many targets may cross the wave on adjacent ticks.
+    const t = s.tick / fps;
+    let duration = 0;
+    for (const m of marks) {
+      if (
+        m.target >= 0 ||
+        m.kind === fx.banish ||
+        Math.ceil(m.start * fps - 1e-8) !== s.tick
+      )
+        continue;
+      if (m.target === -6) duration = 0.085;
+      else if (t - lastStop > 0.37)
+        duration = max(
+          duration,
+          m.damage < 0 || m.kind !== fx.cut ? 0.033 : 0.016,
+        );
+    }
+    if (duration) lastStop = t;
+    return duration;
+  }
+
+  function bossState(boss: Enemy | undefined, tick: number) {
+    return visibleBoss(boss, marks, tick / fps);
   }
 
   function slash(t: number) {
@@ -950,31 +1108,59 @@ export async function scene(canvas: HTMLCanvasElement) {
     c.restore();
   }
 
-  function cast(k: number, f: number) {
-    if (f >= 1) return;
+  function cast(a: Cast, age: number) {
+    const k = a.kind;
+    const f = age / (k === fx.bloom ? 0.72 : k === fx.bolt ? 0.31 : 0.49);
+    if (f >= 1 || f < 0) return;
     c.save();
     c.globalAlpha = clamp(1.7 * (1 - f));
     const edge = (w - ox) / body;
     if (k === fx.dash) {
-      const x = mix(0.07, edge + 0.62, ease(f));
-      for (let i = 0; i < 10; i++) {
-        const y = -0.73 + i * 0.06;
-        const tip = x + sin(i * 72) * 0.31,
-          end = tip - (0.3 + i * 0.07) * edge;
-        c.fillStyle = [red, orange, gold, "#fff9d8"][i % 4];
-        c.beginPath();
-        c.moveTo(end, y + 0.18);
-        c.lineTo(tip, y - 0.1);
-        c.lineTo(tip + 0.38, y - 0.18);
-        c.lineTo(tip, y);
-        c.fill();
+      const p = dashPose(a, age, reduced);
+      if (age < 0.06) {
+        glow(-0.28, -0.27, 0.44 * ease(age * 24), gold);
+        star(-0.28, -0.27, 0.18, "#fffbc9", age * 9);
+      } else if (age < 0.27) {
+        // The trail follows the arc of the real blade through the pack.
+        for (let i = 0; i < 3; i++) {
+          const path = new Path2D();
+          for (let j = 0; j < 15; j++) {
+            const tail = dashPose(a, max(0.055, age - j * 0.006), reduced);
+            path.lineTo(tail.x + 0.3, tail.y - 0.48 + i * 0.067 + j * 0.005);
+          }
+          v.line(
+            path,
+            i === 0 ? "#ef3725b0" : i === 1 ? gold : "#fffbd0",
+            i === 0 ? 0.17 : 0.037,
+          );
+        }
+        c.translate(p.x + 0.28, p.y - 0.425);
+        c.rotate(-1.01 + 1.74 * clamp((age - 0.055) / 0.18));
+        v.draw(elements[0], 0, 0.66, 1.39);
+      } else if (age < 0.34) {
+        v.draw(cinders[4], p.x, 0, 0.81);
+      } else {
+        star(p.x, p.y - 0.34, 0.33, aqua, age * 14);
       }
-      v.draw(elements[5], x, 0.031, 1.04, 0.83);
+    } else if (k === fx.bolt) {
+      if (age < 0.125) {
+        const x = 0.16,
+          y = -1.04;
+        glow(x, y, 0.47 * ease(age * 13), violet);
+        star(x, y, 0.19, "white", age * 23);
+        arc(x, y, x + 0.22, y - age * 24, Math.floor(age * 20));
+      } else {
+        glow(0.29, -0.04, 0.32, violet);
+        ellipse(0.21, 0, 0.75, 0.057, "#ca91ffae");
+        v.draw(elements[2], 0.34, 0.15, 0.46);
+      }
     } else if (k === fx.tide) {
-      const x = mix(0.12, edge + 1.8, 1 - (1 - f) ** 2);
-      for (let j = 3; j >= 0; j--) {
-        const r = 1.18 - j * 0.231;
-        v.draw(elements[1], x - j * 0.57, 0.011, r);
+      const x = max(0.05, waveFront(age, edge));
+      const rise = ease(age / 0.129);
+      const height = 1.17 + min(0.6, a.lift);
+      for (let j = 2; j >= 0; j--) {
+        const size = (height - 0.31 * j) * rise;
+        v.draw(elements[1], x - j * 0.53 * rise, 0.028, size, 0.69);
       }
       if (!reduced) {
         for (let j = 0; j < 14; j++) {
@@ -982,7 +1168,7 @@ export async function scene(canvas: HTMLCanvasElement) {
           const drift = 0.13 + sin(j * 57) * 0.49;
           ellipse(
             x + drift - 0.78 * age,
-            -0.76 - sin(age * PI) * (0.4 + 0.4 * drift),
+            -0.69 * height * rise - sin(age * PI) * (0.4 + 0.4 * drift),
             0.022,
             0.053,
             j % 3 ? aqua : "white",
@@ -1039,16 +1225,78 @@ export async function scene(canvas: HTMLCanvasElement) {
       k = m.kind;
     const x = m.x * unit,
       y = m.y;
-    if (
-      age < 0 ||
-      k === fx.gate ||
-      k === fx.banish ||
-      (!m.target && k === fx.dash)
-    )
+    if (k === fx.gate || k === fx.banish || (!m.target && k === fx.dash))
       return;
+    if (m.flight !== undefined && t >= m.flight && age < 0.11) {
+      const f = clamp((t - m.flight) / (m.start - m.flight));
+      const active = casts.findLast(
+        (a) =>
+          a.kind === fx.dash &&
+          m.flight! - a.start < 0.5 &&
+          a.start <= m.flight!,
+      );
+      const origin = active
+        ? dashPose(active, m.flight - active.start, reduced)
+        : undefined;
+      const sx =
+        k === fx.ember ? -0.48 : k === fx.reflect ? 0.62 : (origin?.x ?? 0.32);
+      const sy = k === fx.ember ? -1.04 : origin ? origin.y - 0.46 : -0.47;
+      const tx = mix(sx, x, f),
+        ty = mix(sy, y, f) - 0.11 * sin(PI * f);
+      const color = colors[k] || gold;
+      c.save();
+      c.globalAlpha = clamp(1 - age * 9.1);
+      const beam = new Path2D();
+      beam.moveTo(mix(sx, tx, max(0, f - 0.42)), mix(sy, ty, max(0, f - 0.42)));
+      beam.quadraticCurveTo(mix(sx, tx, 0.85), ty - 0.12, tx, ty);
+      v.line(beam, color, 0.075);
+      v.line(beam, "#ffffdc", 0.027);
+      glow(tx, ty, 0.25, color);
+      if (k === fx.riposte) {
+        c.translate(tx, ty);
+        c.rotate(Math.atan2(y - sy, x - sx));
+        v.draw(elements[0], 0, 0.41, 0.88, 0.72);
+      } else star(tx, ty, 0.16, "white", f * PI);
+      c.restore();
+    }
+    if (age < 0) return;
     const incoming = k === fx.hit || k === fx.evade;
-    const color = colors[k] || gold;
-    if (incoming && age < 0.28 && m.attack === move.slam) {
+    if (k === fx.dash && age < 0.084) {
+      const dash = casts.findLast(
+        (a) => a.kind === fx.dash && a.start === m.tick,
+      );
+      if (dash) {
+        // Fan the cutting edge from the actual sword to the impact point
+        // when a flying target and a low enemy overlap in the same column.
+        const p = dashPose(dash, m.start - dash.start, reduced);
+        const slash = new Path2D();
+        slash.moveTo(p.x + 0.24, p.y - 0.41);
+        slash.quadraticCurveTo(x + 0.09, p.y - 0.51, x, y);
+        c.save();
+        c.globalAlpha = 1 - age / 0.084;
+        v.line(slash, orange, 0.102);
+        v.line(slash, "#fff4cf", 0.039);
+        c.restore();
+      }
+    }
+    if (k === fx.hit && !m.damage) {
+      const f = clamp(age / 0.302);
+      if (f < 1) {
+        c.save();
+        c.globalAlpha = 1 - f;
+        ring(0, -0.48, 0.63, jade, 0.092 * (1 - f), -0.96, 1.92);
+        ring(0, -0.48, 0.65 + 0.21 * ease(f), "#ebfffe", 0.03, -0.51, 1.02);
+        c.restore();
+        v.burst(m, t, 0.62, -0.5);
+      }
+      return;
+    }
+    if (k === fx.evade) return;
+    if (
+      incoming &&
+      age < 0.28 &&
+      (m.attack === move.slam || m.attack === move.wall)
+    ) {
       const f = age / 0.28;
       c.save();
       c.globalAlpha = 1 - f;
@@ -1062,7 +1310,9 @@ export async function scene(canvas: HTMLCanvasElement) {
       age < 0.18 &&
       (m.attack === move.pounce ||
         m.attack === move.slash ||
-        m.attack === move.rush)
+        m.attack === move.rush ||
+        m.attack === move.feint ||
+        m.attack === move.howl)
     ) {
       const f = age / 0.18;
       c.save();
@@ -1077,26 +1327,12 @@ export async function scene(canvas: HTMLCanvasElement) {
       arc(x + 0.4, y - 3.7, x, y, m.id + Math.floor(age * 12));
       v.draw(elements[2], x, y + 0.71, 1.42);
       c.restore();
-    } else if (
-      (k === fx.ember || k === fx.reflect || k === fx.riposte) &&
-      age < 0.247
-    ) {
-      const f = ease(age * 5.8);
+    } else if (k === fx.tide && age < 0.215) {
+      const f = age / 0.215;
       c.save();
-      c.globalAlpha = clamp(2 - age * 8);
-      const sourceX = k === fx.ember ? -0.48 : 0.31,
-        sourceY = k === fx.ember ? -1.04 : -0.47;
-      const beam = new Path2D();
-      beam.moveTo(sourceX, sourceY);
-      beam.quadraticCurveTo(
-        x * 0.6,
-        y - 0.1,
-        mix(sourceX, x, f),
-        mix(sourceY, y, f),
-      );
-      v.line(beam, color, 0.083);
-      v.line(beam, "#fff8dd", 0.023);
-      glow(mix(sourceX, x, f), mix(sourceY, y, f), 0.28, color);
+      c.globalAlpha = 1 - f;
+      const size = 0.49 + 0.58 * ease(f);
+      v.draw(elements[1], x, y + size * 0.5, size);
       c.restore();
     } else if (k === fx.break && age < 0.58) {
       c.save();
@@ -1138,13 +1374,15 @@ export async function scene(canvas: HTMLCanvasElement) {
         (crit ? "!" : "");
     const color = crit
       ? "#ffc328"
-      : k === fx.parry || k === fx.evade
-        ? "#57efff"
-        : incoming
-          ? "#ff7757"
-          : k === fx.bloom || k === fx.reflect
-            ? "#62ffb9"
-            : "#fff7dd";
+      : k === fx.hit && !m.damage
+        ? jade
+        : k === fx.parry || k === fx.evade
+          ? "#57efff"
+          : incoming
+            ? "#ff7757"
+            : k === fx.bloom || k === fx.reflect
+              ? "#62ffb9"
+              : "#fff7dd";
     const size =
       (crit ? 0.286 : text ? 0.18 : 0.192) * (0.83 + 0.17 * ease(age * 14));
     const drift = (s.distance - m.scroll) * 0.23;
@@ -1209,14 +1447,16 @@ export async function scene(canvas: HTMLCanvasElement) {
     marks = marks.filter((m) => t - m.start < 1);
     const bossDown = marks.find((m) => m.target === -6);
     const age = bossDown ? t - bossDown.start : 1;
-    if (bossDown && !reduced) {
+    if (bossDown && age >= 0 && !reduced) {
       c.fillStyle = "#150f22";
       c.globalAlpha = clamp(1 - age * 1.45) * 0.48;
       c.fillRect(0, 0, w, h);
       c.globalAlpha = 1;
     }
     const hit = clamp(1 - (t - hurt) * 6);
-    const shake = reduced ? 0 : max(0.057 * hit, 0.077 * clamp(1 - age * 4));
+    const shake = reduced
+      ? 0
+      : max(0.057 * hit, age >= 0 ? 0.077 * clamp(1 - age * 4) : 0);
     const ratio = unit / body;
     c.save();
     c.translate(
@@ -1228,41 +1468,82 @@ export async function scene(canvas: HTMLCanvasElement) {
       .filter((e) => e.x * unit < w - ox + body)
       .sort((a, b) => b.x - a.x);
     const actors = visible.map((e) => {
+      const held = marks.find((m) => m.id === e.id && m.held && m.start > t);
+      if (held?.held && held.before && !e.leader && !e.tell)
+        return {
+          e: { ...held.held, tell: 0, shot: -1 },
+          prev: held.held,
+          p: held.before,
+        };
       const prev = previousFrame?.enemies.find((p) => p.id === e.id);
       return { e, prev, p: pose(e, s.stage, t, fraction, prev) };
     });
+    drawLinks(actors, t);
+    // Track the current chest socket for reflected shots, chained attacks,
+    // and the first sparks of a hit as the boss recoils.
+    const boss = actors.find((a) => a.e.kind === 6);
+    if (boss) {
+      for (const m of marks) {
+        if (
+          m.id !== boss.e.id ||
+          t - m.start > 0.21 ||
+          m.kind === fx.hit ||
+          m.kind === fx.evade
+        )
+          continue;
+        m.x = boss.p.x / ratio;
+        m.y = boss.p.y - boss.p.size * 0.54;
+        m.scroll = s.distance;
+      }
+    }
     for (const { e, p } of actors) actor(e, p, t, fraction);
     for (const m of marks)
       if (m.pose) v.defeat(m, t, foes, flashes, ratio, elements[4], cinders);
-    for (const { e, p, prev } of actors)
-      if (e.shot >= 0) v.projectile(e, p, prev, t, fraction, cinders);
-    let mask = 0;
-    for (const m of marks) {
-      if (t < m.start) continue;
-      if (m.kind === fx.dash || m.kind === fx.tide || m.kind === fx.bloom) {
-        const flag = 1 << m.kind;
-        if (!(mask & flag))
-          cast(m.kind, (t - m.start) / (m.kind === fx.bloom ? 0.77 : 0.46));
-        mask |= flag;
-      }
-    }
-    runner(s, t, scroll, fraction);
-    slash(t);
+    for (const { e, p } of actors)
+      if (e.shot >= 0) v.projectile(e, p, t, fraction, cinders);
+    casts = casts.filter((a) => t - a.start < 0.8);
+    for (const a of casts) cast(a, t - a.start);
+    runner(s, t, scroll);
+    if (
+      !casts.some(
+        (a) =>
+          (a.kind === fx.dash && t - a.start < 0.5) ||
+          spellPose(a.kind, t - a.start) >= 0,
+      )
+    )
+      slash(t);
     for (const m of marks) strike(m, t, ratio);
     occupied.length = 0;
-    for (const { e, p } of actors)
-      if (e.tell > 0) {
-        const r = e.kind === 6 ? 0.168 : 0.119;
-        occupied.push({
-          x: p.x,
-          y: p.y - p.size - r * 0.91,
-          half: r,
-          size: r * 2.2,
-        });
-      }
+    const threats = actors
+      .filter(({ e }) => e.tell && !(e.leader && e.slot))
+      .sort((a, b) => a.e.tell - b.e.tell || a.p.x - b.p.x);
+    const first = threats[0];
+    if (first) {
+      const { x, y, size } = first.p;
+      occupied.push({ x, y: y - size - 0.186, half: 0.3, size: 0.41 });
+    }
+    // Reserve the first warning before placing health bars and damage labels.
+    for (const { e, p } of actors) {
+      if (e.kind === 6 || e.hp === e.maxHp || e.tell || e.stun || e.leader)
+        continue;
+      const track = p.sprite >= 3 ? 0.58 : 0.45;
+      const y = p.y - p.size - 0.071;
+      if (
+        occupied.some(
+          (b) =>
+            abs(b.x - p.x) < b.half + track / 2 && abs(b.y - y) < b.size + 0.08,
+        )
+      )
+        continue;
+      occupied.push({ x: p.x, y, half: track / 2, size: 0.074 });
+      c.fillStyle = "#201b24";
+      c.fillRect(p.x - track / 2, y, track, 0.055);
+      c.fillStyle = e.soaked ? aqua : "#ff693f";
+      c.fillRect(p.x - track / 2, y, (track * e.hp) / e.maxHp, 0.033);
+    }
     for (let i = marks.length - 1; i >= 0; i--) label(marks[i], t, s, ratio);
-    for (const { e, p } of actors)
-      if (e.tell > 0) v.telegraph(e, p, t, fraction);
+    for (const a of actors)
+      if (a.e.tell) v.telegraph(a.e, a.p, t, fraction, a === first);
     c.restore();
     if (t - transition < 0.65 && !reduced) {
       c.fillStyle = "#ffedd1";
@@ -1271,5 +1552,5 @@ export async function scene(canvas: HTMLCanvasElement) {
       c.globalAlpha = 1;
     }
   }
-  return { resize, reset, title, paint, update };
+  return { resize, reset, title, paint, update, contactStop, bossState };
 }

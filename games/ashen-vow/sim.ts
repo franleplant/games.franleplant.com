@@ -10,6 +10,11 @@ export const move = {
   wave: 5,
   rush: 6,
   volley: 7,
+  rain: 8,
+  feint: 9,
+  howl: 10,
+  wall: 11,
+  barrage: 12,
 } as const;
 export const fx = {
   cut: 1,
@@ -27,9 +32,10 @@ export const fx = {
   reflect: 13,
   break: 14,
   banish: 15,
+  rout: 16,
 } as const;
 export type Run = {
-  version: 3;
+  version: 4;
   talents: number[];
   seed: number;
   ticks: number;
@@ -59,7 +65,27 @@ export type Enemy = {
   shot: number;
   // Best counter to cancel an entire two-hit combo (one-based skill slot).
   chain: number;
+  // Linked enemies share their captain's id. Slot zero leads the attack.
+  leader: number;
+  slot: number;
 };
+// Match Run::targetable in engine.rs. These helpers evaluate the current
+// frame. A queued input is resolved by the next fixed simulation step.
+export function canTarget(e: Enemy, skill: number) {
+  if (e.hp <= 0 || e.x > 665 || (e.leader > 0 && !e.tell)) return false;
+  if (e.kind !== 6 || e.open || skill === 0) return true;
+  return e.hp % (e.maxHp / 3) !== 1 || (skill === 1 && e.tell > 0);
+}
+export function canCast(
+  s: Pick<State, "enemies" | "hp" | "cooldown">,
+  skill: number,
+) {
+  if (s.hp <= 0 || s.cooldown[skill] !== 0) return false;
+  return (
+    skill === 0 || skill === 3 || s.enemies.some((e) => canTarget(e, skill))
+  );
+}
+
 export type Effect = {
   kind: number;
   x: number;
@@ -68,7 +94,7 @@ export type Effect = {
   id: number;
 };
 const header = 35,
-  stride = 17,
+  stride = 19,
   eventOffset = header + 20 * stride;
 export function battle(bytes: Uint8Array<ArrayBuffer>) {
   const engine = new WebAssembly.Instance(new WebAssembly.Module(bytes))
@@ -102,7 +128,7 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
   }
   function save(): Run {
     return {
-      version: 3,
+      version: 4,
       talents: talents.slice(),
       seed,
       ticks: data[0],
@@ -112,7 +138,7 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
   function restore(run?: Run) {
     if (
       !run ||
-      run.version !== 3 ||
+      run.version !== 4 ||
       !Array.isArray(run.talents) ||
       run.talents.length !== 12 ||
       run.talents.some((v) => v !== 0 && v !== 1) ||
@@ -169,6 +195,8 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
         leap: data[i + 13],
         shot: data[i + 14],
         chain: data[i + 15],
+        leader: data[i + 16],
+        slot: data[i + 17],
       });
     }
     for (let n = 0; n < data[eventOffset]; n++) {

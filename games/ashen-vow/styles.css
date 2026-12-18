@@ -373,6 +373,7 @@ h1 {
 #journey {
   position: absolute;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 6px;
   top: var(--top);
@@ -498,6 +499,15 @@ h1 {
 }
 #duel.warning:not(.chain) {
   background: #9d2719;
+}
+#duel.warning.waiting {
+  background: #392c26;
+  color: #ffdf81;
+  font-variant-numeric: tabular-nums;
+}
+#duel.warning.go {
+  background: #076057;
+  box-shadow: 0 0 0 2px #8afbd7;
 }
 #clock {
   position: absolute;
@@ -636,6 +646,14 @@ kbd {
     filter: brightness(1.85);
     transform: scale(1.1) skewX(-4deg);
   }
+}
+.spell.dormant .icon {
+  box-shadow: 0 0 0 2px #112030;
+  border-color: #7890a6;
+  filter: brightness(0.53) saturate(0.44);
+}
+.spell.dormant .spellLabel {
+  color: #a8b6c3;
 }
 .cool .icon {
   box-shadow: 0 0 0 2px #112030;

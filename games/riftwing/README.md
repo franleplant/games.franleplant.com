@@ -2,11 +2,25 @@
 
 [Play locally](http://127.0.0.1:4173/riftwing/) after starting the arcade with `npm run serve`. The generated `site/riftwing/index.html` also works offline in a WebGL 2 browser.
 
-Steer with WASD, the arrow keys or a drag. Keep the white sight on the orange diamond to fire. Pulse with Space, right-click or the on-screen button. A pulse clears flak and briefly shields the fighter. Use it while locked to deal extra damage. Destroy all three carriers to win.
+Steer with WASD, the arrow keys or a drag. Keep the white sight on an orange diamond to fire. Use Shift or **Roll** to evade a hit. Space, right-click or **Pulse** clears flak and briefly shields the fighter. Pulse while locked for extra damage, or wait for the gold **Counter** cue to reflect damage through armour.
+
+## Campaign
+
+| Sector | Approach | Carrier |
+| --- | --- | --- |
+| Ember Strait | Fly through six cyan relays. Each one shortens the Pulse cooldown. | Kestrel opens its shields after firing a fan of flak. |
+| Glass Reach | Intercept three bomber pairs. Clear a pair early and fly through the supply crate to repair and recharge. | Break both of Viper’s wing guns to open its core. Each gun you destroy stops its volley. |
+| Ash Divide | Steer through the gold gap in each mine wall. Roll through a mine if you miss the gap. | Leviathan marks a lane before firing. Below half health it fires crossing beams through the core’s path. |
+
+Four successful passes or interceptions earn a medal, one repair and 1,500 points. After each approach, choose one of three upgrades with the pointer or keys 1–3. Upgrades last through the end of the flight. Gates, supply pickups, kills and counters build a chain up to ×5. Cannon and Pulse hits earn points for damage dealt. Carrier kills award bonuses for speed and avoiding hits.
+
+**Flight log** tracks three medals per sector for the approach, carrier and a no-hit clear. Five medals or a victory unlocks the Wraith. It trades two hull segments for 50% more base cannon damage. A saved flight includes refits, current targets, active hazards and pending upgrade decisions.
 
 ## Comparing engines
 
-Choose **Benchmark** and set the swarm size and render scale. **Run comparison** tests both engines. **Mission engine** selects which implementation runs when you fly. If WebAssembly is unavailable, the game falls back to JavaScript and disables comparison.
+Choose **Benchmark** and set the swarm size and render scale. **Run comparison** tests both engines on a fixed reference fight independent of your campaign loadout. **Mission engine** selects which implementation runs when you fly. If WebAssembly is unavailable, the game falls back to JavaScript and disables comparison.
+
+[campaign.ts](campaign.ts) coordinates the same objectives, refits and enemy patterns for both engines. The engine handles steering, lock, cannon and Pulse damage, projectile motion, impacts and drone movement. Each campaign dive resolves against the marked circle on the flight plane, keeping difficulty consistent across swarm sizes.
 
 A direct link such as [the million-drone test](http://127.0.0.1:4173/riftwing/?benchmark=1048576) automatically runs the comparison unless there is a saved flight to resume. Supported counts are 2048, 16384, 65536, 262144 and 1048576. Start small on phones. The game defaults to 2,048 drones at 75% render scale for coarse pointers and 16,384 at 100% elsewhere. The base resolution caps device scale at 2× and the pixel budget at 2.6 megapixels before applying the selected multiplier.
 
@@ -17,7 +31,7 @@ Keep the browser in the foreground and the window size fixed. Run several trials
 - FPS uses elapsed time between animation callbacks. The p95 frame time is the 95th percentile of those intervals. Both include scheduling, presentation limits and the shared Three.js/WebGL 2 renderer. They do not measure GPU time directly. Live play advances a fixed 60 ticks per second and may perform multiple ticks per frame.
 - The game stores scores and a small checkpoint locally. A reload restores the pilot, carrier, shots and swarm leaders. Individual drone positions regenerate to keep the save small.
 
-## Local results on Apple M4 Pro
+## Original release measurements on Apple M4 Pro
 
 The million-drone rows report medians of three comparisons per browser. The 16,384-drone rows are single reference runs. The iOS simulator uses the Mac's hardware. Physical phone performance, power use and thermal throttling remain unmeasured.
 

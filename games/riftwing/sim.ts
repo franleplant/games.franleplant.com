@@ -30,7 +30,7 @@ export const clamp = (value: number, limit: number) => Math.max(-limit, Math.min
 export interface Engine {
   name: "Rust / Wasm" | "JavaScript";
   data: Int32Array;
-  step: (count: number, dx: number, dy: number, pulse: number) => void;
+  step: (count: number, dx: number, dy: number, pulse: number, radius?: number) => void;
 }
 
 export function reset(data: Int32Array, count: number) {
@@ -77,7 +77,7 @@ export function javascript(): Engine {
       f[F.shield] = 90;
     }
   }
-  function step(count: number, dx: number, dy: number, pulse: number) {
+  function step(count: number, dx: number, dy: number, pulse: number, radius = 0) {
     if (f[F.hull] <= 0 || f[F.won]) return;
     f[F.tick]++;
     f[F.age]++;
@@ -106,22 +106,27 @@ export function javascript(): Engine {
     }
     const t = f[F.age],
       level = f[F.stage];
-    f[F.coreX] = wave((t * (level + 2)) / 6 + 128);
-    f[F.coreY] = (wave((t * level) / 3 + 90) * 7) / 16;
+    const reference = radius === 0;
+    if (reference) {
+      f[F.coreX] = wave((t * (level + 2)) / 6 + 128);
+      f[F.coreY] = (wave((t * level) / 3 + 90) * 7) / 16;
+    }
+    const reach = reference ? (t >= 60 ? 395 : -1) : radius;
     const x = f[F.x] - f[F.coreX],
       y = f[F.y] - f[F.coreY];
-    f[F.locked] = Number(t >= 60 && f[F.hp] > 0 && x * x + y * y < 395 * 395);
+    f[F.locked] = Number(reach > 0 && f[F.hp] > 0 && x * x + y * y < reach * reach);
     if (f[F.locked]) {
-      f[F.hp] = Math.max(0, f[F.hp] - (f[F.pulse] === 72 ? 75 : 1));
-      f[F.score] += 10;
-      if (!f[F.hp]) {
+      const damage = Math.min(f[F.hp], f[F.pulse] === 72 ? 75 : 1);
+      f[F.hp] -= damage;
+      f[F.score] += damage * 10;
+      if (reference && !f[F.hp]) {
         f[F.transition] = 112;
         f[F.score] += 2000;
         for (let p = F.shots; p < F.leaders; p += 6) f[p + 2] = 0;
       }
     }
     const period = 104 - level * 16;
-    if (t >= 100 && t % period === 0 && f[F.hp] > 0) {
+    if (reference && t >= 100 && t % period === 0 && f[F.hp] > 0) {
       for (let i = -level; i <= level; i++) {
         const p = F.shots + (((t / period) * 7 + i) & 31) * 6;
         f[p] = f[F.coreX];
@@ -155,7 +160,8 @@ export function javascript(): Engine {
         f[lead + 1] += Math.trunc((f[lead + 4] - f[lead + 1]) / 9);
         f[lead + 2] = (cycle - a) * 45 - 1350;
       }
-      const dive = f[lead + 2] < 1500 && !f[F.transition];
+      if (!reference && f[lead + 2] === 0) hit(f[lead + 3] - f[F.x], f[lead + 4] - f[F.y], 0, 335);
+      const dive = reference && f[lead + 2] < 1500 && !f[F.transition];
       const scatter = f[F.pulse] === 72 || f[F.transition] === 112;
       const cx = f[lead],
         cy = f[lead + 1],

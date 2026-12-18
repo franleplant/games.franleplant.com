@@ -2,9 +2,23 @@ import { el, find } from "../../src/dom.ts";
 import { checkpoint } from "../../src/checkpoint.ts";
 import { createGraphics } from "../../src/graphics.ts";
 import { View } from "./view.ts";
-import { F, javascript, reset, rust, loads, health, clamp, type Engine } from "./sim.ts";
+import { F, javascript, reset, rust, loads, type Engine } from "./sim.ts";
 import { comparison, summary, type stats } from "./bench.ts";
 import { Sound } from "./sound.ts";
+import {
+  badgeCount,
+  fly,
+  maxHull,
+  modules,
+  refit,
+  sectors,
+  sortie,
+  unlocked,
+  validMarks,
+  validSortie,
+} from "./campaign.ts";
+import { frames as fighters, honours, logbook, workshop } from "./briefing.ts";
+import { hud } from "./hud.ts";
 import bytes from "./engine.wasm";
 
 const button = (id: string) => find<HTMLButtonElement>("#" + id);
@@ -17,14 +31,27 @@ let wasm: Engine | undefined;
 let engine = js;
 const mobile = matchMedia("(pointer:coarse)").matches;
 const motion = matchMedia("(prefers-reduced-motion:reduce)");
-const names = ["Kestrel", "Viper", "Leviathan"];
+let mission = sortie();
+let medals = [0, 0, 0];
+const progressKey = "riftwing-medals-1";
+try {
+  const saved = JSON.parse(localStorage.getItem(progressKey) || "null");
+  if (validMarks(saved)) medals = saved;
+} catch {}
+function bank() {
+  medals = medals.map((m, i) => m | mission.marks[i]);
+  try {
+    localStorage.setItem(progressKey, JSON.stringify(medals));
+  } catch {}
+}
 const keys = new Set<string>();
 let count = mobile ? loads[0] : loads[1],
   scale = mobile ? 0.75 : 1,
   best = 0;
-let mode: "home" | "play" | "pause" | "test" | "end" = "home";
+let mode: "home" | "play" | "pause" | "test" | "end" | "refit" = "home";
 let stick: { id: number; x: number; y: number; dx: number; dy: number } | undefined;
-let trigger = false;
+let trigger = false,
+  rolling = false;
 let run: ReturnType<typeof comparison> | undefined;
 let result: ReturnType<typeof stats>[] | undefined;
 let previous = 0,
@@ -33,8 +60,6 @@ let previous = 0,
   frames = 0;
 let dimensions = "";
 const progress = find<HTMLProgressElement>("progress");
-const hull = el("hull");
-hull.innerHTML = "<i></i>".repeat(6);
 const recordKey = "riftwing-best-1";
 try {
   best = Number(localStorage.getItem(recordKey)) || 0;
@@ -43,7 +68,7 @@ try {
 function resetInputs() {
   keys.clear();
   stick = undefined;
-  trigger = false;
+  trigger = rolling = false;
   el("stick").hidden = true;
 }
 function change(next: typeof mode) {
@@ -58,6 +83,7 @@ function change(next: typeof mode) {
   lag = previous = meterStart = frames = 0;
 }
 function settings() {
+  find("#log span").textContent = fighters[Number(view.wraith)] + " · " + badgeCount(medals) + "/9";
   el("runtime").textContent = engine.name;
   el("load").textContent = count.toLocaleString("en-US") + " drones";
   el("best").textContent = best ? "Best   " + best.toLocaleString("en-US") : "";
@@ -70,13 +96,21 @@ function home() {
   bookmark.save();
 }
 function launch() {
+  mission = sortie(view.wraith);
   reset(engine.data, count);
+  engine.data[F.hull] = maxHull(mission);
   change("play");
   bookmark.save();
 }
 const bookmark = checkpoint("riftwing", () =>
-  mode === "play" || mode === "pause"
-    ? { header: Array.from(engine.data.subarray(0, F.swarm)), count, scale, engine: engine.name }
+  mode === "play" || mode === "pause" || mode === "refit"
+    ? {
+        header: Array.from(engine.data.subarray(0, F.swarm)),
+        count,
+        scale,
+        engine: engine.name,
+        mission,
+      }
     : null,
 );
 
@@ -91,12 +125,38 @@ function modal(message: string, close: () => void) {
   };
   if (!panel.open) panel.showModal();
 }
+function hangar() {
+  modal(logbook(medals, view.wraith), () => panel.close());
+  for (const i of [0, 1])
+    button("frame" + i).onclick = () => {
+      view.wraith = !!i && unlocked(medals);
+      settings();
+      hangar();
+    };
+}
+function choose() {
+  change("refit");
+  bank();
+  bookmark.save();
+  modal(workshop(mission, engine.data[F.stage]), () => {});
+  // A refit is part of the mission. Don't discard the flight on Escape.
+  find(".close", panel).hidden = true;
+  panel.oncancel = (e) => e.preventDefault();
+  panel.querySelectorAll<HTMLButtonElement>("[data-kit]").forEach((b, i) => {
+    b.onclick = () => {
+      refit(mission, engine.data, i);
+      change("play");
+      bookmark.save();
+    };
+  });
+}
 function guide() {
   modal(
     `<h2>Flight manual</h2>
-  <p><strong>Track the orange diamond.</strong> Drag to steer or use WASD or the arrows. Keep your white sight on the carrier’s core. Cyan means your guns are firing.</p>
-  <p><strong>Dodge the red volleys and diving swarms.</strong> Tap Pulse, right-click or press Space for a shield that clears enemy fire. Pulse during a lock to strike the core.</p>
-  <p>Destroy all three carriers. Each kill repairs two hull segments. Press P to pause or M for sound.</p>
+  <p>Steer with WASD, the arrows or a drag. Link relay gates, save the convoy and fly through the gold gaps. Four successes earn a medal and a repair. Choose a refit before each carrier.</p>
+  <p><strong>Track the orange diamond</strong> to fire automatically. Purple shields block cannon fire. Destroy Viper’s wing guns first.</p>
+  <p><strong>Roll</strong> with Shift or the Roll button for a short dodge. A closing red ring marks a swarm dive.</p>
+  <p><strong>Pulse</strong> with Space, right-click or the Pulse button. Clear flak and hit a locked target. Wait for the gold Counter cue to reflect damage through shields.</p>
   <div class="actions"><button class="primary" id="okay">Got it</button></div>`,
     () => panel.close(),
   );
@@ -162,11 +222,15 @@ function cancelTest(reason: string) {
   lab(reason);
 }
 function pause() {
+  const sector = sectors[engine.data[F.stage] - 1];
   change("pause");
   bookmark.save();
   modal(
-    `<h2>Flight paused</h2><p>Carrier ${engine.data[F.stage]} of 3 · ${names[engine.data[F.stage] - 1]}</p>
-  <p>Track the orange diamond to fire. Use Pulse to clear incoming fire.</p>
+    `<h2>Flight paused</h2><small class="tag">${sector.zone} / ${mission.phase === "approach" ? sector.approach : sector.boss}</small>
+  <p>${mission.phase === "approach" ? sector.task + " for a repair and a medal." : sector.brief}</p>
+  <p><strong>${fighters[Number(mission.wraith)]}</strong> · ${mission.kit.map((id) => modules[id][0]).join(" · ") || "Stock weapons"}</p>
+  <p class="note">Roll with Shift to evade. Time a Pulse with Space at the gold cue to counter. Press M to toggle sound.</p>
+  <p class="note">${engine.name} · ${count.toLocaleString("en-US")} drones · ${framesPerSecond} FPS</p>
   <div class="actions"><button class="primary" id="resume">Resume</button><button id="restart">Restart</button><button id="quit">Main menu</button></div>`,
     () => change("play"),
   );
@@ -176,6 +240,7 @@ function pause() {
 }
 function finish() {
   const f = engine.data;
+  bank();
   change("end");
   bookmark.save();
   best = Math.max(f[F.score], best);
@@ -184,7 +249,9 @@ function finish() {
   } catch {}
   modal(
     `<h2>${f[F.won] ? "Strait secured" : "Fighter down"}</h2>
-  <p>${f[F.won] ? "All three carriers destroyed." : names[f[F.stage] - 1] + " survived. Move clear when a swarm dives."}</p>
+  <p>${f[F.won] ? "Blockade broken. " + mission.rescued + " of 6 transports saved." : sectors[f[F.stage] - 1].zone + " fell. Try rolling as a red ring closes."}</p>
+  ${honours(mission.marks)}
+  <p class="note">${mission.perfect} counters · ${badgeCount(medals)}/9 career medals${unlocked(medals) ? " · Wraith available in Flight log" : ""}</p>
   <p>Score <strong>${f[F.score].toLocaleString("en-US")}</strong> &nbsp; · &nbsp; Best <strong>${best.toLocaleString("en-US")}</strong></p>
   <div class="actions"><button class="primary" id="again">Fly again</button><button id="quit">Main menu</button></div>`,
     home,
@@ -193,6 +260,7 @@ function finish() {
   button("quit").onclick = home;
 }
 
+button("log").onclick = hangar;
 button("start").onclick = launch;
 button("pause").onclick = pause;
 button("guide").onclick = guide;
@@ -205,6 +273,13 @@ button("pulse").onpointerdown = (e) => {
 };
 button("pulse").onclick = (e) => {
   if (e.detail === 0) trigger = true;
+};
+button("roll").onpointerdown = (e) => {
+  e.preventDefault();
+  rolling = true;
+};
+button("roll").onclick = (e) => {
+  if (!e.detail) rolling = true;
 };
 button("mute").onclick = toggleMute;
 function toggleMute() {
@@ -231,6 +306,10 @@ window.addEventListener("keydown", (e) => {
     change("play");
     return;
   }
+  if (mode === "refit" && /^Digit[123]$/.test(e.code)) {
+    find<HTMLButtonElement>('[data-kit="' + (Number(e.code.slice(-1)) - 1) + '"]', panel).click();
+    return;
+  }
   if (panel.open) return;
   if (e.code === "Escape" || e.code === "KeyP") {
     if (mode === "play") {
@@ -238,6 +317,7 @@ window.addEventListener("keydown", (e) => {
       pause();
     } else if (mode === "test") cancelTest("Comparison cancelled.");
   } else if (mode === "play") {
+    if (e.code === "ShiftLeft" || e.code === "ShiftRight") rolling = true;
     if (e.code === "Space") {
       e.preventDefault();
       trigger = true;
@@ -290,53 +370,7 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("blur", suspend);
 
-function hud(now: number) {
-  const f = engine.data;
-  const text = (id: string, value: string) => {
-    const item = el(id);
-    if (item.textContent !== value) item.textContent = value;
-  };
-  for (let i = 0; i < 6; i++) hull.children[i].classList.toggle("empty", i >= f[F.hull]);
-  const level = f[F.stage],
-    transition = f[F.transition];
-  text("sector", `0${level} / ${names[level - 1]}`);
-  text("score", String(f[F.score]).padStart(6, "0"));
-  el("health").style.width = (f[F.hp] / health(level)) * 100 + "%";
-  el("hud").classList.toggle("locked", !!f[F.locked]);
-  el("shade").classList.toggle("hit", f[F.shield] > 74);
-  const cooling = f[F.cooldown] > 0;
-  button("pulse").disabled = cooling || !!transition;
-  el("pulse").style.setProperty("--fill", (1 - f[F.cooldown] / 360) * 100 + "%");
-  find("#pulse span").textContent = cooling ? Math.ceil(f[F.cooldown] / 60) + "s" : "Pulse";
-  for (const [id, pos] of [
-    ["aim", view.aim],
-    ["target", view.target],
-  ] as const) {
-    const node = el(id);
-    node.style.left = 50 + clamp(pos.x, 0.9) * 50 + "%";
-    node.style.top = 50 - clamp(pos.y, 0.86) * 50 + "%";
-    node.hidden = !!transition;
-  }
-  text(
-    "notice",
-    transition
-      ? "Carrier destroyed"
-      : f[F.age] < 82 && level > 1
-        ? "Hull repaired"
-        : f[F.tick] < 260
-          ? (mobile ? "Drag to aim" : "Drag or use WASD") + "  /  Track the diamond"
-          : f[F.pulse]
-            ? "Pulse active"
-            : "",
-  );
-  frames++;
-  if (!meterStart || now - meterStart >= 750) {
-    const fps = meterStart ? " · " + Math.round((frames * 1000) / (now - meterStart)) + " FPS" : "";
-    text("meter", `${engine.name} · ${count.toLocaleString("en-US")}${fps}`);
-    frames = 0;
-    meterStart = now;
-  }
-}
+let framesPerSecond = 0;
 function frame(now: number) {
   requestAnimationFrame(frame);
   if (mode === "test" && run) {
@@ -359,16 +393,27 @@ function frame(now: number) {
     lag += previous ? Math.min(100, now - previous) : 0;
     previous = now;
     const f = engine.data;
-    while (lag >= 1000 / 60 && f[F.hull] > 0 && !f[F.won]) {
+    while (lag >= 1000 / 60 && f[F.hull] > 0 && !f[F.won] && mission.phase !== "refit") {
       const dx = stick?.dx ?? 100 * (down("KeyD", "ArrowRight") - down("KeyA", "ArrowLeft"));
       const dy = stick?.dy ?? 100 * (down("KeyW", "ArrowUp") - down("KeyS", "ArrowDown"));
-      engine.step(count, dx, dy, Number(trigger));
-      trigger = false;
-      sound.update(f);
+      fly(mission, engine, count, dx, dy, trigger, rolling);
+      trigger = rolling = false;
+      if (f[F.transition] === 112) bank();
+      sound.update(f, mission);
       lag -= 1000 / 60;
     }
-    view.render(f, count, false, 0);
-    hud(now);
+    frames++;
+    if (!meterStart || now - meterStart > 600) {
+      framesPerSecond = meterStart ? Math.round((frames * 1000) / (now - meterStart)) : 0;
+      meterStart = now;
+      frames = 0;
+    }
+    if (mission.phase === "refit") {
+      choose();
+      return;
+    }
+    view.render(f, count, false, 0, mission);
+    hud(f, mission, view, mobile);
     if (f[F.hull] <= 0 || f[F.won]) finish();
   } else if (mode === "home") {
     if (now - previous >= 32 || !previous) {
@@ -376,7 +421,7 @@ function frame(now: number) {
       view.render(engine.data, count, true, motion.matches ? 0 : now / 1000);
     }
   } else if (!previous) {
-    view.render(engine.data, count, false, 0);
+    view.render(engine.data, count, false, 0, mission);
     previous = now;
   }
 }
@@ -394,20 +439,32 @@ async function init() {
     saved.header.length === F.swarm &&
     saved.header.every((v: number) => Number.isInteger(v) && Math.abs(v) < 1e7) &&
     saved.header[F.hull] > 0 &&
-    saved.header[F.hull] <= 6 &&
+    saved.header[F.hull] <= 8 &&
     saved.header[F.stage] >= 1 &&
     saved.header[F.stage] <= 3 &&
-    loads.includes(saved.count)
+    loads.includes(saved.count) &&
+    (saved.mission === undefined || validSortie(saved.mission, saved.header[F.stage]))
   ) {
     count = saved.count;
     if (saved.engine === js.name) engine = js;
     if ([0.5, 0.75, 1, 1.25, 1.5].includes(saved.scale)) scale = saved.scale;
     reset(engine.data, count);
     engine.data.set(saved.header);
-    pause();
+    if (saved.mission) mission = saved.mission;
+    else {
+      // A checkpoint from the original three-carrier run resumes at its current carrier.
+      const f = engine.data;
+      mission.phase = f[F.transition] ? "clear" : "boss";
+      mission.core = f[F.hp];
+      mission.kit = (["optics", "focus", "blast"] as const).slice(0, f[F.stage]);
+      mission.hits = 1;
+    }
+    view.wraith = mission.wraith;
+    if (mission.phase === "refit") choose();
+    else pause();
   }
   settings();
-  for (const id of ["start", "bench", "config"]) button(id).disabled = false;
+  for (const id of ["start", "bench", "config", "log"]) button(id).disabled = false;
   const requested = Number(new URLSearchParams(location.search).get("benchmark"));
   if (mode === "home" && loads.includes(requested)) {
     count = requested;

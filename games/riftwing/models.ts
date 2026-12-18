@@ -92,14 +92,19 @@ export class Hull {
     return new T.Mesh(
       geometry,
       new T.ShaderMaterial({
-        uniforms: { sky: { value: sky } },
+        uniforms: { sky: { value: sky }, wraith: { value: false } },
         side: T.DoubleSide,
         vertexShader: `
         attribute vec4 paint;
+        uniform bool wraith;
         varying vec4 coat;
         varying vec3 n, p;
         void main(){
           coat=paint;
+          if(wraith && paint.a==0.){
+            if(paint.r>.9 && paint.g>.9)coat.rgb=vec3(.23,.25,.41);
+            else if(paint.r>.9)coat.rgb=vec3(.86,.34,1.);
+          }
           n=mat3(modelMatrix)*normal;
           p=(modelMatrix*vec4(position,1.)).xyz;
           gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);

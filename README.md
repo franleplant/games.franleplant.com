@@ -33,7 +33,7 @@ All four campaigns support keyboard, pointer and touch controls. Progress stays 
 
 ## Other 3D games
 
-- [Riftwing](https://games.franleplant.com/riftwing/) sends you after three carriers over the Ember Strait. Choose Benchmark to compare Rust/WebAssembly and JavaScript on the same flight with up to 1,048,576 drones. See the [Riftwing development notes](games/riftwing/README.md) for the build and measurement details.
+- [Riftwing](https://games.franleplant.com/riftwing/) sends you through relay gates, bomber formations and a minefield. Choose three refits, defeat three carriers and earn medals to unlock the Wraith. Choose Benchmark to compare Rust/WebAssembly and JavaScript on the same flight with up to 1,048,576 drones. See the [Riftwing development notes](games/riftwing/README.md) for the build and measurement details.
 - [Wake Riot](https://games.franleplant.com/wake-riot/) pits you against six powerboats on nine coastal circuits. Jump across a wake, fire turbo as your bow drops and replay the landing from three angles. Time Trial and Daily Tide save your best ghost.
 - [Cinderwake](https://games.franleplant.com/cinderwake/) follows a sword-wielding fox through three mountain regions. Break the seals, find the hidden foxes and choose your relics and vows. Pick Gentle for unlimited revivals or unlock Ascent by completing a pilgrimage.
 - [Trestle & Tide](https://games.franleplant.com/trestle-tide/) has 16 railway crossings, a daily dispatch and a free-build workshop. Test your bridge with heavy freight, then scrub through the crossing to see which beam failed first.
@@ -54,7 +54,7 @@ All four campaigns support keyboard, pointer and touch controls. Progress stays 
 
 | Game | Touch and pointer | Keyboard |
 | --- | --- | --- |
-| Riftwing | Drag to steer. Tap Pulse or right-click to clear incoming fire. | WASD or arrows steer, Space triggers Pulse, P pauses and M toggles sound. |
+| Riftwing | Drag to steer. Tap Roll to dodge or Pulse to counter. Tap a refit to install it. | WASD or arrows steer, Shift rolls, Space triggers Pulse, 1–3 pick a refit, P pauses and M toggles sound. |
 | Chain of Thought | Tap a word per layer, then Run model. In Glitch Run, tap a replacement and choose Check fix. | Use arrows and Space or 1–3 for the next empty campaign layer. Enter checks, Z undoes, H gives a campaign hint, R resets choices and M toggles sound. |
 | Tiger Dojang | Tocá tu cinturón para ver todos los grados. En Parejas, elegí una palabra y su significado. | Flechas para elegir cinturón o ficha, 1–3 y Enter para el simulacro. Escape vuelve al menú. |
 | El correo de Nube | Tocá un dibujo o arrastrá el avión en el vuelo de vuelta. Tocá a Nube para repetir la palabra. | 1, 2 o 3 para elegir, o flechas y Enter. R para repetir, H para una pista y M para el sonido. |

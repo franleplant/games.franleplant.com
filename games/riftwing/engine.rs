@@ -67,7 +67,7 @@ fn hit(x: i32, y: i32, z: i32, radius: i32, hull: &mut i32, shield: &mut i32) {
 }
 
 #[no_mangle]
-pub extern "C" fn step(count: usize, dx: i32, dy: i32, pulse: i32) {
+pub extern "C" fn step(count: usize, dx: i32, dy: i32, pulse: i32, radius: i32) {
     let f = unsafe { &mut *state() };
     if f.hull <= 0 || f.won != 0 {
         return;
@@ -105,16 +105,31 @@ pub extern "C" fn step(count: usize, dx: i32, dy: i32, pulse: i32) {
 
     let t = f.age;
     let level = f.stage;
-    let phase = t * (level + 2) / 6;
-    f.core_x = wave(phase + 128);
-    f.core_y = wave((t * level / 3) + 90) * 7 / 16;
+    // The benchmark flies the original reference route. In the campaign the
+    // director supplies the current target and a negative radius means armoured.
+    let reference = radius == 0;
+    if reference {
+        let phase = t * (level + 2) / 6;
+        f.core_x = wave(phase + 128);
+        f.core_y = wave((t * level / 3) + 90) * 7 / 16;
+    }
+    let reach = if reference {
+        if t >= 60 {
+            395
+        } else {
+            -1
+        }
+    } else {
+        radius
+    };
     let x = f.x - f.core_x;
     let y = f.y - f.core_y;
-    f.locked = (t >= 60 && f.hp > 0 && x * x + y * y < 395 * 395) as i32;
+    f.locked = (reach > 0 && f.hp > 0 && x * x + y * y < reach * reach) as i32;
     if f.locked != 0 {
-        f.hp = (f.hp - if f.pulse == 72 { 75 } else { 1 }).max(0);
-        f.score += 10;
-        if f.hp == 0 {
+        let damage = f.hp.min(if f.pulse == 72 { 75 } else { 1 });
+        f.hp -= damage;
+        f.score += damage * 10;
+        if reference && f.hp == 0 {
             f.transition = 112;
             f.score += 2000;
             for s in &mut f.shots {
@@ -125,7 +140,7 @@ pub extern "C" fn step(count: usize, dx: i32, dy: i32, pulse: i32) {
 
     // Aimed flak. The middle round travels from the core to the pilot in 60 ticks.
     let period = 104 - level * 16;
-    if t >= 100 && t % period == 0 && f.hp > 0 {
+    if reference && t >= 100 && t % period == 0 && f.hp > 0 {
         for i in -level..=level {
             let s = &mut f.shots[((t / period * 7 + i) & 31) as usize];
             s.x = f.core_x;
@@ -165,7 +180,19 @@ pub extern "C" fn step(count: usize, dx: i32, dy: i32, pulse: i32) {
             lead.y += (lead.vy - lead.y) / 9;
             lead.z = (cycle - a) * 45 - 1350;
         }
-        let dive = lead.z < 1500;
+        // Resolve one attack per diving formation. The same footprint is drawn
+        // on the flight plane, independent of the graphics load setting.
+        if !reference && lead.z == 0 {
+            hit(
+                lead.vx - f.x,
+                lead.vy - f.y,
+                0,
+                335,
+                &mut f.hull,
+                &mut f.shield,
+            );
+        }
+        let dive = reference && lead.z < 1500;
         let range = group * count / GROUPS..(group + 1) * count / GROUPS;
         for (i, b) in f.swarm[range].iter_mut().enumerate() {
             let seed = (i as i32).wrapping_mul(0x5f356495);

@@ -1,4 +1,5 @@
 import { gameAudio, gameOutput, releaseGameAudio } from "../../src/audio-session.ts";
+import { dive, type Sortie } from "./campaign.ts";
 import { F } from "./sim.ts";
 
 export class Sound {
@@ -43,9 +44,24 @@ export class Sound {
     osc.start();
     osc.stop(now + seconds);
   }
-  update(f: Int32Array) {
+  update(f: Int32Array, s: Sortie) {
     if (!this.hum || !this.ctx) return;
     const t = f[F.tick];
+    if (f[F.transition] > 0 && f[F.transition] < 112) return;
+    if (s.ready) this.tone(615, 915, 0.21, 0.08);
+    if (s.roll === 28) this.tone(480, 80, 0.4, 0.22);
+    if (s.blast === 36) this.tone(310, 36, 0.64, 0.33);
+    if (s.phase === "approach" && s.display === 54 && s.chain > 0)
+      this.tone(493, 693 + 100 * s.chain, 0.28, 0.15);
+    if (
+      s.phase === "boss" &&
+      f[F.stage] === 3 &&
+      (f[F.age] % 230 === 24 || (s.dual && f[F.age] % 230 === 126))
+    )
+      this.tone(190, 620, 0.81, 0.12);
+    const warning = dive(f);
+    if (warning?.ticks === 46 || warning?.ticks === 28)
+      this.tone(460, warning.ticks === 46 ? 530 : 845, 0.15, 0.095);
     if (t % 4 === 0)
       this.hum.frequency.setTargetAtTime(
         45 + Math.abs(f[F.vx]) * 0.41 + f[F.vy] * 0.24,

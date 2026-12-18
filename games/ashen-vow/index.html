@@ -33,6 +33,11 @@
         <symbol id="gate" viewBox="0 0 24 24">
           <path d="M2 4q10 3 20 0M5 7h14M3 12h18M6 8 5 21m13-13 1 13M12 7v4" />
         </symbol>
+        <symbol id="leaf" viewBox="0 0 24 24">
+          <path
+            d="M12 2l3 6-3 5-3-5zM2 10q9 3 10 12-9-2-10-12zm20 0q-9 3-10 12 9-2 10-12z"
+          />
+        </symbol>
         <symbol id="swords" viewBox="0 0 24 24">
           <path
             d="M3 3l4 1 12 13-2 2L4 7zM15 20l5-5m-2 3 3 3M3 21l6-6m6-6 6-6-1 4-4 4M4 15l5 5"
@@ -51,7 +56,12 @@
           <button id="begin" class="brush" disabled>
             Start run <svg><use href="#arrow" /></svg>
           </button>
-          <button class="light" id="help" disabled>How to play</button>
+          <div class="extras">
+            <button id="openTree" class="skillLink" disabled>
+              <svg><use href="#leaf" /></svg> Skill tree <b class="unspent"></b>
+            </button>
+            <button class="light" id="help" disabled>How to play</button>
+          </div>
           <p id="record" hidden></p>
         </div>
       </section>
@@ -59,16 +69,26 @@
         <div id="health">
           <div class="track"><i id="life"></i><span id="hp"></span></div>
           <div class="track small"><i id="xp"></i></div>
-          <div class="rank"><span>LV</span><strong id="level"></strong></div>
+          <div class="rank">
+            <div class="portrait"></div>
+            <div class="rankLabel">Lv <strong id="level"></strong></div>
+          </div>
           <div class="counters">
             <svg><use href="#swords" /></svg><b id="kills"></b
             ><span id="meters"></span>
           </div>
         </div>
         <div id="journey">
-          <strong id="area"></strong>
-          <div class="track">
-            <i id="progress"></i><svg><use href="#gate" /></svg>
+          <div class="route">
+            <strong id="area"></strong>
+            <div class="track">
+              <i id="progress"></i><svg><use href="#gate" /></svg>
+            </div>
+            <div id="enemyFace" class="portrait"></div>
+          </div>
+          <div id="duel" hidden>
+            <span id="phase"></span><span id="tip"></span>
+            <i id="clock"></i>
           </div>
           <span id="cue" aria-live="polite"></span>
         </div>
@@ -92,6 +112,16 @@
           <h2 id="heading"></h2>
           <p id="sub"></p>
           <div id="actions"></div>
+          <div id="training" hidden>
+            <div class="mastery">
+              <strong id="trainingRank"></strong>
+              <div><i id="trainingBar"></i></div>
+              <span id="trainingProgress"></span>
+            </div>
+            <button id="panelTree" class="skillLink">
+              <svg><use href="#leaf" /></svg> Skill tree <b class="unspent"></b>
+            </button>
+          </div>
           <label id="autoLabel"
             ><input type="checkbox" id="auto" />Auto-select upgrades</label
           >

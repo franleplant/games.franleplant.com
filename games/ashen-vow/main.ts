@@ -1,79 +1,56 @@
 import bytes from "./engine.wasm";
 import logo from "./nameplate.webp";
 import { checkpoint } from "../../src/checkpoint.ts";
-import { battle, fps, fx, gate, type Run } from "./sim.ts";
+import { battle, fps, fx, gate, type Run, type Enemy } from "./sim.ts";
+import { moves, promptFor, chainStopped } from "./prompts.ts";
+import { talents } from "./talents.ts";
 import { scene } from "./scene.ts";
 import * as sound from "./audio.ts";
 
 const spells = [
   [
     "Dash",
-    "Rush forward, cutting foes and dodging hits.",
+    "Dodge to counter, heal 8% of max HP and halve the cooldown.",
     "0 0",
     "#ff511559",
   ],
   [
     "Tide",
-    "Soak and repel foes. Counter a red warning to recharge Bolt faster.",
+    "Soak foes. Parry a boss, then cast Bolt within 0.6s before your riposte.",
     "100% 0",
     "#20c4ff59",
   ],
   [
     "Bolt",
-    "Hit the strongest foe and all wet foes. Double damage if both apply.",
+    "Hit all soaked foes and the strongest. Double damage if both apply.",
     "0 100%",
     "#961bef59",
   ],
   [
     "Bloom",
-    "Heal 40% and block all hits for two seconds.",
+    "Heal, block hits and reflect incoming projectiles.",
     "100% 100%",
     "#26eb9159",
   ],
 ];
+// Each cell in upgrades.webp follows the run-upgrade order in engine.rs.
 const upgrades = [
-  [
-    "Honed steel",
-    "+28% blade damage",
-    "M4 20 19 5m-8 15-7-7m3 3 11-14h4v4L9 18M3 19l2 2",
-  ],
-  ["Quickdraw", "Swing your katana faster", "M14 2 3 14h7l-1 8 12-13h-8z"],
-  [
-    "Fox eyes",
-    "+10% critical chance",
-    "M1 12q11-16 22 0-11 16-22 0M12 7l3 5-3 5-3-5z",
-  ],
-  [
-    "Wind cut",
-    "Longer, stronger third strike",
-    "M2 19Q8 3 22 3L10 8 6 14zM6 21q6-8 14-10M12 22l8-5",
-  ],
-  [
-    "Soul drink",
-    "Heal 1 HP per kill",
-    "M12 2C9 8 4 11 5 16a7 7 0 0 0 14 0c1-5-4-8-7-14M8 14q-1 4 4 5",
-  ],
-  [
-    "Iron heart",
-    "+74 max HP and heal 74",
-    "M12 21C-7 9 6 0 12 7 18 0 31 9 12 21M9 12h6m-3-3v6",
-  ],
-  [
-    "Spirit arts",
-    "+40% skill damage",
-    "M12 1l3 8 8 3-8 3-3 8-3-8-8-3 8-3zM4 4l3 3m10 10 3 3m-3-13 3-3M4 20l3-3",
-  ],
-  [
-    "Flow",
-    "−8% base cooldowns",
-    "M4 2h16M4 22h16M6 2v4l6 6-6 6v4m12-20v4l-6 6 6 6v4M8 6h8m-8 13h8",
-  ],
-  [
-    "Foxfire",
-    "A spirit attacks every 1.3s",
-    "M13 2c1 8-8 7-6 13l-3-3c-3 14 20 14 16 0l-3 3c2-9-4-13-4-13zM10 20l2-7 2 7",
-  ],
-];
+  ["Honed steel", "+28% blade damage", 0],
+  ["Quickdraw", "", 5],
+  ["Fox eyes", "+10% critical chance", 6],
+  ["Wind cut", "Longer, stronger third strike", 4],
+  ["Soul drink", "Heal 1 HP per kill", 3],
+  ["Iron heart", "+74 max HP and heal 74", 3],
+  ["Spirit arts", "+40% skill damage", 0],
+  ["Flow", "−8% base cooldowns", 3],
+  ["Foxfire", "A spirit attacks every 1.3s", 0],
+] as const;
+function perkDetail(id: number, rank: number) {
+  if (id === 1) return "Swing every " + ((14 - rank) / fps).toFixed(2) + "s";
+  if (id === 8 && rank === 3) return "Spirit hits a second foe";
+  if (id === 8 && rank > 1) return "Stronger spirit attacks";
+  return upgrades[id][1];
+}
 const areas = ["Maple Pass", "Lantern Ford", "Snow Keep"];
 const bosses = ["Red Oni", "River Spirit", "Ashen Lord"];
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
@@ -82,7 +59,11 @@ const btn = (id: string) => el<HTMLButtonElement>(id);
 function write(id: string, value: string) {
   if (el(id).textContent !== value) el(id).textContent = value;
 }
-const sim = battle(bytes);
+const sim = battle(bytes),
+  tree = talents();
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+let hitStop = 0,
+  seed = 0;
 let s = sim.read();
 const base = s.duration;
 let view: Awaited<ReturnType<typeof scene>>;
@@ -152,19 +133,57 @@ function icon(i: number) {
     '"><b></b></span>'
   );
 }
+// Accept slightly early presses, and wait for the next valid target for a
+// short time. Multiple fingers can queue a Tide → Bolt combo in one frame.
+const queuedUntil = [0, 0, 0, 0];
 function cast(i: number) {
-  if (screen === "playing" && !s.cooldown[i] && !queue.includes(i))
-    queue.push(i);
+  if (screen !== "playing" || s.cooldown[i] > 5 || queue.includes(i)) return;
+  queue.push(i);
+  queuedUntil[i] = s.tick + 10;
+}
+function nextCast() {
+  for (let j = 0; j < queue.length; ) {
+    const id = queue[j];
+    const offensive = id === 1 || id === 2;
+    if (s.tick > queuedUntil[id]) {
+      queue.splice(j, 1);
+      if (offensive) notice("Out of range", 0.7);
+      continue;
+    }
+    if (
+      s.cooldown[id] <= 1 &&
+      (!offensive || s.enemies.some((e) => e.x <= 665))
+    ) {
+      queue.splice(j, 1);
+      return id;
+    }
+    j++;
+  }
 }
 const buttons = spells.map(([name, description], i) => {
   const b = document.createElement("button");
   b.className = "spell";
   b.setAttribute("aria-label", name);
   b.title = description;
-  b.innerHTML = icon(i) + name + "<kbd>" + (i + 1) + "</kbd>";
-  b.onclick = () => cast(i);
+  b.innerHTML =
+    icon(i) +
+    '<span class="spellLabel">' +
+    name +
+    "</span><kbd>" +
+    (i + 1) +
+    "</kbd><em></em>";
+  b.style.setProperty(
+    "--accent",
+    ["#ff8a40", "#61e2ff", "#d38bff", "#9bff95"][i],
+  );
+  b.onpointerdown = (e) => {
+    if (e.button === 0) cast(i);
+  };
+  b.onclick = (e) => {
+    if (!e.detail || !window.PointerEvent) cast(i);
+  };
   el("skills").append(b);
-  return { b, timer: b.querySelector("b")! };
+  return { b, timer: b.querySelector("b")!, hint: b.querySelector("em")! };
 });
 function notice(msg: string, length = 1.65) {
   write("cue", msg);
@@ -172,6 +191,37 @@ function notice(msg: string, length = 1.65) {
 }
 const meters = () => Math.floor(s.distance / 20);
 const region = () => (s.stage - 1) % 3;
+let opening = 0,
+  cancelUntil = 0,
+  brokenUntil = 0;
+function bossCue(boss: Enemy | undefined, tip: string) {
+  const duel = el("duel");
+  const defeated = !boss && s.travel === gate;
+  duel.hidden = !boss && !defeated;
+  if (duel.hidden) return;
+  const open = !!boss?.open,
+    tell = !!boss?.tell;
+  duel.classList.toggle("opening", open || defeated);
+  duel.classList.toggle("warning", tell);
+  duel.classList.toggle("chain", !!boss?.chain);
+  if (!boss) {
+    write("phase", "Defeated");
+    write("tip", "");
+    el("clock").style.transform = "scaleX(0)";
+    return;
+  }
+  let phase = "Guarded";
+  if (tell) phase = moves[boss.move] + (boss.chain ? " ×2" : "");
+  else if (s.tick < cancelUntil) phase = "Chain broken";
+  else if (s.tick < brokenUntil) phase = "Seal broken";
+  else if (open) phase = "Exposed";
+  else if (boss.retreat) phase = "Retreat";
+  write("phase", phase);
+  write("tip", tip);
+  if (boss.open > opening || !open) opening = boss.open;
+  const time = tell ? boss.tell / boss.windup : open ? boss.open / opening : 0;
+  el("clock").style.transform = "scaleX(" + time + ")";
+}
 function hud() {
   write("level", String(s.level));
   write("hp", s.hp + " / " + s.maxHp);
@@ -179,32 +229,66 @@ function hud() {
   write("kills", String(s.kills));
   const boss = s.enemies.find((e) => e.kind === 6);
   const r = region();
-  el("hud").classList.toggle("night", r === 1);
-  el("journey").classList.toggle("boss", !!boss);
-  write("area", boss ? bosses[r] : s.stage + " · " + areas[r]);
+  el("hud").classList.toggle("low", s.hp < s.maxHp * 0.27);
+  const atGate = s.travel === gate;
+  el("journey").classList.toggle("boss", atGate);
+  if (atGate)
+    el("enemyFace").style.backgroundPosition = [
+      "100% 0",
+      "0 100%",
+      "100% 100%",
+    ][r];
+  write("area", atGate ? bosses[r] : s.stage + " · " + areas[r]);
   for (const [key, v] of [
     ["life", s.hp / s.maxHp],
     ["xp", s.xp / s.goal],
-    ["progress", boss ? boss.hp / boss.maxHp : s.travel / gate],
+    ["progress", boss ? boss.hp / boss.maxHp : atGate ? 0 : s.travel / gate],
   ] as const) {
     el(key).style.transform = "scaleX(" + v + ")";
   }
-  if (boss?.tell)
-    notice("Strike in " + (boss.tell / fps).toFixed(1) + "s", 0.04);
+  const cue = promptFor(s, boss);
+  bossCue(boss, cue.message);
+  el("cue").hidden = atGate;
   if (s.tick >= until) write("cue", "");
   btn("upgrade").hidden = !s.bank;
   if (s.bank)
     write("upgradeLabel", "Upgrade" + (s.bank > 1 ? " ×" + s.bank : ""));
-  buttons.forEach(({ b, timer }, i) => {
+
+  buttons.forEach(({ b, timer, hint }, i) => {
     const cd = s.cooldown[i],
-      display = cd ? String(Math.ceil(cd / fps)) : "";
+      display = cd
+        ? cd < fps
+          ? Math.max(0.1, cd / fps).toFixed(1)
+          : String(Math.ceil(cd / fps))
+        : "";
     if (timer.textContent !== display) {
       b.classList.toggle("cool", !!cd);
+      b.classList.toggle("ready", !cd);
       b.setAttribute("aria-disabled", String(!!cd));
       timer.textContent = display;
     }
+    const text = cue.slot === i ? (cue.action ?? "") : "";
+    if (hint.textContent !== text) hint.textContent = text;
+    b.classList.toggle("prompt", !!text);
     if (cd) b.style.setProperty("--sweep", (360 * cd) / s.duration[i] + "deg");
   });
+}
+function training() {
+  const { points, level, goal, progress, xp } = tree.stats();
+  document.querySelectorAll<HTMLElement>(".unspent").forEach((label) => {
+    label.hidden = !points;
+    label.textContent = String(points);
+  });
+  write("trainingRank", "Mastery " + level);
+  write(
+    "trainingProgress",
+    goal ? progress + " / " + goal + " XP" : xp + " XP · Max",
+  );
+  el("trainingBar").style.transform =
+    "scaleX(" + (goal ? progress / goal : 1) + ")";
+}
+function openTree() {
+  tree.open(screen === "pause", training);
 }
 function dialog(
   page: Screen,
@@ -218,6 +302,9 @@ function dialog(
   sound.enable(false);
   write("heading", heading);
   write("sub", sub);
+  el("training").hidden = !(screen === "pause" || screen === "dead");
+  panel.dataset.page = page;
+  if (!el("training").hidden) training();
   el("actions").replaceChildren();
   el("autoLabel").hidden = !(
     screen === "pause" ||
@@ -238,6 +325,7 @@ function showTitle() {
   panel.close();
   el("hud").hidden = btn("pause").hidden = true;
   el("title").hidden = false;
+  training();
   el("record").hidden = !best;
   write("record", "Best distance  ·  " + best + " m");
   saved.save();
@@ -246,10 +334,11 @@ function help() {
   dialog(
     "learn",
     "How to play",
-    "You run and fight automatically. Every third cut sweeps the pack. Tap Upgrade to spend your levels.",
+    "You run and fight automatically. Break three seals per boss. Match the ×2 prompt to stop both hits.",
     "Start run",
     "Back",
   );
+  const { ranks } = tree.stats();
   el("actions").innerHTML = spells
     .map(
       ([name, desc], i) =>
@@ -258,15 +347,30 @@ function help() {
         "<div><strong>" +
         name +
         " · " +
-        base[i] / fps +
+        (base[i] / fps - (i === 0 || i === 2 ? ranks[i] : 0)) +
         "s</strong>" +
-        desc +
+        (i === 3
+          ? "Heal " +
+            (40 + 15 * ranks[10]) +
+            "%, block hits and reflect shots for " +
+            (2 + ranks[3]) +
+            "s."
+          : desc) +
         "</div></div>",
     )
     .join("");
 }
 function stats() {
-  return meters() + " m · " + s.kills + " slain · Level " + s.level;
+  return (
+    meters() +
+    " m · " +
+    s.kills +
+    " slain · Run Lv " +
+    s.level +
+    " · +" +
+    tree.runXP(s) +
+    " Mastery XP"
+  );
 }
 function pause() {
   if (screen !== "playing" && screen !== "quit") return;
@@ -288,6 +392,7 @@ function resume() {
   panel.close();
   last = 0;
   fraction = 0;
+  hitStop = 0;
   if (document.activeElement instanceof HTMLElement)
     document.activeElement.blur();
   sound.enable(!muted);
@@ -295,8 +400,15 @@ function resume() {
   saved.save();
 }
 function start(restore = false) {
-  if (!restore) sim.reset(Math.floor(Math.random() * 0x100000000));
+  if (!restore) {
+    tree.sync();
+    seed = Math.floor(Math.random() * 0x100000000);
+    sim.reset(seed, tree.stats().ranks);
+  } else seed = sim.save().seed;
+  hitStop = 0;
+  opening = cancelUntil = brokenUntil = 0;
   s = sim.read();
+  tree.earn(s, seed);
   queue.length = 0;
   until = 0;
   view.reset();
@@ -322,27 +434,34 @@ function choose() {
   if (screen !== "playing" || !s.bank) return;
   dialog(
     "upgrade",
-    "Level " + s.level,
+    "Run level " + s.level,
     "Choose an upgrade for this run" +
       (s.bank > 1 ? " · " + s.bank + " available" : ""),
     "",
     "Decide later",
   );
   s.choices.forEach((n, i) => {
-    const [name, desc, path] = upgrades[n];
+    const [name, , cap] = upgrades[n];
     const b = document.createElement("button");
     b.className = "choice";
-    const detail = n === 8 && s.ranks[n] ? "Stronger spirit attacks" : desc;
-    b.innerHTML =
-      '<svg viewBox="0 0 24 24"><path d="' +
-      path +
-      '"/></svg><span><strong>' +
-      name +
-      " <em>Rank " +
-      (s.ranks[n] + 1) +
-      "</em></strong>" +
-      detail +
-      "</span>";
+    b.style.setProperty(
+      "--choice",
+      [
+        "#b13620",
+        "#a85d0c",
+        "#944512",
+        "#086174",
+        "#08634e",
+        "#af2b2c",
+        "#814290",
+        "#245491",
+        "#c44c10",
+      ][n],
+    );
+    const rank = s.ranks[n] + 1;
+    const icon = (n % 3) * 50 + "% " + Math.floor(n / 3) * 50 + "%";
+    b.innerHTML = `<span class="perk" style="background-position:${icon}"></span>
+     <span><strong>${name} <em>Rank ${rank}${cap ? "/" + cap : ""}</em></strong>${perkDetail(n, rank)}</span>`;
     b.onclick = () => pick(i);
     el("actions").append(b);
   });
@@ -389,13 +508,14 @@ btn("cancel").onclick = () => {
     dialog(
       "quit",
       "End this run?",
-      "You will lose your current upgrades.",
+      "You keep your mastery XP. Run upgrades will reset.",
       "Keep running",
       "End run",
     );
   else if (screen === "upgrade") resume();
   else showTitle();
 };
+btn("panelTree").onclick = btn("openTree").onclick = openTree;
 btn("audio").onclick = mute;
 btn("ok").onclick = btn("begin").onclick = confirm;
 btn("pause").onclick = pause;
@@ -406,7 +526,7 @@ panel.oncancel = (e) => {
   back();
 };
 window.addEventListener("keydown", (e) => {
-  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (tree.isOpen() || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
   const key = e.key.toLowerCase();
   if (key === "p" || key === "escape") {
     e.preventDefault();
@@ -438,22 +558,43 @@ window.addEventListener("resize", () => {
 });
 function tick() {
   const previous = s;
-  const skill = queue.shift();
+  const skill = nextCast();
   sim.advance(skill);
   s = sim.read();
   view.update(s, previous);
+  if (!reduced.matches) {
+    for (const e of s.effects) {
+      if (e.target >= 0) continue;
+      const heavy = e.damage < 0 || e.kind !== fx.cut;
+      hitStop = Math.max(
+        hitStop,
+        e.target === -6 ? 0.104 : heavy ? 0.048 : 0.018,
+      );
+    }
+  }
   sound.score(s);
   if (skill !== undefined && !s.cooldown[skill])
-    notice("No target in range", 0.8);
+    notice(
+      s.enemies.some((e) => e.kind === 6 && !e.open)
+        ? "Guarded · Wait for an opening"
+        : "No target in range",
+      0.8,
+    );
   if (s.effects.some((e) => e.kind === fx.gate))
     notice("Gate cleared  ·  +25% HP");
-  if (s.effects.some((e) => e.kind === fx.parry))
-    notice("Parry  ·  Bolt recharges");
+  const chain = previous.enemies.find((e) => e.kind === 6)?.chain;
+  if (chain && chainStopped(chain, s.effects, s.dash))
+    cancelUntil = s.tick + fps;
+  if (s.effects.some((e) => e.kind === fx.evade))
+    notice("Perfect dodge · +8% HP · ½ cooldown", 1.3);
+  if (s.effects.some((e) => e.kind === fx.reflect)) notice("Reflected", 1);
   if (s.level > previous.level) {
     if (auto.checked) apply(0);
     else notice("Level " + s.level + "!");
     sound.chime();
   }
+  if (s.effects.some((e) => e.kind === fx.break)) brokenUntil = s.tick + fps;
+  if (tree.earn(s, seed) > 0) notice("Mastery up · +1 skill point", 2);
   hud();
   if (!s.hp) finish();
 }
@@ -461,19 +602,28 @@ function frame(ms: number) {
   const dt = last ? Math.min(0.13, (ms - last) / 1000) : 0;
   last = ms;
   if (screen === "playing") {
-    fraction += dt * fps;
+    const stop = Math.min(hitStop, dt);
+    hitStop -= stop;
+    fraction += (dt - stop) * fps;
     while (fraction >= 1 && screen === "playing") {
       fraction--;
       tick();
+      if (hitStop > 0) {
+        fraction = Math.min(0.999, fraction);
+        break;
+      }
     }
-    view.paint(s, fraction, dt);
+    view.paint(s, fraction, dt - stop);
   } else if (screen === "title" || screen === "learn") view.title(ms / 1000);
   requestAnimationFrame(frame);
 }
 scene(el("world"))
   .then((renderer) => {
     view = renderer;
-    btn("begin").disabled = btn("help").disabled = false;
+    btn("openTree").disabled =
+      btn("begin").disabled =
+      btn("help").disabled =
+        false;
     if (sim.restore(saved.initial)) start(true);
     else showTitle();
     requestAnimationFrame(frame);

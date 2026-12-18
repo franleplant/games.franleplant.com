@@ -37,6 +37,12 @@
           <path fill="currentColor" d="M6 3v18l14-9z" />
         </symbol>
         <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+        <symbol id="bolt" viewBox="0 0 24 24" stroke="none" fill="currentColor">
+          <path d="M11 1h10l-7 9h6L6 24l4-10H3z" />
+        </symbol>
+        <symbol id="heart" viewBox="0 0 16 16" stroke="none" fill="currentColor">
+          <path d="M2 2h4v1h1v1h2V3h1V2h4v2h2v5h-2v2h-2v2h-2v2H6v-2H4v-2H2V9H0V4h2z" />
+        </symbol>
         <symbol id="star" viewBox="0 0 20 20" stroke="none" fill="currentColor">
           <path
             d="M9 1h2v2h1v2h1v2h6v2h-2v2h-2v3h1v4h-3v-2h-2v-1H9v1H7v2H4v-4h1v-3H3V9H1V7h6V5h1V3h1z"
@@ -61,11 +67,17 @@
       </nav>
     </header>
     <main>
-      <button id="choose" aria-label="Choose level">
-        <svg><use href="#grid" /></svg
-        ><span>Level <b id="number"></b> <span id="total"></span></span
-        ><svg><use href="#chevron" /></svg>
-      </button>
+      <div class="modes">
+        <button id="choose" aria-label="Choose level">
+          <svg><use href="#grid" /></svg
+          ><span>Level <b id="number"></b> <span id="total"></span></span
+          ><svg><use href="#chevron" /></svg>
+        </button>
+        <button id="mode" title="Switch mode">
+          <svg><use href="#bolt" /></svg><span>Glitch Run</span>
+        </button>
+        <div id="lives" hidden></div>
+      </div>
       <div class="coach">
         <div id="byte" aria-hidden="true"></div>
         <div class="bubble" role="status" aria-live="polite" aria-atomic="true">
@@ -77,8 +89,9 @@
         <svg id="wires" aria-hidden="true"></svg>
       </div>
       <div class="tools">
+        <div id="score" hidden></div>
         <button class="control" id="reset" aria-label="Restart level" title="Restart level (R)">
-          <svg><use href="#restart" /></svg>
+          <svg><use href="#restart" /></svg><span hidden>Replay</span>
         </button>
         <button class="control" id="hint" title="Hint (H)">
           <svg><use href="#bulb" /></svg>Hint
@@ -103,13 +116,18 @@
           <b>RAIN → BOW → TIE</b> gives <b>rainbow</b> and <b>bow tie</b>.
         </p>
         <p>
-          Choose <b>Run model</b> to test your chain. Fix any red links and run again. After each
-          win, Byte remembers the word pairs. A <b class="mint">✦</b> marks a learned prediction. It
-          might lead to a dead end.
+          Choose <b>Run model</b>. Green links match Byte’s phrase book. A red link means Byte
+          doesn’t recognize that pair. You may need to change an earlier word to reach the output.
         </p>
         <p>
-          Earn one star for solving, one for passing on the first run and one for solving without
-          hints.
+          Earn a star for solving, another for passing on your first run and a third for skipping
+          hints. Byte learns from every solved level. A <b class="mint">✦</b> marks a prediction
+          from other levels. Check where it leads!
+        </p>
+        <p>
+          <b class="peach">Glitch Run</b> gives you a chain with one wrong token. Pick a
+          replacement, then choose <b>Check fix</b>. Each mistake costs a heart. See how many chains
+          you can fix before you lose all three.
         </p>
         <p class="keys">
           Use arrows and Space to select, or 1–3 for the next layer. Enter runs, Z undoes, H gives a

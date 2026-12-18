@@ -1,9 +1,9 @@
 {
   "name": "Chain of Thought",
   "genre": "Word puzzle",
-  "description": "Train Byte, a tiny language model, across 24 puzzles. Connect the input to the output by building a chain of word pairs.",
+  "description": "Train Byte to predict word pairs in 27 puzzles. In Glitch Run, fix the model’s mistakes with one swap per chain and three lives.",
   "start": "Pick one word from each layer and choose Run model. Each neighboring pair must form a familiar word or phrase. STAR and FISH make starfish.",
-  "keyboard": "Use arrows and Space to select tokens or 1–3 for the next layer. Enter runs the model, Z undoes, H shows a hint, R restarts and M toggles sound.",
-  "pointer": "Tap a token to select it. Tap again to clear it or choose another word in that layer. Run model tests the chain and marks broken links in red.",
-  "tip": "A sparkle marks Byte’s prediction from earlier levels. Check that the rest of the chain works too. Earn three stars by solving on your first run without hints."
+  "keyboard": "Use arrows and Space to pick tokens or 1–3 for the next empty layer in the campaign. Enter checks, Z undoes, R resets your choices and M toggles sound. H gives a campaign hint.",
+  "pointer": "Tap a token to select it. Run model marks good pairs in green and broken links in red. In Glitch Run, tap a replacement and choose Check fix.",
+  "tip": "A sparkle marks Byte’s prediction from other puzzles. Even a good pair can lead to a dead end. Earn three stars by solving on your first run without hints."
 }

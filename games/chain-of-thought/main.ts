@@ -4,16 +4,36 @@ import {
   chain,
   check,
   emptyRun,
+  edit,
   evaluate,
+  pairs,
+  phrase,
+  rating,
+  stageLength,
   levels,
   nextHint,
   restore,
   stages,
   train,
 } from "./network.ts";
-import { bot, pixelArt, sprites } from "./sprites.ts";
+import {
+  challengeBoard,
+  correction,
+  newChallenge,
+  restoreChallenge,
+  scoreFix,
+  shownPicks,
+  type Glitch,
+} from "./glitch.ts";
+import { bot, expression, pixelArt, sprites } from "./sprites.ts";
 import { logo, paintSky } from "./sky.ts";
 
+const faces = {
+  normal: pixelArt(bot),
+  happy: expression("happy"),
+  confused: expression("confused"),
+  thinking: expression("thinking"),
+};
 const board = el("board");
 const picker = find<HTMLDialogElement>("#picker");
 const rules = find<HTMLDialogElement>("#rules");
@@ -24,14 +44,19 @@ const storageKey = "chain-of-thought-v1";
 const two = (n: number) => String(n + 1).padStart(2, "0");
 const button = (id: string) => find<HTMLButtonElement>("#" + id);
 
+const challengeKey = "chain-of-thought-glitch-v1";
+let challengeRaw: string | null = null;
 let raw: string | null = null;
 try {
   raw = localStorage.getItem(storageKey);
+  challengeRaw = localStorage.getItem(challengeKey);
 } catch {}
 const progress = restore(raw);
+let challenge = restoreChallenge(challengeRaw);
+let glitch: Glitch | undefined;
 let level = levels[progress.current];
 let run = progress.runs[progress.current];
-let predict = train(progress.best);
+let predict = train(progress.best, progress.current);
 let hint = -1;
 let tested = 0;
 let playing = false;
@@ -39,9 +64,10 @@ let tiles: HTMLElement[][];
 let history: string[][] = [];
 
 function save() {
-  progress.runs[progress.current] = run;
+  if (!glitch) progress.runs[progress.current] = run;
   try {
     localStorage.setItem(storageKey, JSON.stringify(progress));
+    localStorage.setItem(challengeKey, JSON.stringify(challenge));
   } catch {}
 }
 
@@ -93,23 +119,59 @@ function say(title: string, message: string) {
   el("tip").textContent = message;
 }
 
+function glitchFeedback(board: Glitch) {
+  const original = board.draft[board.fault].toUpperCase();
+  const answer = board.route[board.fault + 1].toUpperCase();
+  if (challenge.checked) {
+    if (won())
+      return say(
+        '<span class="mint">Glitch fixed! +1</span>',
+        "Replacing " + original + " with " + answer + " fixed the chain.",
+      );
+    return say(
+      '<span class="wrong">' + (challenge.lives ? "Lost a heart" : "Game over") + "</span>",
+      "Swap " +
+        original +
+        " for " +
+        answer +
+        ". " +
+        (challenge.lives
+          ? "Try the next chain."
+          : "Score " + challenge.score + " · Best " + challenge.best),
+    );
+  }
+  if (challenge.guess) {
+    const changed = run.picks.indexOf(challenge.guess);
+    return say(
+      "Swap <b>" + board.draft[changed] + "</b> for <b class='peach'>" + challenge.guess + "</b>?",
+      "Check your fix or try another swap.",
+    );
+  }
+  say("One token is wrong!", "Pick its replacement. Check your fix to score a point.");
+}
+
 function feedback() {
   const words = chain(level, run);
   if (playing) return say("Running model…", "Checking each word pair.");
+  if (glitch) return glitchFeedback(glitch);
   if (won()) {
-    const rating = 1 + Number(!run.errors) + Number(!run.hints);
     const complete = progress.best.every(Boolean);
+    const recap = pairs(words).map(phrase).join(" · ");
+    const score = progress.best.reduce((a, b) => a + b, 0);
     const message = complete
-      ? "All 24 levels solved! " + progress.best.reduce((a, b) => a + b, 0) + " of 72 stars."
-      : "I trained on " +
-        (words.length - 1) +
-        " word pairs. " +
-        (rating === 3 ? "Perfect run!" : "Replay for three stars.");
+      ? "All " + levels.length + " solved! " + score + " of " + levels.length * 3 + " stars."
+      : run.errors && run.hints
+        ? "For three stars, solve on your first run without hints."
+        : run.errors
+          ? "Replay and pass on the first run for three stars."
+          : run.hints
+            ? "Replay without hints for three stars."
+            : recap;
     return say(
       '<span class="mint">' +
-        (complete ? "Training complete!" : "Chain complete!") +
+        (complete ? "Training complete!" : "Chain learned!") +
         "</span> " +
-        stars(rating),
+        stars(rating(run)),
       message,
     );
   }
@@ -117,40 +179,67 @@ function feedback() {
     const answer = level.route[hint + 1];
     return say(
       'Try <b class="peach">' + answer + "</b> in layer " + (hint + 1),
-      "Look for the token with the gold outline.",
+      run.checked && check(words).indexOf(false) > hint + 1
+        ? "That earlier word leads to a dead end. Backtrack here."
+        : "Follow the gold outline. " +
+            (run.errors ? "One star is still in reach." : "Two stars are still in reach."),
     );
   }
   if (run.checked) {
-    const fail = check(words).indexOf(false);
+    const results = check(words);
+    const fail = results.indexOf(false);
+    const count = results.filter(Boolean).length;
     return say(
-      '<span class="wrong">Broken link</span> · <b>' +
+      '<span class="wrong">' +
+        count +
+        "/" +
+        results.length +
+        " pairs</span> · <b>" +
         words[fail] +
         " + " +
         words[fail + 1] +
         "</b>",
-      "That pair isn’t in my training set. Change a word and run again.",
+      count === results.length - 1
+        ? "One broken link. You may need to change an earlier word."
+        : "I don’t recognize the red pairs. Swap a word and run again.",
     );
   }
-  if (!run.picks.includes(""))
-    return say(
-      "Ready to test your chain?",
-      "Choose Run model to check all " + (words.length - 1) + " pairs.",
-    );
+  if (!run.picks.includes("")) {
+    const results = check(words);
+    const broken = run.testedPairs?.filter((pair, i) => pair && !results[i]).length;
+    return broken
+      ? say("Another link needs work", "Try a different word on a red link.")
+      : say(
+          "Ready to test your chain?",
+          "Choose Run model to check all " + (words.length - 1) + " pairs.",
+        );
+  }
   const title =
     'Link <b class="mint">' + level.input + '</b> to <b class="peach">' + level.output + "</b>";
   const intro = progress.current === 0 && !run.picks.some(Boolean);
-  const learned = level.layers.some(
-    (options, i) => !run.picks[i] && predict(words[i], options).length,
-  );
   const axis = portrait.matches ? "row" : "column";
-  say(
-    intro ? "Train me! " + title : title,
-    intro
-      ? "Pick one word per " + axis + ". Make pairs like STAR + FISH."
-      : learned
-        ? "✦ marks my prediction from earlier training. Check where it leads!"
-        : "Each neighboring pair must form a word or phrase.",
-  );
+  if (intro)
+    return say(
+      "Train me! " + title,
+      "Pick one word per " + axis + ". Make pairs like STAR + FISH.",
+    );
+  for (const [i, options] of level.layers.entries()) {
+    if (run.picks[i]) continue;
+    const guesses = predict(words[i], options);
+    if (guesses.length === 1) {
+      const learned = (words[i] + " + " + guesses[0]).toUpperCase();
+      return say(
+        title,
+        "✦ You taught me " + learned + ". Will it reach " + level.output.toUpperCase() + "?",
+      );
+    }
+    if (guesses.length > 1)
+      return say(
+        title,
+        "✦ Two predictions tied. Which one leads to " + level.output.toUpperCase() + "?",
+      );
+  }
+  say(title, "Each neighboring pair must form a word or phrase.");
 }
 
 function buildBoard() {
@@ -202,9 +291,11 @@ function connect() {
         const mid = vertical ? (y + v) / 2 : (x + u) / 2;
         const curve = vertical ? [x, mid, u, mid] : [mid, y, mid, v];
         const d = ' d="M' + x + " " + y + " C" + curve.join(" ") + " " + u + " " + v + '"/>';
-        const bad = i < tested && !answers[i];
+        const verified = i < tested || run.testedPairs?.[i] === words[i] + " " + words[i + 1];
+        const bad = verified && !answers[i];
         if (chosen) {
-          active += '<path class="wire active' + (bad ? " bad" : "") + '"' + d;
+          active +=
+            '<path class="wire active' + (bad ? " bad" : verified ? "" : " pending") + '"' + d;
           if (!bad) active += '<path class="spark"' + d;
           else {
             active +=
@@ -226,14 +317,30 @@ function connect() {
 
 function render() {
   const words = chain(level, run);
-  const done = won() && !playing;
+  const done = (glitch ? challenge.checked : won()) && !playing;
+  const face = playing
+    ? faces.thinking
+    : run.checked
+      ? won()
+        ? faces.happy
+        : faces.confused
+      : faces.normal;
+  if (el("byte").firstChild !== face) el("byte").replaceChildren(face);
+  const links = check(words);
+  const verified = pairs(words).map(
+    (pair, i) => links[i] && (i < tested || run.testedPairs?.[i] === pair),
+  );
   level.layers.forEach((options, i) => {
     const guesses = predict(words[i], options);
     tiles[i + 1].forEach((tile, j) => {
       const word = options[j];
       const chosen = run.picks[i] === word;
-      const known = !run.picks[i] && guesses.includes(word);
-      const clue = hint === i && level.route[i + 1] === word;
+      const known = !glitch && !run.picks[i] && guesses.includes(word);
+      const clue =
+        (hint === i || (!!glitch && done && !won() && glitch.fault === i)) &&
+        level.route[i + 1] === word;
+      tile.classList.toggle("valid", chosen && verified[i] && verified[i + 1]);
+      tile.classList.toggle("swap", !done && glitch?.draft[i] !== word && !!glitch && chosen);
       tile.classList.toggle("selected", chosen);
       tile.classList.toggle("known", known);
       tile.classList.toggle("hinted", clue);
@@ -242,27 +349,63 @@ function render() {
       (tile as HTMLButtonElement).disabled = done || playing;
     });
   });
-  button("hint").disabled = done || playing;
-  button("hint").hidden = done;
-  button("reset").disabled = playing;
-  button("choose").disabled = playing;
-  button("run").disabled = playing;
+  button("hint").disabled = !!glitch || done || playing;
+  button("hint").hidden = !!glitch || done;
+  button("reset").disabled = playing || (!!glitch && !challenge.guess);
+  button("reset").hidden = !!glitch && done;
+  button("reset").setAttribute(
+    "aria-label",
+    glitch ? "Undo swap" : done ? "Replay level" : "Restart level",
+  );
+  button("reset").title = glitch ? "Undo swap (R)" : "Restart level (R)";
+  find("#reset span").hidden = !!glitch || !done;
+  button("choose").disabled = playing || !!glitch;
+  button("mode").disabled = playing;
+  button("choose").hidden = !!glitch;
+  find("#mode use").setAttribute("href", glitch ? "#back" : "#bolt");
+  find("#mode span").textContent = glitch ? "Campaign" : "Glitch Run";
+  el("lives").hidden = el("score").hidden = !glitch;
+  if (glitch) {
+    el("lives").innerHTML =
+      "Glitch Run " +
+      [1, 2, 3]
+        .map(
+          (n) =>
+            '<svg class="' + (n <= challenge.lives ? "full" : "") + '"><use href="#heart"/></svg>',
+        )
+        .join("");
+    el("lives").setAttribute("aria-label", challenge.lives + " lives left");
+    el("score").innerHTML =
+      "Score <b>" + challenge.score + "</b><small>Best " + challenge.best + "</small>";
+  }
+  button("run").disabled = playing || (!!glitch && !challenge.guess && !done);
   button("run").classList.toggle(
     "ready",
-    !playing && !run.picks.includes("") && (!run.checked || done),
+    !playing && (done || (glitch ? !!challenge.guess : !run.picks.includes("") && !run.checked)),
   );
-  find("#run span").textContent = done
-    ? progress.current === levels.length - 1
-      ? "Levels"
-      : "Next level"
-    : playing
-      ? "Running…"
-      : "Run model";
+  const label = playing
+    ? "Running…"
+    : glitch
+      ? !done
+        ? "Check fix"
+        : challenge.lives
+          ? "Next glitch"
+          : "New run"
+      : done
+        ? progress.current === levels.length - 1
+          ? "Levels"
+          : "Next level"
+        : "Run model";
+  find("#run span").textContent = label;
+  button("run").title = label + " (Enter)";
   feedback();
   connect();
 }
 
 function load(index: number, reset = false) {
+  glitch = undefined;
+  challenge.active = false;
+  predict = train(progress.best, index);
   progress.current = index;
   level = levels[index];
   run = reset ? emptyRun(level) : progress.runs[index];
@@ -282,11 +425,34 @@ function load(index: number, reset = false) {
 function change(picks: string[]) {
   hint = -1;
   tested = 0;
-  run = { ...run, picks, checked: false };
+  run = edit(level, run, picks);
   render();
   save();
 }
+function loadChallenge() {
+  challenge.active = true;
+  glitch = challengeBoard(challenge);
+  level = glitch;
+  run = { ...emptyRun(level), picks: shownPicks(glitch, challenge), checked: challenge.checked };
+  hint = -1;
+  tested = challenge.checked ? level.route.length - 1 : 0;
+  history = [];
+  buildBoard();
+  render();
+  save();
+}
+
+function swap(word: string) {
+  if (!glitch || challenge.checked || playing) return;
+  challenge.guess = glitch.draft.includes(word) || challenge.guess === word ? "" : word;
+  note(challenge.guess ? 523 : 220);
+  run.picks = correction(glitch, challenge.guess);
+  render();
+  save();
+}
+
 function select(i: number, word: string) {
+  if (glitch) return swap(word);
   if (playing || won()) return;
   history.push(run.picks);
   const picks = run.picks.slice();
@@ -328,6 +494,14 @@ function celebrate() {
 }
 async function submit() {
   if (playing) return;
+  if (glitch && challenge.checked) {
+    challenge = challenge.lives
+      ? { ...challenge, round: challenge.round + 1, guess: "", checked: false }
+      : newChallenge(challenge.best);
+    loadChallenge();
+    return;
+  }
+  if (glitch && !challenge.guess) return;
   if (won()) {
     if (progress.current === levels.length - 1) showLevels();
     else load(progress.current + 1);
@@ -349,9 +523,9 @@ async function submit() {
   playing = true;
   run = result.run;
   hint = -1;
-  if (result.stars) {
+  if (glitch) challenge = scoreFix(challenge, glitch);
+  else if (result.stars) {
     progress.best[progress.current] = Math.max(progress.best[progress.current], result.stars);
-    predict = train(progress.best);
   }
   save();
   render();
@@ -368,6 +542,7 @@ async function submit() {
     animate(el("byte"));
     celebrate();
   }
+  if (glitch) run.picks = shownPicks(glitch, challenge);
   playing = false;
   render();
 }
@@ -391,16 +566,16 @@ function showLevels() {
     const group = document.createElement("div");
     group.className = "lessons";
     list.append(title, group);
-    scores.slice(j * 8, j * 8 + 8).forEach((score, k) => {
-      const i = j * 8 + k;
+    scores.slice(j * stageLength, (j + 1) * stageLength).forEach((score, k) => {
+      const i = j * stageLength + k;
       const tile = document.createElement("button");
       tile.innerHTML = two(i) + stars(score);
       tile.setAttribute("aria-label", "Level " + (i + 1) + ", " + score + " stars");
       if (i === progress.current) tile.setAttribute("aria-current", "true");
       tile.onclick = () => {
         picker.close();
-        load(i);
-        if (won()) load(i, true);
+        const saved = progress.runs[i];
+        load(i, saved.checked && check(chain(levels[i], saved)).every(Boolean));
         note(440);
       };
       group.append(tile);
@@ -409,9 +584,15 @@ function showLevels() {
   picker.showModal();
 }
 
+button("mode").onclick = () => {
+  note(493);
+  if (glitch) load(progress.current);
+  else loadChallenge();
+};
 button("run").onclick = submit;
 button("choose").onclick = showLevels;
 button("reset").onclick = () => {
+  if (glitch) return swap("");
   note(220);
   load(progress.current, true);
 };
@@ -462,12 +643,21 @@ window.addEventListener("keydown", (event) => {
   else if (key === "m") button("sound").click();
   else if (key === "?") button("help").click();
   else if ((key === "z" || key === "backspace") && !won()) {
+    if (glitch) {
+      event.preventDefault();
+      swap("");
+      return;
+    }
     const prior = history.pop();
     if (prior) change(prior);
     else {
       const last = run.picks.findLastIndex(Boolean);
       if (last >= 0) change(run.picks.map((pick, i) => (i === last ? "" : pick)));
     }
+  } else if (glitch && /^[123]$/.test(key)) {
+    const col = tiles.findIndex((layer) => layer.some((tile) => tile === active));
+    if (col > 0 && col <= level.layers.length)
+      select(col - 1, level.layers[col - 1][Number(key) - 1]);
   } else if (/^[123]$/.test(key)) {
     const i = run.picks.indexOf("");
     if (i >= 0) {
@@ -480,11 +670,11 @@ window.addEventListener("keydown", (event) => {
 
 const sky = find<HTMLCanvasElement>("#sky");
 logo(find<HTMLCanvasElement>("#logo"));
-el("byte").append(pixelArt(bot));
 el("total").textContent = "/ " + levels.length;
 soundIcon();
 paintSky(sky);
-load(progress.current);
+if (challenge.active) loadChallenge();
+else load(progress.current);
 new ResizeObserver(connect).observe(board);
 portrait.addEventListener("change", feedback);
 window.addEventListener("resize", () => paintSky(sky));

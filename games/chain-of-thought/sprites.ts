@@ -322,6 +322,21 @@ nVVllnkkkctttckkkkkctttcknlnVn
 .............c...c
 .............C...C`;
 
+// Each pattern replaces the two windows in Byte's visor.
+export function expression(mood: "thinking" | "happy" | "confused") {
+  const rows = bot.trim().split("\n");
+  const eyes = {
+    thinking: ["kkkkk", "kkkkk", "kYYYk", "koook", "kkkkk"],
+    happy: ["kctck", "ctttc", "ttktt", "tkkkt", "kkkkk"],
+    confused: ["pkkkp", "ppkpp", "kpppk", "ppkpp", "pkkkp"],
+  }[mood];
+  eyes.forEach((eye, i) => {
+    const row = rows[15 + i];
+    rows[15 + i] = row.slice(0, 9) + eye + "kkkkk" + eye + row.slice(24);
+  });
+  return pixelArt(rows.join("\n"));
+}
+
 // Render directly at sprite resolution to keep crisp pixels at every scale.
 export function pixelArt(pattern: string, size?: number) {
   const canvas = document.createElement("canvas");

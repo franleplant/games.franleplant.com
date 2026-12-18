@@ -1,3 +1,5 @@
+import { Ink } from "./impact.ts";
+import { Dragon } from "./dragon.ts";
 import { armor } from "./armor.ts";
 import { Crane, Phantom, turn } from "./spectral.ts";
 import { Scarf, SwordTrail, Shards } from "./motion.ts";
@@ -13,7 +15,14 @@ const vec = new T.Vector3();
 const plane = new T.Plane(new T.Vector3(0, 1, 0));
 const ray = new T.Raycaster();
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const scale = (u: Unit) => (u.kind === "god" ? 1.72 : u.kind === "guard" ? 1.22 : 1);
+const scale = (u: Unit) =>
+  u.kind === "god" || u.kind === "coil"
+    ? 1.72
+    : u.kind === "duelist"
+      ? 1.17
+      : u.kind === "guard"
+        ? 1.22
+        : 1;
 function actor(kind: Model["kind"], style = 0) {
   const rig = model(kind, style);
   const group = new T.Group();
@@ -98,7 +107,7 @@ export class View {
     );
     this.camera.lookAt(this.aim);
     this.hero.group.position.set(0, 0, 0);
-    this.hero.group.rotation.y = yaw;
+    this.hero.group.rotation.set(0, yaw, 0);
     this.hero.light.material.opacity = 0.6;
     pose(this.hero.rig, { step: 0, time, run: 0, wind: 0.17, victory: 1 });
     this.scarf.update(this.hero.rig, time, dt);
@@ -107,6 +116,10 @@ export class View {
     this.shards.update(0);
     this.roof.render(this.renderer, this.camera, this.aim, time);
   }
+  ink = new Ink();
+  close = 0;
+  follow = new T.Vector3();
+  dragon?: Dragon;
   crane?: Crane;
   ghosts: Phantom[] = [];
   previousCut = 0;
@@ -190,6 +203,10 @@ export class View {
     this.trail.history = [];
   }
   reset(stage: number) {
+    if (this.dragon) this.dragon.root.visible = false;
+    this.ink.reset();
+    this.close = 0;
+    this.follow.set(0, 1.03, 0);
     this.shards.chips = [];
     this.previousCut = 0;
     this.walk = this.lastStep = 0;
@@ -251,6 +268,13 @@ export class View {
   center(u: Unit) {
     return this.screen(u, 1.16 * scale(u));
   }
+  target(f: Fight, p: Point) {
+    return f.units
+      .filter(
+        (u) => nearLine(this.center(u), p, p) < Math.max(31, this.pixels(u) * scale(u) * 1.18),
+      )
+      .sort((a, b) => nearLine(this.center(a), p, p) - nearLine(this.center(b), p, p))[0];
+  }
   sweep(f: Fight, a: Point, b: Point) {
     const hits = [];
     for (const u of f.units) {
@@ -268,8 +292,12 @@ export class View {
   emit(e: Effect) {
     const { kind, size, x, z } = e;
     if (kind === "mark") return;
+    this.ink.hit(e);
     const attack = kind === "impact" || kind === "kill" || kind === "armor";
     const pulse =
+      kind === "parry" ||
+      kind === "finisher" ||
+      kind === "thunder" ||
       kind === "pulse" ||
       kind === "shatter" ||
       kind === "reverse" ||
@@ -279,17 +307,23 @@ export class View {
     const spawn = kind === "spawn";
     const cyan = kind === "fire" || spawn;
     const col =
-      kind === "reverse" || kind === "saved"
+      kind === "parry" ||
+      kind === "spark" ||
+      kind === "guard" ||
+      kind === "reverse" ||
+      kind === "saved"
         ? 0xffe858
         : kind === "shatter"
           ? 0xff3050
-          : kind === "echo"
-            ? 0xbf3bff
-            : cyan
-              ? 0x36ebff
-              : kind === "hurt"
-                ? 0xff1414
-                : 0xff5214;
+          : kind === "thunder" || kind === "charge" || kind === "roar"
+            ? 0x42ffff
+            : kind === "echo"
+              ? 0xbf3bff
+              : cyan
+                ? 0x36ebff
+                : kind === "hurt"
+                  ? 0xff1414
+                  : 0xff5214;
     if (attack || pulse || kind === "hurt") {
       this.shake = reduce ? 0 : pulse ? 0.23 : kind === "hurt" ? 0.21 : 0.139;
       this.impact = pulse ? 1.5 : 1;
@@ -376,16 +410,44 @@ export class View {
   draw(f: Fight, real: number, pointer?: Point, finish = 0) {
     const h = f.hero;
     const dt = real * (f.hitstop > 0 ? 0.2 : f.focus ? 0.22 : 1);
+    this.ink.tick(real);
     this.fx(dt);
     this.shards.update(dt);
     this.zoom += ((f.focus ? 0.34 : f.dash ? 0.82 : 0) - this.zoom) * Math.min(1, real * 11);
     this.shake *= Math.exp(-18 * real);
-    const distance = this.distance - (reduce ? 0 : this.zoom);
-    this.aim.set(h.x * 0.046, 1.03, h.z * 0.055);
+    // Close in on a duel as the fighters converge, with enough margin for both blades.
+    // Freezing the tracking during aim keeps pointer targets stable.
+    const rival = f.rival;
+    const close = rival && !reduce && !f.memory && !f.boss && f.units.length <= 4;
+    const speed = real ? 1 - Math.exp(-real * 5.6) : 1;
+    if (!f.focus) {
+      let cx = h.x * 0.046,
+        cz = h.z * 0.055,
+        weight = 0;
+      if (close) {
+        const others = [h, ...f.units];
+        const x = others.map((a) => a.x),
+          z = others.map((a) => a.z);
+        const span = Math.max(
+          (Math.max(...x) - Math.min(...x)) / f.bounds.x,
+          (Math.max(...z) - Math.min(...z)) / f.bounds.z,
+        );
+        weight = clamp((1.7 - span) * 1.23, 0, 1);
+        cx = (Math.max(...x) + Math.min(...x)) * 0.5 * weight;
+        cz = (Math.max(...z) + Math.min(...z)) * 0.5 * weight;
+      }
+      this.close += (weight - this.close) * speed;
+      this.follow.lerp(vec.set(cx, 1.03, cz), speed);
+    }
+    const distance =
+      this.distance -
+      (reduce ? 0 : this.zoom + this.close * 5.4 + Math.sin((this.ink.punch / 0.36) * PI) * 1.54);
+    this.aim.copy(this.follow);
+    const angle = this.angle - 0.084 * this.close;
     this.camera.position.set(
       this.aim.x + (Math.random() - 0.5) * this.shake,
-      this.aim.y + distance * Math.sin(this.angle) + (Math.random() - 0.5) * this.shake,
-      this.aim.z + distance * Math.cos(this.angle),
+      this.aim.y + distance * Math.sin(angle) + (Math.random() - 0.5) * this.shake,
+      this.aim.z + distance * Math.cos(angle),
     );
     if (finish) {
       const t = 1 - Math.pow(1 - clamp(finish / 0.73, 0, 1), 4);
@@ -411,6 +473,10 @@ export class View {
     this.walk += ((this.lastStep === h.step ? 0 : 1) - this.walk) * Math.min(1, dt * 17);
     this.lastStep = h.step;
     const stroke = f.dash ? Math.max(0.001, f.dash.time / f.dash.length) : 0;
+    if (f.dash?.vault) {
+      this.hero.group.position.y = Math.sin(stroke * PI) * 1.45;
+      this.hero.group.rotation.x = -stroke * 2 * PI;
+    } else this.hero.group.rotation.x = 0;
     const hold = !!f.hitstop && !!h.cut && f.dash?.time === 0;
     const active = !!f.dash?.id && !hold;
     if (active && f.strikes > 0 && stroke < 0.48)
@@ -430,6 +496,7 @@ export class View {
       dodge: active ? 0 : stroke,
       victory: finish,
       hit: h.hurt / 0.36,
+      blocking: Math.min(1, this.ink.block * 7),
     });
     this.scarf.update(this.hero.rig, f.time + finish, dt);
     this.trail.update(this.hero.rig, dt, !finish && (active || h.cut > 0.085));
@@ -456,7 +523,16 @@ export class View {
     for (let i = shown; i < this.ghosts.length; i++) this.ghosts[i].rig.root.visible = false;
     if (f.memory && this.crane)
       this.crane.update(f.time + finish, f.risking || !!f.threat, f.memory.damaged, finish);
+    if (f.storm) {
+      if (!this.dragon) {
+        this.dragon = new Dragon();
+        this.roof.scene.add(this.dragon.root);
+      }
+      this.dragon.root.visible = !finish;
+      this.dragon.update(f.storm, f.bounds, reduce);
+    }
     for (const u of f.units) {
+      if (u.kind === "coil" || u.kind === "node") continue;
       let a = this.actors.get(u.id);
       if (!a) {
         const idx = this.pool.findIndex((item) => item.rig.kind === u.kind);
@@ -474,7 +550,10 @@ export class View {
       pose(rig, {
         step: u.step,
         time: f.time,
-        run: u.wind || u.swing ? 0 : 0.78,
+        run: u.wind || u.swing || u.stun ? 0 : 0.78,
+        stunned: Math.min(1, u.stun * 5),
+        direction: u.kind === "duelist" && u.flurry % 2 ? -1 : 1,
+        blocking: u.kind === "duelist" && !u.stun && !u.wind && !u.swing ? 0.67 : 0,
         wind: u.breach !== undefined ? clamp(1 - u.breach, 0, 1) : u.wind ? 1 - u.wind * 0.87 : 0,
         attack: u.swing > 0.147 ? 1 - (u.swing - 0.147) / 0.163 : 0,
         recovery: u.swing / 0.31,
@@ -485,6 +564,9 @@ export class View {
     }
     this.roof.render(this.renderer, this.camera, this.aim, f.time);
     if (finish) this.ctx.clearRect(0, 0, this.width, this.height);
-    else drawWarnings(this, f, pointer);
+    else {
+      drawWarnings(this, f, pointer);
+      this.ink.draw(this, f, reduce);
+    }
   }
 }

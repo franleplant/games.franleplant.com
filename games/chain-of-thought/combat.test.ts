@@ -12,14 +12,21 @@ function tick(f: Fight, n: number, dir = idle) {
 function fight(stage = 0) {
   return new Fight({ ...start(false, false, 3), stage }, roof);
 }
+function sentries() {
+  const f = fight();
+  f.units = [];
+  f.serial = 0;
+  f.pack("bbb");
+  return f;
+}
 function cut(f: Fight, ids: number[]) {
   f.begin();
   for (const id of ids) f.mark(id);
   f.release();
   for (let i = 0; i < 220 && (f.dash || f.buffered); i++) f.tick(0.01, idle);
 }
-test("swept targets keep order, cannot repeat and only links charge the meter", () => {
-  const f = fight();
+test("swept targets keep order, cannot repeat and a solo hit earns no link", () => {
+  const f = sentries();
   const [a, b, c] = f.units;
   cut(f, [b.id, b.id, c.id, a.id]);
   assert.deepEqual(f.trail.slice(1), [b, c, a].map(pos));
@@ -29,12 +36,12 @@ test("swept targets keep order, cannot repeat and only links charge the meter", 
   tick(f, 120);
   cut(f, [f.units[0].id]);
   assert.equal(f.run.charge, 2);
-  assert.ok(f.lock > 0.5);
+  assert.ok(f.lock > 0.15 && f.lock < 0.25);
   f.evade(idle);
   assert.equal(f.dash?.id, 0);
 });
 test("rapid taps cannot be chained into permanent invulnerability", () => {
-  const f = fight();
+  const f = sentries();
   cut(f, [1]);
   tick(f, 17);
   assert.equal(f.hero.inv, 0);
@@ -46,6 +53,102 @@ test("rapid taps cannot be chained into permanent invulnerability", () => {
   tick(f, 76);
   assert.equal(f.run.kills, 2);
   assert.equal(f.run.charge, 0);
+});
+test("the opening rival reaches the player in the first two seconds and counters button mashing", () => {
+  for (const b of [roof, { x: 3.9, z: 8 }]) {
+    const f = new Fight(start(false, false, 8), b);
+    const rival = f.rival!;
+    assert.equal(rival.hp, 4);
+    for (let i = 0; i < 200; i++) {
+      if (i % 12 === 0) f.quick(rival.id);
+      tick(f, 1);
+    }
+    assert.ok(f.events.some((e) => e.kind === "armor"));
+    assert.ok(f.damageTaken > 0);
+    assert.equal(rival.hp, 4);
+    assert.equal(f.run.charge, 0);
+    assert.equal(f.combo, 0);
+  }
+});
+test("a locked flurry delivers three blows, with a wider parry window and shorter flurry on Story", () => {
+  for (const assist of [true, false]) {
+    const f = new Fight(start(assist), roof),
+      rival = f.rival!;
+    f.units = [rival];
+    for (let i = 0; i < 500 && !rival.stun; i++) tick(f, 1);
+    assert.equal(f.events.filter((e) => e.kind === "fire").length, assist ? 2 : 3);
+    assert.equal(f.parryWindow, assist ? 0.36 : 0.25);
+    assert.ok(rival.stun > 0);
+  }
+});
+test("a parry during a cut cancels the flurry and three quick strikes deal 1, 1, 2", () => {
+  const f = fight(),
+    rival = f.rival!;
+  for (let i = 0; i < 170 && !f.canParry; i++) tick(f, 1);
+  assert.ok(f.canParry);
+  f.quick(rival.id);
+  tick(f, 3);
+  assert.ok(f.dash);
+  assert.ok(f.parry());
+  assert.equal(f.parry(), false);
+  assert.equal(f.parries, 1);
+  assert.deepEqual([rival.flurry, rival.wind, rival.swing], [0, 0, 0]);
+  assert.ok(f.hitstop > 0.09 && rival.stun > 1);
+  assert.ok(f.quick(rival.id));
+  assert.equal(f.quick(rival.id), false);
+  tick(f, 25);
+  assert.equal(rival.hp, 3);
+  tick(f, 27);
+  assert.equal(rival.hp, 2);
+  f.quick();
+  tick(f, 36);
+  assert.equal(f.combo, 3);
+  assert.equal(f.rival, undefined);
+  assert.equal(f.run.life, f.run.max);
+  assert.equal(f.run.charge, 2);
+  assert.ok(f.events.some((e) => e.kind === "finisher"));
+  tick(f, 90);
+  assert.equal(f.combo, 0);
+});
+test("pausing cancels a buffered tap without breaking a sword chain in progress", () => {
+  const f = sentries();
+  const [a, b, c] = f.units;
+  f.begin();
+  f.mark(a.id);
+  f.mark(b.id);
+  f.release();
+  assert.ok(f.quick(c.id));
+  f.cancelInput();
+  tick(f, 90);
+  assert.deepEqual(
+    f.units.map((u) => u.id),
+    [c.id],
+  );
+  assert.ok(f.linked);
+});
+test("parrying too early leaves the first strike dangerous, even with repeated key presses", () => {
+  const f = fight();
+  tick(f, 90);
+  assert.ok(f.parry());
+  assert.equal(f.parries, 0);
+  tick(f, 35);
+  assert.ok(f.parryable(f.rival!));
+  assert.equal(f.canParry, false);
+  assert.equal(f.parry(), false);
+  tick(f, 17);
+  assert.equal(f.run.life, 5);
+});
+test("parry deflects only incoming projectiles and grants one reward per volley", () => {
+  const f = fight(4),
+    h = f.hero;
+  const incoming = { x: h.x, z: h.z - 1.7, vx: 0, vz: 6, life: 1 };
+  const passing = { ...incoming, x: h.x + 2 };
+  f.bolts = [incoming, { ...incoming, z: h.z - 1.4 }, passing];
+  assert.ok(f.canParry);
+  f.parry();
+  assert.deepEqual(f.bolts, [passing]);
+  assert.equal(f.run.charge, 1);
+  assert.equal(f.parries, 1);
 });
 test("a complete drawn path damages a stationary player on replay", () => {
   const f = fight(2);
@@ -138,16 +241,132 @@ test("a saved build survives retries, while corrupt checkpoints fail validation"
   assert.ok(!valid({ ...j, life: -1 }));
   assert.ok(!valid({ ...j, charge: NaN }));
 });
-test("the five trials are beatable on a narrow and wide roof with chains and timed evasion", () => {
+test("pending rewards survive a reload once, and invalid parry counts cannot enter a save", () => {
+  const j = { ...start(), reward: { time: 12.4, hits: 2, reversals: 1, parries: 3 } };
+  assert.ok(valid(j));
+  assert.ok(!valid({ ...j, reward: { ...j.reward, parries: -1 } }));
+  assert.ok(!valid({ ...j, reward: { ...j.reward, parries: 1.1 } }));
+  assert.ok(!valid({ ...j, stage: 4 }));
+  assert.equal(advance(j, 0).reward, undefined);
+  assert.equal(j.reward.parries, 3);
+});
+function stormDuel() {
+  return new Fight({ ...start(false, false, 2), stage: 1, duel: true }, roof);
+}
+test("Stormcoil adapts to the last conductor and rewards switching and overloading", () => {
+  const f = stormDuel(),
+    w = f.storm!,
+    [a, b] = w.nodes,
+    h = w.head;
+  assert.equal(h.max, 36);
+  assert.ok(!valid(f.run));
+  cut(f, [h.id]);
+  assert.equal(h.hp, h.max);
+  cut(f, [a.id, h.id]);
+  assert.equal(h.hp, 33);
+  cut(f, [a.id, h.id]);
+  assert.equal(h.hp, 33);
+  cut(f, [a.id, b.id, h.id]);
+  assert.equal(h.hp, 28);
+  assert.equal(w.guarded, b.id);
+  assert.equal(f.run.charge, 3);
+});
+test("tap an orb and then the head within a second to link, abandoned orb taps expire", () => {
+  const f = stormDuel(),
+    w = f.storm!;
+  cut(f, [w.open[0].id]);
+  assert.ok(w.valid(undefined));
+  cut(f, [w.head.id]);
+  assert.equal(w.head.hp, 33);
+  cut(f, [w.open[0].id]);
+  tick(f, 120);
+  assert.ok(!w.valid(undefined));
+  cut(f, [w.head.id]);
+  assert.equal(w.head.hp, 33);
+});
+test("Stormcoil only becomes exposed when Burst interrupts a cast or a parry catches its beam", () => {
+  for (const action of ["burst", "parry"]) {
+    const f = stormDuel(),
+      w = f.storm!;
+    const act = () => {
+      if (action === "burst") {
+        f.run.charge = f.cost;
+        f.burst();
+      } else f.parry();
+    };
+    act();
+    assert.equal(w.exposed, 0);
+    for (let i = 0; i < 195 && !f.canParry; i++) tick(f, 1);
+    assert.ok(w.beam && f.canParry);
+    act();
+    assert.ok(w.exposed > 0);
+    assert.equal(w.shots.length, 0);
+    cut(f, [w.head.id]);
+    assert.equal(w.head.hp, 30);
+    assert.equal(w.exposed, 0);
+    cut(f, [w.head.id]);
+    assert.equal(w.head.hp, 30);
+  }
+});
+test("Stormcoil's second phase blocks repeated chains until a parry or timed Burst in Standard duels", () => {
+  for (const action of ["parry", "burst", "story", "campaign"]) {
+    const f = stormDuel(),
+      w = f.storm!;
+    f.run.assist = action === "story";
+    f.run.duel = action !== "campaign";
+    w.head.hp = w.head.max / 2 + 1;
+    cut(f, [w.open[0].id, w.head.id]);
+    assert.ok(w.rage);
+    const half = w.head.max / 2;
+    if (action === "story" || action === "campaign") {
+      assert.ok(!w.shielded);
+      cut(f, [w.open[0].id, w.head.id]);
+      assert.equal(w.head.hp, half - 3);
+      continue;
+    }
+    assert.ok(w.shielded);
+    assert.ok(f.run.charge >= f.cost);
+    cut(f, [w.open[0].id, w.head.id]);
+    assert.equal(w.head.hp, half);
+    for (let i = 0; i < 210 && !f.canParry; i++) tick(f, 1);
+    assert.ok(f.canParry);
+    if (action === "burst") f.burst();
+    else f.parry();
+    assert.ok(!w.shielded);
+    assert.ok(w.exposed);
+    cut(f, [w.head.id]);
+    assert.equal(w.head.hp, half - 6);
+  }
+});
+test("a missed beam damages on schedule through an offensive vault, with a safe sidestep available", () => {
+  for (const escape of [true, false]) {
+    const f = stormDuel(),
+      w = f.storm!;
+    tick(f, 140);
+    assert.ok(f.canParry && w.beam);
+    if (escape) f.evade({ x: 7, z: f.hero.z });
+    else f.quick(w.head.id);
+    tick(f, 43);
+    assert.equal(f.run.life, escape ? 6 : 5);
+    assert.equal(w.exposed, 0);
+  }
+});
+test("the five trials are beatable on a narrow and wide roof with chains, parries and evasion", () => {
   for (const bounds of [roof, { x: 3.9, z: 8 }]) {
     let j = start(false, false, 1);
     for (let stage = 0; stage < chapters.length; stage++) {
       const f = new Fight(j, bounds);
       let reaction = 0,
-        lock = 0;
+        lock = 0,
+        cue = 0;
       for (let i = 0; i < 14000 && f.result === "fight"; i++) {
+        if (f.canParry) {
+          if (++cue === 14) f.parry();
+        } else cue = 0;
         if (!f.dash && !f.buffered && !f.focus && f.units.length && ++reaction >= 15) {
-          if (f.run.charge >= f.cost) f.burst();
+          if (f.rival?.stun) f.quick(f.rival.id);
+          else if (f.run.charge >= f.cost && (!f.storm || f.storm.charge > 0)) f.burst();
+          else if (f.storm?.exposed) f.quick(f.storm.head.id);
           else {
             f.begin();
             f.auto(idle);
@@ -169,6 +388,8 @@ test("the five trials are beatable on a narrow and wide roof with chains and tim
         assert.ok(Number.isFinite(dist(f.hero, idle)));
       }
       assert.equal(f.result, "clear", "trial " + stage);
+      if (stage === 0) assert.ok(f.parries >= 1);
+      if (stage === 1) assert.equal(f.storm?.head.hp, 0);
       if (stage === 4) assert.ok(f.secondPhase);
       j = advance(f.run, [0, 3, 5, 6][stage]);
     }
@@ -369,7 +590,7 @@ test("the committed cut interrupts imminent breaches and keeps the previewed rou
   assert.equal(f.echoes[0].crossing, preview);
 });
 test("a vanished mark does not discard later targets or count a kill", () => {
-  const f = fight();
+  const f = sentries();
   f.begin();
   for (const u of f.units) f.mark(u.id);
   f.release();
@@ -434,6 +655,8 @@ test("cosmetic rewards are distinct, persistent in a session and cannot equip lo
   a.equip(4);
   assert.equal(a.equipped, 4);
   assert.equal(a.unlocked.size, 5);
+  assert.equal(a.earn({ ...j, duel: true, stage: 1 }), "Jade Tempest");
+  assert.equal(a.unlocked.size, 6);
   assert.deepEqual(j.mods, []);
 });
 test("Last Memory is winnable on both layouts by chaining, waiting and dashing on white", () => {

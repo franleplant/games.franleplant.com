@@ -56,7 +56,7 @@ const canvas = find<HTMLCanvasElement>("#world"),
   over = find<HTMLCanvasElement>("#fx");
 const pad = (n: number) => String(n).padStart(2, "0");
 const pressed = new Set<string>();
-let drag: { id: number; p: Point } | undefined;
+let drag: { id: number; p: Point; swiping: boolean } | undefined;
 let keyboard = false,
   autoTime = 0;
 let last = performance.now();
@@ -75,7 +75,9 @@ function updateButtons() {
   find("#assist b").textContent = assist ? "Story" : "Standard";
   el("best").textContent = record ? "Best run  /  " + record.toLocaleString() : "";
   find("#start span").textContent = campaign
-    ? "Continue · " + pad(campaign.stage + 1)
+    ? campaign.reward
+      ? "Choose mod"
+      : "Continue · " + pad(campaign.stage + 1)
     : "Start run";
   el("owned").textContent = closet.unlocked.size + " / " + armor.length;
   el("fresh").hidden = !campaign;
@@ -84,11 +86,7 @@ function cancel() {
   pressed.clear();
   drag = undefined;
   keyboard = false;
-  if (f && (f.focus || f.buffered)) {
-    f.focus = 0;
-    f.buffered = false;
-    f.marks = [];
-  }
+  f?.cancelInput();
 }
 function set(next: Mode) {
   cancel();
@@ -101,6 +99,7 @@ function set(next: Mode) {
   document.getElementById("arcade-help")?.toggleAttribute("inert", mode !== "title");
   el("showroom").hidden = mode !== "armory";
   el("unlocked").hidden = true;
+  el("bank").hidden = el("route").hidden = true;
   el("closePanel").hidden = mode !== "help";
   delete el("panel").dataset.brief;
   el("hud").hidden = el("pause").hidden = !active;
@@ -137,8 +136,10 @@ function panel(mode: Mode, tag: string, name: string, text: string, options: Opt
       (f.memory ? "Seals left" : "Hits taken") +
       "<b>" +
       (f.memory?.integrity ?? f.damageTaken) +
-      "</b></span><span>Reversals<b>" +
-      f.reversals +
+      "</b></span><span>" +
+      (f.copy ? "Reversals" : "Parries") +
+      "<b>" +
+      (f.copy ? f.reversals : f.parries) +
       "</b></span>";
   }
   el("options").replaceChildren();
@@ -166,6 +167,8 @@ function panel(mode: Mode, tag: string, name: string, text: string, options: Opt
           "2× protection",
           "+1 per kill",
         ][relic];
+        const next = advance(f.run, relic);
+        copy.textContent += "  ·  " + next.life + "/" + next.max + " HP";
         b.append(art, boost);
       }
       b.append(name, copy);
@@ -194,6 +197,22 @@ function launch(j: Journey) {
   document.body.dataset.stage = String(j.stage % 5);
   view.outfit(closet.equipped);
   view.reset(j.memory ? -1 : j.stage);
+  if (j.reward) {
+    f.units = [];
+    f.storm = undefined;
+    f.echoes = [];
+    f.events = [];
+    f.arrivals = "";
+    f.result = "clear";
+    f.damageTaken = j.reward.hits;
+    f.reversals = j.reward.reversals;
+    f.parries = j.reward.parries ?? 0;
+    elapsed = j.reward.time;
+    finishing = 1.75;
+    view.draw(f, 0, undefined, finishing);
+    finish();
+    return;
+  }
   resume();
   gong(false);
   el("level").textContent = title(j);
@@ -226,8 +245,44 @@ function play() {
   }
   launch(campaign);
 }
-function duel() {
-  launch({ ...start(assist, false, 4221), stage: 4, duel: true, mods: [0, 3, 5, 6], charge: 4 });
+function duelKey(dragon: boolean) {
+  return (dragon ? "cot:storm:" : "cot:duel:") + (assist ? "story" : "standard");
+}
+function duels() {
+  panel("help", "Timed challenge  /  " + (assist ? "Story" : "Standard"), "Boss duel", "", [
+    ["Stormcoil", () => launch({ ...start(assist, false, 4222), stage: 1, duel: true, charge: 2 })],
+    [
+      "The Architect",
+      () =>
+        launch({
+          ...start(assist, false, 4221),
+          stage: 4,
+          duel: true,
+          mods: [0, 3, 5, 6],
+          charge: 4,
+        }),
+    ],
+  ]);
+  el("panel").dataset.brief = "duels";
+  const cards = el("options").querySelectorAll("button");
+  cards.forEach((b, i) => {
+    const name = b.textContent;
+    let best = 0;
+    try {
+      best = Number(localStorage.getItem(duelKey(!i)));
+    } catch {}
+    b.id = i ? "architect" : "tempest";
+    b.className = "opponent";
+    const hint = i ? "Finish on the boss. Kill both Mirrors." : "Cut a gold orb, then the dragon.";
+    b.innerHTML =
+      "<em>" +
+      (best ? "Best  /  " + best.toFixed(1) + "s" : "First attempt") +
+      "</em><strong>" +
+      name +
+      "</strong><small>" +
+      hint +
+      "</small>";
+  });
 }
 function endless() {
   launch(start(assist, true));
@@ -236,6 +291,22 @@ function retry() {
   if (saved) launch(saved);
 }
 function celebrate() {
+  const j = f.run;
+  if (!j.endless && !j.duel && !j.memory) {
+    campaign =
+      j.stage === chapters.length - 1
+        ? null
+        : {
+            ...j,
+            reward: {
+              time: elapsed,
+              hits: f.damageTaken,
+              reversals: f.reversals,
+              parries: f.parries,
+            },
+          };
+    store.save();
+  }
   if (matchMedia("(prefers-reduced-motion:reduce)").matches) {
     finish();
     return;
@@ -246,11 +317,13 @@ function celebrate() {
   finishing = 0;
   find("#clear span").textContent = f.memory
     ? "Memory secured"
-    : f.run.endless
-      ? "Sector clear"
-      : f.run.stage === 4
-        ? "System offline"
-        : "Trial " + pad(f.run.stage + 1) + " clear";
+    : f.storm
+      ? "Stormcoil slain"
+      : f.run.endless
+        ? "Sector clear"
+        : f.run.stage === 4
+          ? "System offline"
+          : "Trial " + pad(f.run.stage + 1) + " clear";
   view!.emit({ kind: "kill", x: f.hero.x, z: f.hero.z, size: 1.65, angle: 0 });
 }
 function pause() {
@@ -263,10 +336,20 @@ function pause() {
     "pause",
     title(f.run),
     "Paused",
-    (touch
-      ? "Swipe through enemies. Lift to cut. Tap Dash to evade."
-      : "Hold and trace across enemies or hold Space. Release to cut. Shift dashes.") +
-      " Burst clears enemy fire and violet replays. Time your dash to reverse a red replay.",
+    "<p>" +
+      (touch
+        ? "Tap enemies to combo. Swipe and lift to chain. Tap Parry on gold."
+        : "Tap Space for a combo or hold to chain. Press F on gold to parry. Shift dashes.") +
+      "</p><p>" +
+      (f.storm
+        ? "Strike a gold orb before the head. Change sides when the dragon adapts. Parry the beam to stun it."
+        : f.rival
+          ? "Break the duelist’s guard with a parry, then tap three times."
+          : "Burst clears fire and violet replays. Dash on the white flash to reverse a replay.") +
+      "</p>" +
+      (f.run.mods.length
+        ? "<p><b>Equipped</b> &nbsp; " + f.run.mods.map((i) => skills[i].name).join(" · ") + "</p>"
+        : ""),
     [
       ["Resume", resume],
       [f.memory ? "Retry" : "Retry trial", retry],
@@ -280,7 +363,8 @@ function finish() {
       j.score.toLocaleString() +
       " points &nbsp; / &nbsp; " +
       j.kills +
-      " kills &nbsp; / &nbsp; " +
+      (j.kills === 1 ? " kill" : " kills") +
+      " &nbsp; / &nbsp; " +
       j.high +
       " best chain";
   if (!j.duel && !j.memory && record < j.score) {
@@ -316,11 +400,15 @@ function finish() {
       ],
     );
   } else if (f.result === "lost") {
-    const hint = f.copy
-      ? "Dash when the ring flashes white to reverse a replay. Red replays resist Burst."
-      : touch
-        ? "Tap empty ground to evade. Swipe through several enemies before lifting."
-        : "Tap empty ground to evade. Hold Space to automatically chain targets.";
+    const hint = f.storm
+      ? "Cut a gold orb and finish on the head. Alternate sides. Parry the beam on gold."
+      : f.rival
+        ? "Parry on the gold flash to break the duelist’s guard, then tap three times."
+        : f.copy
+          ? "Dash when the ring flashes white to reverse a replay. Red replays resist Burst."
+          : touch
+            ? "Tap empty ground to evade. Swipe through several enemies before lifting."
+            : "Tap empty ground to evade. Hold Space to automatically chain targets.";
     panel("lost", title(j), "Signal lost", "<p>" + hint + "</p>" + stats, [
       ["Retry trial", retry],
       ["Title screen", home],
@@ -328,7 +416,7 @@ function finish() {
   } else if (j.duel) {
     let best = "";
     try {
-      const k = "cot:duel:" + (j.assist ? "story" : "standard");
+      const k = duelKey(!!f.storm);
       const prior = Number(localStorage.getItem(k)) || Infinity;
       if (elapsed < prior) localStorage.setItem(k, String(elapsed));
       best = elapsed < prior ? "Personal best" : "Best " + prior.toFixed(1) + "s";
@@ -336,10 +424,11 @@ function finish() {
     panel(
       "won",
       "Boss duel  /  " + (j.assist ? "Story" : "Standard"),
-      "Architect down",
+      f.storm ? "Stormcoil slain" : "Architect down",
       "<p>" + best + "</p>" + stats,
       [
-        ["Fight again", duel],
+        ["Fight again", retry],
+        ["Boss duel", duels],
         ["Title screen", home],
       ],
     );
@@ -365,7 +454,7 @@ function finish() {
       i,
     ]) ?? [["Continue", () => launch(advance(j))]];
     const story = [
-      "You were built to imitate a swordsman. The first cut was yours.",
+      "Stormcoil guards the next gate. Cut a gold orb, then its head. Switch sides on the next attack.",
       "The system has learned your style. It will replay every cut in violet. Move before the echo hits.",
       "The Mirrors seal your replays in red. A timed dash can turn one against them.",
       "End your chain on the Architect. When its shield rises, take out both Mirrors.",
@@ -374,15 +463,26 @@ function finish() {
       "upgrade",
       title(j) + " clear",
       paths[j.stage] ? "Choose a mod" : "Sector clear",
-      "<p>" +
-        (j.endless ? stats : story) +
-        "</p><span class='repair'>Next trial  /  " +
-        advance(j).life +
-        " of " +
-        j.max +
-        " integrity</span>",
+      "<p>" + (j.endless ? stats : story) + "</p>",
       choices,
     );
+    if (!j.endless) {
+      el("route").hidden = el("bank").hidden = false;
+      el("route").innerHTML =
+        chapters
+          .map(
+            (_, i) =>
+              '<i class="' +
+              (i <= j.stage ? "done" : i === j.stage + 1 ? "current" : "") +
+              '"></i>',
+          )
+          .join("") +
+        "<b>Next  /  " +
+        pad(j.stage + 2) +
+        " " +
+        chapters[j.stage + 1].name +
+        "</b>";
+    }
   }
   if (f.result === "clear") {
     const reward = closet.earn(j);
@@ -489,14 +589,15 @@ room.onlostpointercapture = (e) => {
 };
 el("start").onclick = play;
 el("endless").onclick = endless;
-el("duel").onclick = duel;
+el("duel").onclick = duels;
+el("bank").onclick = home;
 el("fresh").onclick = begin;
 el("guide").onclick = () =>
   panel(
     "help",
     "Neural combat system",
     "How to play",
-    "<p><b>Chain.</b> Hold to slow time. Draw through enemies and release to cut them in order. On a keyboard, hold Space to mark, aim with WASD or arrows and release to slash.</p>" +
+    "<p><b>Clash.</b> Tap a swordsman or press Space three times to combo. Press Parry or F on the gold flash to break a duelist’s guard.</p><p><b>Chain.</b> Drag across enemies and release to slash in order. Or hold Space and steer with WASD or arrows.</p>" +
       "<p><b>Evade.</b> Dash with Shift or tap empty ground. Leave the violet trail before the AI replays your cut. Dash as the ring flashes white to reverse it for two links. Vary your escape so it can’t predict you.</p>" +
       "<p><b>Burst.</b> Each extra target in a cut adds a link. Tap Burst, right-click or press E to clear fire and echoes. Red replays resist Burst. Destroy both Mirrors to disable the Architect’s shield.</p>" +
       "<p>Story difficulty gives extra health and slower enemies. Pause with P or Esc. M toggles sound. Endless, Boss Duel and Last Memory keep your campaign save intact.</p>",
@@ -565,6 +666,10 @@ function dash() {
   }
 }
 actionButton("evade", dash);
+function parry() {
+  if (mode === "playing") f.parry();
+}
+actionButton("parry", parry);
 function bar(id: string, n: number, max: number) {
   const box = el(id);
   if (box.dataset.amount === n + "/" + max) return;
@@ -620,21 +725,43 @@ function render(dt: number) {
     el("core").classList.toggle("risk", core.damaged > 0 || f.risking || !!f.threat);
   }
   write("cost", j.charge + "/8");
+  const parryButton = el("parry");
+  const gold = f.canParry;
+  if (gold && !parryButton.classList.contains("primed")) reverseCue();
+  parryButton.classList.toggle("primed", gold);
+  parryButton.classList.toggle("cooling", f.parryCooldown > 0);
+  parryButton.style.setProperty(
+    "--cool",
+    String(Math.min(1, f.parryCooldown / (j.assist ? 0.52 : 0.68))),
+  );
   const primed = f.echoes.some((e) => f.canReverse(e));
   if (primed && !el("evade").classList.contains("primed")) reverseCue();
   el("evade").classList.toggle("primed", primed);
   find("#evade span").textContent = primed ? "Reverse" : "Dash";
   write(
     "bossState",
-    f.shielded
-      ? "Shielded · Kill both mirrors"
-      : f.secondPhase
-        ? "Architect  /  II"
-        : "The Architect",
+    f.storm
+      ? f.storm.shielded
+        ? "Stormcoil  /  Shielded"
+        : f.storm.exposed > 0
+          ? "Stormcoil  /  Exposed"
+          : f.storm.rage
+            ? "Stormcoil  /  II"
+            : "Stormcoil"
+      : f.rival
+        ? f.rival.stun
+          ? "Guard broken"
+          : "The Fox"
+        : f.shielded
+          ? "Shielded · Kill both mirrors"
+          : f.secondPhase
+            ? "Architect  /  II"
+            : "The Architect",
   );
   write("score", j.score.toLocaleString());
-  el("enemy").hidden = !f.boss;
-  if (f.boss) find("#enemy i").style.width = (100 * f.boss.hp) / f.boss.max + "%";
+  const boss = f.storm?.head ?? f.rival ?? f.boss;
+  el("enemy").hidden = !boss || boss.hp <= 0;
+  if (boss) find("#enemy i").style.width = (100 * boss.hp) / boss.max + "%";
   el("combo").hidden = f.chain < 2;
   if (f.chain >= 2) {
     const combo = find("#combo strong");
@@ -653,6 +780,39 @@ function render(dt: number) {
 function combatHint(ready: boolean) {
   const j = f.run,
     threat = f.threat;
+  if (f.canParry) return touch ? "Parry now!" : "F  /  Parry now!";
+  if (f.storm) {
+    if (!f.storm.head.hp) return "";
+    if (f.storm.shielded) {
+      if (f.storm.charge && ready)
+        return touch ? "Burst now to break the shield!" : "E  /  Break the shield now!";
+      if (!ready)
+        return touch ? "Parry on gold to break the shield" : "F on gold to break the shield";
+      return "Parry on gold or Burst as the beam charges";
+    }
+    if (f.focus && f.marks.length) {
+      if (f.marks.includes(f.storm.head.id)) {
+        return f.storm.valid(f.marks.at(-2))
+          ? f.marks.length > 2
+            ? "Overload · Release!"
+            : "Release to strike"
+          : "Guarded · Switch sides";
+      }
+      return "Finish on the head";
+    }
+    if (f.messageTime) return f.message;
+    if (f.storm.charge > 0) return touch ? "Parry on gold or dash" : "F on gold or Shift to dash";
+    return f.storm.preview;
+  }
+  if (f.rival?.stun) {
+    if (f.combo === 1) return "Two more hits!";
+    if (f.combo === 2) return touch ? "Tap to finish!" : "Space  /  Finisher!";
+    return touch ? "Tap the Fox three times!" : "Tap Space three times!";
+  }
+  if (f.rival && !f.focus)
+    return touch ? "Parry on gold, then tap the Fox" : "F on gold  ·  Tap Space to combo";
+  if (f.rifts.some((r) => !r.fired)) return "Leave the gold X!";
+  if (f.boss?.wind && !f.shielded) return "Mark two, then the Architect last.";
   if (threat) {
     if (f.canReverse(threat)) return touch ? "Tap Reverse now!" : "Press Shift now!";
     if (!f.inPath(threat, f.hero)) return "Return to the red trail!";
@@ -674,10 +834,12 @@ function combatHint(ready: boolean) {
   }
   if (f.messageTime) return f.message;
   if (f.dash) return "";
-  if (!j.kills && !j.endless && !j.duel && (!j.stage || j.memory)) {
-    return touch
-      ? "Swipe across enemies. Lift to cut."
-      : "Drag across enemies or hold Space. Release to cut.";
+  if (
+    !j.endless &&
+    !j.duel &&
+    ((!j.stage && !f.linked && f.units.length > 1) || (j.memory && !j.kills))
+  ) {
+    return touch ? "Swipe across enemies. Lift to cut." : "Hold Space to chain. Release to cut.";
   }
   if (f.shielded) return "Destroy the pink Mirrors to break the shield.";
   if (f.time < 4.5 && (j.stage || j.endless)) {
@@ -711,20 +873,31 @@ canvas.onpointerdown = (e) => {
     burst();
     return;
   }
-  if (e.button || drag || keyboard || f.dash || f.buffered) return;
+  if (e.button || drag || keyboard) return;
+  if (f.dash || f.buffered) {
+    const u = view!.target(f, pt(e));
+    if (u) f.quick(u.id);
+    return;
+  }
   canvas.setPointerCapture(e.pointerId);
   f.begin();
-  drag = { id: e.pointerId, p: pt(e) };
-  view!.sweep(f, drag.p, drag.p);
+  drag = { id: e.pointerId, p: pt(e), swiping: false };
+  const target = view!.target(f, drag.p);
+  if (target) f.mark(target.id);
 };
-canvas.onpointermove = (e) => {
+// A stationary tap always hits one opponent, even if hit areas overlap.
+function continueDrag(e: PointerEvent) {
   if (drag?.id !== e.pointerId) return;
-  view!.sweep(f, drag.p, pt(e));
-  drag.p = pt(e);
-};
+  const next = pt(e);
+  if (!drag.swiping && Math.hypot(next.x - drag.p.x, next.z - drag.p.z) < 6) return;
+  drag.swiping = true;
+  view!.sweep(f, drag.p, next);
+  drag.p = next;
+}
+canvas.onpointermove = continueDrag;
 canvas.onpointerup = (e) => {
   if (drag?.id !== e.pointerId) return;
-  view!.sweep(f, drag.p, pt(e));
+  continueDrag(e);
   f.release(view!.ground(pt(e)));
   drag = undefined;
 };
@@ -756,6 +929,11 @@ window.addEventListener("keydown", (e) => {
   if (e.repeat) return;
   pressed.add(e.code);
   if (e.code === "KeyE") burst();
+  if (e.code === "KeyF") parry();
+  if (e.code === "Space" && !drag && (f.dash || f.buffered)) {
+    f.quick();
+    return;
+  }
   if (e.code.startsWith("Shift")) dash();
   if (e.code === "Space" && !drag && !f.dash && !f.buffered) {
     keyboard = true;
@@ -840,22 +1018,25 @@ function weather(now: number) {
     }
     return;
   }
-  ink.beginPath();
-  for (const p of drops) {
-    const y = p.y + t * (0.56 + p.r * 0.26),
-      x = (p.x - ((y * 0.16) % 1) + 1) % 1;
-    ink.moveTo(x * w, (y % 1) * h);
-    ink.lineTo(x * w - 3 - p.r * 2, (y % 1) * h + 15 + p.r * 8);
-  }
-  ink.strokeStyle = "#d5f2ff21";
-  ink.lineWidth = 0.78;
-  ink.stroke();
-  for (let i = 0; i < 38; i++) {
+  // Maple leaves turn edge-on in the wind above the first roof.
+  for (let i = 0; i < 48; i++) {
     const p = drops[i];
-    const x = (p.x + t * (0.02 + p.r * 0.03)) % 1,
-      y = (p.y + 1 - ((t * 0.086) % 1)) % 1;
-    ink.fillStyle = "rgba(255,72,21," + (0.42 + Math.cos(t * 3 + i * 43) * 0.36) + ")";
-    ink.fillRect(x * w, y * h, 2 + p.r * 3, 1 + p.r);
+    const angle = t * (0.84 + p.r) + i * 4;
+    const x = ((p.x + 1 + t * (0.019 + p.r * 0.025) + 0.053 * Math.sin(angle)) % 1) * w;
+    const y = ((p.y + t * (0.047 + 0.049 * p.r)) % 1) * h;
+    const r = 2 + p.r * 4;
+    ink.save();
+    ink.translate(x, y);
+    ink.rotate(angle + 0.64 * Math.cos(angle));
+    ink.scale(r, r * (0.28 + 0.72 * Math.cos(angle * 1.57)));
+    ink.fillStyle = i % 3 ? "#de2107bb" : "#fc6337c5";
+    ink.beginPath();
+    ink.moveTo(-1, 0);
+    ink.quadraticCurveTo(-0.15, 0.82, 1, -0.21);
+    ink.quadraticCurveTo(0.1, 0.03, -0.32, -0.53);
+    ink.closePath();
+    ink.fill();
+    ink.restore();
   }
 }
 function frame(now: number) {
@@ -890,14 +1071,19 @@ function frame(now: number) {
     f.auto(dir);
     autoTime += 0.225;
   }
-  if (drag) view!.sweep(f, drag.p, drag.p);
+  if (drag?.swiping) view!.sweep(f, drag.p, drag.p);
   const n = Math.ceil(dt * 100);
   for (let i = 0; i < n; i++) f.tick(dt / n, dir);
   if (!f.focus) {
     drag = undefined;
     keyboard = false;
   }
-  music(!!f.focus, !!f.boss, f.memory ? -1 : f.run.stage, f.secondPhase);
+  music(
+    !!f.focus,
+    !!(f.boss || f.rival || f.storm),
+    f.memory ? -1 : f.run.stage,
+    f.secondPhase || !!f.storm?.rage,
+  );
   render(dt);
   if (f.result === "clear") celebrate();
   if (f.result === "lost") finish();

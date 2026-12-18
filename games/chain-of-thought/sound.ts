@@ -65,6 +65,39 @@ export function reverseCue() {
 }
 export function sound(e: Effect) {
   switch (e.kind) {
+    case "parry":
+      noiseHit(830, 8800, 0.15, 0.44);
+      note(328, 58, 0.55, 0.25);
+      for (const h of [1260, 2496, 3768]) note(h * 1.09, h, 0.88, 0.102, "sine", 0.012);
+      note(616, 611, 1.29, 0.08, "triangle", 0.04);
+      break;
+    case "guard":
+      note(740, 342, 0.14, 0.062, "triangle");
+      noiseHit(4200, 520, 0.13, 0.16);
+      break;
+    case "finisher":
+      noiseHit(7200, 800, 0.42, 0.41);
+      note(176, 24, 0.78, 0.27);
+      note(2217, 1840, 0.64, 0.035, "triangle", 0.08);
+      break;
+    case "spark":
+      note(784, 985, 0.25, 0.09, "triangle");
+      note(1175, 1175, 0.43, 0.049, "sine", 0.042);
+      break;
+    case "roar":
+      noiseHit(71, 275, 1.38, 0.48);
+      note(56, 28, 1.91, 0.21, "triangle");
+      for (const x of [1, 1.02, 1.51]) note(102 * x, 46 * x, 1.48, 0.069, "sawtooth", 0.13);
+      break;
+    case "charge":
+      noiseHit(300, 3600, 0.81, 0.16);
+      note(161, 715, 0.76, 0.054, "triangle");
+      break;
+    case "thunder":
+      noiseHit(9300, 111, 0.73, 0.58);
+      noiseHit(450, 63, 0.94, 0.55, 0.061);
+      note(113, 25, 0.88, 0.28);
+      break;
     case "mark": {
       const pitch = [0, 440, 554, 659, 880, 987, 1318][e.size];
       note(pitch * 1.1, pitch, 0.22, 0.078);

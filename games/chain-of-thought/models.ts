@@ -1,3 +1,4 @@
+import { crest, mantle, shoulder as lamellae, silks } from "./lacquer.ts";
 import { armor } from "./armor.ts";
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -286,6 +287,17 @@ function kasa(head: T.Group, style: number) {
       l.ring(trim, 0.311 * s, 0.431, 0.14, 0.11, 0.015, X, 0, -s * 0.95);
     }
   }
+  if (style === 5) {
+    for (const s of sides) {
+      // Forked horns follow the silhouette of Stormcoil's crown.
+      p.drum(gold, s * 0.276, 0.413, 0.22, 0.065, 0.103, 0.36, 8, 0, 0, -s * 1.06);
+      p.drum(shell, s * 0.505, 0.644, 0.22, 0.04, 0.075, 0.35, 8, 0, 0, -s * 0.47);
+      l.drum(trim, s * 0.684, 0.864, 0.22, 0.001, 0.046, 0.25, 8, 0, 0, -s * 0.94);
+      p.drum(gold, s * 0.67, 0.611, 0.22, 0.003, 0.052, 0.33, 8, 0, 0, -s * 1.21);
+      l.ring(trim, s * 0.29, 0.425, 0.22, 0.092, 0.016, X, 0, -s * 1.06);
+    }
+    l.orb(trim, 0, 0.441, 0.377, 0.059, 0.092, 0.054);
+  }
   if (style === 4) {
     for (const s of sides)
       for (let i = 0; i < 6; i++) {
@@ -324,28 +336,34 @@ function kasa(head: T.Group, style: number) {
 }
 
 function warrior(kind: Role, style: number) {
-  const hero = kind === "hero",
+  const fox = kind === "duelist",
+    dressed = fox || kind === "hero",
+    hero = kind === "hero",
     god = kind === "god",
     guard = kind === "guard",
     mirror = kind === "mirror";
-  const shell = hero
-    ? armor[style].shell
-    : god
-      ? 0xffc14c
-      : mirror
-        ? 0x9b4885
-        : guard
-          ? 0x7c7783
-          : 0x43586d;
-  const trim = hero
-    ? armor[style].trim
-    : god
-      ? 0xffc231
-      : guard
-        ? 0xff8a21
+  const shell = fox
+    ? 0x372245
+    : hero
+      ? armor[style].shell
+      : god
+        ? 0xffc14c
         : mirror
-          ? 0xff2273
-          : ice;
+          ? 0x9b4885
+          : guard
+            ? 0x7c7783
+            : 0x43586d;
+  const trim = fox
+    ? 0xef61fc
+    : hero
+      ? armor[style].trim
+      : god
+        ? 0xffc231
+        : guard
+          ? 0xff8a21
+          : mirror
+            ? 0xff2273
+            : ice;
   const root = new T.Group(),
     hips = joint(root, "pelvis", 0, 1),
     body = joint(hips, "spine", 0, 0.08);
@@ -354,7 +372,7 @@ function warrior(kind: Role, style: number) {
   const flush = (parent: T.Group) => {
     if (p.pieces.length) {
       const mesh = p.mesh();
-      if (hero) mesh.material = enamel();
+      if (dressed) mesh.material = enamel();
       parent.add(mesh);
     }
     if (l.pieces.length) parent.add(l.mesh(true));
@@ -437,22 +455,31 @@ function warrior(kind: Role, style: number) {
     );
     p.plate(iron, 0, 0.141 + i * 0.069, 0.202 + i * 0.009, 0.205 + i * 0.032, 0.064, 0.056, -0.3);
   }
-  p.shell(iron, 0, 0.405, 0, 0.367, 0.37, 0.235, 1.06);
-  p.shell(shell, 0, 0.476, 0, 0.39, 0.19, 0.251, 1.07);
-  for (let i = 0; i < 6; i++) {
-    p.plate(black, 0, 0.145 + i * 0.073, -0.237, 0.167, 0.076, 0.091);
-    l.box(trim, 0, 0.15 + i * 0.073, -0.288, 0.096, 0.019, 0.01);
+  if (dressed) {
+    mantle(p, fox ? 0x382846 : 0x303344, fox ? 0xa23a6b : 0x956632);
+    for (const s of sides) {
+      p.plate(black, 0.154 * s, 0.477, 0.14, 0.127, 0.309, 0.124, 0.023, 0.23 * s, -0.55 * s);
+      p.ring(gold, 0.143 * s, 0.461, 0.254, 0.059, 0.009);
+      p.orb(gold, 0.143 * s, 0.461, 0.256, 0.028, 0.027, 0.017);
+    }
+  } else {
+    p.shell(iron, 0, 0.405, 0, 0.367, 0.37, 0.235, 1.06);
+    p.shell(shell, 0, 0.476, 0, 0.39, 0.19, 0.251, 1.07);
+    for (let i = 0; i < 6; i++) {
+      p.plate(black, 0, 0.145 + i * 0.073, -0.237, 0.167, 0.076, 0.091);
+      l.box(trim, 0, 0.15 + i * 0.073, -0.288, 0.096, 0.019, 0.01);
+    }
+    for (const s of sides) {
+      p.plate(shell, 0.187 * s, 0.435, 0.211, 0.306, 0.209, 0.132, -0.18, s * 0.39, s * 0.187);
+      p.plate(shell, 0.228 * s, 0.447, -0.189, 0.233, 0.29, 0.125, 0.105, -s * 0.49, -s * 0.186);
+      p.box(iron, 0.17 * s, 0.392, 0.292, 0.169, 0.016, 0.015, 0, 0.413 * s, 0.187 * s);
+      for (let i = 0; i < 3; i++)
+        p.orb(bronze, 0.288 * s, 0.372 + 0.047 * i, 0.246, 0.014, 0.014, 0.014);
+    }
+    p.plate(black, 0, 0.416, 0.28, 0.136, 0.168, 0.055);
+    l.box(trim, 0, 0.425, 0.316, 0.043, 0.102, 0.019);
   }
-  for (const s of sides) {
-    p.plate(shell, 0.187 * s, 0.435, 0.211, 0.306, 0.209, 0.132, -0.18, s * 0.39, s * 0.187);
-    p.plate(shell, 0.228 * s, 0.447, -0.189, 0.233, 0.29, 0.125, 0.105, -s * 0.49, -s * 0.186);
-    p.box(iron, 0.17 * s, 0.392, 0.292, 0.169, 0.016, 0.015, 0, 0.413 * s, 0.187 * s);
-    for (let i = 0; i < 3; i++)
-      p.orb(bronze, 0.288 * s, 0.372 + 0.047 * i, 0.246, 0.014, 0.014, 0.014);
-  }
-  p.plate(black, 0, 0.416, 0.28, 0.136, 0.168, 0.055);
-  l.box(trim, 0, 0.425, 0.316, 0.043, 0.102, 0.019);
-  p.shell(hero ? armor[style].silk : iron, 0, 0.611, 0, 0.291, 0.167, 0.26, 0.87);
+  p.shell(hero ? armor[style].silk : fox ? 0xa52449 : iron, 0, 0.611, 0, 0.291, 0.167, 0.26, 0.87);
   if (hero)
     for (let i = 0; i < 3; i++)
       p.shell(
@@ -479,8 +506,8 @@ function warrior(kind: Role, style: number) {
   p.orb(black, 0, 0, 0, 0.234, 0.274, 0.22);
   p.shell(iron, 0, -0.085, 0.056, 0.156, 0.214, 0.177, 1.38);
   p.plate(black, 0, 0.013, 0.164, 0.35, 0.107, 0.144);
-  l.plate(trim, 0, 0.014, 0.244, 0.303, 0.033, 0.027);
-  l.box(0xffecdc, 0, 0.014, 0.261, 0.098, 0.014, 0.009);
+  if (!dressed) l.plate(trim, 0, 0.014, 0.244, 0.303, 0.033, 0.027);
+  if (!dressed) l.box(0xffecdc, 0, 0.014, 0.261, 0.098, 0.014, 0.009);
   for (let i = -2; i <= 2; i++)
     p.plate(
       black,
@@ -498,13 +525,61 @@ function warrior(kind: Role, style: number) {
     p.drum(bronze, s * 0.224, 0.004, 0.004, 0.079, 0.079, 0.084, 10, 0, 0, X);
     p.plate(slate, s * 0.157, -0.082, 0.161, 0.116, 0.141, 0.103, 0.23, s * 0.69, -s * 0.27);
     p.plate(iron, s * 0.179, 0.07, 0.156, 0.099, 0.043, 0.121, 0.01, s * 0.72, -s * 0.25);
-    if (!hero) {
+    if (dressed) crest(p, l, s, trim, fox);
+    if (!dressed) {
       p.drum(shell, 0.216 * s, 0.179, 0, 0.012, 0.082, guard ? 0.48 : 0.39, 6, 0, 0, -s * 0.61);
       l.box(trim, 0.238 * s, 0.098, 0.099, 0.019, 0.176, 0.04, 0, 0, -s * 0.39);
     }
   }
-  if (hero) kasa(head, style);
-  else p.shell(shell, 0, 0.116, -0.043, 0.277, 0.202, 0.269, 0.77);
+  if (hero) {
+    kasa(head, style);
+    for (let i = 0; i < 54; i++) {
+      const a = (i * PI * 2) / 54;
+      p.drum(
+        black,
+        0.688 * Math.sin(a),
+        0.12,
+        0.688 * Math.cos(a),
+        0.012,
+        0.001,
+        0.066 + 0.058 * Math.sin(a * 12),
+        4,
+        -0.86,
+        a,
+      );
+    }
+  } else if (fox) {
+    // Long swept crest and curved fan of layered silk tails.
+    for (let i = -5; i <= 5; i++) {
+      const q = i / 5;
+      p.drum(
+        Math.abs(i) % 2 ? 0xe1d8c6 : 0xf2eadf,
+        0.17 * q,
+        0.268,
+        -0.23,
+        0.003,
+        0.097,
+        0.72,
+        6,
+        -1.05 + 0.34 * q * q,
+        -0.44 * q,
+        0.16 * q,
+      );
+      p.drum(
+        i % 2 ? 0x5c1a63 : 0x332347,
+        0.22 * q,
+        0.076,
+        -0.64,
+        0.072,
+        0.004,
+        0.95,
+        6,
+        0.5,
+        0.54 * q,
+        -0.3 * q,
+      );
+    }
+  } else p.shell(shell, 0, 0.116, -0.043, 0.277, 0.202, 0.269, 0.77);
   flare(head, 0, 0.016, 0.276, trim, hero ? 0.56 : 0.88);
   flush(head);
   if (god || mirror) {
@@ -543,6 +618,7 @@ function warrior(kind: Role, style: number) {
     p.plate(iron, 0, -0.22, 0.101, 0.201, 0.261, 0.108, -0.146);
     p.plate(shell, 0.097 * s, -0.214, 0, 0.125, 0.3, 0.217, 0, 0.18 * s);
     p.drum(bronze, 0, -0.347, 0, 0.148, 0.148, 0.042);
+    silks(p, s, fox ? 0x291c36 : 0x191e29, dressed ? gold : iron);
     flush(upper);
     const knee = joint(upper, "knee" + s, 0, -0.448);
     p.orb(iron, 0, 0, 0, 0.151, 0.151, 0.151);
@@ -568,73 +644,49 @@ function warrior(kind: Role, style: number) {
       );
       p.orb(black, 0, 0, 0, 0.148, 0.159, 0.152);
       p.shell(iron, 0, -0.207, 0, 0.091, 0.352, 0.113, 1.27);
-      p.shell(
-        shell,
-        s * 0.063,
-        -0.015,
-        0,
-        guard ? 0.249 : 0.186,
-        0.234,
-        0.224,
-        1.04,
-        0.02,
-        0,
-        0.3 * s,
-      );
-      p.orb(shell, s * 0.022, 0.051, 0, 0.19, 0.14, 0.214);
-      for (let i = 0; i < 3; i++) {
-        p.plate(
-          i === 2 ? iron : shell,
-          s * (0.147 + i * 0.028),
-          -0.065 * i,
-          -0.003,
-          0.091,
-          0.114,
-          0.354,
-          0.04,
+      if (dressed) lamellae(p, s, shell, fox ? 0xe5c164 : armor[style].silk);
+      else {
+        p.shell(
+          shell,
+          s * 0.063,
+          -0.015,
           0,
-          s * 0.33,
+          guard ? 0.249 : 0.186,
+          0.234,
+          0.224,
+          1.04,
+          0.02,
+          0,
+          0.3 * s,
         );
-        p.box(
-          bronze,
-          s * (0.197 + i * 0.028),
-          -0.065 * i - 0.015,
-          0.002,
-          0.012,
-          0.017,
-          0.303,
-          0,
-          0,
-          s * 0.33,
-        );
-      }
-      if (hero)
-        for (let i = 0; i < 2; i++) {
+        p.orb(shell, s * 0.022, 0.051, 0, 0.19, 0.14, 0.214);
+        for (let i = 0; i < 3; i++) {
           p.plate(
-            trim,
-            s * (0.066 + i * 0.07),
-            0.038,
-            0.203,
-            0.037,
-            0.129,
-            0.018,
+            i === 2 ? iron : shell,
+            s * (0.147 + i * 0.028),
+            -0.065 * i,
+            -0.003,
+            0.091,
+            0.114,
+            0.354,
+            0.04,
             0,
-            0.16 * s,
-            -0.434,
+            s * 0.33,
           );
-          p.plate(
-            trim,
-            s * (0.066 + i * 0.07),
-            0.038,
-            -0.203,
-            0.037,
-            0.129,
-            0.018,
+          p.box(
+            bronze,
+            s * (0.197 + i * 0.028),
+            -0.065 * i - 0.015,
+            0.002,
+            0.012,
+            0.017,
+            0.303,
             0,
-            -0.16 * s,
-            -0.434,
+            0,
+            s * 0.33,
           );
         }
+      }
       flush(shoulder);
       const elbow = joint(shoulder, "elbow" + tag, 0, -0.355);
       p.orb(black, 0, 0, 0, 0.112, 0.115, 0.112);
@@ -647,8 +699,8 @@ function warrior(kind: Role, style: number) {
       p.plate(black, 0, 0, 0, 0.164, 0.176, 0.202);
       for (let i = 0; i < 4; i++)
         p.plate(iron, 0.047 * s, -0.034, i * 0.043 - 0.062, 0.102, 0.131, 0.029);
-      const length = hero ? 1.96 : god ? 1.08 : guard ? 1.46 : 1.21;
-      if (s < 0 || mirror || god) {
+      const length = fox ? 1.73 : hero ? 1.96 : god ? 1.08 : guard ? 1.46 : 1.21;
+      if (s < 0 || mirror || god || fox) {
         p.drum(black, 0, 0, 0, 0.045, 0.045, 0.65, 12, X);
         for (let i = 0; i < 9; i++)
           p.drum(i % 2 ? slate : bronze, 0, 0, i * 0.067 - 0.29, 0.049, 0.049, 0.016, 9, X);
@@ -666,7 +718,7 @@ function warrior(kind: Role, style: number) {
           l.box(0xffefd1, 0, y - 0.056, z, 0.046, 0.011, w, (-t * 0.24) / length);
         }
         flare(hand, 0, 0.053, length * 0.76 + 0.29, trim, 0.67);
-        if (hero) {
+        if (hero || (fox && s < 0)) {
           joint(hand, "tip", 0, 0.12, 0.36 + length);
           joint(hand, "hilt", 0, 0, 0.35);
         }
@@ -733,6 +785,8 @@ type Motion = {
   direction?: number;
   dodge?: number;
   victory?: number;
+  blocking?: number;
+  stunned?: number;
   hit?: number;
   broken?: boolean;
   charged?: boolean;
@@ -754,6 +808,8 @@ export function pose(
     direction = 1,
     dodge = 0,
     victory = 0,
+    blocking = 0,
+    stunned = 0,
     hit = 0,
     broken = false,
     charged = false,
@@ -798,15 +854,19 @@ export function pose(
     0.12 * follow -
     0.06 * Math.abs(stride) +
     (god ? 0.23 + 0.085 * breath : 0);
-  m.hips.rotation.y = stride * 0.19 + cut * 0.407 - 0.29 * wind;
+  const stance = m.kind === "duelist" ? 1 : m.kind === "hero" ? 0.76 : 0;
+  m.hips.position.y -= 0.23 * stunned + 0.13 * blocking;
+  m.hips.rotation.y = stride * 0.19 + cut * 0.407 - 0.29 * wind + 0.33 * stance * still;
   m.body.rotation.set(
     0.063 + run * 0.236 + 0.235 * coil + 0.35 * slide + 0.261 * land - 0.399 * hit,
     cut * 0.73 - wind * 0.62 - stride * 0.28 + draw * 0.396,
     cut * 0.14 - slide * 0.18 + hit * 0.15,
     "YXZ",
   );
+  m.body.rotation.x += 0.74 * stunned + 0.14 * blocking;
+  m.body.rotation.y -= 0.78 * blocking;
   m.head.rotation.set(
-    -m.body.rotation.x * 0.73 + 0.096 * wind - 0.158 * draw,
+    -m.body.rotation.x * 0.73 + 0.096 * wind - 0.158 * draw + 0.4 * stunned,
     wind * 0.68 - cut * 0.61 - 0.38 * draw,
     cut * -0.149,
   );
@@ -834,7 +894,7 @@ export function pose(
       hand.rotation.set(-1.07 + wind * 0.9, s * 0.39, 0);
       continue;
     }
-    const blade = s < 0 || m.kind === "mirror";
+    const blade = s < 0 || m.kind === "mirror" || m.kind === "duelist";
     const reach = blade ? follow : 0.32 * follow;
     arm.rotation.set(
       0.22 + stride * s * 0.48 - 0.88 * reach - 0.66 * wind + 0.22 * draw,
@@ -849,6 +909,14 @@ export function pose(
       cut * 0.51,
       "YXZ",
     );
+    if (blocking > 0) {
+      arm.rotation.x += 1.25 * blocking;
+      arm.rotation.y += blocking * (s < 0 ? 0.21 : -0.7);
+      elbow.rotation.x -= 0.52 * blocking;
+      hand.rotation.x -= 1.42 * blocking;
+      hand.rotation.y += s < 0 ? 1.9 * blocking : -1.9 * blocking;
+      hand.rotation.z -= 0.85 * blocking;
+    }
     if (guard && s === 1 && !broken) {
       arm.rotation.set(-0.35, -0.32, 0.18);
       elbow.rotation.x = -0.16;

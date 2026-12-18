@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-    <meta name="theme-color" content="#0a0c10" />
+    <meta name="theme-color" content="#eee3cd" />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23131821' stroke='%23f63215' stroke-width='3'/%3E%3Cpath d='M0 26L32 4 17 18Z' fill='%23fff'/%3E%3C/svg%3E"
@@ -20,7 +20,9 @@
             d="m1 3 13 8 2 12L1 3Zm30 1L18 23l-2-12 15-7ZM1 16l11 3 4 6L1 16Zm16 9 9-13 5 1-4 2-4 8-6 2Z"
           />
         </symbol>
-        <symbol id="arrow" viewBox="0 0 24 24"><path d="M2 12h19m-7-7 7 7-7 7" /></symbol>
+        <symbol id="arrow" viewBox="0 0 24 24">
+          <path d="M2 12h19m-7-7 7 7-7 7" />
+        </symbol>
         <symbol id="soundon" viewBox="0 0 24 24">
           <path fill="currentColor" d="M3 10h4l5-4v12l-5-4H3z" />
           <path d="M16 9q3 3 0 6m3-9q6 6 0 12" />
@@ -49,9 +51,103 @@
         <div class="overline">
           <svg><use href="#mark" /></svg> Neural combat system
         </div>
-        <h1>
-          <span>Chain <i>of</i></span
-          ><span>Thought</span>
+        <h1 aria-label="Chain of Thought">
+          <svg class="lettering" viewBox="-4 -14 766 416" aria-hidden="true">
+            <defs>
+              <filter
+                id="dry"
+                x="-8%"
+                y="-10%"
+                width="116%"
+                height="120%"
+                color-interpolation-filters="sRGB"
+              >
+                <feTurbulence
+                  type="fractalNoise"
+                  baseFrequency=".18 .34"
+                  numOctaves="3"
+                  result="paper"
+                />
+                <feDisplacementMap
+                  in="SourceGraphic"
+                  in2="paper"
+                  scale="6.8"
+                  xChannelSelector="R"
+                  yChannelSelector="G"
+                />
+              </filter>
+              <path
+                id="h-stroke"
+                d="M23 5 52 0 44 58 80 48 86 2 114 -4 95 116 90 108 86 138 62 143 76 76 41 86 32 132 26 127 18 153 1 144 11 94 1 88 9 70 16 67Z"
+              />
+              <path
+                id="t-stroke"
+                d="M-8 12 116 -6 113 1 136 -3 114 21 75 29 51 135 48 120 40 156 16 147 39 35 2 43 -5 27 19 22 -15 24Z"
+              />
+            </defs>
+            <g filter="url(#dry)" transform="rotate(-5 375 194) translate(69 13) skewX(-7)">
+              <g transform="translate(11 5) scale(1.09 1.12)">
+                <path
+                  d="M105 32Q85 40 67 66L80 33Q36 53 30 112 47 122 109 78L77 114 102 97Q29 171 3 126C-17 75 50 1 87 -2L108 8 99 14 115 8Z"
+                />
+                <use href="#h-stroke" x="105" y="1" />
+                <path
+                  fill-rule="evenodd"
+                  d="M201 149 224 95 214 86 236 77 278 3 312 -3 310 61 326 55 320 81 310 86 312 138 283 148 280 94 256 101 231 152 231 142 214 159ZM268 73 284 68 287 36Z"
+                />
+                <path d="M343 10 383 -4 368 58 350 137 345 128 337 150 314 136Z" />
+                <path
+                  d="M368 144 392 27 389 16 420 3 454 84 469 7 501 -6 493 19 502 7 472 136 445 147 409 69 394 155Z"
+                />
+              </g>
+              <g transform="translate(627 85) rotate(-7)">
+                <path
+                  fill="#f6e8cf"
+                  d="M-77 24Q-91 -53 -15 -79Q59 -91 81 -27Q103 43 27 77Q-57 91 -77 24Z"
+                />
+                <path
+                  fill="#bc271a"
+                  d="M-66 40Q-88 -13 -47 -51Q-7 -87 46 -58L32 -67Q84 -44 72 6L78 -8Q73 48 28 66Q-20 86 -63 46L-40 56Z"
+                />
+                <path
+                  fill="#fff4db"
+                  fill-rule="evenodd"
+                  d="M-51 10Q-44 -31 -16 -34Q9 -34 0 4Q-7 40 -34 40Q-55 39 -51 10ZM-34 8Q-39 30 -29 23Q-15 15 -13 -11Q-13 -29 -34 8ZM12 -32 58 -39 52 -22 29 -19 24 -4 46 -10 40 7 21 12 12 41 -4 43Z"
+                />
+                <path
+                  fill="#bc271a"
+                  d="M-90 -47Q-54 -96 15 -79Q-47 -85 -85 -42ZM-41 75Q40 102 78 23Q52 99 -41 75Z"
+                />
+              </g>
+              <g transform="translate(-22 179)">
+                <use href="#t-stroke" />
+                <use href="#h-stroke" x="96" y="8" />
+                <path
+                  fill-rule="evenodd"
+                  d="M204 94Q214 18 274 1Q319 -8 310 60Q303 130 243 148Q202 158 204 94ZM235 98Q232 134 258 107Q282 79 279 33Q252 40 235 98Z"
+                />
+                <path
+                  d="M329 7 360 -1 338 105Q352 137 384 13L418 2Q388 152 338 146Q302 147 308 96Z"
+                />
+                <path
+                  d="M497 59 519 69 486 145 471 137 471 125Q414 165 406 115Q400 51 473 7Q519 -13 520 21L500 51 495 29Q443 54 436 107Q449 122 478 86L448 92 458 73Z"
+                />
+                <use href="#h-stroke" x="511" y="5" />
+                <use href="#t-stroke" x="614" y="-4" />
+                <path
+                  fill="#b82417"
+                  d="M27 174Q204 140 581 146L521 150 721 159Q441 151 93 185L150 175 15 187 72 175ZM105 192Q279 167 456 165Q205 179 105 192Z"
+                />
+              </g>
+              <path
+                d="M-32 164 17 134 -24 166ZM-15 189 125 162 35 188ZM520 177 734 156 642 170ZM-28 261 52 246 -22 262ZM-33 375 2 359 -29 379ZM674 322 731 293 704 311Z"
+              />
+              <circle cx="-9" cy="98" r="5" />
+              <circle cx="722" cy="40" r="4" />
+              <circle cx="-38" cy="199" r="5" />
+              <circle cx="1" cy="342" r="3" />
+            </g>
+          </svg>
         </h1>
         <p>A rogue AI. A blade. Five trials to break free.</p>
         <div class="actions">
@@ -99,8 +195,15 @@
       <div id="combo" hidden><strong></strong><span>Chain</span></div>
       <div id="hint"></div>
       <button id="evade">
-        <svg viewBox="0 0 24 24"><path d="m10 5 6 7-9 7M17 5l6 7-9 7M0 10h7m-6 4h4" /></svg
+        <svg viewBox="0 0 24 24">
+          <path d="m10 5 6 7-9 7M17 5l6 7-9 7M0 10h7m-6 4h4" /></svg
         ><span>Dash</span><kbd>Shift</kbd>
+      </button>
+      <button id="parry">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M5 27 26 6l1-3-4 1L6 22m-2-5 10 10M27 27l-9-9M5 4l9 9-3 3L4 7zM28 17l-10 10" />
+        </svg>
+        <span>Parry</span><kbd>F</kbd>
       </button>
       <button id="burst">
         <span
@@ -129,10 +232,14 @@
       <article>
         <div class="overline" id="status"></div>
         <h2 id="headline"></h2>
+        <div id="route" hidden></div>
         <div id="copy"></div>
         <div id="report" hidden></div>
         <div id="options"></div>
         <div id="unlocked" hidden></div>
+        <button id="bank" hidden>
+          Save &amp; exit <svg><use href="#arrow" /></svg>
+        </button>
       </article>
     </section>
     <nav>
@@ -143,7 +250,9 @@
         <svg><use href="#expand" /></svg>
       </button>
       <button id="pause" aria-label="Pause" hidden>
-        <svg viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4" /></svg>
+        <svg viewBox="0 0 24 24">
+          <path d="M8 5v14m8-14v14" stroke-width="4" />
+        </svg>
       </button>
     </nav>
     <canvas id="rain" aria-hidden="true"></canvas>

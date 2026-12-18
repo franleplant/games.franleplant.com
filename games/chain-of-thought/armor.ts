@@ -41,11 +41,19 @@ export const armor = [
     region: -1,
     goal: "Protect the crane in Last Memory.",
   },
+  {
+    name: "Jade Tempest",
+    shell: 0x226459,
+    trim: 0x72ffed,
+    silk: 0x1bcabf,
+    region: 1,
+    goal: "Defeat Stormcoil in Boss Duel.",
+  },
 ] as const;
 
 export function award(j: Journey) {
   if (j.memory) return 4;
-  if (j.duel) return 3;
+  if (j.duel) return j.stage === 1 ? 5 : 3;
   if (j.endless) return 0;
   return j.stage === 4 ? 2 : j.stage === 0 ? 1 : 0;
 }
@@ -58,6 +66,8 @@ export class Armory {
     try {
       if (localStorage.getItem("cot:duel:standard") || localStorage.getItem("cot:duel:story"))
         this.unlocked.add(3);
+      if (localStorage.getItem("cot:storm:standard") || localStorage.getItem("cot:storm:story"))
+        this.unlocked.add(5);
       const data = JSON.parse(localStorage.getItem("cot:armory") || "null");
       if (Array.isArray(data?.earned))
         for (const n of data.earned) if (Number.isInteger(n) && armor[n]) this.unlocked.add(n);

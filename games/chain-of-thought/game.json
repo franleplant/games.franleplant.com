@@ -2,9 +2,9 @@
   "name": "Chain of Thought",
   "genre": "3D action",
   "webgl": true,
-  "description": "A machine samurai fights an AI that copies every cut. Escape five worlds, duel the Architect or guard a golden crane in the daily Last Memory challenge.",
-  "start": "Choose Start run. Hold and sweep through several enemies, then release to slash them in order. Each extra target in a cut charges Burst. Clear trials and challenges to unlock armor in the Armory.",
-  "keyboard": "Move with WASD or arrows. Shift dashes. Hold Space to mark enemies, steer to bias the next mark and release to cut. E triggers Burst. P or Escape pauses. M toggles sound.",
-  "pointer": "Hold to slow time and trace across enemies. Release to cut. Tap Dash or empty ground to evade. Tap Burst or right-click to clear fire and violet replays and hit nearby enemies.",
-  "tip": "Dash when the ring flashes white to reverse a replay. Red replays resist Burst. In Last Memory, stay on a red trail until the flash and reverse it to protect the crane. In Boss Duel, destroy both Mirrors to break the Architect’s shield."
+  "description": "Break a masked duelist’s guard, fight a lightning dragon and turn an AI’s replay against it. Escape five trials or jump straight into Boss Duel.",
+  "start": "Choose Start run. Parry when the attack flashes gold, then land three quick hits on the Fox. Chain cuts through several enemies to charge Burst. Campaign progress saves between trials.",
+  "keyboard": "Tap F on gold to parry. Tap Space three times for a finisher or hold it to mark targets and release to cut. Move and aim with WASD or arrows. Shift dashes, E triggers Burst, P or Escape pauses and M toggles sound.",
+  "pointer": "Tap Parry on gold, then tap the enemy three times. Swipe across enemies and lift to slash them in order. Tap Dash or empty ground to evade. Tap Burst or right-click to clear fire and violet replays.",
+  "tip": "Strike a gold orb and then Stormcoil’s head. Switch sides when it guards an orb. Parry its beam or use Burst as it charges. Against red replays, dash on the white flash to reverse the attack."
 }

@@ -1,6 +1,7 @@
+import { Storm } from "./storm.ts";
 import { Memory, origin, radius } from "./memory.ts";
 export type Point = { x: number; z: number };
-export type Kind = "blade" | "eye" | "guard" | "mirror" | "god";
+export type Kind = "blade" | "eye" | "guard" | "mirror" | "god" | "node" | "coil" | "duelist";
 export type Unit = Point & {
   id: number;
   kind: Kind;
@@ -14,6 +15,8 @@ export type Unit = Point & {
   aim: Point;
   step: number;
   swing: number;
+  stun: number;
+  flurry: number;
   breach?: number;
   launch: Point;
 };
@@ -46,7 +49,14 @@ export type Effect = Point & {
     | "rift"
     | "breach"
     | "saved"
-    | "armor";
+    | "armor"
+    | "roar"
+    | "charge"
+    | "thunder"
+    | "spark"
+    | "guard"
+    | "parry"
+    | "finisher";
   size: number;
   angle: number;
 };
@@ -54,28 +64,28 @@ export type Bounds = { x: number; z: number };
 export const chapters = [
   {
     name: "First breath",
-    intro: "Hold and sweep across the sentries. Release to strike.",
-    waves: ["bbb", "bbbb", "bbeb|be"],
+    intro: "Parry on gold. Strike three times to finish the rival.",
+    waves: ["brb", "bbbb", "rbe|be"],
   },
   {
     name: "Watchers",
     intro: "Cut down floating eyes before they fire.",
-    waves: ["bebeb", "bbgeb|eg", "ebebe|gbeg"],
+    waves: ["bebeb", "rbgeb|eg", "W"],
   },
   {
     name: "Imitation",
     intro: "Leave the violet trail. Dash as it flashes to counter.",
-    waves: ["gbeb", "bbegb|ebb", "egebb", "mbeb|geb"],
+    waves: ["gbeb", "bbegb|ebb", "reb", "mbeb|geb"],
   },
   {
     name: "Black rain",
     intro: "Vary your escape. The AI predicts repeated dodges.",
-    waves: ["gbbeg|me", "ebebeg", "ggebeb|beb", "mbgbeb", "meggbb|meb"],
+    waves: ["gbbeg|me", "rebeb", "ggebeb|beb", "mrb", "meggbb|meb"],
   },
   {
     name: "The Architect",
-    intro: "Hit two sentries then the Architect to break its cast.",
-    waves: ["mgebeb|egb", "Dbeb"],
+    intro: "Break the Mirrors before the Architect arrives.",
+    waves: ["mreb|egb", "Dbeb"],
   },
 ];
 export const skills = [
@@ -99,6 +109,7 @@ export const paths = [
 ];
 export type Journey = {
   duel?: boolean;
+  reward?: { time: number; hits: number; reversals: number; parries?: number };
   memory?: boolean;
   stage: number;
   life: number;
@@ -137,6 +148,16 @@ export function valid(data: Journey) {
     !!data &&
     !data.duel &&
     !data.memory &&
+    (data.reward === undefined ||
+      (!!data.reward &&
+        !data.endless &&
+        data.stage < 4 &&
+        data.life > 0 &&
+        [data.reward.time, data.reward.hits, data.reward.reversals].every(
+          (n) => Number.isFinite(n) && n >= 0,
+        ) &&
+        (data.reward.parries === undefined ||
+          (Number.isSafeInteger(data.reward.parries) && data.reward.parries >= 0)))) &&
     Array.isArray(data.mods) &&
     data.mods.length <= 4 &&
     data.mods.every((mod, i) => paths[i].includes(mod)) &&
@@ -161,6 +182,7 @@ export function valid(data: Journey) {
 }
 export function advance(before: Journey, mod?: number): Journey {
   const j = { ...before, mods: before.mods.slice(), stage: before.stage + 1 };
+  delete j.reward;
   if (mod !== undefined && paths[before.stage]?.includes(mod)) {
     j.mods.push(mod);
     if (mod === 1) {
@@ -197,7 +219,7 @@ export class Fight {
   bolts: Bolt[] = [];
   events: Effect[] = [];
   marks: number[] = [];
-  dash?: { from: Point; to: Point; time: number; length: number; id: number };
+  dash?: { vault?: boolean; from: Point; to: Point; time: number; length: number; id: number };
   trail: Point[] = [];
   focus = 0;
   buffered = false;
@@ -206,6 +228,7 @@ export class Fight {
   chain = 0;
   chainTime = 0;
   strikes = 0;
+  linked = false;
   time = 0;
   wave = 0;
   gap = 0;
@@ -216,9 +239,18 @@ export class Fight {
   arrivals = "";
   reinforcement = 0;
   reversals = 0;
+  parries = 0;
+  parryTime = 0;
+  parryCooldown = 0;
+  combo = 0;
+  comboTime = 0;
+  private queued?: number;
+  private recovery = 0;
   damageTaken = 0;
   lastCut = 0;
   memory?: Memory;
+  storm?: Storm;
+  walkFrom?: Point;
   impactHeading = 0;
   rifts: { a: Point; b: Point; time: number; fired: boolean }[] = [];
   riftTimer = 0;
@@ -245,7 +277,7 @@ export class Fight {
       return;
     }
     this.waves = j.duel
-      ? ["Dbeb"]
+      ? [j.stage === 1 ? "W" : "Dbeb"]
       : j.endless
         ? Array.from({ length: 3 }, (_, i) => {
             if ((j.stage + 1) % 3 === 0 && i === 2) return "Dbeb";
@@ -254,7 +286,7 @@ export class Fight {
               Array.from({ length: Math.min(6, j.stage + 2) }, () =>
                 this.rand() > 0.68 ? "g" : this.rand() < 0.32 ? "e" : "b",
               ).join("") +
-              (j.stage > 0 && i === 1 ? "|mb" : "")
+              (j.stage > 0 && i === 1 ? "|mr" : "")
             );
           })
         : chapters[j.stage].waves;
@@ -325,6 +357,9 @@ export class Fight {
   get boss() {
     return this.units.find((u) => u.kind === "god");
   }
+  get rival() {
+    return this.units.find((u) => u.kind === "duelist");
+  }
   limit(p: Point) {
     p.x = clamp(p.x, -this.bounds.x, this.bounds.x);
     p.z = clamp(p.z, -this.bounds.z, this.bounds.z);
@@ -338,6 +373,8 @@ export class Fight {
       ...this.units,
       ...this.units.map((u) => u.aim),
       ...this.units.map((u) => u.launch),
+      ...(this.storm?.shots.flatMap((s) => [s.from, s.to]) ?? []),
+      ...(this.walkFrom ? [this.walkFrom] : []),
       ...this.rifts.flatMap((r) => [r.a, r.b]),
       ...this.bolts,
       ...this.trail,
@@ -355,15 +392,17 @@ export class Fight {
   }
   add(kind: Kind, point: Point) {
     const hp =
-      kind === "god"
-        ? this.run.endless
-          ? 28 + this.run.stage
-          : 28
-        : kind === "mirror"
-          ? 3
-          : kind === "guard"
-            ? 2
-            : 1;
+      kind === "duelist"
+        ? 4
+        : kind === "god"
+          ? this.run.endless
+            ? 28 + this.run.stage
+            : 28
+          : kind === "mirror"
+            ? 3
+            : kind === "guard"
+              ? 2
+              : 1;
     this.units.push({
       ...pos(point),
       kind,
@@ -378,18 +417,25 @@ export class Fight {
       aim: pos(this.hero),
       launch: pos(point),
       swing: 0,
+      stun: 0,
+      flurry: 0,
       step: 0,
     });
     if (this.copy && (kind === "eye" || kind === "god")) this.units.at(-1)!.delay = 0;
+    if (kind === "duelist") this.units.at(-1)!.delay = this.run.stage === 0 ? 0.47 : 0.21;
     this.effect("spawn", point, kind === "god" ? 2 : 1);
   }
   spawn() {
     const [line, later = ""] = this.waves[this.wave++].split("|");
     this.arrivals = later;
-    this.reinforcement = 2.45;
+    this.reinforcement = this.run.assist ? 2.45 : 1.85;
     this.pack(line);
   }
   pack(line: string) {
+    if (line === "W") {
+      this.storm = new Storm(this);
+      return;
+    }
     const rot = this.rand() * TAU;
     [...line].forEach((char, i) => {
       const a = (i * TAU) / line.length + rot;
@@ -400,7 +446,7 @@ export class Fight {
       }
       if (this.wave === 1 && this.run.stage === 0 && !this.run.endless) {
         p.x = (i - 1) * this.bounds.x * 0.58;
-        p.z = this.bounds.z * (i === 1 ? -0.67 : -0.15);
+        p.z = this.bounds.z * (i === 1 ? -0.35 : 0.07);
       }
       if (char === "D") {
         p.x = 0;
@@ -408,29 +454,65 @@ export class Fight {
         this.bossTimer = 3;
       }
       this.add(
-        char === "D"
-          ? "god"
-          : char === "m"
-            ? "mirror"
-            : char === "e"
-              ? "eye"
-              : char === "g"
-                ? "guard"
-                : "blade",
+        char === "r"
+          ? "duelist"
+          : char === "D"
+            ? "god"
+            : char === "m"
+              ? "mirror"
+              : char === "e"
+                ? "eye"
+                : char === "g"
+                  ? "guard"
+                  : "blade",
         p,
       );
-      if (char === "m") this.say("Mirror online  ·  Dodge red replays");
+      // Give the first duel enough space for a full parry and three taps.
+      if (this.run.stage === 0 && !this.run.endless && this.wave === 1 && char === "b")
+        this.units.at(-1)!.delay = 2.21;
+      if (char === "m") this.say("Mirror  ·  Red trails resist Burst");
+      if (char === "D" && !this.run.duel) {
+        this.boss!.delay = 1.58;
+        this.say("Architect  ·  Mark two, then the boss");
+        this.messageTime = 2;
+      }
     });
+  }
+  cancelInput() {
+    this.queued = undefined;
+    // Keep the path of a cut that is already in flight.
+    if (this.focus || this.buffered) {
+      this.focus = 0;
+      this.buffered = false;
+      this.marks = [];
+    }
   }
   begin() {
     if (this.result !== "fight" || this.dash || this.focus || this.buffered) return;
+    this.queued = undefined;
     this.focus = 0.0001;
     this.marks = [];
+  }
+  // Remember just the next tap. Holding or mashing never queues a whole combo.
+  quick(id?: number) {
+    if (this.result !== "fight" || this.focus || !this.units.length) return false;
+    if (id !== undefined && !this.units.some((u) => u.id === id)) return false;
+    if (this.dash || this.buffered) {
+      if (this.queued !== undefined) return false;
+      this.queued = id ?? 0;
+      return true;
+    }
+    this.begin();
+    if (id) this.mark(id);
+    else this.auto({ x: 0, z: 0 });
+    this.release();
+    return true;
   }
   mark(id: number) {
     const unit = this.units.find((u) => u.id === id);
     if (!unit || !this.focus || this.marks.length >= this.capacity || this.marks.includes(id))
       return;
+    if (this.storm && this.marks.includes(this.storm.head.id)) return;
     this.marks.push(id);
     this.effect(
       "mark",
@@ -440,13 +522,25 @@ export class Fight {
     );
   }
   auto(dir: Point) {
+    if (this.storm) {
+      this.storm.auto(this, dir);
+      return;
+    }
     const from = this.units.find((u) => u.id === this.marks.at(-1)) ?? this.hero;
     const cost = (u: Unit) => {
       const d = dist(u, from);
       return (
         d -
         (((u.x - from.x) * dir.x + (u.z - from.z) * dir.z) * 12) / (d || 1) +
-        (u.kind === "god" ? 30 : u.kind === "mirror" ? 12 : 0)
+        (u.kind === "duelist"
+          ? u.stun
+            ? -35
+            : 14
+          : u.kind === "god"
+            ? 30
+            : u.kind === "mirror"
+              ? 12
+              : 0)
       );
     };
     const next = this.units
@@ -472,6 +566,92 @@ export class Fight {
     this.message = text;
     this.messageTime = 1.05;
   }
+  get parryWindow() {
+    return this.run.assist ? 0.36 : 0.25;
+  }
+  get focusRate() {
+    if (this.memory || this.run.assist) return this.mod(2) ? 0.055 : 0.13;
+    return this.mod(2) ? 0.2 : 0.43;
+  }
+  get enemyRate() {
+    return this.speed * (this.focus ? this.focusRate : 1) * (this.memory && this.dash ? 0.68 : 1);
+  }
+  get stormRate() {
+    return (this.focus ? 0.62 : 1) * (this.run.assist ? 0.72 : 1);
+  }
+  reach(u: Unit) {
+    return u.kind === "duelist" ? 5.8 : u.kind === "guard" ? 5.5 : 3.4;
+  }
+  bladeRadius(u: Unit) {
+    return u.kind === "duelist" ? 1.12 : u.kind === "guard" ? 1.35 : 0.9;
+  }
+  parryable(u: Unit) {
+    if (u.kind === "god" || u.kind === "eye" || u.kind === "node" || u.kind === "coil")
+      return false;
+    if (u.wind > 0) {
+      if (u.wind > this.parryWindow * this.enemyRate) return false;
+      return this.onLine(u, this.limit(shift(u, this.reach(u), u.face)), this.bladeRadius(u));
+    }
+    return u.swing > 0.147 && this.onLine(u, u.aim, this.bladeRadius(u));
+  }
+  private incoming(b: Bolt) {
+    const time = Math.min(b.life, this.parryWindow * this.enemyRate);
+    return this.onLine(b, { x: b.x + b.vx * time, z: b.z + b.vz * time }, 0.58);
+  }
+  get canParry() {
+    return (
+      this.result === "fight" &&
+      this.parryCooldown <= 0 &&
+      (!!this.storm?.canCounter(this) ||
+        this.units.some((u) => this.parryable(u)) ||
+        this.bolts.some((b) => this.incoming(b)))
+    );
+  }
+  parry() {
+    if (this.result !== "fight" || this.parryCooldown > 0) return false;
+    this.parryTime = this.parryWindow;
+    this.parryCooldown = this.run.assist ? 0.52 : 0.68;
+    // Resolve a lit cue immediately. Releasing focus or moving during a cut
+    // on the following frame must not turn a successful parry into a miss.
+    const rival = this.rival;
+    const source =
+      rival && this.parryable(rival) ? rival : this.units.find((u) => this.parryable(u));
+    if (source) this.perfect(source);
+    else if (this.storm?.canCounter(this)) {
+      this.storm.interrupt(this);
+      this.perfect();
+    } else if (this.bolts.some((b) => this.incoming(b))) {
+      this.bolts = this.bolts.filter((b) => !this.incoming(b));
+      this.perfect();
+    } else this.effect("guard", this.hero);
+    return true;
+  }
+  private perfect(source?: Unit) {
+    this.parryTime = 0;
+    this.parryCooldown = 0.19;
+    this.lock = 0;
+    this.parries++;
+    this.hero.inv = Math.max(this.hero.inv, 0.32);
+    this.run.score += 350;
+    this.run.charge = Math.min(8, this.run.charge + 1);
+    if (source) {
+      source.wind = source.swing = source.flurry = 0;
+      source.stun = this.run.assist ? 2.35 : 1.8;
+      source.hit = 0.34;
+      source.delay = 0.28;
+      if (!this.dash) this.hero.face = angle(this.hero, source);
+      if (source.kind === "duelist") this.combo = this.comboTime = 0;
+    }
+    this.effect("parry", this.hero, 2, this.hero.face);
+    this.hitstop = 0.115;
+    this.say(
+      source?.kind === "duelist"
+        ? "Guard broken  ·  Strike three times"
+        : this.storm
+          ? "Perfect parry  ·  Hit the head"
+          : "Perfect parry  +350",
+    );
+  }
   canReverse(e: Echo) {
     return (
       !this.dash &&
@@ -484,11 +664,13 @@ export class Fight {
   }
   evade(target: Point) {
     if (this.dash || this.result !== "fight") return false;
+    if (this.recovery > 0 && !this.echoes.some((e) => this.canReverse(e))) return false;
     const dest = this.limit(pos(target));
     if (dist(dest, this.hero) < 0.28) return false;
     this.focus = 0;
     this.marks = [];
     this.buffered = false;
+    this.queued = undefined;
     this.trail = [pos(this.hero)];
     this.strikes = 0;
     this.learn(dest);
@@ -498,10 +680,12 @@ export class Fight {
       if (this.canReverse(echo)) echo.counter = true;
     }
     this.go(dest, 0);
+    this.recovery = this.memory || this.run.assist ? 0 : 0.47;
     return true;
   }
   learn(dest: Point) {
     if (!this.watching) return;
+    this.walkFrom = undefined;
     const d = dist(this.hero, dest);
     if (!d) return;
     const dir = { x: (dest.x - this.hero.x) / d, z: (dest.z - this.hero.z) / d };
@@ -511,6 +695,9 @@ export class Fight {
         : 1;
     this.escape = dir;
     this.watching = false;
+  }
+  onLine(a: Point, b: Point, r: number) {
+    return nearLine(this.hero, a, b) < r;
   }
   inPath(e: Echo, p: Point) {
     return (
@@ -526,7 +713,10 @@ export class Fight {
       from: pos(h),
       to,
       time: 0,
-      length: 0.09 + Math.min(0.15, dist(h, to) * 0.009),
+      length:
+        id && !this.memory
+          ? 0.068 + Math.min(0.11, dist(h, to) * 0.006)
+          : 0.09 + Math.min(0.15, dist(h, to) * 0.009),
     };
   }
   next() {
@@ -538,9 +728,21 @@ export class Fight {
   finish() {
     this.dash = undefined;
     this.marks = [];
-    const dodge = this.strikes === 0;
-    this.hero.inv = Math.max(this.hero.inv, (dodge ? 0.27 : 0.08) * (this.mod(6) ? 2 : 1));
-    this.lock = dodge ? 0.1 : this.strikes === 1 ? 0.55 : 0.29;
+    const dodge = this.trail.length === 1;
+    const shield = dodge ? 0.27 : this.memory || this.run.assist ? 0.08 : 0.04;
+    if (dodge || this.strikes)
+      this.hero.inv = Math.max(this.hero.inv, shield * (this.mod(6) ? 2 : 1));
+    this.lock = dodge
+      ? 0.1
+      : this.memory
+        ? this.strikes === 1
+          ? 0.55
+          : 0.29
+        : this.strikes <= 1
+          ? 0.18
+          : 0.21;
+    if (!this.strikes) return;
+    if (this.strikes >= 2) this.linked = true;
     if (!this.copy && this.trail.length > 2 && !this.units.length && !this.arrivals) {
       this.echoes.push({
         path: this.trail.map(pos),
@@ -568,17 +770,41 @@ export class Fight {
       }
       this.echoes.push(e);
       this.watching = true;
+      this.walkFrom = undefined;
     }
   }
   hit(u: Unit, amount: number, burst = false) {
-    if (u.hp <= 0) return;
+    if (u.hp <= 0 || u.kind === "coil" || u.kind === "node") return;
     const boss = u.kind === "god";
+    if (u.kind === "duelist" && !u.stun) {
+      this.effect("armor", u, 1.45, this.hero.face);
+      // Guarding never resets an incoming swing, even on a six-target sweep.
+      if (!burst) {
+        if (!u.wind && u.swing <= 0.147) this.challenge(u, true);
+        this.say("Blocked  ·  Parry on gold");
+        this.combo = this.comboTime = 0;
+      }
+      return;
+    }
     if (boss && this.shielded) {
       this.say("Shielded  ·  Kill the mirrors");
       this.effect("armor", u);
       return;
     }
     if (u.kind === "mirror" && burst) amount = 1;
+    const single = !burst && !this.memory && !this.strikes && !this.marks.length;
+    if (single) {
+      this.combo = this.combo === 3 ? 1 : this.combo + 1;
+      this.comboTime = this.run.assist ? 0.95 : 0.72;
+      if (this.combo === 3) {
+        amount *= 2;
+        this.run.charge = Math.min(8, this.run.charge + 1);
+        this.run.score += 250;
+        this.effect("finisher", u, 2, this.hero.face);
+        this.say("Finisher  +250");
+      }
+    } else if (!burst) this.combo = this.comboTime = 0;
+    if (boss && burst) amount = Math.min(2, amount);
     u.hp -= amount;
     if (boss && !this.secondPhase && u.hp <= Math.ceil(u.max / 2)) {
       u.hp = Math.ceil(u.max / 2);
@@ -635,18 +861,56 @@ export class Fight {
       this.next();
       return;
     }
-    if (u) {
+    if (u !== undefined) {
       this.lastCut++;
       this.impactHeading = this.hero.face;
       this.trail.push(pos(u));
       this.marks.shift();
       const last = !this.marks.length;
+      if (this.storm) {
+        this.storm.strike(this, u);
+        this.strikes++;
+        this.hero.cut = 0.24;
+        this.hitstop = u.kind === "node" ? 0.035 : u.hp ? 0.08 : 0.14;
+        if (!last) {
+          this.next();
+          return;
+        }
+        if (u.kind === "coil" && u.hp) {
+          // Spring back clear of the jaw so the ronin stays visible between cuts.
+          this.dash = {
+            id: 0,
+            from: pos(u),
+            to: { x: 0, z: this.bounds.z * 0.51 },
+            time: 0,
+            length: 0.34,
+            vault: true,
+          };
+          return;
+        }
+        this.finish();
+        return;
+      }
       const damage =
         (u.kind === "god" && last ? 1 + this.strikes : 1) *
         (last && this.strikes > 0 && this.mod(5) ? 2 : 1);
       this.hit(u, damage);
       this.hero.cut = 0.24;
-      this.hitstop = u.hp > 0 ? 0.028 : last ? 0.078 : 0.045;
+      this.hitstop = this.combo === 3 ? 0.09 : u.hp > 0 ? 0.028 : last ? 0.06 : 0.035;
+      if (last && u.kind === "duelist" && u.hp > 0) {
+        // Keep both fighters readable between blows, including at a wall.
+        const side = dist(d.from, u) > 0.2 ? angle(u, d.from) : u.face;
+        const back = this.limit(shift(u, 1.38, side));
+        Object.assign(
+          this.hero,
+          dist(back, u) > 0.85 ? back : this.limit(shift(u, 1.38, angle(u, origin))),
+        );
+        this.hero.face = angle(this.hero, u);
+        if (u.wind > 0.27) {
+          u.face = angle(u, this.hero);
+          u.aim = this.limit(shift(u, this.reach(u), u.face));
+        }
+      }
       const bossDead = u.kind === "god" && u.hp <= 0;
       this.units = this.units.filter((a) => a.hp > 0 && !bossDead);
       if (!bossDead && this.marks.length) {
@@ -662,9 +926,11 @@ export class Fight {
     this.focus = 0;
     this.marks = [];
     this.buffered = false;
+    this.queued = undefined;
     this.run.charge = 0;
     const radius = this.mod(3) && n >= 6 ? 40 : 3 + n * 1.08;
     this.effect("pulse", this.hero, radius);
+    if (this.storm?.head.hp) this.storm.burst(this);
     for (const u of this.units.slice())
       if (dist(u, this.hero) < radius) this.hit(u, 1 + Math.floor(n / 3), true);
     const dead = this.boss && this.boss.hp <= 0;
@@ -675,13 +941,19 @@ export class Fight {
     this.hitstop = 0.09;
     this.run.score += n * n * 14;
   }
-  hurt() {
-    if (this.hero.inv > 0 || this.dash || this.run.life <= 0) return;
+  hurt(piercing = false) {
+    if (
+      this.hero.inv > 0 ||
+      (this.dash && (!piercing || (!this.dash.id && !this.dash.vault))) ||
+      this.run.life <= 0
+    )
+      return;
     this.run.life--;
     this.damageTaken++;
-    this.hero.inv = 1.25;
+    this.hero.inv = this.run.assist || this.memory ? 1.25 : 0.8;
     this.hero.hurt = 0.36;
     this.chain = this.chainTime = 0;
+    this.combo = this.comboTime = 0;
     this.effect("hurt", this.hero);
     if (!this.run.life) {
       this.result = "lost";
@@ -719,28 +991,40 @@ export class Fight {
         fired: false,
       });
     }
-    this.riftTimer = 3.65;
+    this.riftTimer = this.run.assist ? 3.65 : 2.85;
     this.effect("rift", h);
+  }
+  private challenge(u: Unit, counter = false) {
+    const follow = u.flurry > 0;
+    if (!follow) u.flurry = this.run.assist ? 2 : 3;
+    u.wind = follow ? 0.37 : counter ? 0.48 : this.run.stage === 0 ? 0.79 : 0.61;
+    u.face = angle(u, this.hero);
+    u.aim = this.limit(shift(u, this.reach(u), u.face));
   }
   attack(u: Unit) {
     const boss = u.kind === "god",
-      eye = u.kind === "eye",
-      guard = u.kind === "guard";
+      eye = u.kind === "eye";
     this.effect("fire", u, boss ? 3 : 1, u.face);
     if (eye || boss) {
       for (const ray of this.volley(u)) this.shoot(u, ray.angle, ray.speed);
       if (boss) this.cast++;
     } else {
       u.launch = pos(u);
-      u.aim = this.limit(shift(u, guard ? 5.5 : 3.4, u.face));
+      u.aim = this.limit(shift(u, this.reach(u), u.face));
+      if (u.kind === "duelist") u.flurry = Math.max(0, u.flurry - 1);
       // Contact is resolved as the blade travels during the next 163 ms.
     }
     u.swing = 0.31;
-    u.delay = boss ? 1 : eye ? 1.55 : 0.88;
+    u.delay = boss ? (this.run.assist ? 1 : 0.62) : eye ? 1.3 : 0.63;
   }
   enemy(u: Unit, dt: number, clock = dt) {
     u.age += dt;
     u.hit = Math.max(0, u.hit - dt);
+    const rival = u.kind === "duelist";
+    if (u.stun > 0) {
+      u.stun = Math.max(0, u.stun - dt);
+      return;
+    }
     if (u.breach !== undefined) {
       // A committed cut interrupts the advance and keeps its previewed route.
       if (this.dash && this.marks.includes(u.id)) return;
@@ -765,7 +1049,7 @@ export class Fight {
     const previous = u.swing;
     u.swing = Math.max(0, u.swing - dt);
     if (previous > 0.147 && u.kind !== "god" && u.kind !== "eye") {
-      if (u.hit > 0 || (this.dash && this.marks.includes(u.id))) {
+      if (!rival && (u.hit > 0 || (this.dash && this.marks.includes(u.id)))) {
         u.swing = 0;
         return;
       }
@@ -773,12 +1057,26 @@ export class Fight {
         q = clamp((u.swing - 0.147) / 0.163, 0, 1) ** 2;
       u.x = u.aim.x + (u.launch.x - u.aim.x) * q;
       u.z = u.aim.z + (u.launch.z - u.aim.z) * q;
-      if (nearLine(this.hero, before, u) < (u.kind === "guard" ? 1.35 : 0.9)) this.hurt();
+      if (nearLine(this.hero, before, u) < this.bladeRadius(u)) {
+        if (this.parryTime > 0) {
+          this.perfect(u);
+          return;
+        }
+        this.hurt(rival);
+      }
+      if (rival && u.swing <= 0.147) {
+        if (u.flurry) this.challenge(u);
+        else {
+          // Sidestepping the whole flurry also creates a shorter opening.
+          u.stun = this.run.assist ? 1.6 : 0.69;
+          u.delay = 0.18;
+        }
+      }
       return;
     }
     if (
-      u.age < 0.31 ||
-      (u.kind !== "god" && (u.hit > 0 || (this.dash && this.marks.includes(u.id))))
+      u.age < (rival ? 0.08 : 0.23) ||
+      (!rival && u.kind !== "god" && (u.hit > 0 || (this.dash && this.marks.includes(u.id))))
     )
       return;
     const h = this.hero,
@@ -793,12 +1091,16 @@ export class Fight {
     }
     u.delay -= dt;
     u.face = angle(u, h);
-    if (u.delay <= 0 && (distance < (guard ? 4.8 : 2.8) || eye || boss)) {
+    if (rival && u.delay <= 0 && distance < 5.1) {
+      this.challenge(u);
+      return;
+    }
+    if (!rival && u.delay <= 0 && (distance < (guard ? 4.8 : 2.8) || eye || boss)) {
       u.aim = pos(h);
       u.wind = boss ? 0.83 : guard ? 0.9 : 0.68;
       return;
     }
-    const speed = boss ? 0.75 : eye ? 1.4 : guard ? 1.65 : 2.38;
+    const speed = rival ? 6.4 : boss ? 1.3 : eye ? 1.4 : guard ? 2.1 : 3.25;
     let dx = 0,
       dz = 0;
     if (eye || distance > 1.32) {
@@ -830,7 +1132,7 @@ export class Fight {
       this.focus += real;
       if (this.focus >= this.focusTime) this.release();
     }
-    const dt = real * (this.focus ? (this.mod(2) ? 0.055 : 0.13) : 1);
+    const dt = real * (this.focus ? this.focusRate : 1);
     const clock = this.memory && this.focus ? real * 0.4 : dt;
     if (this.memory) {
       const core = this.memory;
@@ -852,10 +1154,20 @@ export class Fight {
     this.messageTime = Math.max(0, this.messageTime - real);
     const h = this.hero;
     this.lock = Math.max(0, this.lock - real);
+    this.parryTime = Math.max(0, this.parryTime - real);
+    this.parryCooldown = Math.max(0, this.parryCooldown - real);
+    this.recovery = Math.max(0, this.recovery - real);
+    this.comboTime = Math.max(0, this.comboTime - real);
+    if (!this.comboTime) this.combo = 0;
     if (!this.lock && this.buffered) {
       this.buffered = false;
       this.trail = [pos(h)];
       this.next();
+    }
+    if (!this.dash && !this.buffered && !this.focus && this.queued !== undefined) {
+      const id = this.queued;
+      this.queued = undefined;
+      this.quick(id || undefined);
     }
     this.chainTime = Math.max(0, this.chainTime - dt);
     if (!this.chainTime) this.chain = 0;
@@ -878,13 +1190,16 @@ export class Fight {
     } else if (!this.focus && Math.hypot(dir.x, dir.z) > 0) {
       const length = Math.hypot(dir.x, dir.z);
       h.face = Math.atan2(dir.x, dir.z);
-      this.learn({ x: h.x + dir.x, z: h.z + dir.z });
+      if (this.watching) this.walkFrom ??= pos(h);
       h.x += (dir.x * dt * 7) / length;
       h.z += (dir.z * dt * 7) / length;
       h.step += dt * 18;
       this.limit(h);
+      if (this.walkFrom && dist(h, this.walkFrom) >= 0.65) {
+        this.learn({ x: 2 * h.x - this.walkFrom.x, z: 2 * h.z - this.walkFrom.z });
+      }
     }
-    const world = dt * this.speed * (this.dash ? 0.68 : 1);
+    const world = real * this.enemyRate;
     if (this.arrivals) {
       if (!this.units.length) this.reinforcement = Math.min(0.62, this.reinforcement);
       this.reinforcement -= world;
@@ -893,7 +1208,8 @@ export class Fight {
         this.arrivals = "";
       }
     }
-    for (const u of this.units) this.enemy(u, world, clock);
+    if (this.storm) this.storm.tick(this, real * this.stormRate);
+    else for (const u of this.units) this.enemy(u, world, clock);
     if (this.memory) {
       this.units = this.units.filter((u) => u.hp > 0);
       if (this.focus || this.buffered)
@@ -905,7 +1221,8 @@ export class Fight {
       b.z += b.vz * world;
       b.life -= world;
       if (nearLine(h, from, b) < 0.58) {
-        this.hurt();
+        if (this.parryTime > 0) this.perfect();
+        else this.hurt(!!this.boss);
         b.life = 0;
       }
     }
@@ -963,7 +1280,7 @@ export class Fight {
         r.time += dt;
         if (!r.fired && r.time >= 1.15) {
           r.fired = true;
-          if (nearLine(h, r.a, r.b) < 0.74) this.hurt();
+          if (this.onLine(r.a, r.b, 0.74)) this.hurt(true);
           this.effect("fire", r.b, 2);
         }
       }
@@ -978,7 +1295,7 @@ export class Fight {
     if (!this.units.length && !this.arrivals) {
       if (!this.gap) {
         this.bolts = [];
-        this.gap = this.copy ? 1.27 : 0.96;
+        this.gap = this.storm ? 1.45 : this.copy ? 1.02 : 0.68;
       }
       this.gap -= dt;
       if (this.gap <= 0) {

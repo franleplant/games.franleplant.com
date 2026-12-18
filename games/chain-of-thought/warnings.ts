@@ -117,6 +117,103 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     }
     c.globalAlpha = 1;
   }
+  if (f.storm?.head.hp) {
+    const dragon = f.storm;
+    const crown = v.center(dragon.head);
+    if (dragon.shielded) {
+      const r = v.pixels(dragon.head) * (1.82 + 0.07 * Math.sin(dragon.age * 9));
+      c.save();
+      ring(crown, r, "#138faaa8", 9);
+      c.fillStyle = "#50edff2b";
+      c.fill();
+      c.setLineDash([r * 0.27, r * 0.06]);
+      c.lineDashOffset = dragon.age * 48;
+      ring(crown, r, "#aaffff", 2);
+      c.setLineDash([1.5, 9]);
+      c.lineDashOffset = -dragon.age * 62;
+      ring(crown, r + 6, "#70faff", 4);
+      c.restore();
+    }
+    for (const ray of dragon.shots) {
+      const t = Math.min(1, ray.time / ray.delay);
+      const gold = !ray.bolt && f.canParry;
+      const tint = gold ? "#ffe977" : ray.bolt ? "#fc4e39" : "#67fafa";
+      const start = v.screen(ray.from, 0.08),
+        end = v.screen(ray.to, 0.08);
+      const radius = v.pixels(ray.from) * ray.radius;
+      const life = ray.time - ray.delay;
+      c.globalAlpha = ray.fired ? Math.max(0, 1 - life / 0.32) : 1;
+      if (ray.bolt) {
+        const loop = Array.from({ length: 49 }, (_, i) => {
+          const a = (i * tau) / 48;
+          return v.screen(
+            { x: ray.from.x + Math.sin(a) * ray.radius, z: ray.from.z + Math.cos(a) * ray.radius },
+            0.08,
+          );
+        });
+        line(loop, tint + "6b", 7);
+        c.fillStyle = tint + "4a";
+        c.fill();
+        line(loop.slice(0, Math.ceil(49 * t)), tint, 3);
+        if (ray.fired) {
+          const top = v.screen(ray.from, 22);
+          const arc = Array.from({ length: 25 }, (_, i) => ({
+            x:
+              start.x +
+              Math.sin(i * 24 + f.time * 40) * radius * 0.33 * Math.sin((Math.PI * i) / 24),
+            z: start.z + ((top.z - start.z) * i) / 24,
+          }));
+          line(arc, tint, 11);
+          line(arc, "white", 5);
+        }
+      } else {
+        const x = ray.to.x - ray.from.x,
+          z = ray.to.z - ray.from.z,
+          d = Math.hypot(x, z);
+        const edge = (s: number, p: Point) =>
+          v.screen({ x: p.x + (s * ray.radius * z) / d, z: p.z - (s * ray.radius * x) / d }, 0.08);
+        const ribbon = [edge(1, ray.from), edge(1, ray.to), edge(-1, ray.to), edge(-1, ray.from)];
+        line(ribbon, tint + "a1", 2);
+        c.fillStyle = tint + (gold ? "77" : "36");
+        c.fill();
+        if (ray.fired) {
+          const arc = Array.from({ length: 49 }, (_, i) => {
+            const a = i / 48,
+              b = 0.21 * Math.sin(i * 34 + f.time * 51);
+            return v.screen(
+              { x: ray.from.x + x * a + b, z: ray.from.z + z * a },
+              Math.max(0.07, 1.75 - 7 * a),
+            );
+          });
+          c.shadowBlur = 22;
+          c.shadowColor = "#18eeff";
+          line(arc, tint, radius * 1.34);
+          line(arc, "white", radius * 0.42);
+          c.shadowBlur = 0;
+        } else {
+          c.setLineDash([10, 13]);
+          c.lineDashOffset = -dragon.age * 68;
+          line([start, end], tint, 1 + t * 4);
+          c.setLineDash([]);
+          ring(crown, v.pixels(dragon.head) * (1.99 - t * 0.57), gold ? "white" : tint, 3, t);
+        }
+      }
+    }
+    c.globalAlpha = 1;
+    for (const u of dragon.nodes) {
+      const p = v.center(u),
+        s = v.pixels(u);
+      if (u.id === dragon.guarded) {
+        label("LOCKED", { x: p.x, z: p.z + s + 14 }, "#ffb9f2", 12);
+      } else if (!dragon.shielded && !f.focus && !f.dash && !dragon.charge && !dragon.exposed) {
+        const path = [p, crown];
+        c.setLineDash([2, 11]);
+        c.lineDashOffset = -dragon.age * 30;
+        line(path, "#ffec9b97", 2);
+        c.setLineDash([]);
+      }
+    }
+  }
   const point = v.screen(f.hero, 0.09);
   c.beginPath();
   c.ellipse(point.x, point.z, px * 0.92, px * 0.54, 0, 0, tau);
@@ -153,18 +250,30 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
           if (boss) line([sample(end - 0.21), sample(end)], "#fffabc", 3);
         }
       } else {
-        const length = u.kind === "guard" ? 5.5 : 3.4;
+        const length = f.reach(u);
         const p = [
           v.screen(u, 0.18),
           v.screen(
-            { x: u.x + Math.sin(u.face) * length, z: u.z + Math.cos(u.face) * length },
+            f.limit({ x: u.x + Math.sin(u.face) * length, z: u.z + Math.cos(u.face) * length }),
             0.18,
           ),
         ];
-        line(p, "#26e4ff39", s * (u.kind === "guard" ? 2.4 : 1.65));
-        line(p, "#aafcff", 1.45);
+        const ready = f.parryCooldown <= 0 && f.parryable(u);
+        line(
+          p,
+          ready ? "#ffc63870" : u.kind === "duelist" ? "#ff395447" : "#26e4ff39",
+          s * f.bladeRadius(u) * 1.8,
+        );
+        line(
+          p,
+          ready ? "#ffe491" : u.kind === "duelist" ? "#ff7999" : "#aafcff",
+          ready ? 4.2 : 1.45,
+        );
       }
       if (u.kind !== "god") ring(p, r, "#ff953a", 2, 1 - u.wind);
+    }
+    if (u.kind === "duelist" && u.stun) {
+      ring(p, s * 1.3, "#ffd375", 2.8, Math.min(1, u.stun / (f.run.assist ? 2.35 : 1.8)));
     }
     if (u.kind === "god" && f.shielded) {
       ring(p, r * 1.28, "#ff487ec2", 3);
@@ -189,7 +298,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         );
     }
     const mark = f.marks.indexOf(u.id);
-    if (mark < 0 && (f.focus || (!f.run.stage && !f.run.kills))) {
+    if (mark < 0 && f.focus) {
       const a = Math.max(17, r * 0.92);
       for (let i = 0; i < 4; i++) {
         const x = i % 2 ? 1 : -1,
@@ -263,6 +372,40 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     const marker = [{ x: p.x - 7, z: p.z - 6 }, p, { x: p.x + 7, z: p.z - 6 }];
     line(marker, "#230e12", 6);
     line(marker, "#fff4cb", 2.9);
+  }
+  if (f.canParry) {
+    c.save();
+    c.translate(hero.x, hero.z);
+    c.rotate(-0.21);
+    c.shadowBlur = 14;
+    c.shadowColor = "#f6950f";
+    for (const a of [-1, 1]) {
+      const z = a * px * 1.05;
+      line(
+        [
+          { x: -px * 1.8, z: 0 },
+          { x: px * 1.8, z: 0 },
+        ],
+        "#ffc85366",
+        2.5,
+      );
+      line(
+        [
+          { x: 0, z },
+          { x: 0, z: z * 0.4 },
+        ],
+        "#fff5d1",
+        3,
+      );
+    }
+    ring({ x: 0, z: 0 }, px * 0.88, "#ffe14a", 4.3);
+    c.restore();
+    label(
+      "PARRY",
+      { x: clamp(hero.x, 44, w - 44), z: clamp(hero.z - px * 1.82, 95, h - 116) },
+      "#ffe36c",
+      18,
+    );
   }
   c.restore();
 }

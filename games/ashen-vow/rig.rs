@@ -619,7 +619,7 @@ const END: Key = {
 const KESA: [Key; 10] = [
     READY,
     [0.11, -0.089,  0.179,  0.31, -0.55, -0.37,  0.08,  0.04,  0.13,  1.79, -0.41, 0.235, -0.10],
-    [0.21, -0.158,  0.267, -0.56, -0.66, -1.39, -0.171, 0.275, 0.063,  2.79, -0.11, 0.296,  0.06],
+    [0.21, -0.177,  0.286, -0.56, -0.66, -1.39, -0.171, 0.275, 0.063,  2.79, -0.11, 0.296,  0.06],
     [0.29,  0.025,  0.181, -0.38,  0.57, -1.04, -0.062, 0.312, 0.086,  2.75, -0.18,  0.25, -0.08],
     [0.34,  0.107,  0.062,  0.16,  0.68, -0.47, 0.197, 0.232, 0.078,  1.82, -0.32,  0.16, -0.14],
     [0.42,  0.172,  0.141,  0.89,  0.51,  0.18, 0.336, -0.026,  0.01, -0.21,  0.18,  0.052, -0.258],
@@ -632,7 +632,7 @@ const KESA: [Key; 10] = [
 const RISING: [Key; 10] = [
     READY,
     [0.12, -0.072,   0.19,  0.71,  0.17,  0.48,  0.13, -0.24,  0.13, -0.11,  0.74,  0.19, -0.09],
-    [0.22, -0.149,  0.315,  1.17,  0.59,  1.38, -0.116, -0.083, 0.125, -0.42, -0.31, 0.279, 0.114],
+    [0.22, -0.169,  0.325,  1.17,  0.59,  1.38, -0.116, -0.083, 0.125, -0.42, -0.31, 0.279, 0.114],
     [0.31,  0.046,  0.251,  1.01, -0.63,  0.93, 0.107, -0.135,  0.09, -0.46, -0.18,  0.21, -0.03],
     [0.36,  0.122,  0.133,  0.59, -0.68,  0.42, 0.258, -0.144,  0.07, -0.48,  0.03,  0.12, -0.12],
     [0.42,  0.176,  0.078,  0.57, -0.52, -0.06, 0.332, 0.029, 0.035,  0.29, -0.24, 0.041, -0.259],
@@ -644,7 +644,7 @@ const RISING: [Key; 10] = [
 #[rustfmt::skip]
 const SPIN: [Key; 10] = [
     READY,
-    [0.15, -0.166,  0.297,  0.91, -0.91, -1.43,  0.208,-0.096, 0.164,  0.12, -0.61,  0.24, -0.12],
+    [0.15, -0.192,  0.313,  0.91, -0.91, -1.43,  0.208,-0.096, 0.164,  0.12, -0.61,  0.24, -0.12],
     [0.22, -0.038,  0.139,  0.19,  1.43,  0.32,  0.194,-0.109,  0.19,  0.04, -0.89,  0.19,  0.07],
     [0.28,  0.032,  0.094, -0.34,  3.87,  2.55, 0.236, 0.013,  0.16,  0.09, -0.78,  0.12,  0.07],
     [0.36,  0.144,  0.094,  0.23,  6.39,  5.02, 0.189, 0.261, 0.089,  1.74, -0.87,  0.29,  0.02],
@@ -658,7 +658,7 @@ const SPIN: [Key; 10] = [
 const DASH: [Key; 13] = [
     READY,
     [0.07, -0.061,  0.123,  0.46, -0.42, -0.25, 0.034, -0.235, 0.03,  1.72, -0.44, 0.214, -0.11],
-    [0.14, -0.126,  0.266,  1.01, -0.41, -1.18, -0.176, -0.19,  0.08,  3.08, -1.27, 0.255, -0.08],
+    [0.14, -0.149,  0.289,  1.01, -0.41, -1.18, -0.176, -0.19,  0.08,  3.08, -1.27, 0.255, -0.08],
     [0.22,  0.051,  0.174,  0.93,  0.52, -0.51, 0.056, -0.21,  0.15,  1.63, -0.84, 0.084, -0.18],
     [0.29,   0.19,  0.158,  1.28,  0.42,   0.2, 0.337,  0.02,  0.02,  0.03,  0.09, 0.032, -0.27],
     [0.46,  0.172,  0.132,  1.32,  0.28,  0.35, 0.328,  0.07,  0.04, -0.04,  0.29, 0.025, -0.272],
@@ -710,8 +710,10 @@ const ODACHI: [Key; 15] = [
 // The broken guard plays over the interrupted attack. Keep the wrist
 // and edge in the facing plane so the ribs can turn away underneath.
 const RECOIL: u32 = 11;
+// Per-actor hold in a batch whose other clocks may still be running.
+const PAUSED: u32 = 12;
 #[rustfmt::skip]
-const BROKEN_GUARD: [Key; 10] = [
+const BROKEN_GUARD: [Key; 11] = [
     // time, shift, sink, lean, belt, ribs, wrist xyz, pitch, sweep, free xy
     [0.00,  0.02, 0.16,  0.34,  0.23,  0.34, 0.27,-0.08, 0.02,  0.04, 0.01, 0.21,-0.14],
     [0.08, -0.05, 0.13, -0.08,  0.17, -0.12, 0.28, 0.03, 0.06,  1.16, 0.36, 0.22,-0.08],
@@ -721,7 +723,10 @@ const BROKEN_GUARD: [Key; 10] = [
     [0.46, -0.21, 0.31, -0.09, -0.31, -0.21, 0.25, 0.01, 0.04,  1.43, 0.38, 0.21,-0.09],
     [0.56, -0.18, 0.29,  0.28, -0.19,  0.17, 0.28,-0.10, 0.02,  0.26, 0.13, 0.17,-0.15],
     [0.68, -0.10, 0.22,  0.37,  0.06,  0.41, 0.26,-0.14, 0.01, -0.27, 0.05, 0.12,-0.19],
-    [0.84, -0.04, 0.14,  0.08,  0.23,  0.19, 0.27,-0.05, 0.01,  0.56, 0.04, 0.14,-0.16],
+    // The correcting boot lands under the rising guard. Let the armour
+    // compress the knee a second time before returning to stance.
+    [0.79, -0.03, 0.16,  0.08,  0.23,  0.19, 0.27,-0.05, 0.01,  0.56, 0.04, 0.14,-0.16],
+    [0.89, -0.01, 0.246, 0.29,  0.25,  0.32, 0.27,-0.11, 0.02,  0.32, 0.09, 0.16,-0.20],
     [1.00, -0.05, 0.16,  0.15,  0.18,  0.23, 0.27,-0.09, 0.02,  0.21, 0.11, 0.15,-0.19],
 ];
 const SPELL: [Key; 5] = [
@@ -928,12 +933,14 @@ struct Chain {
     points: [V; 5],
     old: [V; 5],
     velocity: V,
+    airflow: [V; LINKS],
     initialized: bool,
 }
 const CHAIN: Chain = Chain {
     points: [ZERO; 5],
     old: [ZERO; 5],
     velocity: ZERO,
+    airflow: [ZERO; LINKS],
     initialized: false,
 };
 impl Chain {
@@ -943,22 +950,34 @@ impl Chain {
             self.points = std::array::from_fn(|i| pin + axis * (length * i as f32));
             self.old = self.points;
             self.velocity = ZERO;
+            self.airflow.fill(wind);
             self.initialized = true;
         }
         if integrate {
             let (sin, cos) = s.limit.sin_cos();
-            let dx = pin - self.points[0];
+            // Carry both Verlet samples with an unusually large pin move.
+            // Keep relative velocity through clip changes and long vaults.
+            let travel = pin - self.points[0];
+            let dx = travel * (length / travel.len().max(length));
+            let carry = travel - dx;
             let impulse = dx - self.velocity;
             self.velocity = dx;
             self.points[0] = pin;
             let mut parent_dir = axis;
+            // Cascade the wind vector down the links at the fixed tick rate.
+            // A long, damped train responds more slowly than short hair.
+            let response = (0.26 + 5. * s.stiffness - 1.45 * s.drag).clamp(0.12, 0.85);
+            let mut upstream = wind;
             for i in 1..=LINKS {
-                let p = self.points[i];
+                let p = self.points[i] + carry;
+                let flow = &mut self.airflow[i - 1];
+                *flow = flow.mix(upstream, response);
+                upstream = *flow;
                 // The collar shelters the first link. Expose more of the
                 // free end to the breeze, keeping gravity uniform.
                 let exposure = 0.55 + 0.18 * i as f32;
-                let accel = (wind * exposure - Y * 9.81) * (H * H);
-                let inertia = (p - self.old[i]) * (1. - s.drag);
+                let accel = (*flow * exposure - Y * 9.81) * (H * H);
+                let inertia = (self.points[i] - self.old[i]) * (1. - s.drag);
                 // A sharp stop runs down the whole strand. The loose cape
                 // carries farther than the stiffer head tuft. Limit the
                 // kick from a discontinuous pin when a counter cuts a clip.
@@ -1266,6 +1285,9 @@ impl Rig {
     }
     fn update(&mut self, dt: f64) {
         let current = self.input.frame;
+        if current.clip as u32 == PAUSED {
+            return;
+        }
         let prev = self.previous;
         self.previous = current;
         if !self.input.strands.iter().any(|s| s.length > 0.) {
@@ -1292,7 +1314,7 @@ impl Rig {
                 frame.feet = std::array::from_fn(|i| prev.feet[i].mix(current.feet[i], f));
             }
             self.pose(frame);
-            self.cloth(current.wind, true);
+            self.cloth(prev.wind.mix(current.wind, f), true);
         }
         self.carry = (ticks - steps as f64).max(0.);
         if steps == 0 || self.carry > 1e-9 {

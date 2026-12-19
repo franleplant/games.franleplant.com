@@ -121,6 +121,7 @@ function stageUniforms(enemy?: number, keeper?: number) {
     odachiHeat: { value: 0 },
     counter: { value: 0 },
     pixel: { value: 1 / 160 },
+    screenPixel: { value: 0 },
     scarfPull: { value: new Vector2() },
     keyDir: { value: new Vector3(-0.46, 0.72, 0.52).normalize() },
     flash: { value: 0 },
@@ -155,12 +156,13 @@ const vertexShader = `
   #include <normal_pars_vertex>
   #include <skinning_pars_vertex>
   uniform mat4 restFrame;
-  uniform float pixel, outline, unitHeight;
+  uniform float pixel, screenPixel, outline, unitHeight;
   uniform vec3 keyDir;
   uniform vec2 scarfPull;
   varying vec3 vViewPosition, vRest;
   #ifdef USE_SKINNING
     attribute vec4 region;
+    attribute float seam;
     #ifdef FORM
       attribute vec3 form;
     #endif
@@ -171,6 +173,7 @@ const vertexShader = `
   #else
     uniform vec3 bladeAxis, hairAxis, drapeAxis;
     varying vec3 vRegion;
+    varying vec2 vSeam;
     varying vec4 vBlade;
     varying vec4 vForm;
   #endif
@@ -209,37 +212,36 @@ const vertexShader = `
       eye.xy += scarfPull * smoothstep(.12,.5,-vRest.x);
     #endif
     #ifdef HULL
-      float width = px * clamp(1.55 + .32 * outline * size / px, 1.55, 2.3);
-      // BackSide reverses the normal. Expand along the screen tangent.
+      // The layer can be supersampled, capped or enlarged by the lens.
+      // Extrude in final canvas pixels, including during the duel push.
+      float unit = screenPixel > 0. ? screenPixel : px;
       vec3 outward = -normalize(transformedNormal);
-      vec3 view = isOrthographic ? vec3(0.,0.,1.) : normalize(-eye.xyz);
-      vec3 tangent = outward - view * dot(view,outward);
-      // Local radius in pixels. Thin piping loses pressure before the
-      // limb carrying it, even when both share one joint and material.
-      float radius = smoothNormal.w * length(modelViewMatrix[1].xyz) / px;
+      vec2 dir = outward.xy / max(length(outward.xy),.25);
+      float radius = smoothNormal.w * length(modelViewMatrix[1].xyz) / unit;
       float detail = smoothstep(.55,3.6,radius);
-      float profile = 1.-smoothstep(.18,.77,abs(dot(outward,view)));
-      vKey = smoothstep(.24,.82,dot(outward,keyDir));
-      float pressure = mix(.09,1.,detail) * mix(.06,1.,profile);
-      pressure *= region.w * (1.08 - .49*vKey);
-      // Keep a slate contour even at the sunlit tips of the white locks.
+      float weight = clamp(region.w * (.65+.35*detail),0.,1.);
+      float facing = dot(dir,normalize(keyDir.xy));
+      vKey = smoothstep(.2,.85,facing);
       vMane = step(.5,region.x);
-      pressure = max(pressure,vMane*profile*(.59+.27*detail));
-      // The weapon's cutting edge has a subpixel curvature radius.
-      // Keep the ink independent of both that radius and sky exposure.
-      if (region.z > 1.5) {
-        vKey = 0.;
-        tangent /= max(length(tangent),.28);
-        pressure = .82;
-      }
-      eye.xyz += tangent * width * pressure;
-      // Put the inverted hull behind nearby surfaces while retaining its
-      // full projected width against the background.
-      float recess = float(region.x < -.5 || region.z < -.5);
-      // Recess the heaviest part of the contour furthest. Adjacent
-      // plates occlude it first, leaving the narrower turning edges.
-      float depth = .027 + .052*pressure + .068*(1.-detail*region.w) + .061*recess;
-      eye.xyz -= view * (region.z > 1.5 ? width : max(2.*width,size*depth));
+      float contour = mix(.6,1.2,weight)*(1.-.18*vKey);
+      float silhouette = clamp(1.6+.45*weight+outline*size/unit*.18-.31*vKey,1.5,2.5);
+      float rimWidth = smoothstep(.24,.48,facing)*(1.25+1.15*vKey);
+      // Tighten internal lines on rivets, fingers and steeply turning faces.
+      #ifdef CONTOUR
+        float profile = 1.-smoothstep(.3,.86,abs(outward.z));
+        float pressure = mix(.24,1.,detail)*profile;
+        if (region.z > 1.5) pressure = 1.;
+        eye.xy += dir * unit * max(.6,contour) * pressure;
+        eye.z -= max(1.5*unit,size*(.018+.04*(1.-weight)));
+      #else
+        // Both outer passes sit behind all painted surfaces. Only their
+        // difference remains dark on the lit side of the silhouette.
+        #ifdef RIM
+          eye.xy += dir * unit * rimWidth;
+        #else
+          eye.xy += dir * unit * (rimWidth+silhouette);
+        #endif
+      #endif
     #else
       // Both swords are authored edge down. Track the bevel in bind
       // space and the grinding direction in the animated view frame.
@@ -250,15 +252,22 @@ const vertexShader = `
       #endif
       #ifdef USE_SKINNING
         vRegion = region.xyz;
+        vSeam = vec2(position.y,seam);
         vec3 axis = region.x > .5 ? hairAxis : region.z < -.5 ? drapeAxis : bladeAxis;
         vBlade.xyz = mat3(modelViewMatrix) * mat3(skinMatrix) * axis;
       #else
         vRegion = vec3(0.);
+        vSeam = vec2(0.);
         vBlade.xyz = mat3(modelViewMatrix) * bladeAxis;
       #endif
     #endif
     vViewPosition = -eye.xyz;
     gl_Position = projectionMatrix * eye;
+    #ifdef SILHOUETTE
+      gl_Position.z = .99 * gl_Position.w;
+    #elif defined(RIM)
+      gl_Position.z = .98 * gl_Position.w;
+    #endif
   }
 `;
 
@@ -278,6 +287,7 @@ const fragmentShader = `
     varying float vKey, vMane;
   #else
     varying vec3 vRegion;
+    varying vec2 vSeam;
     varying vec4 vBlade;
     varying vec4 vForm;
   #endif
@@ -334,6 +344,32 @@ const fragmentShader = `
     float w = max(.002, .5*fwidth(d));
     return clamp((radius+w-abs(d))/(2.*w),0.,min(1.,radius/w));
   }
+  // Cut a pair of asymmetric, tapered shadow shapes through the whole
+  // mane. Use bind coordinates so the tips stay registered as locks bend.
+  float maneShadow(vec2 uv, float along) {
+    float x = uv.x-1.;
+    float y = uv.y+.048*along;
+    float slash = y+.34*x-.092;
+    float wedge = .17-.22*x-abs(slash);
+    float notch = .24*(x-.31)-abs(y-.38*x+.34);
+    float under = -.26+.16*x-y;
+    return band(max(max(wedge,notch),under),0.);
+  }
+  float contactAO(vec2 seam, float hard, float up) {
+    float y = seam.x;
+    float chest = 1.-step(.5,abs(seam.y-1.));
+    float arm = 1.-step(.5,abs(seam.y-2.));
+    float leg = 1.-step(.5,abs(seam.y-3.));
+    float collar = stripe(y-.842,.016);
+    float obi = max(stripe(y-.525,.012),stripe(y-.594,.009));
+    float joint = arm*(1.-smoothstep(.005,.032,abs(y-.60)))
+      +leg*(1.-smoothstep(.006,.037,abs(y-.28)));
+    float plate = chest*max(stripe(y-.68,.012),stripe(y-.745,.009))
+      +arm*stripe(y-.699,.015)+leg*stripe(y-.368,.012);
+    float occlusion = max(chest*max(collar,obi),max(joint,hard*plate));
+    // Leave the exposed tops of knees and elbows clear of the shadow.
+    return 1.-occlusion*(.16+.42*(1.-up))*(.61+.39*hard);
+  }
   vec3 lamp(vec3 pos, vec3 tint, vec3 n) {
     vec2 d = pos.xy + vViewPosition.xy;
     float gain = max(0., 1. - dot(d,d)*pos.z);
@@ -347,6 +383,15 @@ const fragmentShader = `
     #ifdef HULL
       vec3 ink = mix(vec3(.004,.002,.012),mix(vec3(.14,.035,.026),sun*.11,.35),vKey);
       ink = mix(ink,vec3(.014,.022,.064),vMane);
+      #if defined(RIM) || defined(CONTOUR)
+        vec3 rimColor = mix(vec3(1.,.96,.83),sun,.57);
+        rimColor = mix(rimColor,vec3(1.,.045,.04),bloodRim);
+        #ifdef RIM
+          ink = rimColor;
+        #else
+          ink = mix(ink,rimColor,smoothstep(.32,.53,vKey));
+        #endif
+      #endif
     #else
       #include <normal_fragment_begin>
       #include <normal_fragment_maps>
@@ -425,6 +470,10 @@ const fragmentShader = `
       vec3 light = mix(mix(shade,vec3(.83,.77,.86),mid),key,lit);
       // Lift dark dyes without turning the mask apertures or gold grey.
       vec3 lift = cool*(.005+.009*fill+.023*mid+.043*lit);
+      // Keep dyed surfaces on their local hue from shadow through key.
+      // Stage chroma remains strongest in glints and the directional rim.
+      float value = dot(light,vec3(.213,.715,.072));
+      light = mix(light,vec3(value),.66*cloth+.36*gold);
       vec3 ink = base*light + lift*(.12*cloth+.63*lacquer);
       // Color the shadow independently of the red albedo. A diffuse
       // transmission lobe sits just inside the unlit side of the cut.
@@ -484,6 +533,9 @@ const fragmentShader = `
         vec3 pearl = mix(vec3(.21,.24,.47),vec3(1.1,1.04,.97),pale);
         ash = mix(ash,pearl,sheen*.62+.38*stepLight);
       #endif
+      float wedge = maneShadow(vRegion.xy,along)*mane;
+      vec3 shadowDye = mix(vec3(.27,.31,.52),vec3(.36,.29,.43),oni);
+      ash = mix(ash,ash*shadowDye+.012*cool,wedge);
       ink = mix(ink,ash,hair);
       float ivory = smoothstep(.28,.70,base.g);
       float faceLight = band(nl,.075);
@@ -516,7 +568,8 @@ const fragmentShader = `
       ink += lacquer*(gloss*(.31-.09*group)*reflection + group*.58*lip);
       // Reflect the paving after the lacquer trough so downward-facing
       // greaves retain its hue. Let the light fall off before the waist.
-      ink += road*paving*(.009+.22*base+.017*cotton+.011*lacquer)*(1.-blade);
+      vec3 bounce = mix(paving,vec3(dot(paving,vec3(.213,.715,.072))),.72);
+      ink += road*bounce*(.003+.14*base+.004*cotton+.005*lacquer)*(1.-blade);
       float gilt = mix(max(glint,.71*reflection*band(nh,.83)),.82*reflection,group*small);
       ink += gold*(vec3(1.,.49,.078)*(.17*shoulder+.19*reflection)
         + vec3(1.,.91,.48)*gilt);
@@ -538,7 +591,7 @@ const fragmentShader = `
       ink = mix(ink,katana,step(1.5,vRegion.z));
 
       // Trace only the sunward silhouette, including on mirrored actors.
-      float edge = smoothstep(.12,.74,nl)*(1.-band(nv,.39));
+      float edge = smoothstep(.12,.74,nl)*(1.-band(nv,.24));
       float hardRim = hard*(.38+.62*resolve)*(1.-.66*lacquer*group-.55*blade);
       float hairRim = hair*(1.-.82*lord);
       ink += edge*amber*(.24*hairRim+.68*hardRim+.08*mask*ivory+.44*silk);
@@ -567,6 +620,7 @@ const fragmentShader = `
       // The Lord already has a slate hull. Avoid a second hard shadow
       // cutting across the pale ribbon on grazing strands.
       ink = mix(ink,vec3(.024,.037,.094),hair*rim*(.92-.18*sheen)*(1.-lord));
+      ink *= contactAO(vSeam,hard,up);
       ink += totalEmissiveRadiance;
       #ifdef FLAME
         // The eyes share this emissive draw with the weapon and brow jewel.
@@ -609,6 +663,7 @@ function cel(
   bladeAxis: Vector3,
   drapeAxis: Vector3,
   outline = 0,
+  pass: "CONTOUR" | "SILHOUETTE" | "RIM" = "CONTOUR",
 ) {
   const pbr = source as MeshStandardMaterial;
   const title = source.name + " " + mesh.name;
@@ -622,7 +677,7 @@ function cel(
     fragmentShader,
     name: outline ? "Ink" : source.name,
     defines: {
-      ...(outline ? { HULL: 1 } : {}),
+      ...(outline ? { HULL: 1, [pass]: 1 } : {}),
       ...(mesh.geometry.hasAttribute("form") ? { FORM: 1 } : {}),
       ...(/porcelain/i.test(title) && !outline ? { PORCELAIN: 1 } : {}),
       ...(/linen/i.test(title) && !outline ? { LINEN: 1 } : {}),
@@ -669,7 +724,12 @@ function cel(
   Object.assign(shader, { normalMapType: pbr.normalMapType });
   for (const key of maps) {
     const texture = pbr[key];
-    if (!texture || (outline && key !== "map")) continue;
+    // Opaque hulls need no atlas samples across their three passes.
+    if (
+      !texture ||
+      (outline && (key !== "map" || (!source.alphaTest && !source.transparent)))
+    )
+      continue;
     texture.updateMatrix();
     Object.assign(shader, { [key]: texture });
     shader.uniforms[key] = { value: texture };
@@ -730,9 +790,19 @@ function markRegions(mesh: SkinnedMesh, key?: string) {
       pressure,
     ];
   });
+  // The three humanoid exports share the same unscaled bind joints.
+  // Classify by bone so crossed arms and trailing silk never pick up an obi.
+  const seams = skeleton.bones.map(({ name }) => {
+    if (!hero && !lord && key !== "oni") return 0;
+    if (/^(neck|torso|lumbar|hips|head)$/.test(name)) return 1;
+    if (/^(arm|elbow|offArm|offElbow)$/.test(name)) return 2;
+    if (/^(thigh|knee|offThigh|offKnee)$/.test(name)) return 3;
+    return 0;
+  });
   const indices = geometry.getAttribute("skinIndex");
   const weights = geometry.getAttribute("skinWeight");
   const data = new Float32Array(indices.count * 4);
+  const seam = new Float32Array(indices.count);
   const position = geometry.getAttribute("position");
   const point = new Vector3();
   const mane = new Box3();
@@ -751,6 +821,7 @@ function markRegions(mesh: SkinnedMesh, key?: string) {
         joint = j;
     const bone = indices.getComponent(i, joint);
     data.set(regions[bone], i * 4);
+    seam[i] = seams[bone];
     point.fromBufferAttribute(position, i);
     // Hands retain their negative tag. Hair and blades get UVs below.
     if (form && regions[bone][1] === 0)
@@ -833,6 +904,7 @@ function markRegions(mesh: SkinnedMesh, key?: string) {
       data[i * 4 + 3] = 0.77 - 0.42 * (data[i * 4] - 1);
     }
   }
+  geometry.setAttribute("seam", new Float32BufferAttribute(seam, 1));
   geometry.setAttribute("region", new Float32BufferAttribute(data, 4));
   if (form) geometry.setAttribute("form", new Float32BufferAttribute(form, 3));
 }
@@ -971,17 +1043,19 @@ export async function loadGlbRig(
         mesh.frustumCulled = false;
         if (width > 0) {
           smoothNormals(mesh.geometry);
-          const hull = new SkinnedMesh(
-            mesh.geometry,
-            materials(mesh, (source) =>
-              cel(source, mesh, state, bladeAxis, drapeAxis, width),
-            ),
-          );
-          hull.name = "Ink";
-          hull.frustumCulled = false;
-          hull.bindMode = mesh.bindMode;
-          hull.bind(mesh.skeleton, mesh.bindMatrix);
-          mesh.add(hull);
+          for (const pass of ["CONTOUR", "RIM", "SILHOUETTE"] as const) {
+            const hull = new SkinnedMesh(
+              mesh.geometry,
+              materials(mesh, (source) =>
+                cel(source, mesh, state, bladeAxis, drapeAxis, width, pass),
+              ),
+            );
+            hull.name = "Ink";
+            hull.frustumCulled = false;
+            hull.bindMode = mesh.bindMode;
+            hull.bind(mesh.skeleton, mesh.bindMatrix);
+            mesh.add(hull);
+          }
         }
       }
       mesh.material = surface;

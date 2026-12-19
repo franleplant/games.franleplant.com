@@ -21,6 +21,7 @@ import {
   snowStage,
 } from "./stage.ts";
 import type { Rig } from "./model-kit.ts";
+import type { BladeSample } from "./model-stage.ts";
 import { groundLane } from "./foes.ts";
 import { soleHeight, type HeroFrame } from "./rig-motion.ts";
 import { waveFront } from "./hero-motion.ts";
@@ -53,9 +54,12 @@ const sunlight = lanterns.map(([sky, sun, stone], area) => {
   const fill = new Vector3();
   const key = new Vector3();
   setRgb(fill, sky).lerp(new Vector3(0.43, 0.51, 1), snow ? 0.23 : 0.41);
-  setRgb(key, sun)
-    .lerp(new Vector3(1, 0.68, 0.35), snow ? 0.38 : 0.61)
-    .multiplyScalar(snow ? 1.06 : 1.22);
+  setRgb(key, sun).lerp(new Vector3(1, 0.68, 0.35), snow ? 0.38 : 0.61);
+  // Match diffuse exposure across panoramas while keeping the hue of
+  // each sky and key for reflected highlights.
+  const luma = new Vector3(0.213, 0.715, 0.072);
+  key.multiplyScalar(0.9 / key.dot(luma));
+  fill.multiplyScalar(0.76 / fill.dot(luma));
   // Filter the key through the local stone and sky. Low sun lengthens
   // the hard cast within the existing soft penumbra.
   const stones = setRgb(new Vector3(), stone)
@@ -171,6 +175,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   ground.fillStyle = vignette;
   ground.fillRect(0, 0, 96, 96);
   const contacts: ShaderMaterial[] = [];
+  let heroRig: Rig | undefined;
   // The moon is already baked into the back layer at this point. Refract
   // nearby scenery through its dark center, feathering to zero before the
   // painted rim. Keep this small and entirely on canvas (no pixel reads).
@@ -253,8 +258,11 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     accent = 0;
   const previous = new WeakMap<ShaderMaterial, number>();
   const color = new Vector3();
+  let screenPixel = 0;
   function gather(f: OverlayFrame | undefined, tip: Point | undefined) {
     frame = f;
+    const view = c.getTransform();
+    screenPixel = 1 / Math.max(1, Math.hypot(view.a, view.b));
     contactLamp = undefined;
     seal = f?.marks.findLast(
       (m) => m.kind === fx.break && f.t >= m.start && f.t - m.start <= 0.21,
@@ -288,6 +296,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       counter && f ? 1 - ease((f.t - counter.start - 0.055) / 0.17) : 0;
     lamps.length = 0;
     contacts.length = 0;
+    heroRig = undefined;
     area = f ? (f.s.stage - 1) % lanterns.length : 0;
     time = f?.t ?? 0;
     eclipse = 0;
@@ -457,8 +466,11 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     const blend = frame && dt >= 0 && dt < 0.2 ? 1 - Math.exp(-dt * 36) : 1;
     if (reduced && u.uTime) u.uTime.value = 0;
     const rig = posedRig(shader);
+    if (rig) u.screenPixel.value = screenPixel;
     if (rig && rig.root.userData.enemy !== 3) {
       contacts.push(shader);
+      if (!rig.root.userData.enemy && rig.root.userData.keeper === undefined)
+        heroRig = rig;
       if (rig.root.userData.keeper === 2) {
         u.counter.value = counterStrength;
         // Preserve the dark armor under the contact star when another
@@ -600,39 +612,53 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const heel = new Vector3();
   // Use the motion clock carried by the runner. Damage can be delayed
   // several ticks, especially for a travelling counter or a multi-kill.
-  function release(f: OverlayFrame) {
+  function release(f: OverlayFrame, scroll: number) {
     const hero: Partial<HeroFrame> = f.hero;
     if (!f.sockets || hero.block || hero.spell || (hero.stagger ?? 1) < 0.135)
-      return;
-    const { tip, hand } = f.sockets;
+      return katanaStroke.reset();
+    const rig = heroRig;
+    const sockets: typeof f.sockets & {
+      bladeSamples?: readonly BladeSample[];
+    } = f.sockets;
+    if (!rig && !sockets.bladeSamples) return katanaStroke.reset();
     const dash = hero.dash ?? -1;
-    const returning = f.marks.findLast(
+    if (dash >= 0)
+      return katanaStroke.draw(
+        rig,
+        "dash",
+        f.t,
+        dash - 0.056,
+        scroll,
+        sockets.bladeSamples,
+      );
+    const cut = hero.cut ?? Infinity;
+    const returning = f.marks.some(
       (m) =>
         m.kind === fx.riposte &&
         m.flight !== undefined &&
-        f.t >= m.flight &&
-        f.t - m.flight < 0.1,
+        abs(f.t - cut - m.flight) < 0.001,
     );
-    if (dash >= 0) {
-      const age =
-        returning?.flight === undefined ? dash - 0.059 : f.t - returning.flight;
-      katanaStroke("dash", f.t, age, tip, hand);
-    } else if (hero.cut !== undefined) {
-      const stroke = returning
-        ? "counter"
-        : hero.combo === 3
-          ? "spin"
-          : hero.combo === 2
-            ? "rising"
-            : "kesa";
-      katanaStroke(stroke, f.t, hero.cut - 0.022, tip, hand);
-    }
+    const stroke = returning
+      ? "counter"
+      : hero.combo === 3
+        ? "spin"
+        : hero.combo === 2
+          ? "rising"
+          : "kesa";
+    katanaStroke.draw(
+      rig,
+      stroke,
+      f.t,
+      cut - 0.036,
+      scroll,
+      sockets.bladeSamples,
+    );
   }
-  function cleave(f: OverlayFrame) {
+  function cleave(f: OverlayFrame, scroll: number) {
     const lord = f.s.bossId === 2;
-    if (f.s.frost || (!lord && f.s.bossId !== 0)) return;
+    if (f.s.frost || (!lord && f.s.bossId !== 0)) return keeperStroke.reset();
     const boss = f.actors.find((a) => a.e.kind === 6);
-    if (!boss) return;
+    if (!boss) return keeperStroke.reset();
     const { e } = boss;
     const landed = f.marks.findLast(
       (m) =>
@@ -649,13 +675,13 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         ? !(wave || attack === move.rush || attack === move.feint)
         : attack !== move.slam
     )
-      return;
-    if (!landed && !e.tell) return;
+      return keeperStroke.reset();
+    if (!landed && !e.tell) return keeperStroke.reset();
     // The travelling wave leaves the odachi 21 ticks before damage.
     const age = landed
       ? f.t - landed.start
       : (f.fraction - e.tell + (wave ? 21 : 0)) / fps;
-    if (Math.abs(age) > 0.025) return;
+
     const rig = contacts
       .map(posedRig)
       .find(
@@ -663,18 +689,10 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           r?.root.userData.keeper === f.s.bossId &&
           r.root.position.x === boss.p.x,
       );
-    if (!rig) return;
-    rig.weapon.getWorldPosition(hilt);
-    rig.tip.getWorldPosition(point);
+    if (!rig) return keeperStroke.reset();
     c.save();
     c.globalAlpha *= sweepGain;
-    keeperStroke(
-      lord ? "odachi" : "slam",
-      f.t,
-      age + 0.021,
-      { x: point.x, y: point.z * pitch - point.y * rise },
-      { x: hilt.x, y: hilt.z * pitch - hilt.y * rise },
-    );
+    keeperStroke.draw(rig, lord ? "odachi" : "slam", f.t, age, scroll);
     c.restore();
   }
   // The long cast shadow already follows the sun. Project only the low
@@ -884,14 +902,21 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     c.restore();
     for (const shader of contacts) plant(shader);
     if (frame && !reduced) {
-      cleave(frame);
-      release(frame);
+      const { stride = 0, pace = 0 }: Partial<HeroFrame> = frame.hero;
+      const scroll = stride * pace * 0.94;
+      cleave(frame, scroll);
+      release(frame, scroll);
     }
   }
   return {
     gather,
     apply,
     reflect,
-    reset: (shader: ShaderMaterial) => previous.delete(shader),
+    reset(shader: ShaderMaterial) {
+      previous.delete(shader);
+      const actor = posedRig(shader)?.root.userData;
+      if (actor?.keeper !== undefined) keeperStroke.reset();
+      else if (actor && !actor.enemy) katanaStroke.reset();
+    },
   };
 }

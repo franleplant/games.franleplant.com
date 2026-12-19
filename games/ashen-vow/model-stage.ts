@@ -18,7 +18,7 @@ import {
   getLoadedGlbRig,
   preloadGlbModels,
 } from "./glb-rig.ts";
-import { clamp, mix, type Mark } from "./combat-fx.ts";
+import { clamp, ease, mix, type Mark } from "./combat-fx.ts";
 import {
   applyStance,
   createCutPitch,
@@ -76,7 +76,19 @@ type Plant = {
   x: number;
   burst?: Point & { start: number; direction: number; strength: number };
 };
+// Unprojected, post-IK positions. Own the vectors so sub-frame samples
+// survive the next pose on the same rig, including mirrored keepers.
+export type BladeSample = { base: Vector3; tip: Vector3; t: number };
+export function sampleBlade(r: Rig, t: number): BladeSample {
+  return {
+    base: r.weapon.getWorldPosition(new Vector3()),
+    tip: r.tip.getWorldPosition(new Vector3()),
+    t,
+  };
+}
 type Sample = {
+  world: BladeSample;
+  frame: number;
   x: number;
   y: number;
   u: number;
@@ -307,6 +319,11 @@ export function modelStage(
         mesh.skeleton.dispose();
         m.shader.dispose();
         Object.assign(m, createGlbActor(template, m));
+        cloth.rebind(m.rig);
+        // Different bind lengths must never bridge a single ribbon.
+        if (key === 0) sword.path.length = 0;
+        if (m.smear) m.smear.path.length = 0;
+        m.lastTime = time;
       }
       for (const geometry of retired) geometry.dispose();
     }
@@ -391,7 +408,9 @@ export function modelStage(
     m.stance = p;
   }
   function socket(b: Rig["foot"] | Rig["tip"]): Socket {
-    b.getWorldPosition(point);
+    return projectSocket(b.getWorldPosition(point));
+  }
+  function projectSocket(point: Vector3): Socket {
     return {
       x: point.x,
       y: point.z * pitch - point.y * rise,
@@ -679,10 +698,16 @@ export function modelStage(
       slash = f.cut >= -0.125 && f.cut < 0.35;
     // The scene supplies the jump as a half sine. Retain its target
     // height, holding the travelling root together with the sword arm.
-    const flight = cutFlightTime(f.cut);
+    const flight = cutFlightTime(f.cut, f.combo === 3 || f.riposte);
     if (flight !== f.cut && f.y < 0 && !dash && !f.spell && !f.block) {
       const height = sin((PI * flight) / 0.255) / sin((PI * f.cut) / 0.255);
-      f = { ...f, y: f.y * height };
+      const follow = (age: number) =>
+        ease(age / 0.05) * (1 - ease((age - 0.1) / 0.18));
+      f = {
+        ...f,
+        x: f.x + 0.17 * (follow(flight) - follow(f.cut)),
+        y: f.y * height,
+      };
     }
     // Let the knee finish unloading after the block indicator clears.
     if (f.block) {
@@ -775,7 +800,7 @@ export function modelStage(
       f.stagger >= 0.135 &&
       // Finish the ink before the blade doubles back towards the body.
       f.cut >= -0.018 &&
-      f.cut < (f.combo === 2 ? 0.091 : 0.068);
+      f.cut <= 0.036 + exposureTime;
     const salute =
       f.victory !== undefined && f.victory > 0.521 && f.victory < 0.712;
     const kind = dash
@@ -790,35 +815,67 @@ export function modelStage(
     drawing =
       !reduced &&
       !menu &&
-      (dash ? f.dash >= 0.056 && f.dash <= 0.246 : cutting || salute);
+      (dash
+        ? f.dash >= 0.056 - exposureTime && f.dash <= 0.246
+        : cutting || salute);
     // A two-frame cut can turn through its entire crest between displays.
-    // Sample the actual joints at 240 Hz before placing the live rig. Only
+    // Sample the actual joints before placing the live rig. Only
     // the final pose enters the scene, lighting, cloth and gameplay sockets.
     const dt = time - m.lastTime;
     if (
       drawing &&
-      cutting &&
-      !dash &&
+      (dash || cutting) &&
       !salute &&
       m.stance &&
-      dt > 1 / 240 &&
+      dt > 0 &&
       dt <= 0.08
     ) {
       const r = m.rig;
       const x = r.root.position.x,
         y = r.root.position.y;
-      const steps = Math.ceil(dt * 240 - 1e-6);
-      for (let i = 1; i < steps; i++) {
-        const fwd = i / steps;
-        const ago = (1 - fwd) * dt;
-        const cut = f.cut - ago;
-        if (cut < -0.018 || cut > 0.056) continue;
-        r.root.position.x = mix(x, f.x, fwd);
-        r.root.position.y = mix(y, (-f.y + pitch * 0.57) / rise, fwd);
+      // End the interval exactly on the apex even when a display step
+      // straddles it. Never feed the return swing into the ribbon.
+      const age = dash ? f.dash : f.cut;
+      const start = max(age - dt, dash ? 0.056 - exposureTime : -0.018);
+      const end = min(age, dash ? 0.246 : 0.036);
+      // The final wrist turn covers most of the arc in 16 ms. Double
+      // density there and keep the longer dash pass at 240 Hz.
+      const hz = !dash && end > 0.02 ? 480 : 240;
+      // Split the dash at launch so both the wrist release and the
+      // travelling cut share the same exact steel position.
+      const apex = dash && start < 0.056 ? min(end, 0.056) : end;
+      const before = Math.ceil((apex - start) * hz - 1e-7);
+      const after = Math.ceil((end - apex) * hz - 1e-7);
+      const previousScale = r.root.scale.y;
+      for (let i = 1; i <= before + after; i++) {
+        if (i === before + after && end === age) break;
+        const at =
+          i <= before
+            ? mix(start, apex, i / before)
+            : mix(apex, end, (i - before) / after);
+        const ago = age - at;
+        const fwd = 1 - ago / dt;
+        const cut = dash ? f.cut - ago : at;
+        // On an airborne cut the root also stops at contact. Interpolate
+        // up to that instant instead of spreading the jump over the hold.
+        const travel =
+          !dash && f.y < 0 ? (at - age + dt) / (end - age + dt) : fwd;
+        r.root.scale.setScalar(mix(previousScale, size / r.height, fwd));
+        if (dash && start < 0.056 && end >= 0.056) {
+          const push = clamp((at - 0.056) / max(1e-7, end - 0.056));
+          const load = clamp((at - start) / (0.056 - start));
+          r.root.position.x = x * (1 - load) + f.x * push;
+          r.root.position.y = (pitch * 0.57 - f.y * push) / rise;
+        } else {
+          r.root.position.x = mix(x, f.x, travel);
+          r.root.position.y = mix(y, (-f.y + pitch * 0.57) / rise, travel);
+        }
         const sample = heroStance(
           {
             ...f,
             cut,
+            dash: dash ? at : -1,
+            lowPass: !!duel,
             x: r.root.position.x,
             y: pitch * 0.57 - rise * r.root.position.y,
           },
@@ -828,15 +885,7 @@ export function modelStage(
         );
         r.root.rotation.y = sample.yaw;
         applyStance(r, sample, time - ago, cutPitch);
-        record(
-          sword,
-          kind,
-          time - f.cut,
-          socket(r.tip),
-          socket(r.hand),
-          f.fury,
-          time - ago,
-        );
+        record(sword, kind, time - age, r, f.fury, time - ago);
       }
     }
     damp(
@@ -881,16 +930,16 @@ export function modelStage(
     );
     const tip = socket(m.rig.tip);
     const hand = socket(m.rig.hand);
-    if (drawing) {
+    if (drawing && (dash || salute || f.cut <= 0.036)) {
       record(
         sword,
         kind,
         time - (dash ? f.dash : salute ? f.victory! : f.cut),
-        tip,
-        hand,
+        m.rig,
         f.fury,
       );
-    } else if (menu || f.block || f.stagger < 0.135) sword.path.length = 0;
+    } else if (menu || f.block || f.spell || f.stagger < 0.135)
+      sword.path.length = 0;
     const pull = m.shader.uniforms.scarfPull.value;
     const prev = sword.path.at(-2),
       head = sword.path.at(-1);
@@ -903,7 +952,12 @@ export function modelStage(
         .clampLength(0, 0.059 * size)
         .multiplyScalar(sword.peak * exp(-42 * (time - head.t)));
     } else pull.set(0, 0);
-    return { tip, hand, palm: socket(m.rig.offHand) };
+    return {
+      tip,
+      hand,
+      palm: socket(m.rig.offHand),
+      bladeSamples: bladeSamples(),
+    };
   }
   // Solve in chest space after the final bow rotation. Leave space for
   // the curled fingertips between the wrist and the nock.
@@ -950,8 +1004,7 @@ export function modelStage(
     kind: "slam" | "odachi",
   ) {
     const dt = time - m.lastTime;
-    if (!m.stance || dt <= 1 / 240 || dt > 0.08 || age < -0.085 || age > dt)
-      return;
+    if (!m.stance || dt <= 0 || dt > 0.08 || age < -0.085 || age >= dt) return;
     const { e, p, time: clock } = motion;
     const r = m.rig;
     const x0 = r.root.position.x;
@@ -960,12 +1013,14 @@ export function modelStage(
     const source = kind === "slam" && e.move !== move.slam ? motion.prev : e;
     if (!source) return;
     const trail = (m.smear ??= newSmear());
-    const steps = Math.ceil(dt * 240 - 1e-6);
-    for (let i = 1; i < steps; i++) {
-      const f = i / steps;
-      const ago = (1 - f) * dt;
-      const t = age - ago;
-      if (t < -0.085 || t >= 0) continue;
+    const start = max(age - dt, -0.085);
+    const end = min(age, 0);
+    const steps = Math.ceil((end - start) * 240 - 1e-7);
+    for (let i = 1; i <= steps; i++) {
+      if (i === steps && end === age) break;
+      const t = i === steps ? end : mix(start, end, i / steps);
+      const ago = age - t;
+      const f = 1 - ago / dt;
       const x = mix(x0, p.x, f);
       const height = mix(y0, y1, f);
       const tell =
@@ -976,22 +1031,14 @@ export function modelStage(
         ...motion,
         time: clock - ago,
         fraction: 0,
-        incoming: Infinity,
+        incoming: t === 0 ? 0 : Infinity,
         e: { ...source, tell },
         p: { ...p, x, y: pitch * r.root.position.z - rise * height },
       });
       r.root.position.set(x, height, r.root.position.z);
       r.root.rotation.y = -sample.yaw;
       applyStance(r, sample, clock - ago, cutPitch);
-      record(
-        trail,
-        kind,
-        time - age,
-        socket(r.tip),
-        socket(r.hand),
-        true,
-        time - ago,
-      );
+      record(trail, kind, time - age, r, true, time - ago);
     }
   }
   function foe(motion: MonsterFrame) {
@@ -1142,15 +1189,14 @@ export function modelStage(
       if (
         (cut || sickle || e.move === move.slam || chained) &&
         age >= (cut ? -0.08 : -0.085) &&
-        age <= 1 / fps
+        age <= (cut || slam ? 0 : 1 / fps)
       ) {
         const trail = (m.smear ??= newSmear());
         record(
           trail,
           cut ? "odachi" : sickle ? "sickle" : "slam",
           time - age,
-          tip,
-          socket(m.rig.hand),
+          m.rig,
           true,
         );
       }
@@ -1245,15 +1291,32 @@ export function modelStage(
       mark.target === -2,
     );
   }
+  // Only samples emitted this frame are live. The fading projected ink
+  // may outlast them for two frames, without re-exposing stale positions.
+  function bladeSamples(id = -1): readonly BladeSample[] {
+    let trail: Smear | undefined;
+    if (id === -1) trail = sword;
+    else {
+      for (const pool of models.values()) {
+        trail = pool.find((m) => m.id === id && m.seen === frame)?.smear;
+        if (trail) break;
+      }
+    }
+    return (
+      trail?.path.filter((s) => s.frame === frame).map((s) => s.world) ?? []
+    );
+  }
   function record(
     smear: Smear,
     kind: Sweep,
     start: number,
-    tip: Socket,
-    hand: Socket,
+    rig: Rig,
     crimson: boolean,
     at = time,
   ) {
+    const world = sampleBlade(rig, at);
+    const tip = projectSocket(world.tip);
+    const hand = projectSocket(world.base);
     const path = smear.path;
     const last = path.at(-1);
     if (
@@ -1287,16 +1350,14 @@ export function modelStage(
         smear.exposure ??= { at: time, frame };
       // Keep velocity available for the scarf after the ink expires.
       const threshold = kind === "salute" ? 2 : kind === "rising" ? 3 : 5;
-      const braking =
-        (kind === "spin" || kind === "kesa") &&
-        prev.t - start >= 0.036 &&
-        tip.x < prev.x;
       smear.peak = max(
-        braking ? 0 : clamp((speed - threshold) / (threshold * 1.7)),
-        smear.peak * exp((braking ? -80 : -27) * (at - prev.t)),
+        clamp((speed - threshold) / (threshold * 1.7)),
+        smear.peak * exp(-27 * (at - prev.t)),
       );
     }
     path.push({
+      frame,
+      world,
       ...tip,
       u: hand.x,
       v: hand.y,
@@ -1602,6 +1663,7 @@ export function modelStage(
     begin,
     hero,
     foe,
+    bladeSamples,
     defeated,
     flush,
     title,

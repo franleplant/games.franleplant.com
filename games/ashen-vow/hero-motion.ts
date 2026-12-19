@@ -276,13 +276,14 @@ export function spellPose(kind: number, age: number) {
 const contact = 0.036;
 const releaseHold = contact + snap;
 
-// Boss contacts round up to a simulation tick. Keep the two-frame
-// extension until the return lands, then rejoin the normal recovery.
+// Boss contacts round up to a simulation tick. Only extend the four-frame
+// counter drawing if the travelling return would land after it clears.
+const heavyHold = contact + 4 / 60;
 export function riposteTime(age: number, impact: number) {
-  const delay = min(0.085, max(0, impact + 1 / 60 - releaseHold));
-  if (age <= releaseHold || !delay) return age;
-  const end = releaseHold + delay;
-  if (age <= end) return releaseHold;
+  const delay = min(0.055, max(0, impact + 1 / 60 - heavyHold));
+  if (age <= heavyHold || !delay) return age;
+  const end = heavyHold + delay;
+  if (age <= end) return heavyHold;
   return age - delay * (1 - smooth((age - end) / (0.24 - end)));
 }
 // Expose the first part of each drawing, then traverse the breakdown.
@@ -300,22 +301,37 @@ export function releaseCurve(fraction: number) {
   return f * (0.32 + 0.68 * f);
 }
 
-export function checkedTime(age: number, hit: number, resume: number) {
+export function checkedTime(
+  age: number,
+  hit: number,
+  resume: number,
+  duration = snap,
+) {
   if (age <= hit || age >= resume) return age;
-  const hold = hit + snap;
+  const hold = hit + duration;
   if (age <= hold) return hit;
-  return age - snap * (1 - smooth((age - hold) / (resume - hold)));
+  return age - duration * (1 - smooth((age - hold) / (resume - hold)));
 }
-// Hold the airborne pose too. Pay back the two frames on the ascent,
-// reaching the existing apex and landing on the simulation clock.
-export function cutFlightTime(age: number) {
-  return checkedTime(age, contact, 0.1275);
+// Keep the root and tucked legs on the same drawing. Allow the heavy
+// ascent more time to catch up, preserving the landing at 255 ms.
+export function cutFlightTime(age: number, heavy = false) {
+  return heavy
+    ? checkedTime(age, contact, 0.185, heavyHold - contact)
+    : checkedTime(age, contact, 0.1275);
 }
 
 // The damage socket is fixed at 36 ms. Start the hip turn before the
 // two-frame wrist release, leaving time for a planted hold and a slow catch.
-export function swordPhase(age: number, fury = false, spin = false) {
-  const t = age + max(0, age - releaseHold) * (fury ? 0.43 : 0);
+export function swordPhase(
+  age: number,
+  fury = false,
+  spin = false,
+  counter = false,
+) {
+  // Insert two more drawings before haste, paying them back entirely in
+  // follow-through. No input, damage, or combo clock reads this time.
+  const pose = spin || counter ? checkedTime(age, releaseHold, 0.19) : age;
+  const t = pose + max(0, pose - releaseHold) * (fury ? 0.43 : 0);
   const release = contact - snap;
   const coil = spin ? 0.15 : 0.21;
   const load = spin ? -0.091 : -0.066;
@@ -337,7 +353,7 @@ export function swordPhase(age: number, fury = false, spin = false) {
   }
   // The edge runs ahead of the weight. Brake first at the elbow, then
   // let the hips settle over the front foot before rising into guard.
-  // All three contacts check for two frames before the follow-through.
+  // The light cut's two-frame check is shared by all three lines.
   if (t < releaseHold) return 0.42;
   const carry = spin ? 0.13 : 0.116;
   if (t < carry) {

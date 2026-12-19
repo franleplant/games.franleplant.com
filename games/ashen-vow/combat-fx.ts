@@ -1,3 +1,7 @@
+import { CatmullRomCurve3, Quaternion, Vector3 } from "three";
+import type { BladeSample } from "./model-stage.ts";
+import type { Rig } from "./model-kit.ts";
+import { pitch, rise } from "./stage.ts";
 import type { keeperSprites } from "./keeper-cels.ts";
 import { fx, move, type Enemy, type Effect } from "./sim.ts";
 
@@ -216,120 +220,215 @@ type Stroke =
   | "counter"
   | "odachi"
   | "slam";
-type Socket = { x: number; y: number };
-
-// Signed depth mirrors the rising return and the keepers' leftward cuts.
-const sweepDepth: Record<Stroke, number> = {
-  kesa: -1.08,
-  rising: 1.08,
-  spin: -1.34,
-  dash: -0.58,
-  counter: -1.08,
-  odachi: 0.92,
-  slam: 1.34,
+const katana = { dye: "#1361c9", hot: "#57eaff", width: 0.3 };
+const cleave = { dye: "#bf2436", hot: "#ff7721", width: 0.52 };
+const strokes = {
+  kesa: katana,
+  rising: katana,
+  spin: cleave,
+  counter: { dye: "#bc062e", hot: "#ffc126", width: 0.39 },
+  dash: { dye: "#e12335", hot: "#ffbd47", width: 0.18 },
+  odachi: { dye: "#d1220b", hot: "#ff9b16", width: 0.49 },
+  slam: { dye: "#820c29", hot: "#ff4152", width: 0.43 },
 };
 
-// Local X runs from grip to point. Keep one continuous cutting edge,
-// carving the weapon-specific silhouette out of the trailing side.
-function crescentBrush(c: Gfx) {
-  const sweep = "M.035 .018 C.65 1.07 1.67 .95 1 0";
-  const arc = new Path2D(sweep + " C.86 .37 .43 .64 .035 .018Z");
-  const tongues = new Path2D(
-    sweep +
-      " Q.88 .24 .64 .21 L.78 .29 Q.56 .35 .32 .2 L.45 .32 Q.2 .29 .035 .018Z",
-  );
-  const club = new Path2D(
-    sweep + " L.75 .22 L.79 .12 L.54 .31 L.58 .22 L.35 .31Z",
-  );
-  const flare = new Path2D(sweep + " C1.24 .67 .55 .89 .035 .018Z");
-  const edge = new Path2D(sweep + " C1.49 .89 .63 1.04 .035 .018Z");
-  // The detached cuts leave open sky between the bristles.
-  const split = new Path2D(
-    "M.17 .36 Q.35 .67 .75 .82 Q.36 .74 .17 .36Z M.69 .9 Q1.02 .9 1.2 .75 Q1.06 .94 .69 .9Z",
-  );
-  const katana = { body: arc, dye: "#0876c7", hot: "#24eaff" };
-  const riposte = { body: arc, dye: "#ed093d", hot: "#ffbe09" };
-  const strokes = {
-    kesa: katana,
-    rising: katana,
-    spin: katana,
-    counter: riposte,
-    dash: riposte,
-    odachi: { body: tongues, dye: "#ff4807", hot: "#ffac08" },
-    slam: { body: club, dye: "#850626", hot: "#ed1934" },
-  };
-  function fill(path: Path2D, color: string) {
-    c.fillStyle = color;
-    c.fill(path);
-  }
-  return (kind: Stroke, span: number, depth: number) => {
-    const { body, dye, hot } = strokes[kind];
-    c.save();
-    c.scale(span, depth);
-    c.translate(-1, 0);
-    // Give the rim a pixel floor even on a foreshortened blade.
-    const view = c.getTransform();
-    const pixels = max(
-      1,
-      min(Math.hypot(view.a, view.b), Math.hypot(view.c, view.d)),
-    );
-    c.lineJoin = "round";
-    c.strokeStyle = "#170d25";
-    c.lineWidth = max(0.021, 1.7 / pixels);
-    c.stroke(split);
-    fill(split, dye);
-    c.lineWidth = max(0.044, 3.2 / pixels);
-    c.stroke(body);
-    fill(body, dye);
-    fill(flare, hot);
-    fill(edge, "#fffff4");
-    c.restore();
-  };
-}
+type BladePose = { base: Vector3; axis: Vector3; length: number; t: number };
 
-// One exposure per weapon, independent of how many targets it crosses.
+// Store the rigid blade in road space. Rotation between observed poses
+// keeps the tip on its arc even if a whole release spans one display tick.
 export function releaseSmear(c: Gfx) {
-  const paint = crescentBrush(c);
-  let last = -Infinity;
-  let frames = 0;
-  return (
+  const poses: BladePose[] = [];
+  const rotation = new Quaternion(),
+    turn = new Quaternion();
+  const guards = new CatmullRomCurve3(),
+    directions = new CatmullRomCurve3();
+  const base = new Vector3(),
+    blade = new Vector3();
+  const steps = 48;
+  const strip = Array.from({ length: steps + 1 }, () => ({
+    x: 0,
+    y: 0,
+    dx: 0,
+    dy: 0,
+    distance: 0,
+  }));
+  let owner: Rig | undefined;
+  let peakFrame: number | undefined;
+  let lastApex = -Infinity,
+    lastTime = -Infinity,
+    lastScroll = 0;
+  function record(origin: Vector3, tip: Vector3, t: number, scroll: number) {
+    if (t <= (poses.at(-1)?.t ?? -Infinity) + 1e-7) return;
+    const axis = new Vector3().subVectors(tip, origin);
+    const length = axis.length();
+    if (length < 0.04) return;
+    const base = origin.clone();
+    base.x += scroll;
+    poses.push({ base, axis: axis.normalize(), length, t });
+  }
+  function reset() {
+    poses.length = 0;
+    owner = undefined;
+    peakFrame = undefined;
+  }
+  function draw(
+    rig: Rig | undefined,
     kind: Stroke,
     time: number,
+    // Signed seconds from the posed cutting apex, independent of damage delay.
     age: number,
-    tip: Socket,
-    hand: Socket,
-  ) => {
-    if (age < 0 || age >= debrisDelay) return;
-    const start = time - age;
-    if (Math.abs(start - last) > 0.001) {
-      last = start;
-      frames = 0;
+    scroll: number,
+    samples: readonly BladeSample[] = [],
+  ) {
+    const keeper = kind === "odachi" || kind === "slam";
+    const duration = keeper ? 3 / 60 : 2 / 60;
+    const end = kind === "slam" ? 1 / 60 : 2 / 60;
+    if (age < -duration - 0.042 || age >= end) return reset();
+    const apex = time - age;
+    if (
+      owner !== rig ||
+      time < lastTime ||
+      time - lastTime > 0.08 ||
+      Math.abs(apex - lastApex) > 0.002
+    )
+      reset();
+    const continuous = poses.length > 0 && time > lastTime;
+    owner = rig;
+    lastApex = apex;
+    // The hero supplies post-IK subframes, including an exact apex sample
+    // when a display interval straddles contact. Never mutate shared poses.
+    for (const { base, tip, t } of samples) {
+      if (t > apex + 1e-7 || t > time + 1e-7) continue;
+      const f = continuous ? clamp((t - lastTime) / (time - lastTime)) : 1;
+      record(base, tip, min(t, apex), mix(lastScroll, scroll, f));
     }
-    if (++frames > 3) return;
-    const u = age / debrisDelay;
-    const dx = tip.x - hand.x,
-      dy = tip.y - hand.y;
-    const span = Math.hypot(dx, dy);
-    if (span < 0.06) return;
-    const depth =
-      min(1.32, span) *
-      sweepDepth[kind] *
-      (0.88 + 0.24 * ease(u * 3) - 0.35 * u * u);
+    // Keepers expose the live rig. Freeze the first held pose and exclude
+    // all further motion once the blade has reached the cutting apex.
+    const at = min(time, apex);
+    if (rig && at > (poses.at(-1)?.t ?? -Infinity) + 1e-7)
+      record(
+        rig.weapon.getWorldPosition(base),
+        rig.tip.getWorldPosition(blade),
+        at,
+        scroll,
+      );
+    lastTime = time;
+    lastScroll = scroll;
+    const start = apex - duration;
+    while (poses.length > 1 && poses[1].t <= start) poses.shift();
+    if (poses.length < 2 || time <= start) return;
+    const from = max(start, poses[0].t),
+      to = poses.at(-1)!.t;
+    if (to <= from) return;
+    // Centripetal splines follow the measured lead and wrist through
+    // abrupt speed changes. Normalize the axis to preserve blade length.
+    if (poses.length > 2) {
+      guards.points = poses.map((p) => p.base);
+      directions.points = poses.map((p) => p.axis);
+    } else {
+      rotation.setFromUnitVectors(poses[0].axis, poses[1].axis);
+    }
+    let j = 0,
+      travel = 0;
+    for (let i = 0; i <= steps; i++) {
+      const t = mix(from, to, i / steps);
+      while (j < poses.length - 2 && poses[j + 1].t < t) j++;
+      const a = poses[j],
+        b = poses[j + 1];
+      const u = clamp((t - a.t) / (b.t - a.t));
+      if (poses.length > 2) {
+        const f = (j + u) / (poses.length - 1);
+        guards.getPoint(f, base);
+        directions.getPoint(f, blade).normalize();
+      } else {
+        base.lerpVectors(a.base, b.base, u);
+        blade.copy(a.axis).applyQuaternion(turn.identity().slerp(rotation, u));
+      }
+      blade.multiplyScalar(mix(a.length, b.length, u));
+      const p = strip[i];
+      p.dx = -blade.x;
+      p.dy = blade.y * rise - blade.z * pitch;
+      p.x = base.x - scroll - p.dx;
+      p.y = base.z * pitch - base.y * rise - p.dy;
+      if (i) {
+        const prev = strip[i - 1];
+        travel += Math.hypot(p.x - prev.x, p.y - prev.y);
+      }
+      p.distance = travel;
+    }
+    if (travel < 0.025) return;
+    const { dye, hot, width } = strokes[kind];
+    // Trim the pickup before the wrist reverses. Parameterize pressure
+    // by distance so a nearly stationary tip cannot leave a blunt flag.
+    const span = min(travel, poses.at(-1)!.length * (width > 0.4 ? 2.1 : 1.7));
+    const strength = clamp(span / 0.32);
+    // A 30 Hz display can straddle the entire release. Show the sampled
+    // contact at full heat on that first frame, never extend the cutoff.
+    if (age >= -1e-7) peakFrame ??= time;
+    const peak =
+      time === peakFrame
+        ? 1
+        : 1 - clamp(Math.abs(age) / (age < 0 ? duration : end));
+    // Sweep both edges back toward the moving guard. The outer rail stays
+    // exactly on the tip. Cut separated bristles from the receding edge.
+    function band(
+      start: number,
+      end: number,
+      outer: number,
+      inner: number,
+      color: string,
+    ) {
+      const low = travel - span * (1 - start),
+        high = travel - span * (1 - end);
+      let first = 0,
+        last = steps;
+      while (first < steps && strip[first + 1].distance <= low) first++;
+      while (last > first && strip[last - 1].distance >= high) last--;
+      if (first === last) return;
+      c.beginPath();
+      for (let k = first; k <= 2 * last - first; k++) {
+        const i = k <= last ? k : 2 * last - k;
+        const p = strip[i],
+          u = clamp(1 - (travel - p.distance) / span);
+        const taper = u * u * (3 - 2 * u);
+        const cut = clamp(
+          min((u - start) * 10, end === 1 ? 1 : (end - u) * 11),
+        );
+        const d =
+          width *
+          strength *
+          taper *
+          (outer + (inner - outer) * (k <= last ? 0 : cut));
+        const x = p.x + p.dx * d,
+          y = p.y + p.dy * d;
+        if (k === first) c.moveTo(x, y);
+        else c.lineTo(x, y);
+      }
+      c.closePath();
+      c.fillStyle = color;
+      c.fill();
+    }
     c.save();
-    c.translate(tip.x, tip.y);
-    c.rotate(Math.atan2(dy, dx));
-    c.globalAlpha *= 1 - 0.38 * u * u;
-    paint(kind, span, depth);
+    c.globalAlpha *= strength * (age > 0 ? peak * peak : 0.48 + 0.52 * peak);
+    const ink = strokes[kind] === katana ? "#0b102b" : "#29071e";
+    band(0, 1, 0, 1, ink);
+    band(0.08, 0.77, 1.09, 1.29, ink);
+    band(0.18, 0.68, 1.12, 1.21, dye);
+    if (width > 0.4) band(0.33, 0.84, 1.38, 1.51, ink);
+    band(0.09, 1, 0.072, 0.92, dye);
+    band(0.25, 1, 0.11, 0.44 + 0.19 * peak, hot);
+    c.globalAlpha *= peak * peak;
+    band(0.41, 1, 0.14, 0.37, "#fffdea");
     c.restore();
-  };
+  }
+  return { draw, reset };
 }
 
 // Stone and shock rings start after the release drawing clears.
 export function rearImpact(c: Gfx) {
   const stones = stoneChips(c);
   return (m: Mark, age: number, x: number, y: number) => {
-    // The counter owns a single foreground edge at the wound. A second
-    // tip-following ribbon and debris fan would obscure its contact.
+    // The counter already has a foreground flash and sparks at the wound.
     if (m.kind === fx.riposte) return;
     const { weight, slam, sweep } = impactWeight(m);
     const f = aftermath(age, 0.24 + 0.18 * weight);
@@ -864,7 +963,6 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.restore();
   }
 
-  const counterCut = crescentBrush(c);
   function riposte(age: number, x: number, y: number, accent: boolean) {
     const f = age / 0.165;
     if (f >= 1) return;
@@ -875,12 +973,10 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     if (age < debrisDelay) {
       const u = age / debrisDelay;
       // Pin the cusp to the wound, including on delayed travelling hits.
-      const reach = min(0.89 + 0.21 * ease(u), max(0.43, x - 0.48));
-      counterCut(
-        "counter",
-        reduced ? 0.65 * reach : reach,
-        reduced ? -0.22 : -0.48 + 0.15 * u,
-      );
+      const reach = (reduced ? 0.19 : 0.35) * (1 - 0.58 * u);
+      filament(-reach, 0, 0.044, 0, -0.021, 0.078, "#a80a2d");
+      filament(-reach, 0, 0.044, 0, -0.021, 0.045, gold);
+      filament(-reach, 0, 0.044, 0, -0.021, 0.016, "#fffde6");
     }
     const sparks = aftermath(age, 0.165);
     if (!reduced && sparks >= 0) {

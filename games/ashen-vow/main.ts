@@ -37,6 +37,9 @@ import {
   medals,
   type Trial,
 } from "./trials.ts";
+import { measure } from "../../arcade/metrics.ts";
+
+const countPlay = measure("ashen-vow");
 
 const spells = [
   [
@@ -898,6 +901,7 @@ function apply(i: number) {
   notice("↑ " + name);
 }
 function resume() {
+  countPlay("start");
   while (auto.checked && s.bank && s.hp) apply(0);
   screen = "playing";
   panel.close();
@@ -989,6 +993,7 @@ function choose() {
   el("actions").querySelector("button")!.focus({ preventScroll: true });
 }
 function finishTrial(run: Trial) {
+  countPlay("finish");
   const won = !!run.victory;
   dialog(
     "result",
@@ -1002,6 +1007,7 @@ function finishTrial(run: Trial) {
   sound.chime(won);
 }
 function finish() {
+  countPlay("finish");
   const record = meters() > best;
   best = Math.max(best, meters());
   store();

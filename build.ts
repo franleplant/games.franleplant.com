@@ -24,6 +24,7 @@ const catalog = [daily, ...latest, ...more];
 const entries: Record<string, string> = {
   game: "src/main.ts",
   arcade: "arcade/main.ts",
+  privacy: "arcade/privacy.ts",
   ui: "src/ui.css",
   styles: "arcade/styles.css",
   guides: "arcade/guides.css",
@@ -58,6 +59,10 @@ function asset(name: string) {
   return file.text;
 }
 
+function inlineScript(name: string) {
+  return "<script>" + asset(name).replaceAll("</script", "<\\/script") + "</script>";
+}
+const privacy = inlineScript("privacy.js") + "\n";
 const fonts = ["@fontsource/barlow", "@fontsource/changa-one"];
 function credits(packages: string[]) {
   return packages.map((name) => read("node_modules/" + name + "/LICENSE")).join("\n");
@@ -74,12 +79,10 @@ function page(path: string, markup: string, css: string, script: string, game?: 
     writeFileSync(`${dirname(path)}/index.md`, markdown(game));
   }
   const html = markup
-    .replace("<!--style-->", () => metadata(catalog, game) + "\n<style>" + styles + "</style>")
-    .replace(
-      "<!--script-->",
-      () => "<script>" + asset(script).replaceAll("</script", "<\\/script") + "</script>",
-    );
+    .replace("<!--style-->", () => privacy + metadata(catalog, game) + "\n<style>" + styles + "</style>")
+    .replace("<!--script-->", () => inlineScript(script));
   const inputs = Object.keys(bundle.metafile.outputs[`dist/${script}`].inputs);
+  if (!inputs.includes("arcade/metrics.ts")) throw new Error(`Missing play counters for ${path}`);
   const usesThree = inputs.some((path) => path.includes("node_modules/three/"));
   const licenses = usesThree ? ["three", ...fonts] : fonts;
   writeFileSync(path, html + "\n<!--\n" + credits(licenses).replaceAll("--", "- -") + "\n-->");
@@ -157,7 +160,7 @@ writeFileSync("site/guides/styles.css", asset("guides.css") + "\n/*\n" + credits
 writeFileSync(
   "site/guides/index.html",
   read("arcade/guides.html")
-    .replace("<!--metadata-->", () => metadata(catalog, "guides"))
+    .replace("<!--metadata-->", () => privacy + metadata(catalog, "guides"))
     .replace("<!--index-->", () => guideIndex(catalog))
     .replace("<!--articles-->", () => catalog.map(guideArticle).join("\n")),
 );

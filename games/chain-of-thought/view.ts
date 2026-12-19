@@ -1,5 +1,6 @@
-import { entrance, matte, FinalCut } from "./cinema.ts";
+import { entrance, matte, FinalCut, DuelCamera } from "./cinema.ts";
 import { Arcs } from "./arcs.ts";
+import { SpiritFan } from "./foxfire.ts";
 import { Shadows, lightArmor } from "./lighting.ts";
 import { Ink } from "./impact.ts";
 import { Dragon } from "./dragon.ts";
@@ -19,6 +20,12 @@ const vec = new T.Vector3();
 const plane = new T.Plane(new T.Vector3(0, 1, 0));
 const ray = new T.Raycaster();
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Pivot on the way out of a dodge or slam without snapping the cloth or
+// turning the blade around in one frame. Combat always uses the actual aim.
+function pivot(from: number, to: number, dt: number) {
+  const arc = turn(from, to, 1) - from;
+  return from + clamp(arc, -dt * 25, dt * 25);
+}
 const scale = (u: Unit) =>
   u.kind === "god" || u.kind === "coil"
     ? 1.72
@@ -31,6 +38,8 @@ function actor(kind: Model["kind"], style = 0) {
   const rig = model(kind, style);
   const group = new T.Group();
   const surface = lightArmor(rig.root);
+  const spirit = kind === "duelist" ? new SpiritFan() : undefined;
+  if (spirit) group.add(spirit.root);
   const trail = kind === "duelist" ? new SwordTrail() : undefined;
   if (trail) trail.color.setHex(0xbc3aff);
   const light = glow(
@@ -40,7 +49,7 @@ function actor(kind: Model["kind"], style = 0) {
   );
   light.position.y = 0.12;
   group.add(rig.root, light);
-  return { rig, group, light, surface, trail, walk: 0, step: 0 };
+  return { rig, group, light, surface, trail, spirit, walk: 0, step: 0 };
 }
 type Spark = {
   x: number;
@@ -112,6 +121,7 @@ export class View {
   }
   ink = new Ink();
   finalCut = new FinalCut();
+  duel = new DuelCamera();
   opening = 1;
   close = 0;
   follow = new T.Vector3();
@@ -220,6 +230,8 @@ export class View {
     this.ink.reset();
     this.opening = 1;
     this.finalCut.time = 1;
+    this.finalCut.played = false;
+    this.duel = new DuelCamera();
     this.close = 0;
     this.hero.group.visible = true;
     this.follow.set(0, 1.03, 0);
@@ -272,11 +284,23 @@ export class View {
         return false;
       }
       const travel = dt * 5.7 * (1 - t);
+      a.spirit?.collapse(t);
       a.group.position.x += o.dx * travel;
       a.group.position.z += o.dz * travel;
       a.group.position.y = Math.sin(t * PI) * 0.31;
-      a.rig.root.rotation.x = -0.97 * t;
-      a.rig.root.rotation.z = t * 0.6;
+      if (a.rig.kind === "eye" || a.rig.kind === "god") {
+        a.rig.root.rotation.x = -0.97 * t;
+        a.rig.root.rotation.z = t * 0.6;
+      } else if (o.age > 0) {
+        pose(a.rig, {
+          step: 0,
+          time: o.age,
+          elapsed: dt,
+          wind: 0,
+          run: 0,
+          defeat: clamp(o.age / 0.29, 0, 1),
+        });
+      }
       a.light.material.opacity = 0.46 * (1 - t);
       a.surface.damage.value = Math.max(0, 1 - t * 3);
       a.surface.burn.value = t ** 1.34;
@@ -325,11 +349,13 @@ export class View {
   }
   emit(e: Effect) {
     const { kind, size, x, z } = e;
-    if (kind === "mark" || (kind === "spawn" && this.startCount === 0)) return;
+    if (kind === "mark" || kind === "leap" || (kind === "spawn" && this.startCount === 0)) return;
     this.ink.hit(e);
     const attack = kind === "impact" || kind === "kill" || kind === "armor";
     const pulse =
       kind === "parry" ||
+      kind === "clash" ||
+      kind === "slam" ||
       kind === "finisher" ||
       kind === "thunder" ||
       kind === "pulse" ||
@@ -337,17 +363,19 @@ export class View {
       kind === "reverse" ||
       kind === "breach" ||
       kind === "saved";
-    if (kind === "kill" || kind === "armor" || kind === "shatter") this.shards.scatter(x, z, size);
+    if (kind === "kill" || kind === "armor" || kind === "shatter" || kind === "slam")
+      this.shards.scatter(x, z, size);
     const spawn = kind === "spawn";
     const cyan = kind === "fire" || spawn;
     const col =
       kind === "parry" ||
+      kind === "clash" ||
       kind === "spark" ||
       kind === "guard" ||
       kind === "reverse" ||
       kind === "saved"
         ? 0xffe858
-        : kind === "shatter"
+        : kind === "shatter" || kind === "slam"
           ? 0xff3050
           : kind === "thunder" || kind === "charge" || kind === "roar"
             ? 0x42ffff
@@ -367,15 +395,16 @@ export class View {
       this.arcs.add(e, attack, pulse, attack ? armor[this.style].trim : col);
     if (attack || pulse || kind === "hurt") {
       this.flash.material.color.setHex(col);
-      this.flash.position.y = 1.24;
+      this.flash.position.y = kind === "parry" || kind === "clash" ? 1.5 : 1.24;
     }
+    const clash = kind === "clash" || kind === "parry";
     const n = attack ? 57 : pulse ? 123 : 22;
     for (let i = 0; i < n; i++) {
       const theta = Math.random() * PI * 2,
         v = (pulse ? 21 : spawn ? 1.6 : 10) * Math.random();
       this.sparks.push({
         x: x + (Math.random() - 0.5) * 0.9,
-        y: spawn ? 0.03 : 1,
+        y: spawn || kind === "slam" ? 0.03 : clash ? 1.5 : 1,
         z: z + (Math.random() - 0.5) * 0.8,
         vx: Math.cos(theta) * v,
         vy: (Math.random() - 0.27) * 10,
@@ -407,14 +436,17 @@ export class View {
     this.streak.setDrawRange(0, j / 3);
     this.streak.attributes.position.needsUpdate = true;
     this.streak.attributes.color.needsUpdate = true;
-    this.flash.material.opacity = this.impact;
+    this.flash.material.opacity = Math.min(0.62, this.impact * 0.57);
     this.impact = Math.max(0, this.impact - dt * 6);
   }
   draw(f: Fight, real: number, pointer?: Point, finish = 0) {
     const h = f.hero;
+    const clash = f.clash;
+    const contact = clash ? Math.min(1, clash.time / 0.052, (0.235 - clash.time) / 0.12) : 0;
     const dt = real * (f.hitstop > 0 ? 0.2 : f.focus ? 0.22 : 1);
     this.shadows.start();
     if (f.time === 0) this.startCount = f.serial;
+    if (f.fox && f.secondPhase) this.roof.eclipse(real, reduce);
     this.ink.tick(real);
     this.fx(dt);
     this.shards.update(dt);
@@ -460,6 +492,7 @@ export class View {
       this.aim.y + distance * Math.sin(angle) + (Math.random() - 0.5) * this.shake,
       this.aim.z + distance * Math.cos(angle) * Math.sqrt(1 - offset ** 2),
     );
+    if (f.fox && !reduce) this.duel.frame(this.camera, this.aim, f, real, contact, this.impact);
     if (finish) {
       const t = 1 - Math.pow(1 - clamp(finish / 0.73, 0, 1), 4);
       const orbit = -0.38 + Math.min(1.7, finish) * 0.235;
@@ -484,8 +517,10 @@ export class View {
     this.hero.group.position.set(h.x, 0, h.z);
     const to = -0.38 + Math.min(1.7, finish) * 0.235 - 0.54;
     const finishTurn = Math.atan2(Math.sin(to - h.face), Math.cos(to - h.face));
-    this.hero.group.rotation.y =
-      h.face + finishTurn * (1 - Math.pow(1 - clamp(finish / 0.83, 0, 1), 3));
+    const pivoting = f.fox && !clash && !f.dash?.id && !finish && real && f.time > 0;
+    this.hero.group.rotation.y = pivoting
+      ? pivot(this.hero.group.rotation.y, h.face, real)
+      : h.face + finishTurn * (1 - Math.pow(1 - clamp(finish / 0.83, 0, 1), 3));
     this.hero.light.material.opacity = h.inv > 0 ? 0.86 : 0.25;
     this.hero.surface.damage.value = clamp(h.hurt / 0.35, 0, 1);
     this.hero.surface.edge.value.copy(this.roof.rim.color);
@@ -516,6 +551,11 @@ export class View {
     }
     pose(this.hero.rig, {
       step: h.step,
+      elapsed: real,
+      combo: f.combo,
+      queued: f.buffered,
+      clash: contact,
+      vault: !!f.dash?.vault,
       time: clock,
       draw: Math.min(1, this.opening * 1.44),
       run: this.walk,
@@ -586,8 +626,15 @@ export class View {
       const { group, rig, light } = a;
       group.visible =
         this.opening > 0.695 || (this.opening >= 0.49 && (u === f.boss || u === f.rival));
-      group.position.set(u.x, 0, u.z);
-      group.rotation.y = u.face;
+      const bound = clash?.id === u.id;
+      group.position.set(u.x, f.fox?.height ?? 0, u.z);
+      if (bound && clash.time < 0.052) {
+        const weight = (1 - contact) ** 2;
+        group.position.x += (clash.from.x - u.x) * weight;
+        group.position.z += (clash.from.z - u.z) * weight;
+      }
+      group.rotation.y =
+        f.fox && !bound && real && u.age > 0 ? pivot(group.rotation.y, u.face, real) : u.face;
       group.scale.setScalar(scale(u));
       // Land at full size. The same fracture front used for a defeated
       // fighter runs in reverse as the next opponent materialises.
@@ -603,19 +650,31 @@ export class View {
       a.step = u.step;
       pose(rig, {
         step: u.step,
+        age: u.age,
+        elapsed: real,
+        clash: bound ? contact : 0,
+        leap: f.fox?.leap?.progress,
+        retreat: f.fox?.retreat?.progress,
         time: clock,
         run: a.walk,
         stunned: Math.min(1, u.stun * 5),
         direction: u.kind === "duelist" && (u.flurry + Number(u.wind > 0)) % 2 ? -1 : 1,
         blocking: u.kind === "duelist" && !u.stun && !u.wind && !u.swing ? 0.67 : 0,
         wind: u.breach !== undefined ? clamp(1 - u.breach, 0, 1) : u.wind ? 1 - u.wind * 0.87 : 0,
-        attack: u.swing > 0.147 ? 1 - (u.swing - 0.147) / 0.163 : 0,
+        attack: u.swing > 0.147 ? Math.max(0.001, 1 - (u.swing - 0.147) / 0.163) : 0,
         recovery: clamp(u.swing / 0.147, 0, 1),
         hit: u.hit / 0.32,
         broken: u.hp === 1,
         charged: f.secondPhase,
       });
-      if (a.trail && rig.hilt && rig.tip) a.trail.update(rig, dt, u.swing > 0.091 && !u.stun);
+      a.spirit?.update(f, u, real, reduce);
+      if (a.trail && rig.hilt && rig.tip)
+        a.trail.update(
+          rig,
+          dt,
+          (u.swing > 0.091 || (f.fox?.leap?.progress ?? 0) > 0.42 || (bound && contact < 0.95)) &&
+            !u.stun,
+        );
       if (group.visible && appear < 0.32) this.shadows.cast(rig, scale(u));
     }
     this.roof.render(
@@ -629,7 +688,7 @@ export class View {
     else if (this.finalCut.weight > 0.47) {
       // Leave the actor silhouettes and the travelling blade unobstructed.
       this.ctx.clearRect(0, 0, this.width, this.height);
-    } else if (finish) this.ctx.clearRect(0, 0, this.width, this.height);
+    } else if (finish || f.decided) this.ctx.clearRect(0, 0, this.width, this.height);
     else {
       drawWarnings(this, f, pointer);
       this.ink.draw(this, f, reduce);

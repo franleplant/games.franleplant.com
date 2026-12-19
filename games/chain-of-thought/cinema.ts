@@ -9,7 +9,12 @@ const smooth = (x: number) => {
 
 // A cut on the rising blade avoids whipping the controls around by 180°.
 // The simulation stays paused throughout the introduction.
-export function entrance(camera: T.PerspectiveCamera, aim: T.Vector3, f: Fight, progress: number) {
+export function entrance(
+  camera: T.PerspectiveCamera,
+  aim: T.Vector3,
+  f: Fight,
+  progress: number,
+) {
   const portrait = camera.aspect < 0.89;
   const h = f.hero;
   const t = progress;
@@ -19,7 +24,11 @@ export function entrance(camera: T.PerspectiveCamera, aim: T.Vector3, f: Fight, 
     const radius = portrait ? 4.27 - 0.95 * s : 3.33 - 1.06 * s;
     const rise = smooth(s * 1.32);
     const offset = portrait ? -0.12 - 0.19 * rise : -0.31;
-    aim.set(h.x + Math.cos(h.face) * offset, 1.84 + 0.178 * rise, h.z - Math.sin(h.face) * offset);
+    aim.set(
+      h.x + Math.cos(h.face) * offset,
+      1.84 + 0.178 * rise,
+      h.z - Math.sin(h.face) * offset,
+    );
     camera.position.set(
       h.x + Math.sin(yaw) * radius,
       1.22 + 0.55 * rise,
@@ -83,7 +92,8 @@ export class FinalCut {
     const r = f.rival,
       h = f.hero;
     if (
-      !this.played &&
+      (!this.played || !!f.fox) &&
+      this.time >= 0.7 &&
       r &&
       !f.run.endless &&
       !f.run.stage &&
@@ -119,5 +129,63 @@ export class FinalCut {
       z = center.z + Math.cos(yaw) * d;
     aim.lerp(center, this.weight);
     camera.position.lerp(pos.set(x, 2.61 + this.time, z), this.weight);
+  }
+}
+
+// A low tracking shot for the single opponent. Pull back with separation
+// and bias to one shoulder when the two fighters are directly in line.
+export class DuelCamera {
+  private center = new T.Vector3();
+  private range = 0;
+  private yaw = 0;
+  private direction = 1;
+  frame(
+    camera: T.PerspectiveCamera,
+    aim: T.Vector3,
+    f: Fight,
+    dt: number,
+    lock: number,
+    hit: number,
+  ) {
+    const h = f.hero,
+      r = f.rival;
+    const a = camera.aspect;
+    const narrow = 1 - smooth((a - 0.45) / 0.78);
+    const t = this.range ? 1 - Math.exp(-dt * 10.5) : 1;
+    if (r && !f.focus) {
+      const x = r.x - h.x,
+        z = r.z - h.z;
+      const gap = Math.hypot(x, z);
+      if (!f.fox?.leap && !f.dash && !f.clash) {
+        if (Math.abs(x) > 1.48 && !f.fox?.retreat) this.direction = Math.sign(x);
+        const target =
+          -this.direction *
+          Math.sign(z) *
+          Math.min(0.63, Math.atan2(Math.abs(z), Math.abs(x)) * 0.57);
+        const limit = dt * 1.72;
+        this.yaw += this.range ? clamp((target - this.yaw) * t, -limit, limit) : target;
+      }
+      const width = Math.abs(x * Math.cos(this.yaw) - z * Math.sin(this.yaw)) + 3.13;
+      const depth = Math.abs(x * Math.sin(this.yaw) + z * Math.cos(this.yaw));
+      const fit = (width * 0.56) / (a * Math.tan((camera.fov * Math.PI) / 360)) + depth * 0.49;
+      const arc = f.fox?.leap;
+      const space = arc
+        ? (1 - narrow * 0.69) * 5.72 * Math.sin(Math.PI * arc.progress) ** 0.54
+        : 0;
+      const range = Math.max(fit, 8.62 + narrow * 2.25 + gap * 0.74) + space;
+      this.range += (range - this.range) * (range > this.range ? Math.max(t, 0.34) : t * 0.7);
+      const lift = (f.fox?.height ?? 0) * 0.68;
+      this.center.lerp(pos.set((h.x + r.x) * 0.5, 1.26 + lift, (h.z + r.z) * 0.5), t);
+    }
+    if (!this.range) return;
+    aim.copy(this.center);
+    const pitch = 0.312 + narrow * 0.28;
+    const d = this.range - (0.77 * lock + 0.26 * hit) * (1 - narrow * 0.77);
+    const flat = d * Math.cos(pitch);
+    camera.position.set(
+      aim.x + Math.sin(this.yaw) * flat,
+      aim.y + Math.sin(pitch) * d,
+      aim.z + Math.cos(this.yaw) * flat,
+    );
   }
 }

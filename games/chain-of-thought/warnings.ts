@@ -1,4 +1,5 @@
 import { origin, radius } from "./memory.ts";
+import { slamRadius } from "./fox.ts";
 import type { View } from "./view.ts";
 import { type Fight, type Point, clamp } from "./combat.ts";
 
@@ -110,7 +111,10 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
                 ? "WAIT FOR WHITE"
                 : "RETURN TO RED"
               : "EVADE",
-          { x: clamp(hero.x, 65, w - 65), z: Math.min(h - 88, hero.z + px * 1.29 + 16) },
+          {
+            x: clamp(hero.x, 65, w - 65),
+            z: Math.min(h - 88, hero.z + px * 1.29 + 16),
+          },
           now ? "#fff6a6" : echo.sealed ? "#ff8899" : "#f5baff",
           14,
         );
@@ -147,7 +151,10 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         const loop = Array.from({ length: 49 }, (_, i) => {
           const a = (i * tau) / 48;
           return v.screen(
-            { x: ray.from.x + Math.sin(a) * ray.radius, z: ray.from.z + Math.cos(a) * ray.radius },
+            {
+              x: ray.from.x + Math.sin(a) * ray.radius,
+              z: ray.from.z + Math.cos(a) * ray.radius,
+            },
             0.08,
           );
         });
@@ -171,7 +178,13 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
           z = ray.to.z - ray.from.z,
           d = Math.hypot(x, z);
         const edge = (s: number, p: Point) =>
-          v.screen({ x: p.x + (s * ray.radius * z) / d, z: p.z - (s * ray.radius * x) / d }, 0.08);
+          v.screen(
+            {
+              x: p.x + (s * ray.radius * z) / d,
+              z: p.z - (s * ray.radius * x) / d,
+            },
+            0.08,
+          );
         const ribbon = [edge(1, ray.from), edge(1, ray.to), edge(-1, ray.to), edge(-1, ray.from)];
         line(ribbon, tint + "a1", 2);
         c.fillStyle = tint + (gold ? "77" : "36");
@@ -244,9 +257,68 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     c.fillStyle = color;
     c.fill();
   };
+  const facing = Math.atan2(v.camera.position.x - v.aim.x, v.camera.position.z - v.aim.z);
+  const leap = f.fox?.danger;
+  const parry = f.canParry;
+  if (leap) {
+    const at = leap.to;
+    const t = clamp(leap.progress / 0.89, 0, 1);
+    // All rings share the actual, fixed hit radius. The ivory brush catches
+    // the scarlet rim at the instant the descending blade touches down.
+    const floor = (a: number, scale: number) =>
+      v.screen(
+        {
+          x: at.x + Math.sin(a) * slamRadius * scale,
+          z: at.z + Math.cos(a) * slamRadius * scale,
+        },
+        0.05,
+      );
+    const disc = (scale: number) => {
+      c.beginPath();
+      for (let i = 0; i <= 52; i++) {
+        const p = floor((i * tau) / 52, scale);
+        c.lineTo(p.x, p.z);
+      }
+      c.closePath();
+    };
+    c.save();
+    if (t === 1) c.globalAlpha = clamp((1 - leap.progress) / 0.11, 0, 1);
+    disc(1);
+    c.fillStyle = "#df02273d";
+    c.fill();
+    c.strokeStyle = "#570116dc";
+    c.lineWidth = 6.5;
+    c.stroke();
+    c.strokeStyle = "#ff1939";
+    c.lineWidth = 3.4;
+    c.stroke();
+    for (let i = 0; i < 3; i++) {
+      const a = (i * tau) / 3 + t * 1.07;
+      groundArc(at, slamRadius, a, 2.12, "#ff132e99", 0.57);
+      groundArc(at, slamRadius * 0.985, a, 1.7, "#ff9284", 0.056);
+      groundArc(at, slamRadius * (0.24 + 0.76 * t), a + 0.22, 2.04, "#fff3d4", 0.078 + 0.044 * t);
+    }
+    // Staggered points of the crest lean inwards to frame the landing site.
+    c.fillStyle = "#ffe0bd";
+    c.beginPath();
+    for (let i = 0; i < 12; i++) {
+      const a = (i * tau) / 12 + facing;
+      const k = i % 3 ? 0.028 : 0.058;
+      const left = floor(a - k, 0.99),
+        tip = floor(a + 0.07, 0.99 - k * 3.1),
+        right = floor(a + k, 0.99);
+      c.moveTo(left.x, left.z);
+      c.lineTo(tip.x, tip.z);
+      c.lineTo(right.x, right.z);
+    }
+    c.fill();
+    c.restore();
+  }
   if (!f.dash) {
-    groundArc(f.hero, 0.91, -1.78, 3.78, f.hero.inv > 0 ? "#fff5ce" : "#ff4926", 0.097);
-    groundArc(f.hero, 1.005, -0.61, 2.44, "#ffaf71cc", 0.034);
+    const hue = parry ? "#ffdf58" : f.hero.inv > 0 ? "#fff5ce" : "#ff4926";
+    groundArc(f.hero, 0.93, facing - 1.81, 3.73, "#42120f9c", 0.135);
+    groundArc(f.hero, 0.91, facing - 1.78, 3.78, hue, parry ? 0.15 : 0.091);
+    groundArc(f.hero, 1.005, facing - 0.61, 2.44, parry ? "#fff8b8" : "#ffaf71cc", 0.032);
   }
   for (const u of f.units) {
     const p = v.center(u),
@@ -257,7 +329,10 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         core = v.screen(origin, 0.06);
       const tint = u.breach < 1.45 ? "#ff4552" : "#ffd675";
       const b = Math.min(0.93, radius / Math.max(0.001, Math.hypot(u.x, u.z)));
-      const end = { x: q.x + (core.x - q.x) * (1 - b), z: q.z + (core.z - q.z) * (1 - b) };
+      const end = {
+        x: q.x + (core.x - q.x) * (1 - b),
+        z: q.z + (core.z - q.z) * (1 - b),
+      };
       c.setLineDash([4, 9]);
       c.lineDashOffset = -f.time * 46;
       line([q, end], tint + "a8", 1.5);
@@ -268,7 +343,13 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       if (u.kind === "god" || u.kind === "eye") {
         for (const ray of f.volley(u)) {
           const sample = (d: number) =>
-            v.screen({ x: u.x + Math.sin(ray.angle) * d, z: u.z + Math.cos(ray.angle) * d }, 0.94);
+            v.screen(
+              {
+                x: u.x + Math.sin(ray.angle) * d,
+                z: u.z + Math.cos(ray.angle) * d,
+              },
+              0.94,
+            );
           const boss = u.kind === "god",
             inner = boss ? 1.32 : 0.29;
           const end = boss ? (ray.speed < 4 ? 2.68 : 3.75) : 13;
@@ -278,42 +359,69 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
           if (boss) line([sample(end - 0.21), sample(end)], "#fffabc", 3);
         }
       } else {
+        // Project the full painted lane onto the roof. A screen-space stroke
+        // would blanket the swords at a low angle and miss a foreshortened target.
         const length = f.reach(u);
-        const p = [
-          v.screen(u, 0.18),
+        const end = f.limit({
+          x: u.x + Math.sin(u.face) * length,
+          z: u.z + Math.cos(u.face) * length,
+        });
+        const dx = end.x - u.x,
+          dz = end.z - u.z;
+        const scale = f.bladeRadius(u) / Math.max(0.001, Math.hypot(dx, dz));
+        const point = (t: number, side = 0) =>
           v.screen(
-            f.limit({ x: u.x + Math.sin(u.face) * length, z: u.z + Math.cos(u.face) * length }),
-            0.18,
-          ),
-        ];
+            {
+              x: u.x + dx * t + dz * scale * side,
+              z: u.z + dz * t - dx * scale * side,
+            },
+            0.062,
+          );
         const ready = f.parryCooldown <= 0 && f.parryable(u);
-        const hue = ready ? "#ffc93d" : u.kind === "duelist" ? "#ff3d63" : "#47dfff";
-        const lane = c.createLinearGradient(p[0].x, p[0].z, p[1].x, p[1].z);
-        lane.addColorStop(0, hue + "07");
-        lane.addColorStop(0.39, hue + (ready ? "7d" : "50"));
-        lane.addColorStop(1, hue + "04");
+        const hue = ready ? "#ffcc36" : u.kind === "duelist" ? "#da91ff" : "#47dfff";
+        const from = point(0);
+        const to = point(1);
+        const lane = c.createLinearGradient(from.x, from.z, to.x, to.z);
+        lane.addColorStop(0, hue + "0b");
+        lane.addColorStop(0.37, hue + (ready ? "73" : "55"));
+        lane.addColorStop(1, hue + "13");
+        c.fillStyle = lane;
         c.beginPath();
-        c.moveTo(p[0].x, p[0].z);
-        c.lineTo(p[1].x, p[1].z);
-        c.strokeStyle = lane;
-        c.lineWidth = s * f.bladeRadius(u) * 1.68;
-        c.stroke();
-        line(p, ready ? "#ffe582" : "#ffe9dd9a", ready ? 3.2 : 1.55);
-        const end = clamp(1 - u.wind / 0.83, 0, 1);
-        const spot = { x: p[0].x + (p[1].x - p[0].x) * end, z: p[0].z + (p[1].z - p[0].z) * end };
-        line([p[0], spot], hue, ready ? 2 : 1.9);
+        const cap = (origin: number, sign: number) => {
+          for (let i = 0; i <= 12; i++) {
+            const a = (i * Math.PI) / 12;
+            const p = point(origin + sign * scale * Math.sin(a), sign * Math.cos(a));
+            c.lineTo(p.x, p.z);
+          }
+        };
+        cap(1, 1);
+        cap(0, -1);
+        c.fill();
+        const progress = clamp(1 - u.wind / 0.83, 0, 1);
+        for (const side of [1, -1]) {
+          line([point(0.05, side), point(1, side)], hue + "bd", 1.25);
+          line([point(0.15, side * 0.87), point(0.75, side * 0.97)], hue + "80", 1);
+          line(
+            [point(progress * 0.49, side), point(progress, side)],
+            ready ? "#ffef9d" : "#ffdad297",
+            2,
+          );
+        }
+        line([from, to], ready ? "#fff4c5" : hue + "e5", ready ? 2.7 : 1.6);
+        for (let i = 0; i < 2; i++) {
+          const front = 0.21 + progress * 0.72 - i * 0.113;
+          line(
+            [point(front - 0.082, 0.48), point(front), point(front - 0.082, -0.48)],
+            ready ? "#fff5c4" : "#ffd4bdad",
+            ready ? 2.6 : 1.7,
+          );
+        }
       }
       if (u.kind !== "god" && u.kind !== "duelist") ring(p, r, "#ff953a", 2, 1 - u.wind);
     }
     if (u.kind === "duelist" && u.stun) {
-      groundArc(
-        u,
-        1.16,
-        -1.17,
-        5.92 * Math.min(1, u.stun / (f.run.assist ? 2.35 : 1.8)),
-        "#ffd375",
-        0.102,
-      );
+      const window = f.run.assist ? 2.35 : f.fox ? (f.secondPhase ? 1.32 : 1.6) : 1.8;
+      groundArc(u, 1.16, facing - 1.17, 5.92 * Math.min(1, u.stun / window), "#ffd375", 0.102);
     }
     if (u.kind === "god" && f.shielded) {
       ring(p, r * 1.28, "#ff487ec2", 3);
@@ -411,45 +519,40 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     ring(p, r, "#b8ffff", r);
   }
   c.globalCompositeOperation = "source-over";
-  if (!f.dash && (f.boss || f.bolts.length || w < h)) {
+  if (!f.dash && !parry && (f.boss || f.bolts.length || w < h)) {
     const p = v.screen(f.hero, 2.91);
     const marker = [{ x: p.x - 7, z: p.z - 6 }, p, { x: p.x + 7, z: p.z - 6 }];
     line(marker, "#230e12", 6);
     line(marker, "#fff4cb", 2.9);
   }
-  if (f.canParry) {
+  if (parry) {
+    // Open at the sword hand and hat. The paired arcs are a readable cue
+    // even on a small screen or when the gold lane points into the camera.
+    const reach = clamp(Math.abs(px) * 0.94, 33, Math.min(w, h) * 0.152);
     c.save();
     c.translate(hero.x, hero.z);
-    c.rotate(-0.21);
-    c.shadowBlur = 14;
-    c.shadowColor = "#f6950f";
-    for (const a of [-1, 1]) {
-      const z = a * px * 1.05;
-      line(
-        [
-          { x: -px * 1.8, z: 0 },
-          { x: px * 1.8, z: 0 },
-        ],
-        "#ffc85366",
-        2.5,
-      );
-      line(
-        [
-          { x: 0, z },
-          { x: 0, z: z * 0.4 },
-        ],
-        "#fff5d1",
-        3,
-      );
+    c.rotate(-0.19);
+    const stroke = (a: number, sweep: number, radius: number, color: string, width: number) => {
+      c.beginPath();
+      c.arc(0, 0, radius, a, a + sweep);
+      c.strokeStyle = color;
+      c.lineWidth = width;
+      c.stroke();
+    };
+    for (let i = 0; i < 2; i++) {
+      c.rotate(Math.PI);
+      stroke(-0.99, 1.89, reach, "#8e4609b8", 6);
+      stroke(-0.99, 1.89, reach, "#ffda3f", 4);
+      stroke(-0.67, 1.59, reach * 1.105, "#fff3a9", 1.45);
+      c.fillStyle = "#fff9c2";
+      c.beginPath();
+      c.moveTo(reach * 0.78, 0);
+      c.lineTo(reach * 1.06, 5);
+      c.lineTo(reach * 1.48, 0);
+      c.lineTo(reach * 1.06, -5);
+      c.fill();
     }
-    ring({ x: 0, z: 0 }, px * 0.88, "#ffe14a", 4.3);
     c.restore();
-    label(
-      "PARRY",
-      { x: clamp(hero.x, 44, w - 44), z: clamp(hero.z - px * 2.04, 95, h - 116) },
-      "#ffe36c",
-      18,
-    );
   }
   c.restore();
 }

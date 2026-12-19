@@ -1,217 +1,351 @@
 import { gameAudio, gameOutput, releaseGameAudio } from "../../src/audio-session.ts";
-import type { Effect } from "./combat.ts";
+import type { Effect, Fight } from "./combat.ts";
+import { bank, sampleRate, type Sample } from "./sound-bank.ts";
 
-let ctx: AudioContext | undefined;
-let noise: AudioBuffer | undefined;
-let next = 0;
-let step = 0;
+const samples = new Map<Sample, AudioBuffer>();
+function buffer(ctx: AudioContext, name: Sample) {
+  let result = samples.get(name);
+  if (!result) {
+    const data = bank[name]().finish();
+    result = ctx.createBuffer(1, data.length, sampleRate);
+    result.getChannelData(0).set(data);
+    samples.set(name, result);
+  }
+  return result;
+}
+const position = (x: number) => Math.max(-0.58, Math.min(0.58, x * 0.085));
+const pitch = (semitones: number) => 2 ** (semitones / 12);
+const vary = () => 0.944 + Math.random() * 0.112;
+
+class Stage {
+  ctx: AudioContext;
+  action: GainNode;
+  score: GainNode;
+  air: BiquadFilterNode;
+  next = 0;
+  step = 0;
+  beat = 0;
+  hits = 0;
+  lastCut = -1;
+  dash?: Fight["dash"];
+  skipUntil = new Map<string, number>();
+  constructor(ctx: AudioContext) {
+    this.ctx = ctx;
+    const master = ctx.createDynamicsCompressor();
+    master.threshold.value = -10;
+    master.knee.value = 6;
+    master.ratio.value = 5;
+    master.attack.value = 0.002;
+    master.release.value = 0.105;
+    master.connect(gameOutput(ctx));
+    this.action = ctx.createGain();
+    this.action.connect(master);
+    this.score = ctx.createGain();
+    this.air = ctx.createBiquadFilter();
+    this.air.frequency.value = 9200;
+    this.air.Q.value = -4;
+    this.score.connect(this.air).connect(master);
+    // Short, asymmetric courtyard reflections. Each path has one tap and
+    // falls silent with its source, even if the game is paused mid-swing.
+    const send = ctx.createBiquadFilter();
+    send.frequency.value = 3650;
+    send.Q.value = -2;
+    this.action.connect(send);
+    this.air.connect(send);
+    for (const [seconds, pan, level] of [
+      [0.046, -0.63, 0.116],
+      [0.075, 0.67, 0.088],
+      [0.135, -0.29, 0.044],
+    ]) {
+      const delay = ctx.createDelay(0.2),
+        gain = ctx.createGain(),
+        side = ctx.createStereoPanner();
+      delay.delayTime.value = seconds;
+      side.pan.value = pan;
+      gain.gain.value = level;
+      send.connect(delay).connect(gain).connect(side).connect(master);
+    }
+  }
+  // Limit simultaneous effects of one kind. An area hit can kill ten units
+  // in one tick, and a single charge can produce several thunder events.
+  allow(name: string, gap: number) {
+    const t = this.ctx.currentTime;
+    if (t < (this.skipUntil.get(name) ?? -1)) return false;
+    this.skipUntil.set(name, t + gap);
+    return true;
+  }
+  duck(duration = 0.16) {
+    const t = this.ctx.currentTime,
+      g = this.score.gain;
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(0.29, t, 0.009);
+    g.setTargetAtTime(1, t + duration, 0.114);
+  }
+  play(name: Sample, level: number, rate = 1, pan = 0, delay = 0, musical = false, endPan = pan) {
+    const ctx = this.ctx;
+    const data = buffer(ctx, name);
+    const voice = ctx.createBufferSource(),
+      gain = ctx.createGain();
+    voice.buffer = data;
+    voice.playbackRate.value = rate;
+    gain.gain.value = level;
+    const when = ctx.currentTime + delay;
+    const bus = musical ? this.score : this.action;
+    voice.connect(gain);
+    if (pan || endPan) {
+      const p = ctx.createStereoPanner();
+      p.pan.setValueAtTime(pan, when);
+      if (endPan !== pan)
+        p.pan.linearRampToValueAtTime(endPan, when + (0.64 * data.duration) / rate);
+      gain.connect(p).connect(bus);
+    } else gain.connect(bus);
+    voice.start(when);
+  }
+}
+
+let mix: Stage | undefined;
 export function audio(enabled: boolean) {
   if (!enabled) {
-    ctx = undefined;
+    mix = undefined;
     releaseGameAudio();
     return;
   }
-  ctx = gameAudio();
-  if (ctx && !noise) {
-    noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-    const samples = noise.getChannelData(0);
-    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+  const ctx = gameAudio();
+  if (ctx && mix?.ctx !== ctx) mix = new Stage(ctx);
+}
+
+// Wind-up and impact follow the actual dash and hit events, even if a
+// cinematic slows the simulation in between them. A recoil vault has no edge.
+export function swordSwing(dash: Fight["dash"]) {
+  const m = mix;
+  if (!m || !dash?.id || dash.time === 0 || m.dash === dash) return;
+  m.dash = dash;
+  const length = Math.hypot(dash.to.x - dash.from.x, dash.to.z - dash.from.z);
+  const weight = Math.min(1, length / 7);
+  m.play(
+    "slash",
+    0.221 + 0.068 * weight,
+    (1.13 - 0.23 * weight) * vary(),
+    position(dash.from.x),
+    0,
+    false,
+    position(dash.to.x),
+  );
+}
+
+// Parry and reversal require different buttons. Keep their leading edges
+// distinct even on a mono speaker, with a dry high tick versus a rising pair.
+export function reverseCue(action: "parry" | "reverse" = "reverse") {
+  const m = mix;
+  if (!m || !m.allow(action + "Cue", 0.087)) return;
+  m.duck(0.09);
+  if (action === "parry") {
+    m.play("cue", 0.21);
+    m.play("click", 0.14, 1.3);
+  } else {
+    m.play("chime", 0.19, 1.12);
+    m.play("chime", 0.15, 1.68, 0, 0.055);
   }
 }
-function voice(input: AudioNode, start: number, duration: number, volume: number) {
-  if (!ctx) return;
-  const g = ctx.createGain();
-  g.gain.setValueAtTime(0, start);
-  g.gain.linearRampToValueAtTime(volume, start + 0.008);
-  g.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-  input.connect(g).connect(gameOutput(ctx));
-}
-function note(
-  hz: number,
-  end: number,
-  duration: number,
-  volume: number,
-  type: OscillatorType = "sine",
-  delay = 0,
-) {
-  if (!ctx) return;
-  const t = ctx.currentTime + delay;
-  const osc = ctx.createOscillator();
-  osc.type = type;
-  osc.frequency.setValueAtTime(hz, t);
-  osc.frequency.exponentialRampToValueAtTime(end, t + duration * 0.75);
-  voice(osc, t, duration, volume);
-  osc.start(t);
-  osc.stop(t + duration);
-}
-function noiseHit(hz: number, end: number, duration: number, volume: number, delay = 0) {
-  if (!ctx || !noise) return;
-  const t = ctx.currentTime + delay;
-  const n = ctx.createBufferSource(),
-    filter = ctx.createBiquadFilter();
-  n.buffer = noise;
-  filter.type = "bandpass";
-  filter.Q.value = 0.89;
-  filter.frequency.setValueAtTime(hz, t);
-  filter.frequency.exponentialRampToValueAtTime(end, t + duration * 0.69);
-  n.connect(filter);
-  voice(filter, t, duration, volume);
-  n.start(t);
-  n.stop(t + duration);
-}
-export function reverseCue() {
-  note(1760, 1760, 0.18, 0.081);
-  note(2637, 2637, 0.24, 0.056, "sine", 0.033);
-}
+
 export function sound(e: Effect) {
+  const m = mix;
+  if (!m) return;
+  const p = position(e.x),
+    v = vary();
   switch (e.kind) {
+    case "clash":
+      m.duck(0.08);
+      m.play("clash", 0.42, v * 1.08, p);
+      break;
+    case "leap":
+      m.duck(0.34);
+      m.play("warning", 0.39, 1, p);
+      m.play("stick", 0.27, 1.8, p);
+      m.play("stick", 0.27, 1.46, p, 0.104);
+      break;
+    case "slam":
+      m.duck(0.27);
+      m.play("drop", 0.5, 0.82, p);
+      m.play("crack", 0.36, 0.74, p, 0.012);
+      m.play("shards", 0.19, 0.76, p, 0.089);
+      break;
     case "parry":
-      noiseHit(830, 8800, 0.15, 0.44);
-      note(328, 58, 0.55, 0.25);
-      for (const h of [1260, 2496, 3768]) note(h * 1.09, h, 0.88, 0.102, "sine", 0.012);
-      note(616, 611, 1.29, 0.08, "triangle", 0.04);
+      m.duck(0.245);
+      m.play("parry", 0.51, v, p);
+      m.play("drum", 0.33, 1.25, p, 0.009);
+      m.play("shards", 0.18, 1.1, -p, 0.02);
       break;
     case "guard":
-      note(740, 342, 0.14, 0.062, "triangle");
-      noiseHit(4200, 520, 0.13, 0.16);
+      m.play("draw", 0.19, v, p);
+      m.play("click", 0.12, 0.68, p);
       break;
     case "finisher":
-      noiseHit(7200, 800, 0.42, 0.41);
-      note(176, 24, 0.78, 0.27);
-      note(2217, 1840, 0.64, 0.035, "triangle", 0.08);
+      m.duck(0.29);
+      m.skipUntil.set("contact", m.ctx.currentTime + 0.064);
+      m.play("cut", 0.45, 0.81, p);
+      m.play("drop", 0.375, 0.91, p, 0.011);
+      m.play("parry", 0.157, 0.76, p, 0.047);
+      m.play("shards", 0.211, 0.9, -p, 0.086);
       break;
-    case "spark":
-      note(784, 985, 0.25, 0.09, "triangle");
-      note(1175, 1175, 0.43, 0.049, "sine", 0.042);
+    case "mark":
+      if (m.allow("mark", 0.028)) {
+        const rate = pitch([0, 0, 2, 5, 7, 10, 12][e.size] ?? 0);
+        m.play("click", 0.108, rate, p);
+        if (e.angle) m.play("chime", 0.064, rate, p, 0.017);
+      }
       break;
-    case "roar":
-      noiseHit(71, 275, 1.38, 0.48);
-      note(56, 28, 1.91, 0.21, "triangle");
-      for (const x of [1, 1.02, 1.51]) note(102 * x, 46 * x, 1.48, 0.069, "sawtooth", 0.13);
-      break;
-    case "charge":
-      noiseHit(300, 3600, 0.81, 0.16);
-      note(161, 715, 0.76, 0.054, "triangle");
-      break;
-    case "thunder":
-      noiseHit(9300, 111, 0.73, 0.58);
-      noiseHit(450, 63, 0.94, 0.55, 0.061);
-      note(113, 25, 0.88, 0.28);
-      break;
-    case "mark": {
-      const pitch = [0, 440, 554, 659, 880, 987, 1318][e.size];
-      note(pitch * 1.1, pitch, 0.22, 0.078);
-      note(pitch * 2, pitch * 2, 0.12, 0.033);
-      if (e.angle) note(pitch * 1.5, pitch * 1.5, 0.4, 0.072, "triangle", 0.045);
-      break;
-    }
     case "kill":
     case "impact":
-    case "armor":
-      noiseHit(1400, 9800, 0.17, 0.48);
-      noiseHit(720, 132, 0.37, 0.41);
-      note(162, 29, 0.32, 0.38);
-      note(e.kind === "armor" ? 3065 : 1640, 957, 0.55, 0.049, "triangle");
-      note(6790, 2800, 0.39, 0.024);
+    case "armor": {
+      if (!m.allow("contact", 0.047)) return;
+      const heavy = e.size > 1.55;
+      if (e.kind === "armor") {
+        m.play("block", 0.39, v, p);
+        m.play("clash", 0.126, 0.8 * v, p, 0.011);
+        return;
+      }
+      if (m.ctx.currentTime - m.lastCut > 0.66) m.hits = 0;
+      m.lastCut = m.ctx.currentTime;
+      const rise = pitch(Math.min(m.hits++, 4) * 0.82);
+      const kill = e.kind === "kill";
+      m.play(kill ? "cut" : "hit", heavy ? 0.46 : 0.377, heavy ? 0.75 : v * rise, p);
+      if (kill) m.play("shards", 0.124, 0.94 * rise, p, 0.037);
+      if (heavy) m.play("drum", 0.285, 0.94, p, 0.01);
       break;
+    }
     case "pulse":
-      noiseHit(6000, 75, 0.99, 0.6);
-      note(294, 26, 1.6, 0.56);
-      note(88, 43, 0.87, 0.14, "sawtooth");
+      m.duck(0.25);
+      m.play("drop", 0.42, 0.78);
+      m.play("crack", 0.33, 0.9, p);
+      m.play("dash", 0.23, 0.57, -0.46, 0.027, false, 0.54);
       break;
     case "dodge":
-      noiseHit(500, 5400, 0.24, 0.25);
+      m.play("dash", 0.245, v, p);
       break;
     case "reverse":
-      noiseHit(500, 9200, 0.24, 0.38);
-      for (const [i, hz] of [293.66, 440, 587.33, 880].entries())
-        note(hz * 1.03, hz, 0.76, 0.11, "triangle", i * 0.045);
+      m.duck(0.18);
+      m.play("clash", 0.31, 0.74, p);
+      m.play("slash", 0.25, 0.68, p, 0.024, false, -p);
+      for (const [i, n] of [0, 5, 7, 12].entries())
+        m.play("harp", 0.122, pitch(n + 7), -p, 0.022 + i * 0.041);
+      break;
+    case "spark":
+      m.play("chime", 0.21, 1.48, p);
+      m.play("click", 0.139, 1.31, p);
+      break;
+    case "roar":
+      m.duck(0.35);
+      m.play("roar", 0.374, v, p);
+      m.play("drum", 0.271, 0.68, p);
+      break;
+    case "charge":
+      m.play("rising", 0.197, 1, p);
+      break;
+    case "thunder":
+      if (m.allow("thunder", 0.137)) {
+        m.play("crack", 0.36, 0.86 * v, p);
+        m.play("drop", 0.331, 0.79, p, 0.037);
+      }
       break;
     case "shatter":
-      note(168, 26, 1.7, 0.51);
-      noiseHit(5100, 260, 0.91, 0.61);
-      for (const [i, hz] of [110, 164.81, 220, 329.63].entries())
-        note(hz, hz * 0.87, 1.54, 0.052, "sawtooth", 0.13 * i);
+      if (m.allow("shatter", 0.22)) {
+        m.duck(0.31);
+        m.play("crack", 0.381, 0.76, p);
+        m.play("drop", 0.327, 0.77, p, 0.037);
+        m.play("shards", 0.265, 0.6, p, 0.013);
+        m.play("gong", 0.145, 0.69, 0, 0.123);
+      }
       break;
     case "rift":
-      note(185, 740, 0.88, 0.079, "triangle");
-      noiseHit(140, 3300, 0.86, 0.2);
+      m.play("rising", 0.16, 0.83, p);
+      m.play("chime", 0.11, 0.69, p);
       break;
     case "breach":
-      noiseHit(7600, 320, 0.66, 0.36);
-      note(659, 112, 0.7, 0.17, "triangle");
-      note(196, 62, 0.56, 0.23, "triangle", 0.085);
+      if (m.allow("breach", 0.12)) {
+        m.play("block", 0.234, 0.6, p);
+        m.play("warning", 0.216, 0.85, p);
+      }
       break;
     case "saved":
-      for (const [i, hz] of [1318.51, 1760, 2217.46].entries())
-        note(hz, hz, 1.25, 0.058, "sine", 0.11 + i * 0.094);
+      m.play("chime", 0.15, 1.5, p);
+      m.play("chime", 0.146, 2, p, 0.11);
       break;
     case "echo":
-      note(610, 110, 0.24, 0.031, "sawtooth");
+      if (m.allow("echo", 0.106)) m.play("echo", 0.146, v, p);
       break;
     case "fire":
-      note(900, 158, 0.31, 0.065, "triangle");
+      if (m.allow("fire", 0.08)) m.play("slash", e.size > 1 ? 0.23 : 0.121, 0.7 * v, p);
       break;
     case "hurt":
-      note(111, 32, 0.62, 0.19, "sawtooth");
-      noiseHit(412, 60, 0.48, 0.5);
+      m.duck(0.21);
+      m.play("hit", 0.39, 0.71, p);
+      m.play("drum", 0.32, 0.83, 0, 0.093);
       break;
     case "spawn":
-      note(220, 440, 0.26, 0.019);
+      if (m.allow("spawn", 0.32)) m.play("draw", 0.115, 0.63, p);
       break;
   }
 }
-export function gong(won: boolean) {
-  for (const [i, hz] of (won
-    ? [110, 220, 329.63, 440, 554.37, 880]
-    : [55, 82, 103.82, 220]
-  ).entries()) {
-    note(hz, hz * 0.992, 2.3, 0.14 / (1 + i * 0.46), "triangle", i * 0.068);
-  }
-  noiseHit(1200, 90, 0.88, 0.27);
+export function gong(won: boolean, lost = false) {
+  const m = mix;
+  if (!m) return;
+  m.play("gong", 0.29, lost ? 0.72 : 1);
+  m.play("drum", 0.276, won ? 1.09 : 0.8);
+  if (lost) {
+    m.play("drop", 0.31, 0.7, 0, 0.09);
+    m.play("harp", 0.193, 0.75, 0, 0.36);
+  } else if (won) {
+    for (const [i, n] of [0, 7, 12, 14, 19].entries())
+      m.play("harp", 0.245, pitch(n), i % 2 ? -0.21 : 0.21, 0.066 + i * 0.107);
+    m.play("chime", 0.163, 1.5, 0, 0.54);
+  } else m.play("draw", 0.172, 0.75, 0.21, 0.12);
 }
-// Each arena has its own pentatonic phrase.
+
+// D-based pentatonic fragments. The long rests leave the timing calls a
+// clear register. The live score strips back to skin and air during focus.
 const themes = [
-  [4, 6, 8, 9, 12, 9, 8, 6],
-  [6, 8, 12, 13.45, 12, 9, 8, 6],
-  [8, 12, 9, 6, 8, 6, 4, 6],
-  [4, 4.5, 6, 8, 9, 8, 6, 4.5],
-  [8, 9, 12, 16, 18, 16, 12, 9],
-  [12, 16, 18, 24, 18, 16, 12, 8],
+  [0, 7, 12, 10, 5, 2, 7, 0],
+  [12, 7, 2, 5, 7, 14, 12, 7],
+  [1, 5, 7, 12, 13, 7, 5, 1],
+  [0, 1, 5, 7, 8, 7, 5, 1],
+  [7, 12, 14, 17, 12, 7, 5, 0],
+  [12, 10, 5, 2, 0, 5, 7, 12],
 ];
 export function music(slow: boolean, boss: boolean, stage: number, phase: boolean) {
-  if (!ctx || ctx.currentTime + 0.07 < next) return;
-  if (next < ctx.currentTime) next = ctx.currentTime;
-  const delay = next - ctx.currentTime;
-  const s = step++ % 32;
+  const m = mix;
+  if (!m) return;
+  const now = m.ctx.currentTime;
+  if (now + 0.076 < m.next) return;
   const region = stage === -1 ? 5 : stage % 5;
-  if (region === 5 && s % 8 === 1) {
-    const pitch = [659.25, 587.33, 440, 392][Math.floor(s / 8)];
-    note(pitch, pitch, 1.8, 0.061, "sine", delay);
-    note(pitch * 2.012, pitch * 2, 0.84, 0.027, "triangle", delay + 0.065);
+  m.air.frequency.setTargetAtTime(slow ? 860 : 9200, now, 0.047);
+  const tempo = slow ? 74 : boss ? (phase ? 139 : 119) : 94 + 3 * region;
+  const beat = 15 / tempo;
+  if (m.next < now - 0.16) m.next = now;
+  while (m.next < now + 0.076) {
+    const t = Math.max(0, m.next - now);
+    const k = m.step++ % 64,
+      bar = Math.floor(k / 16),
+      s = k % 16;
+    const phrase = themes[region];
+    const hit = s === 0 || s === 10 || (boss && s === 6);
+    if (!k || k === 20 || k === 43) m.play("wind", 0.044, 0.9, k === 20 ? -0.35 : 0.35, t, true);
+    if (hit) {
+      m.play("drum", slow ? 0.119 : s === 0 ? 0.204 : 0.152, s === 0 ? 0.94 : 1.09, 0, t, true);
+      if (!s) m.play("harp", 0.144, pitch([0, -5, -7, -5][bar] - 12), 0.18, t, true);
+    }
+    if (!slow) {
+      if (s === 4 || s === 12 || (phase && s === 14))
+        m.play("stick", 0.114, vary(), -0.17, t, true);
+      if (boss && (s === 7 || s === 15)) m.play("click", 0.08, 0.72, 0.22, t, true);
+      if (s === 2 || s === 8) {
+        const n = phrase[bar * 2 + Number(s === 8)];
+        m.play("harp", 0.177, pitch(n), s === 8 ? 0.26 : -0.26, t, true);
+        if (s === 8 && bar % 2 === 1)
+          m.play("harp", 0.092, pitch(n + 7), -0.19, t + beat * 0.49, true);
+      }
+      if (!s && region === 5) m.play("chime", 0.079, pitch(phrase[bar] - 7), -0.14, t + 0.09, true);
+    }
+    m.next += beat;
   }
-  const base = [55, 55, 41.203, 48.999][Math.floor(s / 8)];
-  if (s % 8 === 0 || s % 8 === 3 || s % 8 === 6) {
-    note(148, 29, 0.28, slow ? 0.08 : 0.24, "sine", delay);
-    note(base, base, 0.56, 0.113, "triangle", delay);
-    if (s % 8 === 0) note(base, base * 0.992, 1.73, 0.041, "sawtooth", delay);
-  }
-  if (s % 8 === 4) noiseHit(2120, 137, 0.37, 0.1, delay);
-  if (!slow && s % 2 === 1) noiseHit(8800, 5400, 0.09, 0.045, delay);
-  if (!slow && (boss || s % 4 === 2)) {
-    const lead = base * themes[region][s % 8];
-    note(lead, lead, 0.22, 0.031, "triangle", delay);
-  }
-  if (s % 4 === 0) {
-    const bell = 55 * themes[region][Math.floor(s / 4)];
-    note(bell * 1.006, bell, 1.25, 0.057, "sine", delay);
-    note(2.011 * bell, bell * 2, 0.82, 0.037, "sine", delay);
-    note(2.99 * bell, bell * 3, 0.42, 0.013, "sine", delay);
-    if (boss) note(bell / 4, bell / 4, 1.05, 0.084, "triangle", delay);
-  }
-  if (phase && s % 4 === 2) {
-    noiseHit(980, 120, 0.36, 0.2, delay);
-    note(192, 47, 0.28, 0.21, "triangle", delay);
-  }
-  next += slow ? 0.31 : boss ? (phase ? 0.094 : 0.106) : 0.14 - 0.003 * region;
 }

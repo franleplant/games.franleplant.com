@@ -801,6 +801,13 @@ kbd {
 #hud #evade:after {
   background: #f85e3f;
 }
+#hud #evade.danger {
+  --paint: #cb193c;
+  filter: drop-shadow(0 0 12px #ff345cc9);
+}
+#hud #evade.danger svg {
+  color: white;
+}
 #hud button.primed {
   --paint: #ffe18d;
   color: #26180c;
@@ -1240,7 +1247,7 @@ h2 {
 }
 .opponent {
   min-height: min(40vw, 57vh, 526px);
-  padding: 6% 6% 4%;
+  padding: 3% 2.7%;
   --accent: #ffda7e;
 }
 #tempest {
@@ -1289,6 +1296,12 @@ h2 {
 #architect:before {
   background-position: 100% 0;
 }
+#fox {
+  --accent: #ff96b7;
+}
+#fox:before {
+  background: url("./fox.jpg") 50% center / cover no-repeat;
+}
 .choice:after,
 .opponent:after {
   z-index: -1;
@@ -1304,7 +1317,7 @@ h2 {
   text-shadow: 0 2px 8px #0008;
 }
 .opponent strong {
-  font-size: clamp(28px, 3.65vw, 62px);
+  font-size: clamp(25px, 2.92vw, 44px);
 }
 .choice small,
 .opponent small {
@@ -1403,7 +1416,7 @@ h2 {
     gap: 0.45em;
   }
   .opponent {
-    min-height: min(27vh, 51vw);
+    min-height: min(21vh, 45vw);
     padding-left: 48%;
   }
   .choice .relic,
@@ -1417,6 +1430,9 @@ h2 {
   }
   .opponent:before {
     width: 58%;
+    height: 100%;
+    aspect-ratio: auto;
+    background-size: 200% 100%;
   }
   .choice:after,
   .opponent:after {
@@ -1676,7 +1692,7 @@ h2 {
   }
   #swatches button {
     width: min(13vw, 7.2vh);
-    min-width: min(42px, 13vw);
+    min-width: min(42px, 10.7vw);
   }
   #requirement {
     margin: 2.05vh 0;

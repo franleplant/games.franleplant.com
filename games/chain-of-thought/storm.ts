@@ -50,7 +50,7 @@ export class Storm {
     return (
       !!beam &&
       !beam.fired &&
-      beam.delay - beam.time <= f.parryWindow * f.stormRate &&
+      beam.delay - beam.time <= f.parryWindow * (f.run.assist ? 0.72 : 1) &&
       f.onLine(beam.from, beam.to, beam.radius)
     );
   }
@@ -80,7 +80,9 @@ export class Storm {
       return;
     }
     if (!f.marks.length && this.exposed <= 0) {
-      const n = dir.x ? this.nodes.find((n) => Math.sign(n.x) === Math.sign(dir.x)) : this.open[0];
+      const n = dir.x
+        ? this.nodes.find((n) => Math.sign(n.x) === Math.sign(dir.x))
+        : this.open[0];
       f.mark(n!.id);
       return;
     }
@@ -94,7 +96,7 @@ export class Storm {
     this.shielded = false;
     this.shots = [];
     this.exposed = 1.55;
-    this.wait = 1.8;
+    this.wait = this.rage && f.run.duel ? 1.34 : 1.8;
     this.head.hit = 0.35;
     f.say("Stunned  ·  Strike the head");
   }
@@ -132,11 +134,16 @@ export class Storm {
       this.shots = [];
       this.wait = 0.62;
       f.effect("shatter", u, 1.5);
-      // Standard duels require one deliberate counter. A mistimed Burst
-      // still leaves the player a chance to parry on every subsequent cast.
+      // The first shield comes with enough charge to try a Burst. A
+      // mistimed Burst still leaves a parry on every subsequent cast.
       this.shielded = !!f.run.duel && !f.run.assist;
       if (this.shielded) f.run.charge = Math.max(f.run.charge, f.cost);
       else f.say("Storm surge  ·  Leave the circles");
+    } else if (this.rage && f.run.duel && !f.run.assist && u.hp > 0) {
+      // Re-form the crown after each exposed hit. Keep the next beam on
+      // the player's heels as the vault lands.
+      this.shielded = true;
+      this.wait = Math.min(this.wait, 0.68);
     } else if (over) {
       f.say("Overload  +500");
       f.run.score += 500;

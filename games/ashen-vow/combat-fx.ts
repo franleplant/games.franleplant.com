@@ -232,7 +232,13 @@ const strokes = {
   slam: { dye: "#820c29", hot: "#ff4152", width: 0.43 },
 };
 
-type BladePose = { base: Vector3; axis: Vector3; length: number; t: number };
+type BladePose = {
+  base: Vector3;
+  axis: Vector3;
+  length: number;
+  t: number;
+  speed: number;
+};
 
 // Store the rigid blade in road space. Rotation between observed poses
 // keeps the tip on its arc even if a whole release spans one display tick.
@@ -244,13 +250,14 @@ export function releaseSmear(c: Gfx) {
     directions = new CatmullRomCurve3();
   const base = new Vector3(),
     blade = new Vector3();
-  const steps = 48;
+  const steps = 80;
   const strip = Array.from({ length: steps + 1 }, () => ({
     x: 0,
     y: 0,
     dx: 0,
     dy: 0,
     distance: 0,
+    pressure: 0,
   }));
   let owner: Rig | undefined;
   let peakFrame: number | undefined;
@@ -264,7 +271,21 @@ export function releaseSmear(c: Gfx) {
     if (length < 0.04) return;
     const base = origin.clone();
     base.x += scroll;
-    poses.push({ base, axis: axis.normalize(), length, t });
+    // Measure the edge in 3D before projection. A turn into the camera
+    // still carries energy, and the road offset removes camera tracking.
+    const prev = poses.at(-1);
+    let speed = 0;
+    if (prev) {
+      blade
+        .copy(base)
+        .add(axis)
+        .sub(prev.base)
+        .addScaledVector(prev.axis, -prev.length);
+      speed = blade.length() / (t - prev.t);
+      // Center the two adjacent interval speeds on their shared sample.
+      prev.speed = poses.length === 1 ? speed : (prev.speed + speed) * 0.5;
+    }
+    poses.push({ base, axis: axis.normalize(), length, t, speed });
   }
   function reset() {
     poses.length = 0;
@@ -328,6 +349,9 @@ export function releaseSmear(c: Gfx) {
     } else {
       rotation.setFromUnitVectors(poses[0].axis, poses[1].axis);
     }
+    // Hero heights per second. The dash travels along the blade, with
+    // much less angular acceleration than a two-handed cut.
+    const fullSpeed = kind === "dash" ? 16 : keeper ? 38 : 46;
     let j = 0,
       travel = 0;
     for (let i = 0; i <= steps; i++) {
@@ -346,6 +370,8 @@ export function releaseSmear(c: Gfx) {
       }
       blade.multiplyScalar(mix(a.length, b.length, u));
       const p = strip[i];
+      const speed = clamp(mix(a.speed, b.speed, u) / fullSpeed);
+      p.pressure = 0.055 + 1.08 * speed * speed * (3 - 2 * speed);
       p.dx = -blade.x;
       p.dy = blade.y * rise - blade.z * pitch;
       p.x = base.x - scroll - p.dx;
@@ -357,11 +383,18 @@ export function releaseSmear(c: Gfx) {
       p.distance = travel;
     }
     if (travel < 0.025) return;
+    if (kind === "dash") {
+      for (let i = 0; i <= steps; i++) {
+        const a = strip[max(0, i - 1)],
+          b = strip[min(steps, i + 1)];
+        const dx = b.x - a.x,
+          dy = b.y - a.y;
+        const scale = 0.52 / max(0.0001, Math.hypot(dx, dy));
+        strip[i].dx = -dy * scale;
+        strip[i].dy = dx * scale;
+      }
+    }
     const { dye, hot, width } = strokes[kind];
-    // Trim the pickup before the wrist reverses. Parameterize pressure
-    // by distance so a nearly stationary tip cannot leave a blunt flag.
-    const span = min(travel, poses.at(-1)!.length * (width > 0.4 ? 2.1 : 1.7));
-    const strength = clamp(span / 0.32);
     // A 30 Hz display can straddle the entire release. Show the sampled
     // contact at full heat on that first frame, never extend the cutoff.
     if (age >= -1e-7) peakFrame ??= time;
@@ -369,6 +402,12 @@ export function releaseSmear(c: Gfx) {
       time === peakFrame
         ? 1
         : 1 - clamp(Math.abs(age) / (age < 0 ? duration : end));
+    const decay = age > 0 ? peak : 1;
+    // Retract the tail by arc length while the width collapses at contact.
+    const span =
+      min(travel, poses.at(-1)!.length * (width > 0.4 ? 2.1 : 1.7)) *
+      (0.42 + 0.58 * decay);
+    const strength = clamp(span / 0.32);
     // Sweep both edges back toward the moving guard. The outer rail stays
     // exactly on the tip. Cut separated bristles from the receding edge.
     function band(
@@ -377,6 +416,7 @@ export function releaseSmear(c: Gfx) {
       outer: number,
       inner: number,
       color: string,
+      flame = 0,
     ) {
       const low = travel - span * (1 - start),
         high = travel - span * (1 - end);
@@ -394,13 +434,36 @@ export function releaseSmear(c: Gfx) {
         const cut = clamp(
           min((u - start) * 10, end === 1 ? 1 : (end - u) * 11),
         );
+        // Asymmetric teeth lean back down the arc. Keep them registered
+        // to distance so a held hit never boils or changes its silhouette.
+        let edge = inner,
+          wake = 0;
+        if (flame && k > last) {
+          const phase = (5 * u + 0.19 * sin(9 * u) + 0.12) % 1;
+          const tooth = min(phase * 4, (1 - phase) / 0.75);
+          const tongue = tooth * tooth * (1 - u ** 5);
+          edge += flame * tongue;
+          // Pull the hot tips back along the local tangent, leaving a
+          // hooked notch between each pair of tongues.
+          wake = 0.15 * flame * tongue * tooth * span;
+        }
         const d =
           width *
           strength *
+          p.pressure *
+          decay *
           taper *
-          (outer + (inner - outer) * (k <= last ? 0 : cut));
-        const x = p.x + p.dx * d,
+          (outer + (edge - outer) * (k <= last ? 0 : cut));
+        let x = p.x + p.dx * d,
           y = p.y + p.dy * d;
+        if (wake > 0) {
+          const prev = strip[max(0, i - 1)];
+          const pull =
+            (wake * taper * cut * decay * p.pressure) /
+            max(0.001, p.distance - prev.distance);
+          x -= pull * (p.x - prev.x);
+          y -= pull * (p.y - prev.y);
+        }
         if (k === first) c.moveTo(x, y);
         else c.lineTo(x, y);
       }
@@ -411,6 +474,16 @@ export function releaseSmear(c: Gfx) {
     c.save();
     c.globalAlpha *= strength * (age > 0 ? peak * peak : 0.48 + 0.52 * peak);
     const ink = strokes[kind] === katana ? "#0b102b" : "#29071e";
+    if (kind === "odachi") {
+      band(0, 1, 0, 1.03, ink, 0.56);
+      band(0.025, 1, 0.04, 0.96, "#bb1033", 0.54);
+      band(0.1, 1, 0.08, 0.69, "#ff5715", 0.6);
+      band(0.19, 1, 0.12, 0.48, "#ffb219", 0.32);
+      band(0.31, 1, 0.15, 0.33, "#fff59c");
+      band(0.52, 1, 0.17, 0.24, "#fffef0");
+      c.restore();
+      return;
+    }
     band(0, 1, 0, 1, ink);
     band(0.08, 0.77, 1.09, 1.29, ink);
     band(0.18, 0.68, 1.12, 1.21, dye);
@@ -424,9 +497,169 @@ export function releaseSmear(c: Gfx) {
   return { draw, reset };
 }
 
+// Block-print layers over the translucent breaker in overlays.back.
+// All paths share its lip at x = 0 and leave the barrel open to the stage.
+export function tideCrest(c: Gfx, reduced: boolean) {
+  const shadow = new Path2D(
+    "M-1.5 0 Q-.84 -.055 -.57 -.68 Q-.42 -1.08 -.14 -.97 " +
+      "C-.43 -.96 -.38 -.56 -.04 -.53 Q-.39 -.32 -.035 0 " +
+      "L-.41 -.035 -.3 -.074 Q-.6 -.006 -.84 -.034 L-.7 -.069Z",
+  );
+  const current = new Path2D(
+    "M-1.37 -.017 Q-.83 -.08 -.56 -.69 Q-.43 -1.01 -.19 -.965 " +
+      "C-.47 -.86 -.41 -.55 -.13 -.533 Q-.49 -.48 -.48 -.676 " +
+      "Q-.6 -.22 -1.04 -.094 Q-.64 -.16 -.43 -.5 Q-.58 -.11 -1.37 -.017Z " +
+      "M-.77 -.058 Q-.41 -.18 -.35 -.47 Q-.29 -.26 -.14 -.063 " +
+      "Q-.35 -.17 -.34 -.287 Q-.42 -.098 -.77 -.058Z",
+  );
+  const light = new Path2D(
+    "M-1.16 -.055 Q-.71 -.24 -.51 -.74 Q-.62 -.2 -1.16 -.055Z " +
+      "M-.85 -.071 Q-.5 -.22 -.45 -.43 Q-.44 -.21 -.85 -.071Z " +
+      "M-.51 -.55 Q-.46 -.9 -.27 -.91 Q-.41 -.82 -.41 -.665 L-.444 -.735Z " +
+      "M-.34 -.427 Q-.255 -.2 -.12 -.05 Q-.33 -.17 -.34 -.427Z",
+  );
+  // Break the crest into hooked fingers with negative space between tips.
+  const cap = new Path2D(
+    "M-1.22 -.048 Q-.78 -.21 -.627 -.654 Q-.61 -.74 -.68 -.71 " +
+      "Q-.63 -.81 -.546 -.783 Q-.54 -.86 -.612 -.846 Q-.56 -.935 -.459 -.908 " +
+      "Q-.47 -.968 -.52 -.968 Q-.436 -1.04 -.352 -1.004 " +
+      "C-.22 -1.12 -.014 -1.045 0 -.804 Q-.06 -.903 -.117 -.879 " +
+      "Q-.049 -.843 -.087 -.767 Q-.135 -.853 -.195 -.805 " +
+      "C-.118 -.793 -.157 -.672 -.21 -.709 Q-.167 -.756 -.239 -.773 " +
+      "Q-.288 -.746 -.265 -.662 Q-.34 -.693 -.318 -.794 " +
+      "Q-.407 -.757 -.399 -.627 Q-.44 -.662 -.442 -.705 " +
+      "Q-.544 -.554 -.584 -.413 L-.575 -.52 Q-.78 -.13 -1.22 -.048Z",
+  );
+  const hook = new Path2D(
+    "M-.508 -.74 C-.42 -.997 -.192 -1.067 -.1 -.946 " +
+      "Q-.24 -1.002 -.34 -.888 L-.279 -.906 Q-.399 -.872 -.508 -.74Z",
+  );
+  const drop = new Path2D("M-.044 0 Q.018 -.039 .018 0 Q.016 .026 -.044 0Z");
+  function print(path: Path2D, color: string, width = 0) {
+    if (width) {
+      c.strokeStyle = "#102048";
+      c.lineWidth = width;
+      c.stroke(path);
+    }
+    c.fillStyle = color;
+    c.fill(path);
+  }
+  return (age: number, x: number, lift: number) => {
+    const u = age / 0.49;
+    if (u <= 0 || u >= 1) return;
+    const height = (1.1 + min(0.6, lift)) * ease(age / 0.129);
+    c.save();
+    c.translate(max(0.05, x), 0.012);
+    c.scale(height, height);
+    c.globalAlpha *= clamp((1 - u) * 1.67);
+    c.lineJoin = "round";
+    print(shadow, "#142960eb", 0.017);
+    print(current, "#008fa9");
+    print(light, "#54e9e2");
+    print(cap, "#fffef3", 0.014);
+    print(hook, "#53dadd");
+    // A smaller crest peels away from the foot of the first.
+    c.save();
+    c.translate(-0.52, 0.015);
+    c.scale(0.53, 0.38);
+    print(cap, "#d9ffff", 0.023);
+    print(hook, "#168cac");
+    c.restore();
+    if (!reduced) {
+      for (let i = 0; i < 12; i++) {
+        const f = (i * 0.382 + u * 2.1) % 1;
+        const dx = 0.13 + 0.49 * (0.5 + 0.5 * cos(i * 7));
+        const h = 0.53 + 0.41 * sin(i * 13);
+        const size = (1 - f * f) * (i % 3 ? 0.64 : 1.12);
+        c.save();
+        c.translate(-0.095 - dx * f, -0.986 - h * f * (1 - f) + 0.22 * f * f);
+        c.rotate(Math.atan2((2 * f - 1) * h + 0.44 * f, -dx));
+        c.scale(size, size);
+        print(drop, i % 3 ? "#fffeeb" : "#95ffff", 0.01);
+        c.restore();
+      }
+    }
+    c.restore();
+  };
+}
+
+// Share the expanding front with the foreground dust and shock crescents.
+function faultRadius(front: number) {
+  return 0.26 + 0.85 * front;
+}
+
+// Lift a thin annulus of the painted paving under the travelling fault.
+// Sample before the fighters are composited, without a pixel readback.
+function heaveRoad(c: Gfx, age: number) {
+  const f = aftermath(age, 0.29);
+  if (f < 0 || f >= 0.7) return;
+  const front = faultRadius(ease(f * 1.42));
+  const power = 1 - f / 0.7;
+  const r = front + 0.08;
+  const view = c.getTransform();
+  const w = r * view.a,
+    h = r * 0.18 * view.d;
+  c.save();
+  c.scale(1, 0.18);
+  c.beginPath();
+  c.arc(0, 0, front, 0, tau);
+  c.moveTo(front - 0.17 * power, 0);
+  c.arc(0, 0, front - 0.17 * power, 0, tau, true);
+  c.clip("evenodd");
+  const stretch = 1 + 0.085 * power;
+  c.drawImage(
+    c.canvas,
+    view.e - w,
+    view.f - h,
+    2 * w,
+    2 * h,
+    -r * stretch,
+    -r * stretch - 0.074 * power,
+    2 * r * stretch,
+    2 * r * stretch,
+  );
+  c.strokeStyle = "#40243b";
+  c.lineWidth = 0.052 * power;
+  c.stroke();
+  c.restore();
+}
+
 // Stone and shock rings start after the release drawing clears.
 export function rearImpact(c: Gfx) {
   const stones = stoneChips(c);
+  const shard = new Path2D("M-1 .28L-.53 -.49L.34 -.38L1 .07L.43 .46Z");
+  const facet = new Path2D("M-1 .28L-.53 -.49L.34 -.38L.06 -.04Z");
+  function kanabo(f: number, seed: number) {
+    // The club sweeps left toward the hero. A few short splinters recoil
+    // toward the Oni while the long ones skip down the attack lane.
+    for (let i = 0; i < 9; i++) {
+      const j = seed + i;
+      const u = f / (0.81 + 0.18 * cos(j * 4));
+      if (u >= 1) continue;
+      const back = i % 4 === 3;
+      const dx = (back ? 0.56 : -1.25) * (1 + 0.39 * sin(j * 13));
+      const arc = (back ? 0.72 : 1.35) + 0.55 * cos(j * 8);
+      const size = (0.052 + 0.021 * sin(j * 5)) * clamp(5 * (1 - u));
+      c.save();
+      c.translate(
+        dx * (0.055 + u * (1.72 - 0.72 * u)),
+        0.047 * sin(j) - arc * u * (1 - u),
+      );
+      c.rotate(
+        Math.atan2(arc * (2 * u - 1), dx * (1.72 - 1.44 * u)) +
+          u * (i % 2 ? 5 : -3),
+      );
+      c.scale(size, size * (back ? 0.56 : 0.83));
+      c.strokeStyle = "#231729";
+      c.lineWidth = 0.16;
+      c.stroke(shard);
+      c.fillStyle = i % 2 ? "#504052" : "#79606a";
+      c.fill(shard);
+      c.fillStyle = i % 3 ? "#fcca88" : "#ffeece";
+      c.fill(facet);
+      c.restore();
+    }
+  }
   return (m: Mark, age: number, x: number, y: number) => {
     // The counter already has a foreground flash and sparks at the wound.
     if (m.kind === fx.riposte) return;
@@ -452,9 +685,15 @@ export function rearImpact(c: Gfx) {
             ? 0
             : (m.before?.y ?? 0),
       );
-      c.scale(scale, scale * (sweep ? 0.58 : 1));
       c.globalAlpha *= clamp((1 - f) * 3);
-      stones(f, Math.round(4 + 12 * weight), slam ? 0 : sweep ? -1 : 1, m.id);
+      if (slam && m.target === 6 && m.keeper === 0 && m.attack === move.slam) {
+        heaveRoad(c, age);
+        kanabo(f, m.id);
+        stones(f, 7, -1, m.id);
+      } else {
+        c.scale(scale, scale * (sweep ? 0.58 : 1));
+        stones(f, Math.round(4 + 12 * weight), slam ? 0 : sweep ? -1 : 1, m.id);
+      }
       c.restore();
     }
   };
@@ -670,7 +909,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const front = ease(f * 1.42);
     c.save();
     c.scale(1, 0.18);
-    const radius = 0.26 + 0.85 * front;
+    const radius = faultRadius(front);
     crescent(0, 0, 1.53, radius, 0.2 * (1 - f), "#ffeac2dc");
     crescent(0, 0, -1.79, radius, 0.13 * (1 - f), hue);
     c.restore();

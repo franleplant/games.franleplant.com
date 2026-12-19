@@ -1,5 +1,5 @@
-import { fx, type Enemy, type State } from "./sim.ts";
-import { clamp, mix, type Sprite } from "./combat-fx.ts";
+import { fx, move, type Enemy, type State } from "./sim.ts";
+import { clamp, mix, type Mark, type Sprite } from "./combat-fx.ts";
 
 const { max, min, sin, PI } = Math;
 export type Cel = { img: Sprite; anchor: number; size: number };
@@ -276,9 +276,42 @@ export function spellPose(kind: number, age: number) {
 const contact = 0.036;
 const releaseHold = contact + snap;
 
+const finisherStop = 4 / 60;
+const heavyHold = contact + finisherStop;
+
+// Contact ages come from the displayed wound, including travel and tick
+// rounding. A dash through empty space or a dodged cleave has no victim.
+export function impactDuration(mark?: Mark) {
+  if (!mark?.damage || !mark.target) return 0;
+  if (mark.kind === fx.finish) return finisherStop;
+  if (mark.kind === fx.riposte) return 0.06;
+  if (mark.kind !== fx.hit || mark.target !== 6) return 0;
+  if (mark.keeper === 0 && mark.attack === move.slam) return 0.075;
+  if (
+    mark.keeper === 2 &&
+    (mark.attack === move.rush || mark.attack === move.feint)
+  )
+    return 0.07;
+  return 0;
+}
+
+// Show the first recoil drawing immediately. Recover the borrowed time
+// inside this reaction, leaving the next action on its original tick.
+export function reactionTime(age: number, hold: number, end: number) {
+  if (!hold || age < 0 || age >= end) return age;
+  const check = 1 / 60;
+  return checkedTime(max(check, age), check, end, hold - check);
+}
+
+// One stage unit is a standing hero (~1.75 m). A damped 23 Hz impulse
+// moves the struck belt by at most 1.75 mm, with both soles still in IK.
+export function impactTremor(age: number, hold: number) {
+  if (age < 0 || age >= hold) return 0;
+  return -0.001 * Math.cos(46 * PI * age) * (1 - smooth(age / hold));
+}
+
 // Boss contacts round up to a simulation tick. Only extend the four-frame
 // counter drawing if the travelling return would land after it clears.
-const heavyHold = contact + 4 / 60;
 export function riposteTime(age: number, impact: number) {
   const delay = min(0.055, max(0, impact + 1 / 60 - heavyHold));
   if (age <= heavyHold || !delay) return age;
@@ -316,7 +349,7 @@ export function checkedTime(
 // ascent more time to catch up, preserving the landing at 255 ms.
 export function cutFlightTime(age: number, heavy = false) {
   return heavy
-    ? checkedTime(age, contact, 0.185, heavyHold - contact)
+    ? checkedTime(age, contact, 0.185, finisherStop)
     : checkedTime(age, contact, 0.1275);
 }
 

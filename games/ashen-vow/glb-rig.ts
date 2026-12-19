@@ -122,6 +122,7 @@ function stageUniforms(enemy?: number, keeper?: number) {
     counter: { value: 0 },
     pixel: { value: 1 / 160 },
     screenPixel: { value: 0 },
+    detailGain: { value: 1 },
     scarfPull: { value: new Vector2() },
     keyDir: { value: new Vector3(-0.46, 0.72, 0.52).normalize() },
     flash: { value: 0 },
@@ -156,7 +157,7 @@ const vertexShader = `
   #include <normal_pars_vertex>
   #include <skinning_pars_vertex>
   uniform mat4 restFrame;
-  uniform float pixel, screenPixel, outline, unitHeight;
+  uniform float pixel, screenPixel, outline, unitHeight, detailGain;
   uniform vec3 keyDir;
   uniform vec2 scarfPull;
   varying vec3 vViewPosition, vRest;
@@ -230,6 +231,10 @@ const vertexShader = `
       #ifdef CONTOUR
         float profile = 1.-smoothstep(.3,.86,abs(outward.z));
         float pressure = mix(.24,1.,detail)*profile;
+        // Let the independent silhouette and sun rim carry the shape.
+        // Keep a little joint separation, losing the fine locks first.
+        float jointInk = .28*weight*detail*(1.-vMane);
+        pressure *= mix(jointInk,1.,detailGain);
         if (region.z > 1.5) pressure = 1.;
         eye.xy += dir * unit * max(.6,contour) * pressure;
         eye.z -= max(1.5*unit,size*(.018+.04*(1.-weight)));
@@ -246,7 +251,7 @@ const vertexShader = `
       // Both swords are authored edge down. Track the bevel in bind
       // space and the grinding direction in the animated view frame.
       vBlade.w = -normalize(mat3(restFrame) * normal).y;
-      vForm = vec4(0.,0.,0.,1.-smoothstep(180.,420.,size/px));
+      vForm = vec4(0.,0.,0.,1.-detailGain);
       #ifdef FORM
         if (region.z < 1.5) vForm.xyz = pose * form / max(size,.0001);
       #endif
@@ -443,6 +448,7 @@ const fragmentShader = `
         n = mix(normal,sphere,mask);
       #endif
       float small = vForm.w;
+      float detail = 1.-small;
       vec3 view = isOrthographic ? vec3(0.,0.,1.) : normalize(vViewPosition);
       vec3 halfDir = normalize(keyDir+view);
       float nh = dot(n,halfDir);
@@ -536,6 +542,14 @@ const fragmentShader = `
       float wedge = maneShadow(vRegion.xy,along)*mane;
       vec3 shadowDye = mix(vec3(.27,.31,.52),vec3(.36,.29,.43),oni);
       ash = mix(ash,ash*shadowDye+.012*cool,wedge);
+      // At play size use a single swept underside across disconnected
+      // locks. The same cut and crown highlight cross every normal seam.
+      float under = mane*(1.-band(vRegion.y+.24*(vRegion.x-1.5),-.09));
+      vec3 crown = mix(base*vec3(.54,.58,.74),vec3(.74,.77,.9),lord);
+      vec3 mass = mix(crown,crown*shadowDye+.014*cool,under);
+      float crest = stripe(halo,.092)*mane*(1.-under);
+      mass = mix(mass,mix(crown*1.4,vec3(1.,.98,.91),max(pale,lord)),.8*crest);
+      ash = mix(mass,ash,detail);
       ink = mix(ink,ash,hair);
       float ivory = smoothstep(.28,.70,base.g);
       float faceLight = band(nl,.075);
@@ -556,7 +570,9 @@ const fragmentShader = `
       float skyBand = stripe(slope-.17,.061+.022*small);
       float group = lord*(1.-blade);
       float reflection = mix(panel,skyBand,group);
-      float resolve = 1.-small*smoothstep(.13,.66,length(fwidth(n)));
+      // Flat tiny bevels can have zero normal derivative. Apply the
+      // actor-scale budget even there, retaining the broad sky panels.
+      float resolve = detail*(1.-small*smoothstep(.13,.66,length(fwidth(n))));
       float glint = band(nh,.994-.014*rough)*resolve;
       float shoulder = band(nh,.92-.08*rough);
       ink *= 1.-lacquer*.48*trough;
@@ -564,13 +580,14 @@ const fragmentShader = `
       obsidian *= 1.-.67*trough;
       ink = mix(ink,obsidian,group*lacquer);
       vec3 gloss = mix(cool,vec3(1.,.9,.72),.23);
-      float lip = stripe(slope-.125,.015+.009*small);
+      float lip = stripe(slope-.125,.015+.009*small)*detail;
       ink += lacquer*(gloss*(.31-.09*group)*reflection + group*.58*lip);
       // Reflect the paving after the lacquer trough so downward-facing
       // greaves retain its hue. Let the light fall off before the waist.
       vec3 bounce = mix(paving,vec3(dot(paving,vec3(.213,.715,.072))),.72);
       ink += road*bounce*(.003+.14*base+.004*cotton+.005*lacquer)*(1.-blade);
-      float gilt = mix(max(glint,.71*reflection*band(nh,.83)),.82*reflection,group*small);
+      float gilt = mix(max(glint,.71*reflection*band(nh,.83)),
+        (.38+.44*group)*reflection,small);
       ink += gold*(vec3(1.,.49,.078)*(.17*shoulder+.19*reflection)
         + vec3(1.,.91,.48)*gilt);
       float streak = stripe(vRegion.y-.56-.13*grain,.085)*blade;
@@ -579,7 +596,7 @@ const fragmentShader = `
       float bevel = max(smoothstep(.64,.88,base.g),smoothstep(.2,.31,vBlade.w));
       float razor = bevel*(1.-band(vRegion.y,.12))*blade;
       ink += steel*vec3(.66,.84,1.)*(.71*streak+.12*shoulder+.61*glint+
-        .33*panel+.28*bevel*blade+.99*razor+.3*rim+.07*blade);
+        .33*reflection+.28*bevel*blade+.99*razor+.3*rim*detail+.07*blade);
       // Integrate the two polished rails over the pixel footprint. Leave
       // a blue temper line between them, even on the sunlit side.
       float spine = stripe(vRegion.y-.87,.105+.064*small);
@@ -593,7 +610,7 @@ const fragmentShader = `
       // Trace only the sunward silhouette, including on mirrored actors.
       float edge = smoothstep(.12,.74,nl)*(1.-band(nv,.24));
       float hardRim = hard*(.38+.62*resolve)*(1.-.66*lacquer*group-.55*blade);
-      float hairRim = hair*(1.-.82*lord);
+      float hairRim = hair*(1.-.82*lord)*detail;
       ink += edge*amber*(.24*hairRim+.68*hardRim+.08*mask*ivory+.44*silk);
       ink += rim*(.16*cool*smoothstep(.21,.82,-nl)*(silk+hardRim+hairRim)
         + bloodRim*vec3(.85,.018,.036));
@@ -619,7 +636,7 @@ const fragmentShader = `
       #endif
       // The Lord already has a slate hull. Avoid a second hard shadow
       // cutting across the pale ribbon on grazing strands.
-      ink = mix(ink,vec3(.024,.037,.094),hair*rim*(.92-.18*sheen)*(1.-lord));
+      ink = mix(ink,vec3(.024,.037,.094),hairRim*rim*(.92-.18*sheen)*(1.-lord));
       ink *= contactAO(vSeam,hard,up);
       ink += totalEmissiveRadiance;
       #ifdef FLAME

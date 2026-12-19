@@ -696,13 +696,13 @@ const ODACHI: [Key; 15] = [
     // the hips reverse and the rear leg begins to extend.
     [0.20, -0.088,  0.203,  -0.17,-0.31, -0.59, 0.27,  0.132, -0.075,  1.63,  0.16,  0.16,  0.03],
     [0.265,-0.102,  0.244, -0.24, -0.06, -0.84, 0.244, 0.165, -0.082,  1.91,  0.28,  0.18,  0.08],
-    [0.31, -0.092,  0.276, -0.14,  0.09, -0.93, 0.216, 0.196, -0.094,  2.13,  0.42,  0.19,  0.12],
-    [0.337, 0.038,  0.155, -0.07,  0.43, -0.42, 0.224, 0.207, -0.093,  1.87,  0.33,  0.21,  0.13],
+    [0.31, -0.108,  0.292, -0.19,  0.09, -0.98, 0.216, 0.196, -0.094,  2.13,  0.42,  0.19,  0.12],
+    [0.337, 0.012,  0.194, -0.12,  0.42, -0.57, 0.224, 0.207, -0.093,  1.87,  0.33,  0.21,  0.13],
     [0.36,  0.142,  0.082,  0.43,  0.62,  0.26, 0.274, 0.135, -0.09,  1.71, -0.26,  0.24,  0.09],
     [0.39,  0.166,  0.115,  0.68,  0.62, -0.14, 0.293, 0.086, -0.09,  0.94,  0.19,  0.23, -0.01],
     [0.42,  0.171,  0.173,  0.91,  0.59,  0.24, 0.318, -0.051, -0.09, -0.23,  0.16,  0.18, -0.06],
     [0.49,  0.193,  0.231,  0.99,  0.54,  1.01, 0.287, -0.071, -0.12, -0.48,  0.29,  0.16, -0.09],
-    [0.62,  0.178,  0.225,  0.89,  0.33,  0.94, 0.264, -0.094, -0.12, -0.39,  0.33,  0.16, -0.10],
+    [0.62,  0.187,  0.255,  0.98,  0.33,  1.04, 0.264, -0.094, -0.12, -0.39,  0.33,  0.16, -0.10],
     [0.73,  0.148,  0.209,  0.75,  0.12,  0.78, 0.238, -0.122, -0.11, -0.36,  0.33,  0.14, -0.13],
     [0.86,  0.039,  0.138,  0.32, -0.09,  0.37, 0.161, -0.193, -0.08, -0.22,  0.17,  0.12, -0.15],
     END,
@@ -726,7 +726,7 @@ const BROKEN_GUARD: [Key; 11] = [
     // The correcting boot lands under the rising guard. Let the armour
     // compress the knee a second time before returning to stance.
     [0.79, -0.03, 0.16,  0.08,  0.23,  0.19, 0.27,-0.05, 0.01,  0.56, 0.04, 0.14,-0.16],
-    [0.89, -0.01, 0.246, 0.29,  0.25,  0.32, 0.27,-0.11, 0.02,  0.32, 0.09, 0.16,-0.20],
+    [0.89, -0.04, 0.287, 0.37,  0.25,  0.39, 0.27,-0.11, 0.02,  0.27, 0.09, 0.16,-0.20],
     [1.00, -0.05, 0.16,  0.15,  0.18,  0.23, 0.27,-0.09, 0.02,  0.21, 0.11, 0.15,-0.19],
 ];
 const SPELL: [Key; 5] = [
@@ -871,6 +871,20 @@ fn locomotion(clip: u32, phase: f32) -> Option<Gait> {
     })
 }
 
+// Rear boot turns first, against the cut on the rising line. Keep the
+// ankle target in road space. The stage adds the toe offset for each skin.
+fn rear_pivot(clip: u32, t: f32) -> f32 {
+    let turn = |a, b, c, d| ease((t - a) / (b - a)) - ease((t - c) / (d - c));
+    match clip {
+        1 => 0.59 * turn(0.235, 0.392, 0.517, 0.69),
+        2 => -0.51 * turn(0.235, 0.392, 0.517, 0.69),
+        3 => 0.94 * turn(0.128, 0.216, 0.271, 0.318),
+        4 => 0.51 * turn(0.06, 0.247, 0.29, 0.32),
+        8 => 0.53 * turn(0.278, 0.356, 0.42, 0.54),
+        _ => 0.,
+    }
+}
+
 fn sample(clip: u32, t: f32) -> Key {
     let keys: &[Key] = match clip {
         1 => &KESA,
@@ -961,6 +975,9 @@ impl Chain {
             let dx = travel * (length / travel.len().max(length));
             let carry = travel - dx;
             let impulse = dx - self.velocity;
+            // A true reversal carries the loose end past the pin. Scale by
+            // link travel so a quiet change of direction adds no flutter.
+            let reverse = (-dx.dot(self.velocity) / (length * length)).clamp(0., 0.25);
             self.velocity = dx;
             self.points[0] = pin;
             let mut parent_dir = axis;
@@ -983,7 +1000,8 @@ impl Chain {
                 // kick from a discontinuous pin when a counter cuts a clip.
                 let free = i as f32 / LINKS as f32;
                 let kick = impulse * (0.54 - 4. * s.stiffness).clamp(0.18, 0.5);
-                let whip = dx * 0.035 + kick * (length / (length + kick.len()));
+                let gain = 1. + 1.4 * reverse * free;
+                let whip = dx * 0.035 + kick * (gain * length / (length + kick.len()));
                 let next = p + inertia + accel - whip * free;
                 self.old[i] = p;
                 // Project from the pin outward. Each projection preserves
@@ -1111,6 +1129,8 @@ impl Rig {
             k[5] += 0.024 * sway + 0.033 * follow;
             idle_bank = 0.023 * breath;
         }
+        let pivot = rear_pivot(clip, input.phase);
+        k[4] += 0.23 * pivot;
         let pelvis = Q::axis(Y, k[4]);
         // Carry the lean through the lumbar joint. Roll the loaded
         // shoulder down under the club, then lead the leap with it.
@@ -1169,7 +1189,7 @@ impl Rig {
         };
         let head = Q::axis(Z, snap - 0.23 * k[3]).then(Q::axis(Y, gaze));
         let mut feet = input.feet.map(|p| p + Y * ANKLE);
-        let mut ankles = [ID; 2];
+        let mut ankles = [Q::axis(Y, pivot), ID];
         let mut sway = 0.;
         if let Some(g) = gait {
             sway = g.sway;
@@ -1212,7 +1232,12 @@ impl Rig {
         // through its own hip and ankle, including wide landings.
         for i in 0..2 {
             let root = hips + offsets[i];
-            self.limb(5 + 3 * i, root, feet[i], root + X, ankles[i]);
+            let pole = if i == 0 {
+                X - Z * (0.58 * pivot.sin())
+            } else {
+                X
+            };
+            self.limb(5 + 3 * i, root, feet[i], root + pole, ankles[i]);
         }
         let shoulder = |j: usize| chest.rotate(BIND[j] - BIND[2]);
         let near = self.joints[2] + shoulder(11);

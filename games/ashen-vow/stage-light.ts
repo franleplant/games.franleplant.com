@@ -8,6 +8,7 @@ import {
   mix,
   rearImpact,
   releaseSmear,
+  tideCrest,
   type Mark,
 } from "./combat-fx.ts";
 import { moonRadius, spellFlight, type OverlayFrame } from "./overlays.ts";
@@ -161,6 +162,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const glints = new Map<number, HTMLCanvasElement>();
   const lamps: Lamp[] = [];
   const impact = rearImpact(c);
+  const breaker = tideCrest(c, reduced);
   const katanaStroke = releaseSmear(c);
   const keeperStroke = releaseSmear(c);
   const atmosphere = combatAtmosphere(c);
@@ -335,6 +337,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     }
     for (const a of f.casts) {
       const age = t - a.start;
+      if (a.kind === fx.tide) breaker(age, waveFront(age, f.edge), a.lift);
       if (age < 0 || age > 0.42) continue;
       const color = swatch[a.kind];
       if (!color) continue;
@@ -466,7 +469,15 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     const blend = frame && dt >= 0 && dt < 0.2 ? 1 - Math.exp(-dt * 36) : 1;
     if (reduced && u.uTime) u.uTime.value = 0;
     const rig = posedRig(shader);
-    if (rig) u.screenPixel.value = screenPixel;
+    if (rig) {
+      u.screenPixel.value = screenPixel;
+      // Use projected standing height so a crouch cannot pop the ink.
+      // Respect both the final camera push and the WebGL resolution cap.
+      const height = rig.root.scale.y * rig.height * rise;
+      const pixels = height / max(screenPixel, u.pixel.value);
+      const t = clamp((pixels - 190) / 190);
+      u.detailGain.value = t * t * (3 - 2 * t);
+    }
     if (rig && rig.root.userData.enemy !== 3) {
       contacts.push(shader);
       if (!rig.root.userData.enemy && rig.root.userData.keeper === undefined)

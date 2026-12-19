@@ -40,7 +40,15 @@ import {
   type HeroFrame,
 } from "./rig-motion.ts";
 import { fps, fx, move } from "./sim.ts";
-import { cutFlightTime, dashPhase, duelDashOffset } from "./hero-motion.ts";
+import {
+  checkedTime,
+  cutFlightTime,
+  dashPhase,
+  duelDashOffset,
+  impactDuration,
+  impactTremor,
+  reactionTime,
+} from "./hero-motion.ts";
 import { groundLane, waveStep } from "./foes.ts";
 import { spiritRig } from "./spectral.ts";
 import { impactHue, stageLight, sunSide } from "./stage-light.ts";
@@ -429,6 +437,7 @@ export function modelStage(
     flash = 0,
     fade = 0,
     ice = false,
+    tremor = 0,
   ) {
     const r = m.rig;
     if (!r.root.parent) scene.add(r.root);
@@ -438,7 +447,7 @@ export function modelStage(
     r.root.scale.set(dir * scale, scale, scale);
     r.root.rotation.y = p.yaw * dir;
     r.root.position.set(x, (-y + pitch * z) / rise, z);
-    applyStance(r, p, clock, cutPitch);
+    applyStance(r, p, clock, cutPitch, tremor / scale);
     cloth.queue(r, p, clock);
     active.push({ model: m, x, y: y - size * 0.53 });
     const u = m.shader.uniforms;
@@ -693,6 +702,10 @@ export function modelStage(
       const ticks = time * fps;
       const fraction = ticks - Math.floor(ticks + 1e-7);
       f = { ...f, windup: clamp(f.windup - (1 - fraction) / 4) };
+      // The sprite lifts its whole cel for the turning windup. The rig
+      // lifts just the free knee so the driving toe stays on the road.
+      if (f.combo === 2 && f.cut >= 0.345 && f.dash < 0 && !f.spell && !f.block)
+        f.y = 0;
     }
     const dash = f.dash >= 0,
       slash = f.cut >= -0.125 && f.cut < 0.35;
@@ -731,15 +744,36 @@ export function modelStage(
       !f.run && m.lastRun !== undefined ? time - m.lastRun : undefined;
     const blockAge =
       m.blockStart === undefined ? undefined : time - m.blockStart;
-    const hitMove =
+    const struck =
       f.stagger < 0.27
         ? marks.findLast(
             (mark) =>
               mark.kind === fx.hit &&
               mark.damage &&
               abs(time - mark.start - f.stagger) < 1e-5,
-          )?.attack
+          )
         : undefined;
+    const hold = reduced ? 0 : impactDuration(struck);
+    const stagger = reactionTime(f.stagger, hold, 0.135);
+    // Dash can counter halfway across the road. Check the attack clip
+    // on arrival of the return hit and leave travel and landing live.
+    const counter =
+      dash &&
+      !reduced &&
+      marks.findLast(
+        (mark) =>
+          mark.kind === fx.riposte &&
+          mark.tick >= time - f.dash - 1e-6 &&
+          mark.start <= time &&
+          mark.damage,
+      );
+    const at = counter ? counter.start - (time - f.dash) : 1;
+    // A return arriving after the vault has already unfolded checks
+    // only the target. Always finish the tuck before touchdown.
+    const dashCut = (age: number) =>
+      counter && at <= 0.381
+        ? checkedTime(age, at, 0.465, impactDuration(counter))
+        : age;
     // The returning cut launches before its damage mark arrives. Match
     // the swing by launch time, including the sub-frame trail samples.
     if (slash && !dash && !f.block && !f.spell && !f.y) {
@@ -778,8 +812,16 @@ export function modelStage(
         ? models.get(102)?.find((actor) => actor.seen === frame)
         : undefined;
     const p = heroStance(
-      { ...f, blockAge, stopAge, hitMove, lowPass: !!duel },
-      reduced ? 0 : time,
+      {
+        ...f,
+        blockAge,
+        stopAge,
+        hitMove: struck?.attack,
+        stagger,
+        dashCut: dashCut(f.dash),
+        lowPass: !!duel,
+      },
+      reduced ? 0 : hold ? time + (stagger - f.stagger) : time,
       menu,
       cutPitch,
     );
@@ -875,6 +917,7 @@ export function modelStage(
             ...f,
             cut,
             dash: dash ? at : -1,
+            dashCut: dashCut(at),
             lowPass: !!duel,
             x: r.root.position.x,
             y: pitch * 0.57 - rise * r.root.position.y,
@@ -914,6 +957,9 @@ export function modelStage(
       false,
       reduced ? 0 : time,
       clamp(1 - f.stagger * 15) * 0.27,
+      0,
+      false,
+      impactTremor(f.stagger, hold),
     );
     footing(
       m.rig,
@@ -1074,8 +1120,41 @@ export function modelStage(
       e.kind === 6 &&
       waveStep(e, motion.fraction) < 1 &&
       (motion.prev?.move === move.slam || !!m.slamChain);
+    const hold = reduced || locked ? 0 : impactDuration(mark);
+    const reaction = reactionTime(wound, hold, 0.246);
+    // A chained wave replaces the preceding melee move on the hit tick.
+    // Match the attacker by id even when incoming now refers to the wave.
+    const blow =
+      !reduced && !locked && e.kind === 6
+        ? marks.findLast(
+            (a) =>
+              a.id === e.id &&
+              a.kind === fx.hit &&
+              time >= a.start &&
+              time - a.start < 0.31 &&
+              impactDuration(a) > 0,
+          )
+        : undefined;
+    const chainedBlow = blow && e.move === move.wave && e.tell;
+    const elapsed = chainedBlow
+      ? (e.windup - e.tell + motion.fraction) / fps
+      : motion.incoming;
+    const poseAge = blow
+      ? checkedTime(elapsed, 0, chainedBlow ? 0.15 : 0.29, impactDuration(blow))
+      : elapsed;
+    const delay = elapsed - poseAge;
+    // On a counter the interrupted attack still supplies the base of the
+    // recoil. Hold that base with the wound until the armour starts moving.
+    const recoilDelay = hold && wound <= motion.incoming ? wound - reaction : 0;
     const q = monsterStance({
       ...motion,
+      time: clock - (hold ? wound - reaction : delay),
+      wound: reaction,
+      landed: blow?.attack,
+      incoming: chainedBlow ? motion.incoming : poseAge - recoilDelay,
+      fraction: chainedBlow
+        ? poseAge * fps - (e.windup - e.tell)
+        : motion.fraction,
       hit: mark,
       risingCut: mark && risingCuts.get(mark),
       combo: m.combo,
@@ -1134,6 +1213,7 @@ export function modelStage(
       clamp(1 - wound * 10.5) ** 2 * 0.88,
       0,
       locked,
+      impactTremor(wound, hold),
     );
     if (e.kind === 2) {
       pack.push({ model: m, motion });
@@ -1209,10 +1289,13 @@ export function modelStage(
     const m = acquire(-mark.target, mark.keeper ?? 0, mark.id);
     const rig = m.rig;
     const start = m.fall?.base ?? m.stance ?? heroStance(idle, time);
+    const age = time - mark.start;
+    const hold = reduced || locked ? 0 : impactDuration(mark);
+    const fallAge = checkedTime(age, 0, 0.24, hold);
     const impact = defeatStance(
       mark,
       start,
-      time,
+      hold ? mark.start + fallAge : time,
       risingCuts.get(mark),
       reduced,
     );
@@ -1234,13 +1317,25 @@ export function modelStage(
       return;
     }
     m.fall ??= { base: start, start: mark.start };
-    const age = time - mark.start;
     const { p, x, y, flash, dissolve } = impact;
     if (dissolve >= 1) return;
     const size = mark.target === -6 ? pose.size * duelScale : pose.size;
     const depth = pose.depth ?? 0;
     const z = depth / pitch - (mark.target === -6 ? 0.02 : 0.06);
-    place(m, p, x, y, z, size, true, time, flash * 0.88, dissolve);
+    place(
+      m,
+      p,
+      x,
+      y,
+      z,
+      size,
+      true,
+      time,
+      (hold ? min(flash, clamp(1 - age * 12)) : flash) * 0.88,
+      dissolve,
+      false,
+      impactTremor(age, hold),
+    );
     const u = m.shader.uniforms;
     const rgb = impactHue(mark);
     u.embers.value.set(
@@ -1264,9 +1359,9 @@ export function modelStage(
         rig,
         p,
         m.gait?.phase ?? 0,
-        (m.gait?.run ?? 0) * (1 - clamp((age - 0.037) / 0.138)),
+        (m.gait?.run ?? 0) * (1 - clamp((fallAge - 0.037) / 0.138)),
         0,
-        clamp((age - 0.074) / 0.223),
+        clamp((fallAge - 0.074) / 0.223),
         cutPitch.engine,
       );
     else

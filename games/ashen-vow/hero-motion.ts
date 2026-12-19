@@ -129,7 +129,11 @@ const returnStart = 0.318,
 const snap = 2 / 60;
 export function dashPhase(t: number) {
   const hop = clamp((t - returnStart) / (returnEnd - returnStart));
+  // Leave the road steeply, then turn over the crest. The mask is the
+  // lowest point of the somersault through the middle of the crossing.
+  const vault = 1 - Math.abs(2 * hop - 1) ** 2.4;
   return {
+    vault,
     drive: smooth((t - launch + snap) / snap),
     flight:
       smooth((t - launch) / 0.036) *
@@ -139,7 +143,7 @@ export function dashPhase(t: number) {
     // the remaining skid before the reverse spring begins.
     plant:
       smooth((t - landing + 0.033) / 0.033) *
-      (1 - smooth((t - landing - 0.016) / 0.056)),
+      (1 - smooth((t - landing - 0.044) / 0.028)),
     // The trailing silk overtakes the body after the sole has stopped.
     whip:
       smooth((t - landing) / 0.032) * (1 - smooth((t - returnStart) / 0.065)),
@@ -153,7 +157,10 @@ export function dashPhase(t: number) {
 // the moving body through the short braking interval.
 export function dashFootTravel(t: number, x: number) {
   if (t < launch) return x;
-  if (t < landing || t > returnStart) return 0;
+  if (t < landing) return 0;
+  // Release the sole into the tuck without jumping a full skid length.
+  if (t > returnStart)
+    return brakeDistance * (1 - smooth((t - returnStart) / 0.041));
   // Invert the same capped, constant-deceleration curve used by dashPose.
   const dt = t - landing;
   const f = 1 - max(0, 1 - dt / brakeTime) ** 2;
@@ -167,6 +174,21 @@ export function dashFootTravel(t: number, x: number) {
   const velocity =
     (2 * x) / (span + Math.sqrt(span ** 2 - (dt ** 2 * x) / brakeDistance));
   return x - velocity * traverse;
+}
+// A close-range dodge needs enough room beyond the Lord to turn over
+// without clipping his mane on takeoff. Carry the end of the pass after
+// the blade crosses. Hold the extra travel through the planted skid.
+export function duelDashOffset(t: number, x: number, ratio: number) {
+  // Rush and feint recover to x=260. Allow for the recoil and backward
+  // tuck on wide stages, keeping the lead boot inside the phone frame.
+  const span = max(2.41, 260 * ratio + 1.2);
+  if (t <= launch) return 0;
+  if (t < landing) {
+    const f = (t - launch) / traverse;
+    return max(0, span - x / f) * smooth((f - 0.68) / 0.32);
+  }
+  if (t < returnStart) return max(0, span - x + dashFootTravel(t, x));
+  return max(0, (span + brakeDistance) * (1 - dashPhase(t).hop) - x);
 }
 export function dashPose(cast: Cast, age: number, reduced: boolean): Step {
   const { end, crest, lift } = cast;
@@ -196,7 +218,7 @@ export function dashPose(cast: Cast, age: number, reduced: boolean): Step {
       turn: reduced ? 0 : 0.11 * sin(f * PI * 2),
     };
   }
-  const { hop, recoil, settle } = dashPhase(age);
+  const { hop, recoil, settle, vault } = dashPhase(age);
   const distance = 0.5 * speed * skid;
   if (age < returnStart) {
     const decel = 1 - clamp((age - landing) / skid);
@@ -212,7 +234,7 @@ export function dashPose(cast: Cast, age: number, reduced: boolean): Step {
   return {
     frame: age < returnEnd ? 3 : 0,
     x: mix(end + distance, 0, hop),
-    y: -(reduced ? 0.27 : 0.73) * recoil,
+    y: reduced ? -0.27 * recoil : -1.17 * vault,
     turn: reduced ? 0 : -0.73 * recoil + 0.07 * settle,
   };
 }
@@ -321,13 +343,13 @@ export function dashClipPhase(t: number) {
     const brake = smooth((t - landing + 0.047) / 0.047);
     return 0.29 + (0.17 * (t - launch)) / traverse + 0.12 * brake;
   }
-  // Check the steel while the heel skids, then fold into the rebound.
-  if (t < landing + snap) return 0.58;
+  // Keep the blade checked but let the pelvis bottom out under it.
+  if (t < landing + snap) return mix(0.58, 0.64, (t - landing) / snap);
   if (t < returnStart)
     return mix(
-      0.58,
+      0.64,
       0.68,
-      (t - landing - snap) / (returnStart - landing - snap),
+      smooth((t - landing - snap) / (returnStart - landing - snap)),
     );
   return mix(0.68, 1, clamp((t - returnStart) / (0.5 - returnStart)));
 }

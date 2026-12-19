@@ -4,6 +4,7 @@ import {
   Box3,
   Float32BufferAttribute,
   Group,
+  MathUtils,
   Mesh,
   Quaternion,
   ShaderMaterial,
@@ -163,7 +164,7 @@ const vertexShader = `
   #endif
   #ifdef HULL
     attribute vec4 smoothNormal;
-    varying float vKey;
+    varying float vKey, vMane;
   #else
     uniform vec3 bladeAxis, hairAxis, drapeAxis;
     varying vec3 vRegion;
@@ -218,6 +219,13 @@ const vertexShader = `
       vKey = smoothstep(.24,.82,dot(outward,keyDir));
       float pressure = mix(.09,1.,detail) * mix(.06,1.,profile);
       pressure *= region.w * (1.08 - .49*vKey);
+      // Keep a slate contour even at the sunlit tips of the white locks.
+      #ifdef FORM
+        vMane = step(.5,region.x);
+        pressure = max(pressure,vMane*profile*(.41+.23*detail));
+      #else
+        vMane = 0.;
+      #endif
       // The weapon's cutting edge has a subpixel curvature radius.
       // Keep the ink independent of both that radius and sky exposure.
       if (region.z > 1.5) {
@@ -268,7 +276,7 @@ const fragmentShader = `
   #include <emissivemap_pars_fragment>
   varying vec3 vViewPosition, vRest;
   #ifdef HULL
-    varying float vKey;
+    varying float vKey, vMane;
   #else
     varying vec3 vRegion;
     varying vec4 vBlade;
@@ -317,6 +325,7 @@ const fragmentShader = `
     #include <alphatest_fragment>
     #ifdef HULL
       vec3 ink = mix(vec3(.004,.002,.012),mix(vec3(.14,.035,.026),sun*.11,.35),vKey);
+      ink = mix(ink,vec3(.023,.041,.082),vMane);
     #else
       #include <normal_fragment_begin>
       #include <normal_fragment_maps>
@@ -367,8 +376,8 @@ const fragmentShader = `
       vec3 key = mix(vec3(1.64,1.35,1.14),sun,.29);
       vec3 amber = mix(vec3(1.,.46,.12),sun,.33);
       float up = smoothstep(-.35,.68,n.y);
-      float low = 1.-smoothstep(.05,.62,-vViewPosition.y);
-      float road = low * smoothstep(-.16,.84,-n.y);
+      float low = 1.-smoothstep(.07,.58,-vViewPosition.y);
+      float road = low * smoothstep(-.12,.71,-n.y);
 
       // Four planes in linear light. Leave the midtone wide enough for
       // the front of a plate, with a narrow key across its turning edge.
@@ -392,8 +401,17 @@ const fragmentShader = `
       vec3 rouge = base*mix(fleshShadow,fleshLight,mid) +
         vec3(.17,.025,.003)*scatter + vec3(.026,.001,.006)*(1.-mid);
       ink = mix(ink,rouge,skin);
-      ink += road*paving*(.009+.17*base)*(1.+.4*skin);
       ink += cotton*cool*.013*smoothstep(.68,.99,nh);
+
+      // Region Y on the body carries the bind-pose tailoring or cavity
+      // weight. Keep the indigo fill off the darkest folds and bright trim.
+      float body = max(0.,vRegion.y)*(1.-mane)*(1.-blade);
+      float weave = body*(1.-lord)*cotton*(1.-smoothstep(.05,.17,base.g))
+        *smoothstep(0.,.015,base.b-base.r);
+      float turn = smoothstep(.06,.46,nv)*(1.-smoothstep(.46,.77,nv));
+      float plane = smoothstep(-.53,.34,nl+.32*n.y)*(1.-.69*lit);
+      ink += weave*(vec3(.015,.011,.032)*plane*(1.+.32*small)
+        + vec3(.033,.027,.062)*turn*up);
 
       // Satin reflects along turning folds. The normals follow the posed
       // train, while a wide, tinted highlight keeps its embroidery visible.
@@ -407,11 +425,11 @@ const fragmentShader = `
       // A continuous ribbon in the common mane frame. Individual strand
       // normals shade the mass but cannot split or displace the ribbon.
       float along = dot(halfDir,axis);
-      float halo = vRegion.x-1.41 + .095*along + .46*vRegion.y*vRegion.y;
-      float sheen = stripe(halo,.056)*mane;
+      float halo = vRegion.x-1.41 + .095*along + .36*vRegion.y*vRegion.y;
+      float sheen = stripe(halo,.084+.019*small)*mane;
       vec3 ash = base*(vec3(.14,.17,.36)+.16*fill+.29*mid+.23*lit);
       ash += .032*up*cool;
-      ash = mix(ash,vec3(1.,.96,.84),sheen*(.42+.29*mid));
+      ash = mix(ash,vec3(1.,.96,.84),sheen*(.64+.14*along));
       ink = mix(ink,ash,hair);
       float ivory = smoothstep(.28,.70,base.g);
       float faceLight = band(dot(vForm.xyz,keyDir),.055);
@@ -426,14 +444,18 @@ const fragmentShader = `
       // One slanted sky band per posed plate group. At distance use the
       // group field alone, so every bevel can't reflect its own horizon.
       float slope = dot(vForm.xyz,normalize(vec3(.44*keyDir.x,1.,.22)));
-      float skyBand = stripe(slope-.19,.078+.037*small);
+      float skyBand = stripe(slope-.19,.105+.034*small);
       float group = lord*(1.-blade);
       float reflection = mix(panel,skyBand,group*(.79+.21*small));
       float resolve = 1.-small*smoothstep(.13,.66,length(fwidth(n)));
       float glint = band(nh,.994-.014*rough)*resolve;
       float shoulder = band(nh,.92-.08*rough);
-      ink *= 1.-lacquer*.48*mix(trough,1.-reflection,group);
-      ink += lacquer*mix(cool,vec3(1.,.9,.72),.23)*.31*reflection;
+      vec3 core = mix(vec3(.48*trough),vec3(.72,.67,.48)*(1.-reflection),group);
+      ink *= 1.-lacquer*core;
+      ink += lacquer*mix(cool,vec3(1.,.9,.72),.23)*(.31+.09*group)*reflection;
+      // Reflect the paving after the lacquer trough so downward-facing
+      // greaves retain its hue. Let the light fall off before the waist.
+      ink += road*paving*(.014+.19*base+.019*(cotton+lacquer))*(1.-blade);
       float gilt = max(glint,.71*reflection*band(nh,.83));
       ink += gold*(vec3(1.,.49,.078)*(.17*shoulder+.19*reflection)
         + vec3(1.,.91,.48)*gilt);
@@ -461,6 +483,8 @@ const fragmentShader = `
         + .46*skin*skinRim + bloodRim*vec3(.85,.018,.036));
       vec3 spill = lamp(lampA,lightA,n)+lamp(lampB,lightB,n);
       ink += spill*(hard-.45*lacquer*group+.54*skin+.34*cloth+.49*hair+.14*mask*ivory);
+      ink *= 1.-lord*body*(.48*lacquer+.28*cotton+.16*gold);
+      ink = mix(ink,vec3(.047,.079,.14),hair*rim*(.79-.32*sheen));
       ink += totalEmissiveRadiance;
       #ifdef FLAME
         // The eyes share this emissive draw with the weapon.
@@ -568,6 +592,31 @@ function cel(
   return shader;
 }
 
+// Bake soft masks in the authored bind frame, before the Lord's height
+// normalization. They follow the skin even when the arms cross the chest.
+function bodyWeight(joint: string, y: number, lord: boolean) {
+  const { smoothstep } = MathUtils;
+  switch (joint) {
+    case "head":
+      return lord ? 1 - smoothstep(y, 0.84, 0.87) : 0;
+    case "neck":
+      return lord ? 1 : 0;
+    case "torso":
+      return lord ? smoothstep(y, 0.766, 0.805) : 1;
+    case "arm":
+    case "offArm":
+      return lord
+        ? 1 - smoothstep(Math.abs(y - 0.696), 0.012, 0.055)
+        : smoothstep(y, 0.68, 0.77);
+    case "lumbar":
+      return lord ? 1 - smoothstep(y, 0.59, 0.622) : 0.72;
+    case "hips":
+      return lord ? 1 - smoothstep(Math.abs(y - 0.526), 0.012, 0.042) : 0;
+    default:
+      return 0;
+  }
+}
+
 // The same paint and roughness occur on both the mane and costume.
 // Tag the dominant joint once on the shared geometry. W controls ink
 // pressure on densely layered details independently of their finish.
@@ -616,6 +665,9 @@ function markRegions(mesh: SkinnedMesh, key?: string) {
     const bone = indices.getComponent(i, joint);
     data.set(regions[bone], i * 4);
     point.fromBufferAttribute(position, i);
+    // Hands retain their negative tag. Hair and blades get UVs below.
+    if (form && regions[bone][1] === 0)
+      data[i * 4 + 1] = bodyWeight(skeleton.bones[bone].name, point.y, lord);
     if (joints) {
       joints[i] = bone;
       plates[bone].expandByPoint(point);

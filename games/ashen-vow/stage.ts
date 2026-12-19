@@ -1,14 +1,18 @@
 import type { OverlayFrame } from "./overlays.ts";
 
+export function snowStage(area: number) {
+  return area === 2 || area === 5 || area === 6;
+}
+
 // Bring bright sky and dark foliage toward a shared, low-chroma midtone.
 // The cool shoulder gives way to reflected road light below the waist.
-function halo(warm: boolean) {
+function halo(shoulder: string, road: string) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 96;
   const c = canvas.getContext("2d")!;
   const depth = c.createLinearGradient(0, 0, 0, canvas.height);
-  depth.addColorStop(0.15, warm ? "#766978" : "#5b6781");
-  depth.addColorStop(0.65, warm ? "#c3a392" : "#a0b3c4");
+  depth.addColorStop(0.15, shoulder);
+  depth.addColorStop(0.65, road);
   c.fillStyle = depth;
   c.fillRect(0, 0, 96, 96);
   const falloff = c.createRadialGradient(48, 48, 0, 48, 48, 48);
@@ -23,8 +27,9 @@ function halo(warm: boolean) {
 }
 
 export function combatAtmosphere(c: CanvasRenderingContext2D) {
-  const amber = halo(true);
-  const blue = halo(false);
+  const amber = halo("#695e73", "#cba479");
+  const blue = halo("#5b6781", "#a0b3c4");
+  const snow = halo("#405478", "#88b9db");
   // Composite the pack once at low resolution. Even fully overlapping
   // silhouettes can only pull the painting 23% toward the mist color.
   const layer = document.createElement("canvas");
@@ -33,7 +38,7 @@ export function combatAtmosphere(c: CanvasRenderingContext2D) {
   const mist = layer.getContext("2d")!;
   return (frame: OverlayFrame, area: number) => {
     const warm = area === 0 || area === 3 || area === 4 || area === 8;
-    const brush = warm ? amber : blue;
+    const brush = snowStage(area) ? snow : warm ? amber : blue;
     const view = c.getTransform();
     const left = -view.e / view.a,
       top = -view.f / view.d;

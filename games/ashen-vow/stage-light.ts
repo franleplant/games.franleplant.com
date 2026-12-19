@@ -10,7 +10,7 @@ import {
 } from "./combat-fx.ts";
 import { moonRadius, spellFlight, type OverlayFrame } from "./overlays.ts";
 import { posedRig } from "./glb-rig.ts";
-import { combatAtmosphere } from "./stage.ts";
+import { combatAtmosphere, snowStage } from "./stage.ts";
 import type { Rig } from "./model-kit.ts";
 import { groundLane } from "./foes.ts";
 import { soleHeight } from "./rig-motion.ts";
@@ -19,22 +19,22 @@ import { fps, fx, move } from "./sim.ts";
 
 const { max, min, sin, cos, abs, PI } = Math;
 
-// Art-directed multipliers for the sky fill and sunset key, by stage.
+// Sky, directional key and diffuse paving reflection, in panorama order.
 export const lanterns = [
-  [0xc6d3f2, 0xffb674],
-  [0xb5caff, 0xff985e],
-  [0xc2dbff, 0x9becff],
-  [0xdeefea, 0xffc373],
-  [0xe7c2ee, 0xff779b],
-  [0xa9c6ff, 0x49ffdd],
-  [0x95ceef, 0x56fff4],
-  [0xd2c6ff, 0xff958f],
-  [0xf1ada6, 0xff6c19],
+  [0xc6d3f2, 0xffb674, 0xffa93e],
+  [0xb5caff, 0xff985e, 0xbf8b81],
+  [0xc2dbff, 0x9becff, 0x54baff],
+  [0xdeefea, 0xffc373, 0xeeb568],
+  [0xe7c2ee, 0xff779b, 0xd47a86],
+  [0xa9c6ff, 0x49ffdd, 0x54dcee],
+  [0x95ceef, 0x56fff4, 0x66cfff],
+  [0xd2c6ff, 0xff958f, 0xb68bc2],
+  [0xf1ada6, 0xff6c19, 0xff7428],
 ] as const;
 // Low light at the ford and at sunset rakes across the armor. The snowy
 // stages have a steeper key and more diffuse light off the paving.
-const sunlight = lanterns.map(([sky, sun], area) => {
-  const snow = area === 2 || area === 5 || area === 6;
+const sunlight = lanterns.map(([sky, sun, stone], area) => {
+  const snow = snowStage(area);
   const low = area === 1 || area === 4 || area >= 7;
   const direction = new Vector3(
     sunSide(area) * (low ? 0.84 : 0.68),
@@ -47,9 +47,7 @@ const sunlight = lanterns.map(([sky, sun], area) => {
   setRgb(key, sun)
     .lerp(new Vector3(1, 0.68, 0.35), snow ? 0.38 : 0.61)
     .multiplyScalar(snow ? 1.06 : 1.22);
-  const stones = new Vector3(1, 0.55, 0.22)
-    .lerp(key, low ? 0.32 : 0.19)
-    .lerp(fill, snow ? 0.67 : 0.08);
+  const stones = setRgb(new Vector3(), stone).lerp(snow ? fill : key, 0.14);
   return { direction, fill, key, stones };
 });
 function setRgb(target: Vector3, value: number) {
@@ -545,9 +543,9 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const soleInk = soleBrush.getContext("2d")!;
   soleInk.scale(48, 16);
   const core = soleInk.createRadialGradient(1, 1, 0, 1, 1, 1);
-  core.addColorStop(0, "#080419");
-  core.addColorStop(0.48, "#0c061af2");
-  core.addColorStop(0.76, "#13091d92");
+  core.addColorStop(0, "#050314");
+  core.addColorStop(0.59, "#080419fc");
+  core.addColorStop(0.78, "#10081faa");
   core.addColorStop(1, "#1a103400");
   soleInk.fillStyle = core;
   soleInk.fillRect(0, 0, 2, 2);
@@ -557,6 +555,37 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     rise = cos((14 * PI) / 180);
   const point = new Vector3();
   const heel = new Vector3();
+  // The long cast shadow already follows the sun. Project only the low
+  // portion of a sword straight onto the road, fading back toward the hilt.
+  function bladeContact(
+    rig: Rig,
+    floor: number,
+    lift: number,
+    opacity: number,
+  ) {
+    rig.weapon.getWorldPosition(hilt);
+    rig.tip.getWorldPosition(point);
+    const size = rig.root.scale.y;
+    const ground = rig.root.position.y - lift / rise;
+    const reach = size * 0.16;
+    if (min(hilt.y, point.y) >= ground + reach) return;
+    const dx = point.x - hilt.x;
+    const dy = (point.z - hilt.z) * pitch;
+    const length = Math.hypot(dx, dy);
+    const w = 0.17 * length + size * 0.021;
+    c.save();
+    c.translate(hilt.x, floor + (hilt.z - rig.root.position.z) * pitch);
+    c.rotate(Math.atan2(dy, dx));
+    for (let i = 1; i <= 6; i++) {
+      const u = i / 6;
+      const near = clamp(1 - (mix(hilt.y, point.y, u) - ground) / reach);
+      if (!near) continue;
+      const h = size * (0.038 - 0.023 * near);
+      c.globalAlpha = opacity * 0.26 * near * near;
+      c.drawImage(contact, u * length - w, -h, w * 2, h * 2);
+    }
+    c.restore();
+  }
   function plant(shader: ShaderMaterial) {
     const rig = posedRig(shader)!;
     const { root, foot, offFoot } = rig;
@@ -570,6 +599,9 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       0,
       floor + root.position.y * rise - root.position.z * pitch,
     );
+    const opacity = 1 - shader.uniforms.dissolve.value;
+    if (!enemy || root.userData.keeper === 2 || root.userData.enemy === 1)
+      bladeContact(rig, floor, lift, opacity);
     if (lift > size * 0.08) return;
     const wolf = root.userData.enemy === 2;
     const soles = wolf
@@ -594,14 +626,14 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       const center = front / (rear + front);
       const w =
         size * 0.045 + (0.5 * Math.hypot(dx, dy) * min(front, rear)) / load;
-      const h = size * (0.021 + 0.01 * (1 - load));
+      const h = size * (0.017 + 0.014 * (1 - load));
       c.save();
       c.translate(
         heel.x + dx * center,
         floor + (heel.z - root.position.z) * pitch + dy * center,
       );
       c.rotate(Math.atan2(dy, dx));
-      c.globalAlpha = 0.96 * load * (1 - shader.uniforms.dissolve.value);
+      c.globalAlpha = load * opacity;
       c.drawImage(soleBrush, -w, -h, w * 2, h * 2);
       c.restore();
     }

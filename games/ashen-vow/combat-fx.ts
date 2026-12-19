@@ -3,6 +3,12 @@ import { fx, move, type Enemy, type Effect } from "./sim.ts";
 
 const { sin, cos, max, min, PI } = Math;
 const tau = PI * 2;
+// Hold the contact pose for 2–3 display frames at 60 Hz. Remap the
+// remaining lifetime so debris still clears at the original cutoff.
+const debrisDelay = 2.5 / 60;
+function aftermath(age: number, duration: number) {
+  return (age - debrisDelay) / (duration - debrisDelay);
+}
 export const clamp = (n: number) => min(1, max(0, n));
 export const ease = (n: number) => 1 - (1 - clamp(n)) ** 3;
 export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -223,14 +229,17 @@ export function rearImpact(c: Gfx) {
     // tip-following ribbon and debris fan would obscure its contact.
     if (m.kind === fx.riposte) return;
     const { weight, slam, sweep } = impactWeight(m);
-    const f = age / (0.24 + 0.18 * weight);
-    if (f < 0 || f >= 1) return;
+    const f = aftermath(age, 0.24 + 0.18 * weight);
+    if (age < 0 || f >= 1) return;
     const cut = bladeStrike(m.kind) && !!m.target;
-    if (cut && m.cause === fx.fury && m.damage && age < 0.23) {
-      const wave = age / 0.23;
+    if (f >= 0 && cut && m.cause === fx.fury && m.damage && age < 0.23) {
+      const wave = aftermath(age, 0.23);
       bloodShock(c, x, y, 0.16 + 0.42 * ease(wave), 0.86 * (1 - wave * wave));
     }
-    if (slam || sweep || (cut && grounded(m.before) && weight > 0)) {
+    if (
+      f >= 0 &&
+      (slam || sweep || (cut && grounded(m.before) && weight > 0))
+    ) {
       const scale = 0.38 + 0.76 * weight;
       c.save();
       c.translate(
@@ -465,21 +474,27 @@ export function canvasArt(c: Gfx, reduced: boolean) {
   function roadBreak(
     x: number,
     y: number,
-    f: number,
+    contact: number,
     kind: typeof fx.hit | typeof fx.parry | typeof fx.dash,
   ) {
-    if (reduced || f < 0 || f >= 1) return;
+    if (reduced || contact < 0 || contact >= 1) return;
     const slam = kind === fx.hit;
     const parry = kind === fx.parry;
     const size = slam ? 1 : parry ? 0.58 : 0.49;
     const hue = parry ? aqua : orange;
-    const front = ease(f * 1.42);
     c.save();
     c.translate(x, y);
     c.scale(size, size);
-    c.globalAlpha *= clamp((1 - f) * 2.1);
+    c.globalAlpha *= clamp((1 - contact) * 2.1);
     line(fault, "#271722e3", 0.032);
     line(fault, "#ffca83", 0.01);
+    const duration = slam ? 0.29 : 0.27;
+    const f = aftermath(contact * duration, duration);
+    if (f < 0) {
+      c.restore();
+      return;
+    }
+    const front = ease(f * 1.42);
     c.save();
     c.scale(1, 0.18);
     const radius = 0.26 + 0.85 * front;
@@ -803,21 +818,21 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.fillStyle = "#ffffe9";
     c.fill(counterWhite);
     c.restore();
-    if (!reduced) {
-      // Give the sparks length on the contact frame, then detach them.
-      const travel = ease(f);
+    const sparks = aftermath(age, 0.165);
+    if (!reduced && sparks >= 0) {
+      const travel = ease(sparks);
       for (const angle of [-2.73, -1.29, -0.38, 0.54, 1.68, 2.5]) {
         const dx = cos(angle),
           dy = sin(angle);
         const tip = (0.115 + 0.25 * travel) * (0.82 + 0.18 * dx);
-        const tail = tip * f;
+        const tail = tip * sparks;
         filament(
           dx * tail,
           dy * tail,
           dx * tip,
           dy * tip,
           0,
-          0.018 * (1 - f),
+          0.018 * (1 - sparks),
           gold,
         );
         filament(
@@ -826,7 +841,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
           dx * tip,
           dy * tip,
           0,
-          0.008 * (1 - f),
+          0.008 * (1 - sparks),
           "#fffde6",
         );
       }
@@ -836,14 +851,16 @@ export function canvasArt(c: Gfx, reduced: boolean) {
   }
 
   function burst(m: Mark, t: number, x: number, y: number) {
-    const f = (t - m.start) / (m.target < 0 ? 0.49 : 0.31);
-    if (f < 0 || f >= 1) return;
+    const age = t - m.start;
+    const duration = m.target < 0 ? 0.49 : 0.31;
+    if (age < 0 || age >= duration) return;
+    const contact = age / duration;
+    const f = aftermath(age, duration);
     const k = m.kind;
-    if (k === fx.riposte) return riposte(t - m.start, x, y);
+    if (k === fx.riposte) return riposte(age, x, y);
     const counter = k === fx.parry || k === fx.dash;
     // Airborne targets shed sparks at the wound, never stone in midair.
-    if (counter && grounded(m.before))
-      roadBreak(x, m.before.y, (t - m.start) / 0.27, k);
+    if (counter && grounded(m.before)) roadBreak(x, m.before.y, age / 0.27, k);
     const { weight, sweep, slam } = impactWeight(m);
     const heavy = weight > 0;
     const color =
@@ -880,14 +897,14 @@ export function canvasArt(c: Gfx, reduced: boolean) {
               : k === fx.tide || k === fx.parry
                 ? -0.91
                 : -0.34 + 0.38 * sin(m.id * 19.7);
-    if (f < 0.44) {
-      const flash = 1 - f / 0.44;
+    if (contact < 0.44) {
+      const flash = 1 - contact / 0.44;
       c.globalAlpha *= flash * (reduced ? 0.44 : 0.88);
       c.save();
       if (m.cause === fx.fury) c.globalAlpha *= 0.32;
       glow(0, 0, (kick ? 0.205 : 0.14) * (0.59 + flash * 0.41), color);
       c.restore();
-      const size = (kick ? 0.64 : 0.36) * (0.58 + 0.53 * ease(f * 8));
+      const size = (kick ? 0.64 : 0.36) * (0.58 + 0.53 * ease(contact * 8));
       if (blade || armor) {
         star(0, 0, size * 0.24 * flash, "#fffad9", axis);
         c.save();
@@ -895,7 +912,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         filament(-0.085, 0, size * 0.54, 0, 0.021, 0.016 * flash, "#fff7d2");
         c.restore();
       } else brush(0, 0, axis, size * 0.74, 0.073 * flash, color);
-      if (!reduced && !armor && !blade && k !== fx.hit) {
+      if (f >= 0 && !reduced && !armor && !blade && k !== fx.hit) {
         const r = size * (0.28 + 0.59 * ease(f * 3));
         crescent(0, 0, axis, r, 0.052 * flash, "#22112a");
         crescent(0, 0, axis, r + 0.012, 0.033 * flash, color);
@@ -905,6 +922,10 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     }
     // Thin directional splinters streak away from the blade. Only the
     // largest sparks keep a hot spoke at their core as the trail cools.
+    if (f < 0 || !count) {
+      c.restore();
+      return;
+    }
     const front = ease(f);
     const water = k === fx.tide;
     const electric = k === fx.bolt;

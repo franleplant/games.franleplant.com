@@ -38,7 +38,7 @@ import {
   type HeroFrame,
 } from "./rig-motion.ts";
 import { fps, fx, move } from "./sim.ts";
-import { cutFlightTime } from "./hero-motion.ts";
+import { cutFlightTime, dashPhase, duelDashOffset } from "./hero-motion.ts";
 import { groundLane, waveStep } from "./foes.ts";
 import { spiritRig } from "./spectral.ts";
 import { impactHue, stageLight, sunSide } from "./stage-light.ts";
@@ -215,6 +215,8 @@ export function modelStage(
   }));
   const pack: { model: Model; motion: MonsterFrame }[] = [];
   let marks: Mark[] = [];
+  const risingCuts = new WeakMap<Mark, boolean>();
+  let roadRatio = 0;
   let drawing = false,
     frame = 0,
     time = 0;
@@ -676,6 +678,19 @@ export function modelStage(
       menu,
       cutPitch,
     );
+    if (dash && !reduced) {
+      // Clear the full armoured silhouette, including the scaled duel
+      // close-up. The inverted mask hangs below the hips at mid-vault.
+      const lord = models.get(102)?.find((actor) => actor.seen === frame);
+      if (lord) {
+        const height = lord.rig.height * lord.rig.root.scale.y;
+        f = {
+          ...f,
+          x: f.x + duelDashOffset(f.dash, f.x, roadRatio),
+          y: f.y - (height - 1.07) * dashPhase(f.dash).vault,
+        };
+      }
+    }
     const cutting =
       slash &&
       !f.spell &&
@@ -754,10 +769,10 @@ export function modelStage(
         f.block ||
         f.spell === fx.tide ||
         f.spell === fx.bolt ||
-        (dash && f.dash <= 0.28) ||
-        (slash && !dash && !f.spell && f.cut <= 0.19)
+        dash ||
+        (slash && !f.spell && f.cut <= 0.19)
         ? 0
-        : dash || f.spell
+        : f.spell
           ? 107
           : slash
             ? 77
@@ -941,6 +956,7 @@ export function modelStage(
     const q = monsterStance({
       ...motion,
       hit: mark,
+      risingCut: mark && risingCuts.get(mark),
       combo: m.combo,
       slamChain: m.slamChain,
     });
@@ -970,7 +986,7 @@ export function modelStage(
     damp(
       m,
       q,
-      locked || odachi || slam || wound < 0.12 ? 0 : hit ? 88 : 27,
+      locked || odachi || slam || wound < 0.29 ? 0 : hit ? 88 : 27,
       plant,
     );
     const depth = p.depth ?? groundLane(e);
@@ -1063,7 +1079,7 @@ export function modelStage(
     const m = acquire(-mark.target, mark.keeper ?? 0, mark.id);
     const rig = m.rig;
     const start = m.fall ?? m.stance ?? heroStance(idle, time);
-    const impact = defeatStance(mark, start, time);
+    const impact = defeatStance(mark, start, time, risingCuts.get(mark));
     if (!impact) {
       // Preserve the actor's layer, stance, moving wings and contact shadow
       // while the slash or spell is still crossing the road.
@@ -1381,6 +1397,13 @@ export function modelStage(
             (m) => m.target === -6 && m.pose && time - m.start < 0.92,
           ));
     cloth.flush(time);
+    roadRatio = overlay?.ratio ?? 0;
+    // Both regular sword lines emit fx.cut. Remember the hero's combo
+    // on issue, before delayed contacts or another swing change it.
+    if (overlay)
+      for (const mark of overlay.marks)
+        if (mark.kind === fx.cut && !risingCuts.has(mark))
+          risingCuts.set(mark, overlay.s.combo === 2);
     marks = overlay?.marks ?? [];
     spirit(overlay);
     const tip = drawing ? sword.path.at(-1) : undefined;
@@ -1537,7 +1560,7 @@ function creature(
     const beat = kind === 3 ? batBeat(t, id) : t * (kind === 9 ? 18 : 6);
     const flap = sin(beat) * (1 - fall);
     const opening = attack ? smoothFold(left) : 0;
-    r.arm.rotation.set(0.72 * flap - opening, 0, 0);
+    r.arm.rotation.set((kind === 3 ? 0.96 : 0.72) * flap - opening, 0, 0);
     r.offArm.rotation.set(-r.arm.rotation.x, 0, 0);
     const fold =
       kind === 6
@@ -1546,7 +1569,9 @@ function creature(
     r.elbow.rotation.set(fold, 0, 0);
     r.offElbow.rotation.set(-fold, 0, 0);
     if (kind !== 6) {
-      const wrist = 0.47 * sin(beat - 1.94) * (1 - fall) - 0.31 * opening;
+      const wrist =
+        (kind === 3 ? 0.61 : 0.47) * sin(beat - 1.94) * (1 - fall) -
+        0.31 * opening;
       r.hand.rotation.set(wrist, 0, 0);
       r.offHand.rotation.set(-wrist, 0, 0);
     }

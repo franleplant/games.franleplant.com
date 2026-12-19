@@ -1,4 +1,6 @@
-import { Color } from "three";
+import { Color, Mesh, type Group } from "three";
+import { blink, eye, expressionNormals, porcelain } from "./porcelain.ts";
+import type { Motion } from "./flow.ts";
 import type { Parts } from "./models.ts";
 import type { Suit } from "./lacquer.ts";
 import { form, line, loop, sides, tau, stud, surface, type P3 } from "./forge.ts";
@@ -13,8 +15,7 @@ const ink = 0x100d1b,
 const arc = (x: number) => sin(PI * min(1, max(0, x)));
 const bell = (x: number) => exp(-x * x);
 
-// The menpō is laid out in angular coordinates on an asymmetric depth
-// profile. The two rims of each eye are physical edges of the porcelain.
+// The gilded edges follow the bill and brow of the exported menpō.
 export function firebird(p: Parts, l: Parts, hair: Parts, suit: Suit) {
   const pigment = suit.silk;
   const enamel = suit.shell;
@@ -28,136 +29,109 @@ export function firebird(p: Parts, l: Parts, hair: Parts, suit: Suit) {
       [0.043, 0.176, 0.191, -0.021],
       [0.133, 0.189, 0.199, -0.011],
       [0.232, 0.14, 0.163],
-      [0.289, 0.041, 0.058],
+      // The topknot passes through the opening at the crown of the
+      // kasa. Keep the stem inside its binding as the brim tilts.
+      [0.274, 0.084, 0.093],
+      [0.301, 0.061, 0.062],
+      [0.353, 0.059, 0.062, -0.007],
+      [0.402, 0.055, 0.06, -0.014],
     ],
     24,
   );
+  for (let i = 0; i < 3; i++)
+    hair.ring(i === 1 ? amber : pigment, 0, 0.309 + 0.012 * i, -0.003, 0.063, 0.007, PI / 2);
+  const { sample, paint, conform } = porcelain(p, false, enamel);
   for (const side of sides) {
-    const eye = (u: number) => 0.006 + 0.082 * u * u + 0.025 * u;
-    const opening = (u: number) => arc((u - 0.058) / 0.56);
-    const top = (u: number) => eye(u) + 0.025 * opening(u);
-    const low = (u: number) => eye(u) - 0.031 * opening(u);
-    const chin = (u: number) => -0.205 + 0.156 * u ** 1.4;
-    const shell = (u: number, y: number, offset = 0): P3 => {
-      const a = u * 1.69;
-      const width = 0.194 - 0.101 * bell((y + 0.24) * 11) - 0.036 * bell((y - 0.282) * 12);
-      const nose = 0.058 * bell(u * 6.6) * bell((y + 0.047) * 12);
-      const cheek = 0.03 * bell((u - 0.45) * 5.6) * bell((y + 0.038) * 16);
-      const z = 0.212 - 0.05 * bell((y + 0.227) * 11) - 0.052 * bell((y - 0.25) * 14);
-      return [side * (width + offset) * sin(a), y, (z + offset) * cos(a) + nose + cheek + 0.009];
-    };
-    const run = (u: number, v: number) =>
-      shell(u, top(u) + (0.224 - top(u)) * v, 0.006 + 0.013 * sin(PI * v));
-    surface(p, enamel, 26, 7, run);
-    surface(p, ink, 28, 3, (u, v) => shell(u, top(u), 0.008 - v * 0.029));
-    surface(p, onyx, 24, 8, (u, v) =>
-      shell(u, chin(u) + (low(u) - chin(u)) * v, 0.01 * sin(PI * v)),
-    );
-    surface(p, gilt, 26, 1, (u, v) => shell(u, low(u), 0.002 - v * 0.019));
-    // A dark curved eye cup behind the open socket. Offset the highlights
-    // slightly towards the bridge, leaving a visible black sclera.
-    surface(p, ink, 17, 4, (u, v) => {
-      const a = 0.047 + 0.587 * u;
-      return shell(a, low(a) - 0.008 + (top(a) - low(a) + 0.016) * v, -0.014);
-    });
-    surface(l, suit.trim, 16, 3, (u, v) => {
-      const a = 0.073 + 0.493 * u;
-      return shell(
-        a,
-        eye(a) + 0.004 * (1 - u) + 0.024 * (v - 0.53) * arc(u) ** 0.8,
-        -0.009 + 0.005 * arc(v),
+    for (const g of eye(p, l, side, false, suit.trim))
+      g.morphAttributes.position = [blink(g, false)];
+    paint(side, ink, [0.019, 0.035, 0.142, 0.151, 0.187, 0.089], 0.024, 0.0048);
+    paint(side, pigment, [0.018, 0.034, 0.128, 0.143, 0.192, 0.094], 0.016, 0.008, 0.008);
+    paint(side, gilt, [0.028, 0.058, 0.123, 0.177, 0.189, 0.127], 0.0044, 0.008, 0.006);
+    paint(side, pigment, [0.025, 0.082, 0.08, 0.122, 0.135, 0.177], 0.009);
+    for (let i = 0; i < 3; i++) {
+      const x = 0.07 + i * 0.023;
+      paint(
+        side,
+        amber,
+        [x, 0.133 + 0.009 * i, x + 0.012, 0.145 + 0.007 * i, x + 0.045, 0.18 + 0.006 * i],
+        0.0025,
       );
-    });
-    const iris = shell(0.278, eye(0.278), -0.003);
-    l.orb(0xfff4d6, ...iris, 0.0085, 0.018, 0.008);
-    surface(p, pigment, 22, 3, (u, v) => {
-      const a = 0.042 + 0.792 * u;
-      return shell(
-        a,
-        top(a) + 0.003 + (0.011 + 0.017 * arc(u)) * v + 0.052 * u ** 5,
-        0.012 + 0.007 * arc(v),
-      );
-    });
-    surface(p, ink, 24, 2, (u, v) => {
-      const a = 0.047 + 0.665 * u;
-      return shell(a, top(a) + 0.009 * v, 0.013);
-    });
-    // Nested blade shapes on the cheeks and brows follow the same curvature.
+    }
+    paint(side, gilt, [0.026, 0.108, 0.054, 0.136, 0.065, 0.167], 0.0025);
+    // White lacquer sweeps across the lower lid into the ear fittings.
+    paint(side, ink, [0.057, -0.032, 0.131, -0.078, 0.186, 0.029], 0.018, 0.003, 0.005);
+    paint(side, pigment, [0.053, -0.03, 0.139, -0.071, 0.186, 0.028], 0.015, 0.008, 0.005);
+    paint(side, gilt, [0.057, -0.052, 0.136, -0.084, 0.186, 0.019], 0.003, 0.01);
+    paint(side, pearl, [0.052, -0.025, 0.128, -0.067, 0.189, 0.034], 0.006, 0.012, 0.008);
     for (let k = 0; k < 3; k++) {
-      const feather = (u: number, v: number): P3 => {
-        const a = 0.105 + 0.064 * k + u * (0.87 - 0.085 * k);
-        const y =
-          low(a) - 0.009 - k * 0.019 - 0.034 * arc(u) + 0.012 * u * u - 0.029 * v * arc(u);
-        return shell(a, y, 0.014 + 0.005 * k + 0.014 * arc(v) * arc(u));
-      };
-      surface(p, k === 0 ? enamel : k === 1 ? pigment : gilt, 18, 3, feather);
-      surface(p, k === 1 ? amber : pearl, 18, 1, (u, v) => feather(u, 0.07 * v));
+      const x = 0.072 + 0.015 * k;
+      const [a, b, d] = sample(side * x, -0.032 - 0.003 * k, 0.018);
+      stud(p, gilt, a, b, d, 0.005 - 0.0005 * k);
     }
-    surface(p, gilt, 24, 3, (u, v) => {
-      const a = 0.019 + 0.88 * u;
-      return shell(
-        a,
-        top(a) + 0.064 * arc(u * 0.88) + 0.021 * v * arc(u) + 0.022 * u,
-        0.025 + 0.01 * arc(v) * arc(u),
-      );
-    });
-    for (let k = 0; k < 2; k++) {
-      surface(p, k ? gilt : pigment, 13, 3, (u, v) => {
-        const a = 0.08 + 0.48 * u + 0.108 * k;
-        return shell(
-          a,
-          0.088 + 0.072 * u + 0.05 * u * u + 0.023 * (v - 0.5) * arc(u),
-          0.022 + 0.004 * arc(v),
-        );
-      });
-    }
+    // Nested throat vanes. A narrow metallic leading edge is rolled over
+    // the hollow just behind the jaw.
     for (let k = 0; k < 3; k++) {
-      const slat = (u: number, v: number): P3 => {
-        const a = 0.081 + u * (0.74 - k * 0.115);
-        const y = -0.093 - 0.035 * k + 0.037 * u + 0.016 * u * u + 0.019 * arc(u) * (v - 0.5);
-        return shell(a, y, 0.018 + 0.007 * arc(v));
-      };
-      surface(p, ink, 13, 3, slat);
-      surface(p, k === 0 ? gilt : steel, 13, 2, (u, v) => slat(u, 0.08 + 0.173 * v));
+      const y = -0.12 - 0.023 * k;
+      paint(
+        side,
+        k === 0 ? amber : steel,
+        [0.031, y, 0.114, y + 0.033, 0.16 - 0.016 * k, y + 0.081],
+        0.007,
+        0.004,
+        0.007,
+      );
+      paint(
+        side,
+        k === 0 ? gilt : amber,
+        [0.031, y + 0.002, 0.114, y + 0.038, 0.16 - 0.016 * k, y + 0.083],
+        0.0019,
+        0.01,
+        0.005,
+      );
     }
-    surface(p, steel, 18, 3, (u, v) =>
-      shell(u, chin(u) + 0.028 * arc(u) * v, 0.006 + 0.009 * arc(v)),
-    );
-    surface(p, gilt, 18, 1, (u, v) => shell(u, chin(u) + 0.006 * v, 0.011));
-    // A gilded ridge ends in a recurved beak over the lacquered jaw.
-    surface(p, onyx, 6, 14, (u, v) => {
-      const a = u * (0.023 + 0.158 * arc(v));
-      return shell(a, 0.101 - 0.233 * v + 0.056 * u * v, 0.021 + 0.025 * (1 - u) * arc(v));
-    });
-    line(
-      p,
-      gilt,
-      [
-        [0.007, 0.115, 0.227, 0.003],
-        [0.009, 0.051, 0.263, 0.008],
-        [0.015, -0.019, 0.309, 0.009],
-        [0.012, -0.068, 0.314, 0.009],
-        [0.001, -0.136, 0.27, 0.001],
-      ],
-      side,
-      7,
-    );
-    line(
-      p,
-      gilt,
-      [
-        [0.06, -0.054, 0.258, 0.002],
-        [0.093, -0.025, 0.217, 0.008],
-        [0.152, -0.024, 0.164, 0.007],
-        [0.185, 0.022, 0.06, 0.001],
-      ],
-      side,
-      7,
-    );
+    // Fold the raised central keel and the edges of the nostrils into the bill.
+    paint(side, gilt, [0.006, 0.107, 0.019, -0.058, 0.001, -0.136], 0.005, 0.005, 0.006);
+    paint(side, gilt, [0.017, -0.014, 0.032, -0.048, 0.022, -0.082], 0.0021, 0.005);
+    paint(side, ink, [0.02, -0.023, 0.04, -0.034, 0.029, -0.056], 0.007, 0.007, 0.003);
+    paint(side, amber, [0.024, -0.024, 0.043, -0.03, 0.03, -0.055], 0.002, 0.012);
+    // Dark angled cuts in the lower cheek have a golden foil return.
+    for (let i = 0; i < 3; i++) {
+      const x = 0.077 + i * 0.012,
+        y = -0.075 + 0.002 * i;
+      paint(side, gilt, [x, y, x + 0.004, y + 0.005, x + 0.006, y + 0.014], 0.002, 0.007);
+    }
+    // Overlapping primaries curve out of the ear mount and fold back
+    // towards the hair line. The fluted ridges carry a warm rolled hem.
+    for (let k = 0; k < 3; k++) {
+      const vane = (u: number, v: number, d = 0): P3 => {
+        const w =
+          (v - 0.5) *
+          (0.056 + 0.015 * sin(PI * u)) *
+          (1 - u * u) *
+          (0.18 + 0.82 * arc(0.5 * u) ** 0.58);
+        const curve = sin(u * PI);
+        return [
+          side *
+            (0.194 +
+              0.018 * k * curve +
+              0.047 * curve +
+              0.013 * sin(v * PI) * (1 - u) +
+              0.025 * u +
+              0.014 * k * u +
+              d),
+          -0.043 - 0.009 * k + (0.203 - 0.035 * k) * u + 0.019 * curve + w * 0.85,
+          0.018 - (0.148 + 0.03 * k) * u + w * 1.57 + 0.051 * curve,
+        ];
+      };
+      surface(p, k === 0 ? gilt : k === 1 ? pigment : steel, 12, 5, (u, v) => vane(u, v));
+      surface(p, k === 1 ? gilt : pearl, 12, 1, (u, v) => vane(u, v * 0.14, 0.003));
+      surface(p, k === 2 ? gilt : pearl, 12, 1, (u, v) => vane(u, 0.88 + v * 0.12, 0.003));
+      surface(p, ink, 12, 2, (u, v) => vane(u, 0.34 + 0.14 * v, 0.003));
+    }
     // Small cord bosses and the tapered guards below the ears.
-    loop(p, amber, side * 0.184, -0.034, 0.022, 0.048, 0.012, 0, PI / 2);
-    stud(p, gilt, side * 0.197, -0.034, 0.022, 0.012, 0.028, 0.028);
-    stud(p, pigment, side * 0.209, -0.034, 0.022, 0.005, 0.015, 0.015);
+    loop(p, amber, side * 0.202, -0.034, 0.022, 0.042, 0.009, 0, PI / 2);
+    stud(p, gilt, side * 0.21, -0.034, 0.022, 0.012, 0.03, 0.03);
+    stud(p, pigment, side * 0.221, -0.034, 0.022, 0.005, 0.015, 0.015);
     for (let k = 0; k < 3; k++) {
       const plate = (u: number, v: number): P3 => {
         const x = 0.181 - 0.009 * k + 0.017 * arc(u) + 0.008 * v;
@@ -192,7 +166,8 @@ export function firebird(p: Parts, l: Parts, hair: Parts, suit: Suit) {
       hair,
       ink,
       [
-        [0.143, 0.187, 0.116, 0.029],
+        [0.13, 0.212, 0.064, 0.013],
+        [0.143, 0.185, 0.104, 0.022],
         [0.178, 0.087, 0.104, 0.02],
         [0.189, -0.008, 0.081, 0.013],
         [0.181, -0.1, 0.136, 0.007],
@@ -203,13 +178,29 @@ export function firebird(p: Parts, l: Parts, hair: Parts, suit: Suit) {
       3,
     );
   }
-  const crest = (u: number, v: number): P3 => [
-    (u - 0.5) * 0.074 * arc(v),
-    0.191 - 0.143 * v,
-    0.227 + 0.047 * v + 0.009 * arc(u),
-  ];
-  surface(p, gilt, 4, 9, crest);
-  surface(p, pigment, 3, 8, (u, v) => crest(0.25 + 0.5 * u, 0.18 + 0.62 * v));
+  const crest = (u: number, v: number, scale: number, pad: number): P3 => {
+    const y = 0.13 + scale * (0.072 - 0.154 * v);
+    return sample((u - 0.5) * 0.061 * scale * arc(v) ** 1.6, y, pad + 0.013 * arc(v) * arc(u));
+  };
+  surface(p, gilt, 7, 15, (u, v) => crest(u, v, 1, 0.005));
+  surface(p, pigment, 6, 14, (u, v) => crest(u, v, 0.74, 0.014));
+  surface(p, gilt, 4, 11, (u, v) => crest(u, v, 0.42, 0.02));
+  for (const g of p.pieces) {
+    g.morphAttributes.position = [conform(g)];
+    expressionNormals(g, 0);
+  }
+}
+
+export function firebirdEyes(head: Group, frame: Motion, focus: number, hurt: number) {
+  const reflex = frame.reduced ? 0 : bell(((frame.time % 4.12) - 1.89) / 0.066);
+  const close = min(1, max(reflex * (1 - focus), 0.31 * focus, 0.74 * hurt, frame.defeat ?? 0));
+  // The lacquer shell and its lit eye cups are separate batches. Only the
+  // aperture contracts on a blink. A full wind-up engages the frown.
+  const tension = min(1, max(focus, 0.74 * hurt));
+  for (const child of head.children) {
+    if (child instanceof Mesh && child.morphTargetInfluences?.length === 1)
+      child.morphTargetInfluences[0] = child.geometry.morphAttributes.normal ? tension : close;
+  }
 }
 
 // Pressed cuirass with a recessed waist, arched breast, and nested

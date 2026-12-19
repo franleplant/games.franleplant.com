@@ -1,3 +1,4 @@
+import { talons } from "./talons.ts";
 import { cheeks, mandible, stormCrest, vibrissa } from "./stormcrest.ts";
 import * as T from "three";
 import type { Bounds, Unit } from "./combat.ts";
@@ -492,7 +493,7 @@ function paw(parent: T.Group, s: number) {
   const shoulder = joint(parent),
     elbow = joint(parent),
     wrist = joint(parent),
-    skin = sinew(parent),
+    skin = sinew(parent, s),
     p = new Parts();
   // Overlapping spurs sit over the scapula, free of the wrist roll.
   for (let i = 0; i < 3; i++) {
@@ -545,73 +546,9 @@ function paw(parent: T.Group, s: number) {
     s,
   );
   elbow.add(p.mesh());
-  wrist.scale.setScalar(1.16);
-  p.orb(petrol, 0, 0, 0.16, 0.41, 0.222, 0.45);
-  // Gilt scutes hinge over the extensor tendons.
-  for (let i = 0; i < 3; i++) {
-    const z = 0.175 - i * 0.12,
-      r = 0.29 - i * 0.036;
-    stroke(p, i === 2 ? gold : jade, [
-      [-r, 0.08, z, 0.024],
-      [-r * 0.54, 0.195, z, 0.085],
-      [0, 0.204, z + 0.076, 0.074],
-      [r * 0.54, 0.195, z, 0.085],
-      [r, 0.08, z, 0.024],
-    ]);
-  }
-  p.orb(scale, 0, 0.076, 0.07, 0.33, 0.166, 0.29);
-  const palmPieces = p.pieces;
-  p.pieces = [];
-  const digits = [] as { pivot: T.Group; tip: T.Vector3; i: number }[];
-  for (const i of [-1, 0, 1]) {
-    const x = i * 0.253 * s,
-      dx = i * 0.121 * s,
-      z = 0.313 - 0.113 * Math.abs(i);
-    stroke(p, jade, [
-      [x * 0.47, 0.15, -0.026, 0.126],
-      [x, 0.122, z, 0.155],
-      [x + dx, 0.045, z + 0.38, 0.14],
-      [x + 1.39 * dx, -0.05, z + 0.53, 0.093],
-    ]);
-    stroke(p, gold, [
-      [x * 0.47, 0.16, -0.076, 0.044],
-      [x, 0.259, z, 0.068],
-      [x + dx, 0.164, z + 0.385, 0.07],
-      [x + 1.39 * dx, 0.014, z + 0.558, 0.031],
-    ]);
-    stroke(
-      p,
-      ivory,
-      [
-        [x + dx, 0.037, z + 0.34, 0.119],
-        [x + dx * 1.4, -0.081, z + 0.59, 0.115],
-        [x + dx * 1.6, -0.29, z + 0.69, 0.063],
-        [x + dx * 1.38, -0.54, z + 0.59, 0],
-      ],
-      1,
-      10,
-    );
-    const pivot = joint(wrist, x * 0.64, 0.08, 0.09),
-      digit = p.mesh();
-    digit.position.copy(pivot.position).negate();
-    pivot.add(digit);
-    digits.push({ pivot, tip: xyz(x + dx * 1.38, -0.54, z + 0.59).sub(pivot.position), i });
-  }
-  stroke(p, bronze, [
-    [-s * 0.25, 0.01, 0.01, 0.148],
-    [-s * 0.47, -0.06, 0.22, 0.119],
-    [-s * 0.56, -0.21, 0.32, 0.11],
-  ]);
-  stroke(p, ivory, [
-    [-s * 0.54, -0.16, 0.29, 0.112],
-    [-s * 0.54, -0.31, 0.42, 0.073],
-    [-s * 0.45, -0.43, 0.47, 0],
-  ]);
-  p.pieces.push(...palmPieces);
-  wrist.add(p.mesh());
-  const tip = xyz(),
-    thumb = xyz(-s * 0.45, -0.43, 0.47),
-    axis = xyz(),
+  wrist.scale.setScalar(1.23);
+  const grip = talons(wrist, s);
+  const axis = xyz(),
     pole = xyz();
   function plant(
     t: number,
@@ -634,27 +571,14 @@ function paw(parent: T.Group, s: number) {
       s * (0.42 * air - 0.36 * reach),
       "YXZ",
     );
-    let heel = tip.copy(thumb).applyQuaternion(wrist.quaternion).y;
-    for (const { pivot, i, tip: point } of digits) {
-      pivot.rotation.set(
-        (0.435 + 0.156 * sin(t * 5 + i)) * air - 0.48 * reach,
-        -s * i * (0.12 * air + 0.12 * reach - 0.096 * load),
-        0,
-      );
-      tip
-        .copy(point)
-        .applyQuaternion(pivot.quaternion)
-        .add(pivot.position)
-        .applyQuaternion(wrist.quaternion);
-      heel = Math.min(heel, tip.y);
-    }
+    const heel = grip(t, air, reach, load, hit, dead);
     // Brace behind the head as the neck extends. The forearms stay
     // inside the swept-back mane and leave the flanks clear for a dodge.
     wrist.position
       .set(
         s * (2.62 - phone * 0.58 + step * 0.23 + raise * 0.35 - reach * 0.67) +
           center.x * sat(raise + reach),
-        0.043 - heel * wrist.scale.y + raise * 2.08 + step * 0.45 + reach * 0.57,
+        0.023 - heel * wrist.scale.y + raise * 2.08 + step * 0.45 + reach * 0.57,
         home +
           1.33 +
           step * 0.38 -
@@ -691,7 +615,14 @@ function paw(parent: T.Group, s: number) {
       .addScaledVector(pole, bend);
     elbow.position.y = Math.max(0.392 - center.y, elbow.position.y);
     elbow.rotation.set(-0.28 * raise, 0.31 * s * reach, s * (0.43 * raise - 0.19 * load));
-    skin(shoulder.position, elbow.position, wrist.position, sat(0.58 * bend + 0.48 * load), 0);
+    skin(
+      shoulder.position,
+      elbow.position,
+      wrist.position,
+      sat(0.46 * bend + 0.32 * load),
+      load,
+      0.47 * air - 0.37 * reach + 0.21 * hit,
+    );
   }
   return { s, shoulder, elbow, wrist, plant };
 }
@@ -876,7 +807,7 @@ export class Dragon {
   private face = mask(this.skull);
   private jaw = this.face.jaw;
   private mane = sides.map((s) => ruff(this.skull, s));
-  private throat = sinew(this.neck, true);
+  private throat = sinew(this.neck);
   private nape = xyz();
   private sternum = xyz();
   private throatEnd = xyz();

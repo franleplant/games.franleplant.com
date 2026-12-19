@@ -68,12 +68,13 @@ function callout(v: View, text: Call, age: number, still: boolean, boss: boolean
 
 // Allow the real sword crossing to show through the center. Flecks stretch
 // out along the cutting plane and separate into two short fans as they cool.
-function spray(v: View, e: Effect, age: number) {
+type Cut = { event: Effect; age: number; contact?: { x: number; y: number; z: number } };
+function spray(v: View, { event: e, age, contact }: Cut) {
   const { width: w, height: h, ctx: c } = v;
   const goldHit = e.kind === "parry" || e.kind === "clash";
   const t = age / (e.kind === "clash" ? 0.163 : 0.25);
   if (t >= 1) return;
-  const p = v.screen(e, goldHit ? 1.5 : 1.23);
+  const p = v.screen(contact ?? e, contact?.y ?? (goldHit ? 1.5 : 1.23));
   const reach = Math.min(w * 0.47, h * 0.37);
   const base = clamp(Math.abs(v.pixels(e)), 21, reach * 0.53);
   c.save();
@@ -101,7 +102,7 @@ function spray(v: View, e: Effect, age: number) {
 }
 
 export class Ink {
-  cuts: { event: Effect; age: number }[] = [];
+  cuts: Cut[] = [];
   block = 0;
   punch = 0;
   reset() {
@@ -130,7 +131,7 @@ export class Ink {
   }
   draw(v: View, f: Fight, still: boolean) {
     const c = v.ctx;
-    if (!still) for (const { event, age } of this.cuts) spray(v, event, age);
+    if (!still) for (const cut of this.cuts) spray(v, cut);
     const final = this.cuts.findLast(
       ({ event }) => event.kind === "parry" || event.kind === "finisher",
     );

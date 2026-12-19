@@ -37,7 +37,14 @@ class Plant {
   private running = false;
   private gather = 0;
 
-  solve(foot: Sole, roll: number, follow: number, dt: number, stepping: boolean, running: boolean) {
+  solve(
+    foot: Sole,
+    roll: number,
+    follow: number,
+    dt: number,
+    stepping: boolean,
+    running: boolean,
+  ) {
     const dx = foot.x - this.x,
       dz = foot.z - this.z;
     const distance = Math.hypot(dx, dz);
@@ -102,6 +109,8 @@ export class Footwork {
   turn = 0;
   swivel = 0;
   moving = false;
+  lateral = 0;
+  reverse = 0;
   dt = 0;
   prepare(m: Model, dt: number, suspended: boolean) {
     const parent = m.root.parent;
@@ -111,7 +120,7 @@ export class Footwork {
     this.moving = false;
     this.speed = 0;
     if (!parent) {
-      this.swivel = 0;
+      this.swivel = this.lateral = this.reverse = 0;
       return;
     }
     const heading = parent.rotation.y;
@@ -128,7 +137,14 @@ export class Footwork {
     const angular = this.dt ? smoothstep(Math.abs(yaw) / this.dt, 6, 19) : 0;
     const rate = angular > this.swivel ? 78 : 21;
     this.swivel = this.dt ? angular + (this.swivel - angular) * Math.exp(-rate * dt) : 0;
-    this.speed = this.dt ? Math.hypot(dx, dz) / this.dt : 0;
+    const distance = Math.hypot(dx, dz);
+    this.speed = this.dt ? distance / this.dt : 0;
+    // Use travel in the fighter's frame. On a quick sidestep the hips
+    // still face the opponent while the feet move in a different direction.
+    const d = this.speed > 4 ? 1 / distance : 0;
+    const follow = this.dt ? 1 - Math.exp(-this.dt * (d ? 68 : 13)) : 1;
+    this.lateral += (dx * d - this.lateral) * follow;
+    this.reverse += (max(0, -dz * d) - this.reverse) * follow;
     this.moving = this.speed > 10 || suspended;
     if (this.dt && !this.moving) {
       for (const p of this.plants) {

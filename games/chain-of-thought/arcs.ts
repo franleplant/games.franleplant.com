@@ -101,6 +101,7 @@ export class Arcs {
     mesh.material.uniforms.hue.value.setHex(e.kind === "armor" ? 0xffad59 : color);
     mesh.material.uniforms.slash.value = Number(attack);
     mesh.visible = true;
+    return mesh;
   }
   update(dt: number) {
     for (const slot of this.slots) {

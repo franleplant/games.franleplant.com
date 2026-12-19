@@ -4,6 +4,7 @@ import { Group, Quaternion, Ray, Vector3 } from "three";
 import type { Model } from "./models.ts";
 import { motionFlow, type Motion } from "./flow.ts";
 import { pose } from "./poses.ts";
+import { cutPoint } from "./swordplay.ts";
 
 // The same joint pivots and lengths as the production humanoids, without
 // canvas textures. This exercises the WebAssembly IK solve in Node.
@@ -62,7 +63,70 @@ test("a buffered chain at hitstop does not insert a dodge landing", () => {
   assert.ok(motionFlow(rig, { ...idle, time: 0.16 }).landing > 0);
 });
 
+test("a cut through the hovering waist flashes on the finite blade", () => {
+  const a = new Vector3(0, 1.76, 0.35);
+  const b = new Vector3(0, 2.47, 2.32);
+  const point = cutPoint({ a, b }, { x: 0.3, z: 0.55 });
+  assert.ok(point && Math.abs(point.y - 1.91) < 0.05);
+  assert.ok(Math.abs(point.distanceTo(a) + point.distanceTo(b) - a.distanceTo(b)) < 1e-6);
+  assert.equal(cutPoint({ a, b }, { x: 0.3, z: 4 }), undefined);
+  assert.equal(cutPoint({ a, b }, { x: 2, z: 1 }), undefined);
+});
+
+test("starting focus after the return keeps the two-handed guard on the same side", () => {
+  const rig = actor("hero");
+  for (let tick = 0; tick <= 20; tick++) {
+    const winding = tick > 15;
+    pose(rig, {
+      ...idle,
+      combo: 2,
+      time: tick / 60,
+      recovery: Math.max(0, 1 - tick / 15),
+      direction: winding ? 1 : -1,
+      wind: winding ? 0.8 : 0,
+    });
+    if (winding) assert.ok(point(rig.tip).x < -0.5, "swapped guard before the cut");
+  }
+});
+
 for (const fps of [30, 60, 120]) {
+  test(`the reversed cleave stays in both hands at ${fps} Hz`, () => {
+    const rig = actor("hero");
+    let tick = 0;
+    const step = (frame: Partial<Motion>) => pose(rig, { ...idle, time: tick++ / fps, ...frame });
+    step({});
+    const recovery = Math.round(0.16 * fps);
+    for (let i = 0; i <= recovery; i++)
+      step({ combo: 2, recovery: 1 - (2 * i) / (3 * recovery), direction: 1 });
+    const steps = Math.round(0.152 * fps);
+    for (let i = 1; i <= steps; i++) {
+      step({ combo: 2, attack: i / steps, direction: -1, finisher: true });
+      const pommel = rig.arms[0].hand.localToWorld(new Vector3(0, 0, -0.205));
+      assert.ok(pommel.distanceTo(point(rig.arms[1].hand)) < 0.04, "released mid-swing");
+    }
+    for (let i = 0; i < 0.18 * fps; i++) {
+      step({ combo: 3, recovery: 1 - i / (0.24 * fps), direction: -1, finisher: true });
+      assert.ok(point(rig.tip).x < 0, "reversed through the legs");
+    }
+  });
+
+  test(`a parry interrupting a forehand seats the rear palm at ${fps} Hz`, () => {
+    const rig = actor("hero");
+    let tick = 0;
+    const step = (frame: Partial<Motion>) => pose(rig, { ...idle, time: tick++ / fps, ...frame });
+    step({});
+    const steps = Math.round(0.067 * fps);
+    for (let i = 1; i <= steps; i++) step({ attack: (0.8 * i) / steps, direction: 1 });
+    for (let i = 1; i <= Math.ceil(0.09 * fps); i++) {
+      const clash = Math.min(1, i / (0.052 * fps));
+      step({ clash, direction: -1, recovery: 0.13, blocking: Number(clash > 0.9) });
+      if (clash > 0.95) {
+        const pommel = rig.arms[0].hand.localToWorld(new Vector3(0, 0, -0.205));
+        assert.ok(pommel.distanceTo(point(rig.arms[1].hand)) < 0.06, "loose parry grip");
+      }
+    }
+  });
+
   test(`the Fox starts running on the forward boot at ${fps} Hz`, () => {
     const fox = actor("duelist");
     const group = fox.root.parent!;
@@ -113,7 +177,8 @@ for (const fps of [30, 60, 120]) {
       }
       time += 1 / fps;
     };
-    for (let i = 0; i < 0.15 * fps; i++) sample({ recovery: 1 - i / (0.24 * fps), direction: -1 });
+    for (let i = 0; i < 0.15 * fps; i++)
+      sample({ recovery: 1 - i / (0.24 * fps), direction: -1 });
     const steps = Math.round(0.15 * fps);
     for (let i = 1; i <= steps; i++) sample({ attack: i / steps, finisher: true });
     assert.ok(point(rig.tip).z > 2.75);
@@ -152,5 +217,96 @@ for (const fps of [30, 60, 120]) {
     const gap = ray.distanceSqToSegment(point(fox.hilt), point(fox.tip), closest);
     assert.ok(closest.distanceTo(hilt) <= hilt.distanceTo(tip));
     assert.ok(gap < 0.03 ** 2, `missed bind by ${Math.sqrt(gap)}`);
+  });
+}
+
+for (const fps of [30, 60, 120]) {
+  test(`the return links low to high and the heavy exits underneath at ${fps} Hz`, () => {
+    const rig = actor("hero");
+    const dt = 1 / fps;
+    let time = 0;
+    function play(seconds: number, frame: (t: number) => Partial<Motion>) {
+      const steps = Math.round(seconds * fps);
+      for (let i = 1; i <= steps; i++) {
+        pose(rig, { ...idle, time, ...frame(i / steps) });
+        time += dt;
+      }
+    }
+    play(0.15, (t) => ({ wind: t, direction: 1 }));
+    play(0.115, (attack) => ({ attack }));
+    play(0.165, (t) => ({ recovery: 1 - 0.67 * t, combo: 1 }));
+    const low = point(rig.tip);
+    assert.ok(low.x > 2 && low.y < 0.8 && low.z < 1.5, "reversed before the rising attack");
+    play(0.115, (attack) => ({ attack, direction: -1, combo: 1 }));
+    play(0.165, (t) => ({ recovery: 1 - 0.67 * t, combo: 2, direction: -1 }));
+    assert.ok(point(rig.tip).y > 3.45, "lost the lift as the second hand came in");
+    play(0.152, (attack) => ({ attack, combo: 2, finisher: true, targetHeight: 2.3 }));
+    const hit = point(rig.arms[0].hand);
+    const edge = point(rig.tip).sub(hit);
+    const height = hit.y + (edge.y * (2.62 - hit.z)) / edge.z;
+    assert.ok(Math.abs(height - 2.3) < 0.09, "missed floating target");
+    const pommel = rig.arms[0].hand.localToWorld(new Vector3(0, 0, -0.205));
+    assert.ok(pommel.distanceTo(point(rig.arms[1].hand)) < 0.03);
+    play(0.24, (t) => ({ finisher: true, recovery: Math.max(0.001, 1 - t), combo: 3 }));
+    assert.ok(point(rig.tip).x > 0 && point(rig.tip).y < 0.72, "uncommanded second cut");
+    play(0.24, () => ({}));
+    assert.ok(point(rig.tip).x < -2, "did not return to guard");
+  });
+
+  test(`a late interception uses the full window at ${fps} Hz`, () => {
+    const rig = actor("hero");
+    const dt = 1 / fps;
+    pose(rig, idle);
+    const steps = Math.floor(0.07 * fps);
+    for (let i = 1; i <= steps; i++)
+      pose(rig, { ...idle, time: i * dt, direction: -1, recovery: 1 - (0.3 * i) / steps });
+    const wrist = rig.arms[0].hand;
+    for (let i = 1; i <= Math.ceil(0.052 * fps); i++) {
+      const before = point(wrist);
+      pose(rig, {
+        ...idle,
+        time: (steps + i) * dt,
+        direction: -1,
+        recovery: 0.7,
+        clash: Math.min(1, (i * dt) / 0.052),
+      });
+      assert.ok(
+        before.distanceTo(point(wrist)) < dt * 24,
+        "compressed parry into a single frame",
+      );
+    }
+    assert.ok(point(wrist).distanceTo(new Vector3(0.337, 1.271, 0.625)) < 0.02);
+  });
+
+  test(`interception overrides the floating target in hitstop at ${fps} Hz`, () => {
+    const rig = actor("hero");
+    pose(rig, idle);
+    pose(rig, { ...idle, time: 1 / fps, attack: 1, targetHeight: 2.72 });
+    pose(rig, { ...idle, time: 2 / fps, recovery: 1 });
+    const normal = actor("hero");
+    for (let i = 1; i <= Math.ceil(0.052 * fps); i++) {
+      const frame = {
+        ...idle,
+        time: (i + 2) / fps,
+        recovery: 1,
+        clash: Math.min(1, i / (0.052 * fps)),
+      };
+      pose(rig, frame);
+      pose(normal, frame);
+    }
+    assert.ok(point(rig.tip).distanceTo(point(normal.tip)) < 0.025);
+  });
+
+  test(`sidesteps bank into lateral travel at ${fps} Hz`, () => {
+    for (const direction of [-1, 1]) {
+      const rig = actor("hero");
+      pose(rig, idle);
+      for (let i = 1; i <= 0.08 * fps; i++) {
+        rig.root.parent!.position.x += (direction * 23) / fps;
+        pose(rig, { ...idle, time: i / fps, dodge: i / (0.144 * fps) });
+      }
+      assert.ok(direction * rig.hips.position.x > 0.06);
+      assert.ok(direction * rig.body.rotation.z < -0.05);
+    }
   });
 }

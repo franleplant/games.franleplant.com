@@ -77,7 +77,8 @@ export function countenance(p: Parts, l: Parts, spirit = false) {
     0.035,
   );
 
-  const width = (v: number) => 0.247 * Math.pow(Math.max(0, sin(PI * v)), 0.36) * (0.83 + 0.28 * v);
+  const width = (v: number) =>
+    0.247 * Math.pow(Math.max(0, sin(PI * v)), 0.36) * (0.83 + 0.28 * v);
   surface(p, ivory, spirit ? 28 : 44, spirit ? 24 : 36, (u, v) => {
     const x = (2 * u - 1) * width(v),
       y = -0.266 + v * 0.579;
@@ -493,7 +494,11 @@ export function stole(p: Parts, l: Parts) {
   surface(p, red, 36, 5, (u, v) => {
     const a = u * tau,
       r = 0.111 * v;
-    return [r * cos(a), 0.435 + r * sin(a), 0.409 + 0.029 * (1 - v * v) + 0.005 * cos(18 * a) * v];
+    return [
+      r * cos(a),
+      0.435 + r * sin(a),
+      0.409 + 0.029 * (1 - v * v) + 0.005 * cos(18 * a) * v,
+    ];
   });
   for (let i = 0; i < 18; i++) {
     surface(l, i % 3 ? fire : pearl, 2, 2, (u, v) => {
@@ -598,7 +603,8 @@ export function vestment(p: Parts, s: number) {
     ];
   };
   surface(p, 0xcc3643, 6, 18, ribbon, true);
-  for (const edge of [0.06, 0.894]) surface(p, gold, 1, 18, (u, v) => ribbon(edge + 0.046 * u, v));
+  for (const edge of [0.06, 0.894])
+    surface(p, gold, 1, 18, (u, v) => ribbon(edge + 0.046 * u, v));
 }
 
 export function mandorla(p: Parts, l: Parts, outer: boolean) {
@@ -880,143 +886,7 @@ export function drape(mesh: T.Mesh, s: number) {
   mesh.updateMorphTargets();
 }
 
-// Each blade has a left or right gauntlet with four overlapping scales and
-// an opposed thumb. Record the boundary between fingers and rigid fittings
-// before they are combined into one draw call.
-export function gauntlet(p: Parts, s: number) {
-  const hand = p.pieces.length;
-  form(
-    p,
-    ink,
-    [
-      [-0.047, 0, 0, 0, s * 0.054],
-      [-0.03, 0.023, 0.068, 0, s * 0.047],
-      [0.004, 0.044, 0.089, 0, s * 0.031],
-      [0.033, 0.065, 0.086, 0, s * 0.008],
-      [0.066, 0.055, 0.075],
-      [0.087, 0.032, 0.044],
-      [0.096, 0, 0],
-    ],
-    12,
-  );
-  line(
-    p,
-    indigo,
-    [
-      [-0.01, 0.052, -0.019, 0],
-      [-0.044, 0.048, 0.011, 0.044],
-      [-0.071, 0.016, 0.057, 0.037],
-      [-0.069, -0.03, 0.074, 0.031],
-      [-0.033, -0.069, 0.069, 0.027],
-      [-0.008, -0.077, 0.056, 0.02],
-      [0.005, -0.078, 0.049, 0],
-    ],
-    s,
-    8,
-  );
-  line(
-    p,
-    gold,
-    [
-      [-0.048, 0.057, 0.034, 0],
-      [-0.069, 0.029, 0.068, 0.024],
-      [-0.077, -0.017, 0.091, 0.024],
-      [-0.052, -0.056, 0.091, 0.018],
-      [-0.018, -0.072, 0.071, 0],
-    ],
-    s,
-    7,
-  );
-  for (let i = 0; i < 4; i++) {
-    const z = 0.068 - 0.045 * i,
-      spread = 0.005 * i;
-    line(
-      p,
-      0x351f32,
-      [
-        [0.009, 0.05, 0.88 * z, 0],
-        [0.04, 0.036, z, 0.024],
-        [0.059, 0.016, z, 0.027],
-        [0.076, -0.041, z, 0.023],
-        [0.023, -0.075, z, 0.022],
-        [-0.04, -0.052 + spread, z, 0.019],
-        [-0.054, -0.036 + spread, z, 0.016],
-        [-0.057, -0.023 + spread, z, 0],
-      ],
-      s,
-      7,
-    );
-    line(
-      p,
-      i === 0 ? light : gold,
-      [
-        [0.039, 0.042, z, 0],
-        [0.061, 0.038, z, 0.02],
-        [0.074, 0.013, z, 0.024],
-        [0.086, -0.016, z, 0.021],
-        [0.078, -0.034, z, 0],
-      ],
-      s,
-      7,
-    );
-    line(
-      p,
-      i % 2 ? gold : bronze,
-      [
-        [0.073, -0.036, z, 0],
-        [0.081, -0.046, z, 0.018],
-        [0.061, -0.064, z, 0.021],
-        [0.031, -0.079, z, 0.016],
-        [0.009, -0.078, z, 0],
-      ],
-      s,
-    );
-    line(
-      p,
-      bronze,
-      [
-        [0.064, 0.014, z, 0],
-        [0.061, 0.055, z * 0.94, 0.012],
-        [0.032, 0.077, z * 0.74, 0],
-      ],
-      s,
-      5,
-    );
-  }
-  // Layered plates curve over the back of the hand. Their seams remain
-  // visible from the front when the edge of the blade faces the camera.
-  for (let i = 0; i < 3; i++) {
-    const plate = (u: number, v: number, h = 0): P3 => {
-      const a = 3.98 * (u - 0.5) + 0.59;
-      const r = 0.077 + 0.011 * sin(PI * v) - 0.006 * i + h;
-      return [s * r * cos(a), -0.06 + 0.047 * i + 0.057 * v + 0.017 * sin(a), r * sin(a)];
-    };
-    surface(p, i === 1 ? wine : bronze, 8, 3, (u, v) => plate(u, v));
-    surface(p, gold, 8, 1, (u, v) => plate(u, 0.693 + 0.282 * v, 0.003));
-  }
-  stud(p, red, -s * 0.099, 0.016, 0.058, 0.013, 0.018, 0.015);
-  let count = 0;
-  for (let i = hand; i < p.pieces.length; i++) count += p.pieces[i].attributes.position.count;
-  return count;
-}
-
-export function gripMorph(mesh: T.Mesh, count: number) {
-  const g = mesh.geometry,
-    p = g.attributes.position;
-  const flex = new T.BufferAttribute(new Float32Array(p.count * 3), 3);
-  for (let i = 0; i < count; i++) {
-    const x = p.getX(i),
-      y = p.getY(i),
-      z = p.getZ(i);
-    // Curl the knuckles in against the shaft. The translating tendon
-    // makes a smaller bulge above the index finger. The hilt never moves.
-    const w = Math.min(1, Math.max(0, (0.064 - y) / 0.116));
-    flex.setXYZ(i, -0.17 * w * x, (0.013 - 0.067 * y) * w, -0.082 * w * z);
-  }
-  g.morphTargetsRelative = true;
-  g.morphAttributes.position = [flex];
-  mesh.updateMorphTargets();
-}
+export { gauntlet, gripMorph } from "./mudra.ts";
 
 // Three overlapping shin plates with raised ridges over the tibia.
 export function greave(p: Parts, s: number) {
@@ -1024,9 +894,20 @@ export function greave(p: Parts, s: number) {
     const shape = (u: number, v: number, d = 0): P3 => {
       const a = (u - 0.5) * (2.46 - 0.51 * v) + s * 0.047;
       const r = 0.142 + 0.018 * sin(v * PI) - i * 0.017 + d;
-      return [r * sin(a), -0.033 - i * 0.123 - 0.139 * v - 0.064 * v * cos(a), 0.019 + r * cos(a)];
+      return [
+        r * sin(a),
+        -0.033 - i * 0.123 - 0.139 * v - 0.064 * v * cos(a),
+        0.019 + r * cos(a),
+      ];
     };
-    surface(p, i === 1 ? wine : i === 0 ? ivory : 0x37516c, 10, 5, (u, v) => shape(u, v), i === 1);
+    surface(
+      p,
+      i === 1 ? wine : i === 0 ? ivory : 0x37516c,
+      10,
+      5,
+      (u, v) => shape(u, v),
+      i === 1,
+    );
     if (i === 0) {
       surface(p, red, 10, 1, (u, v) => shape(u, 0.568 + 0.111 * v, 0.004));
       surface(p, ink, 10, 1, (u, v) => shape(u, 0.106 + 0.071 * v, 0.004));

@@ -10,7 +10,7 @@ export const sides = [-1, 1];
 
 // Retain separate UVs either side of a wrapped contour, with one normal.
 // Open panels can meet at a tip, so test the entire edge before smoothing.
-function joinSeam(g: T.BufferGeometry, width: number) {
+export function joinSeam(g: T.BufferGeometry, width: number) {
   const { position: p, normal: n } = g.attributes;
   const a = new T.Vector3(),
     b = new T.Vector3();
@@ -19,6 +19,7 @@ function joinSeam(g: T.BufferGeometry, width: number) {
     b.fromBufferAttribute(p, i + width);
     if (a.distanceToSquared(b) > 1e-12) return;
   }
+  g.userData.wrapSegments = width;
   for (let i = 0; i < p.count; i += width + 1) {
     a.fromBufferAttribute(n, i);
     b.fromBufferAttribute(n, i + width);

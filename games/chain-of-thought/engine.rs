@@ -147,6 +147,21 @@ pub extern "C" fn travel(kind: i32, dt: f64) -> i32 {
             }
             (t, start.lerp(end.offset(heading, -1.8), w))
         }
+        7 => {
+            // Sweep around a broken guard, retaining sword clearance throughout
+            // the turn. The hero slot carries the opponent's planted position.
+            let t = prev + dt;
+            let w = smooth(t / a[8]);
+            let p = if w >= 1. {
+                flags |= 1;
+                end
+            } else {
+                let radius = hero.d(start) * (1. - w) + hero.d(end) * w;
+                hero.offset(hero.bearing(start) + a[9] * w, radius)
+            };
+            yaw = p.bearing(hero);
+            (t, p)
+        }
         _ => {
             // walking, end is a direction
             let d = end.d(Point::default());
@@ -183,15 +198,23 @@ pub extern "C" fn strike(
     assist: bool,
     phase: bool,
     refund: bool,
+    crosscut: bool,
 ) -> i32 {
     let a = unsafe { &mut *(&raw mut PACKET) };
     let mut dmg = a[2];
     let mut events = 0;
     if single {
-        a[3] = if a[3] == 3. { 1. } else { a[3] + 1. };
+        let set_up = if a[3] == 3. { 0. } else { a[3] };
+        a[3] = if crosscut { 3. } else { set_up + 1. };
         a[4] = if assist { 0.95 } else { 0.72 };
         if a[3] == 3. {
-            dmg *= 2.;
+            // One opening can fund a quick cash-out or two committed
+            // prep cuts. An instant crosscut hits as hard as three taps.
+            dmg = if crosscut {
+                dmg + 3. + set_up
+            } else {
+                dmg * 2.
+            };
             a[5] = (a[5] + 1.).min(8.);
             a[6] += 250.;
             events |= 1;

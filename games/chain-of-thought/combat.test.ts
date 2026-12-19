@@ -263,7 +263,10 @@ test("a saved build survives retries, while corrupt checkpoints fail validation"
   assert.ok(!valid({ ...j, charge: NaN }));
 });
 test("pending rewards survive a reload once, and invalid parry counts cannot enter a save", () => {
-  const j = { ...start(), reward: { time: 12.4, hits: 2, reversals: 1, parries: 3 } };
+  const j = {
+    ...start(),
+    reward: { time: 12.4, hits: 2, reversals: 1, parries: 3 },
+  };
   assert.ok(valid(j));
   assert.ok(!valid({ ...j, reward: { ...j.reward, parries: -1 } }));
   assert.ok(!valid({ ...j, reward: { ...j.reward, parries: 1.1 } }));
@@ -329,7 +332,7 @@ test("Stormcoil only becomes exposed when Burst interrupts a cast or a parry cat
     assert.equal(w.head.hp, 30);
   }
 });
-test("Stormcoil's second phase blocks repeated chains until a parry or timed Burst in Standard duels", () => {
+test("Stormcoil's crown rises at half health and the campaign dragon leads with a bite", () => {
   for (const action of ["parry", "burst", "story", "campaign"]) {
     const f = stormDuel(),
       w = f.storm!;
@@ -339,7 +342,7 @@ test("Stormcoil's second phase blocks repeated chains until a parry or timed Bur
     cut(f, [w.open[0].id, w.head.id]);
     assert.ok(w.rage);
     const half = w.head.max / 2;
-    if (action === "story" || action === "campaign") {
+    if (action === "story") {
       assert.ok(!w.shielded);
       cut(f, [w.open[0].id, w.head.id]);
       assert.equal(w.head.hp, half - 3);
@@ -349,6 +352,10 @@ test("Stormcoil's second phase blocks repeated chains until a parry or timed Bur
     assert.ok(f.run.charge >= f.cost);
     cut(f, [w.open[0].id, w.head.id]);
     assert.equal(w.head.hp, half);
+    if (action === "campaign") {
+      assert.ok(w.bite && w.shielded);
+      continue;
+    }
     for (let i = 0; i < 210 && !f.canParry; i++) tick(f, 1);
     assert.ok(f.canParry);
     if (action === "burst") f.burst();
@@ -399,7 +406,10 @@ test("the five trials are beatable on a narrow and wide roof with chains, parrie
           !f.dash &&
           f.echoes.some((e) => !e.fired && e.delay - e.time < 0.21 && f.inPath(e, f.hero))
         ) {
-          f.evade({ x: f.hero.x + (f.hero.x > 0 ? -4 : 4), z: f.hero.z + (f.hero.z > 0 ? -4 : 4) });
+          f.evade({
+            x: f.hero.x + (f.hero.x > 0 ? -4 : 4),
+            z: f.hero.z + (f.hero.z > 0 ? -4 : 4),
+          });
         }
         if (f.focus) {
           if (++lock % 23 === 0) f.auto(idle);
@@ -640,7 +650,7 @@ test("damage lands as the enemy reaches the player and the previous heading hold
   assert.ok(u.z > u.launch.z && u.z < h.z);
   f.enemy(u, 0.132);
   assert.equal(f.run.life, 5);
-  const g = fight();
+  const g = sentries();
   g.begin();
   for (const v of g.units) g.mark(v.id);
   g.release();
@@ -686,7 +696,10 @@ test("Last Memory is winnable on both layouts by chaining, waiting and dashing o
     let delay = 0;
     for (let i = 0; i < 9500 && f.result === "fight"; i++) {
       if (!f.dash && f.echoes.some((e) => f.canReverse(e) && e.delay - e.time < 0.13)) {
-        f.evade({ x: f.hero.x + (f.hero.x > 0 ? -4 : 4), z: f.hero.z + (f.hero.z > 0 ? -4 : 4) });
+        f.evade({
+          x: f.hero.x + (f.hero.x > 0 ? -4 : 4),
+          z: f.hero.z + (f.hero.z > 0 ? -4 : 4),
+        });
       } else if (
         f.ready &&
         !f.focus &&

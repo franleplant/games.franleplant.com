@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PerspectiveCamera, Vector3 } from "three";
-import { BossCamera, entrance, FinalCut } from "./cinema.ts";
+import { BossCamera, DuelCamera, entrance, FinalCut } from "./cinema.ts";
 import { dist, Fight, start } from "./combat.ts";
 
 const roof = { x: 9, z: 5.6 };
@@ -51,6 +51,49 @@ test("a committed third strike against a stunned Fox can push the camera in only
   assert.equal(cut.step(f, frame), frame);
   assert.equal(cut.weight, 0);
 });
+test("Crosscut clears the Fox's mane without moving the shot during marking", () => {
+  for (const aspect of [960 / 540, 390 / 844]) {
+    const f = new Fight({ ...start(), duel: true }, roof);
+    const r = f.rival!;
+    r.stun = 1;
+    r.x = r.z = 0;
+    f.hero.x = 2.02;
+    f.hero.z = 0.55;
+    const lens = new DuelCamera();
+    const camera = new PerspectiveCamera(aspect > 1 ? 35 : 49, aspect);
+    const aim = new Vector3();
+    const frame = () => {
+      lens.frame(camera, aim, f, 1 / 60, 0, 0);
+      return Math.asin((camera.position.y - aim.y) / camera.position.distanceTo(aim));
+    };
+    const low = frame();
+    let pitch = low;
+    const advance = () => {
+      f.tick(1 / 60, { x: 0, z: 0 });
+      const next = frame();
+      assert.ok(Math.abs(next - pitch) < 0.03);
+      pitch = next;
+    };
+    f.begin();
+    f.mark(r.id);
+    const locked = camera.position.clone();
+    for (let i = 0; i < 8; i++) advance();
+    assert.deepEqual(camera.position, locked);
+    for (let i = 0; i < 12; i++) advance();
+    assert.ok(f.drawReady);
+    f.release();
+    for (let i = 0; i < 10; i++) advance();
+    assert.ok(f.crosscut);
+    camera.lookAt(aim);
+    camera.updateMatrixWorld();
+    const hat = new Vector3(f.hero.x, 1.9, f.hero.z).project(camera);
+    const mask = new Vector3(r.x, 2.05, r.z).project(camera);
+    assert.ok(hat.y - mask.y > (aspect > 1 ? 0.25 : 0.13));
+    for (let i = 0; i < 40; i++) advance();
+    assert.ok(Math.abs(pitch - low) < 1e-6);
+  }
+});
+
 test("the Architect's opening formation leaves room for the six blades", () => {
   for (const bounds of [roof, { x: 3.9, z: 8 }]) {
     const f = new Fight({ ...start(), stage: 4, duel: true }, bounds);

@@ -25,7 +25,10 @@ function replay(stage: number, mode: string) {
     if (red === 20) f.evade({ x: f.hero.x + (f.hero.x > 0 ? -4 : 4), z: f.hero.z });
     const move =
       mode === "endless"
-        ? { x: tick % 900 < 450 ? 0.3 : -0.41, z: tick % 480 < 240 ? 0.84 : -0.92 }
+        ? {
+            x: tick % 900 < 450 ? 0.3 : -0.41,
+            z: tick % 480 < 240 ? 0.84 : -0.92,
+          }
         : still;
     if (tick % 41 === 0 && !f.dash && !f.buffered && (!f.rival || f.rival.stun) && !f.danger) {
       if (f.run.charge >= f.cost && (!f.storm || f.storm.charge > 0)) f.burst();
@@ -66,16 +69,19 @@ function replay(stage: number, mode: string) {
 }
 
 const cases: [number, string, string][] = [
-  [0, "duel", "cfc62f6a76f1b43c677edb4461213e4b9c0e971080f4264b55ac70e217a0f4a9"],
-  [1, "duel", "83d51bdb6849474308afda62643517626c4a7925f220af2f3ed5569c7f5795a9"],
-  [4, "duel", "ed0c18d6f9895cd84d93f3c1e1750d58cd595153692b2caa1990091517027d34"],
-  [0, "campaign", "7e60233a0f77fe0fc710b0395ee6896d6e3e3ed57a670a7bd1a95acd780ea304"],
+  // Duel exchanges now include guard reads, overloads and overextended
+  // thrusts. Campaign 0 starts with a solo rival and an extended first
+  // parry cue. Other fixed scripts retain their pre-migration snapshots.
+  [0, "duel", "17c94321b156cb4e72236ea89e4f110cbfea1e1bcb076d304c32643dcb586616"],
+  [1, "duel", "a1a9079360bc2e275ec88ed1ea24fa5a2d6958372bd702f723201811e03df3ab"],
+  [4, "duel", "d2a0f0bdacb0dede454251cef132abcfd3699e8434f83092f9c52b560993a8b6"],
+  [0, "campaign", "6743e6c502e57abfbbdedb1a64840458399e32129f53cbf9182df81c9de25082"],
   [2, "campaign", "c010ee248efbb05ed87c1215a8022948e2e26adb3648cc804499b6cfb6110920"],
   [5, "endless", "84d583c0b963e77eb31bbf1292f7b85fe45924cc393201bbb666af4e5beeca69"],
   [0, "memory", "d60d7c0becbcd56da3d0512c82c4d35576e44beb4c9db077e2adab9c416f93b9"],
 ];
 for (const [stage, mode, digest] of cases)
-  test(`120 Hz replay of ${mode} stage ${stage} matches pre-migration combat`, () => {
+  test(`120 Hz replay of ${mode} stage ${stage} matches its reference trace`, () => {
     const hash = replay(stage, mode);
 
     assert.equal(hash, digest);
@@ -86,7 +92,10 @@ test("display cadence leaves fixed-tick movement and timer expiry unchanged", ()
     const f = new Fight(start(false, false, 112), { x: 9, z: 5.48 });
     const clock = new FightClock();
     for (let i = 0; i < fps * 3; i++) {
-      clock.advance(f, 1 / fps, { x: i < fps ? 1 : -1, z: i < fps * 2 ? -0.28 : 0.18 });
+      clock.advance(f, 1 / fps, {
+        x: i < fps ? 1 : -1,
+        z: i < fps * 2 ? -0.28 : 0.18,
+      });
       const sample = { ...f.hero };
       clock.interpolate(sample, 0);
     }

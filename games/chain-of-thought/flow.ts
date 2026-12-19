@@ -22,6 +22,9 @@ export type Motion = {
   charged?: boolean;
   draw?: number;
   finisher?: boolean;
+  // Signed angular sweep of an arcing flank strike, and its loaded hold.
+  traverse?: number;
+  drawLoad?: number;
   targetHeight?: number;
   clash?: number;
   leap?: number;

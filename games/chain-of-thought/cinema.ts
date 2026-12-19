@@ -176,6 +176,7 @@ export class DuelCamera {
   private range = 0;
   private yaw = 0;
   private direction = 1;
+  private rise = 0;
   frame(
     camera: T.PerspectiveCamera,
     aim: T.Vector3,
@@ -216,8 +217,14 @@ export class DuelCamera {
     }
     if (!this.range) return;
     aim.copy(this.center);
-    const pitch = 0.312 + narrow * 0.28;
-    const d = this.range - (0.77 * lock + 0.26 * hit) * (1 - narrow * 0.77);
+    // Once the mark locks, crane up to see the Ronin pass behind the Fox.
+    // Portrait already looks down onto the duel. Leave quick taps alone.
+    const finisher = r && r.hp <= 2 && f.combo === 2;
+    const drawing = !finisher && (f.drawTime >= 0.14 || f.crosscut);
+    this.rise = clamp(this.rise + dt * (drawing ? 1 / 0.38 : -1 / 0.48), 0, 1);
+    const lift = smooth(this.rise);
+    const pitch = 0.312 + narrow * 0.28 + (0.41 - 0.24 * narrow) * lift;
+    const d = this.range + lift * (1 - narrow) - (0.77 * lock + 0.26 * hit) * (1 - narrow * 0.77);
     const flat = d * Math.cos(pitch);
     camera.position.set(
       aim.x + Math.sin(this.yaw) * flat,

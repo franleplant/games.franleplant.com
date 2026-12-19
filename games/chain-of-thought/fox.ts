@@ -15,6 +15,12 @@ export class Fox {
   retreat?: Flight;
   blocked = 0;
   private avoided = false;
+  private learned = false;
+  private charged = 0;
+  // A read is shown with crossed swords before the first tap. The response
+  // is a real attack, so you can deliberately draw it and parry it.
+  reading = false;
+  riposte = false;
   get danger() {
     return this.leap && this.leap.progress < landing ? this.leap : undefined;
   }
@@ -39,6 +45,12 @@ export class Fox {
     let pattern = core.fox_pattern(this.round, this.blocked, f.secondPhase, f.run.assist);
     this.remaining = [];
     for (; pattern; pattern >>= 2) this.remaining.push((pattern & 3) === 2 ? "leap" : "cut");
+    // After two heavy exits the Fox closes by air and catches an early
+    // dash with the trailing blade. Spend the read on this exchange.
+    if (this.charged >= 2 && !f.run.assist) {
+      this.remaining = f.secondPhase ? ["leap", "cut", "cut"] : ["leap", "cut"];
+      this.charged = 0;
+    }
     this.blocked = 0;
     this.next(f, u, true);
   }
@@ -58,21 +70,65 @@ export class Fox {
     }
     return true;
   }
-  open(f: Fight, u: Unit) {
-    u.stun = f.run.assist ? 2.35 : f.secondPhase ? 1.32 : 1.6;
+  // Initiating into guard draws a fast, committed blade. A blocked hit
+  // cannot cancel an attack already in progress or steal a landing.
+  provoke(f: Fight, u: Unit) {
+    this.blocked++;
+    if (f.run.assist || u.wind || u.swing || this.leap || this.retreat) return;
+    this.start(f, u);
+    if (u.wind) u.wind = 0.48;
+  }
+  open(f: Fight, u: Unit, flanked = false) {
+    this.remaining = [];
+    this.reading = this.learned && !flanked && !f.run.assist;
+    this.riposte = false;
+    this.learned = false;
+    // After a heavy exit she learns to recover faster. A precise second
+    // setup cut still fits, but greedily waiting for it risks an overdraw.
+    u.stun = f.run.assist ? 2.35 : !f.secondPhase ? 1.6 : this.charged ? 1.08 : 1.32;
     u.delay = 0.18;
     u.flurry = u.swing = 0;
     f.combo = f.comboTime = 0;
   }
+  answered(f: Fight, u: Unit) {
+    if (this.reading && f.combo === 2 && !f.crosscut) {
+      this.reading = false;
+      this.riposte = true;
+      u.stun = u.hit = 0;
+      u.face = Math.atan2(f.hero.x - u.x, f.hero.z - u.z);
+      u.aim = pos(f.hero);
+      u.flurry = 1;
+      u.wind = 0.48;
+      f.combo = f.comboTime = 0;
+      f.effect("draw", u, 1.32, u.face);
+      f.say("Counter!  ·  Parry on gold");
+    } else if (f.combo === 3 || f.crosscut) {
+      this.learned = !f.crosscut && !f.run.assist;
+      this.charged = f.crosscut ? this.charged + 1 : 0;
+      this.disengage(f, u);
+    }
+  }
+  // Clearing the last line earns a short chase window. A glancing hit or
+  // an invincible dash through contact does not count as a clean miss.
+  recover(f: Fight, u: Unit) {
+    if (u.landed) return this.disengage(f, u);
+    this.open(f, u, true);
+    if (!f.run.assist) u.stun = 0.94;
+    f.say("Miss  ·  Strike now");
+  }
   // Recoil in a shallow arc into the next stance. Travel towards open roof
   // when there is no room to retreat straight back.
   disengage(f: Fight, u: Unit) {
+    this.reading = this.riposte = false;
     u.stun = u.wind = u.flurry = u.swing = 0;
     const h = f.hero;
     const a = Math.atan2(u.x - h.x, u.z - h.z);
     const side = this.round % 2 ? 1 : -1;
     const b = f.bounds;
-    const choices = [0.41, -0.41, 1.32, -1.32, 2.42, -2.42, Math.PI].map((turn) => {
+    const turns = this.learned
+      ? [1.32, -1.32, 2.42, -2.42, 0.41, -0.41, Math.PI]
+      : [0.41, -0.41, 1.32, -1.32, 2.42, -2.42, Math.PI];
+    const choices = turns.map((turn) => {
       const yaw = a + side * turn;
       return {
         x: clamp(h.x + Math.sin(yaw) * 4.56, -b.x * 0.88, b.x * 0.88),

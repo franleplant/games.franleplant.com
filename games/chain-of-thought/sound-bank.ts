@@ -42,7 +42,15 @@ class Stroke {
 
   // State-variable bandpass. Move the resonance logarithmically through a
   // noise exciter. Different attack lengths separate the rush from contact.
-  rush(start: number, end: number, level: number, duration: number, at = 0, attack = 0.002, q = 1) {
+  rush(
+    start: number,
+    end: number,
+    level: number,
+    duration: number,
+    at = 0,
+    attack = 0.002,
+    q = 1,
+  ) {
     const offset = Math.floor(at * sampleRate),
       count = duration * sampleRate;
     const stop = Math.min(this.pcm.length, offset + Math.ceil(count));
@@ -257,6 +265,30 @@ export const bank = {
     new Stroke(0.4)
       .rush(5200, 157, 0.52, 0.33, 0.013, 0.092)
       .tone(192, 0.13, 0.37, 0, 915, 0.111, 0.071),
+  // Two notes slide into a fifth as the hands set the blade. The upper
+  // partials linger just long enough to carry on small phone speakers.
+  tension: () =>
+    new Stroke(0.31)
+      .rush(480, 4620, 0.79, 0.289, 0, 0.198, 2.4)
+      .tone(293.66, 0.72, 0.45, 0, 112, 0.086, 0.105)
+      .tone(440, 0.41, 0.58, 0, 203, 0.065, 0.22)
+      .tone(881, 0.23, 0.52, 0.046, 547, 0.09, 0.19),
+  release: () =>
+    new Stroke(0.48)
+      .rush(800, 5900, 0.47, 0.029)
+      .ring([
+        [439.9, 0.52, 0.46],
+        [882.8, 0.23, 0.38],
+        [1323, 0.3, 0.32],
+        [3262, 0.15, 0.12],
+      ])
+      .tone(87, 0.47, 0.18, 0, 219, 0.02),
+  shear: () =>
+    new Stroke(0.29)
+      .rush(410, 7200, 2.1, 0.172, 0, 0.047, 1.15)
+      .rush(4400, 380, 1.05, 0.205, 0.061, 0.02, 1.9)
+      .tone(69, 0.85, 0.258, 0.042, 287, 0.024)
+      .tone(146.83, 0.28, 0.23, 0.047, 396, 0.046),
   cue: () =>
     new Stroke(0.27)
       .ring([

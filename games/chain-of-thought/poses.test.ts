@@ -89,7 +89,82 @@ test("starting focus after the return keeps the two-handed guard on the same sid
   }
 });
 
+test("the Fox keeps her swords crossed while absorbing the bait", () => {
+  const fox = actor("duelist");
+  for (let i = 0; i <= 24; i++) {
+    pose(fox, {
+      ...idle,
+      time: i / 60,
+      blocking: 1,
+      hit: i < 7 ? 0 : 1 - (i - 7) / 19,
+    });
+    for (const { s, hand } of fox.arms) {
+      const base = hand.localToWorld(fox.hilt.position.clone());
+      const end = hand.localToWorld(fox.tip.position.clone());
+      assert.ok(s * base.x > 0 && s * end.x < -0.35 && end.y > base.y + 1);
+    }
+  }
+});
+
 for (const fps of [30, 60, 120]) {
+  test(`a light cut winds into the two-handed Crosscut by the chime at ${fps} Hz`, () => {
+    for (const side of [-1, 1]) {
+      const rig = actor("hero");
+      let frame = 0;
+      function play(motion: Partial<Motion>) {
+        pose(rig, { ...idle, time: frame++ / fps, ...motion });
+      }
+      play({});
+      const steps = Math.round(fps * 0.115);
+      for (let i = 1; i <= steps; i++) play({ attack: i / steps, direction: side });
+      // Focus slows the preceding recovery. The animation must collect
+      // the pommel on the outgoing side before the input window opens.
+      const charge = Math.ceil(0.32 * fps);
+      for (let i = 0; i <= charge; i++) {
+        const t = i / charge;
+        const load = Math.max(0, (t - 0.28) / 0.72);
+        play({
+          combo: 1,
+          recovery: 1 - t * 0.64,
+          direction: side,
+          wind: 0.93 * (1 - Math.exp(-8 * t)),
+          drawLoad: load ** 2 * (3 - 2 * load),
+        });
+      }
+      const grip = () => rig.arms[0].hand.localToWorld(new Vector3(0, 0, -0.205));
+      const tip = point(rig.tip);
+      assert.ok(tip.y > 3.55 && side * tip.x > 0.15, "wrong shoulder or low guard");
+      assert.ok(grip().distanceTo(point(rig.arms[1].hand)) < 0.035, "missed pommel");
+      assert.ok(rig.hips.position.z < -0.085, "failed to load back foot");
+      const chest = rig.body.getWorldQuaternion(new Quaternion());
+      play({
+        combo: 1,
+        attack: 1 / (fps * 0.246),
+        direction: -side,
+        finisher: true,
+        traverse: 2.42,
+      });
+      assert.ok(chest.angleTo(rig.body.getWorldQuaternion(new Quaternion())) < 10 / fps);
+      assert.ok(grip().distanceTo(point(rig.arms[1].hand)) < 0.04, "released during launch");
+    }
+  });
+
+  test(`a pivot out of a dash catches the next cut on the rear foot at ${fps} Hz`, () => {
+    const rig = actor("hero");
+    pose(rig, idle);
+    pose(rig, { ...idle, dodge: 0.94, time: 1 / fps });
+    const pivot = Math.round(0.116 * fps);
+    for (let i = 1; i <= pivot; i++) {
+      rig.root.parent!.rotation.y = (i * 2.87) / pivot;
+      pose(rig, { ...idle, time: (i + 1) / fps });
+    }
+    const steps = Math.round(fps * 0.115);
+    for (let i = 1; i <= steps; i++) {
+      pose(rig, { ...idle, time: (pivot + 1 + i) / fps, attack: i / steps });
+      if (i / fps >= 0.016) assert.ok(sole(rig.legs[1].foot) < 0.02, "floating plant");
+    }
+  });
+
   test(`the reversed cleave stays in both hands at ${fps} Hz`, () => {
     const rig = actor("hero");
     let tick = 0;

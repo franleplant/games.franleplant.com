@@ -1,5 +1,6 @@
 import { gameAudio, gameOutput, releaseGameAudio } from "../../src/audio-session.ts";
 import type { Effect, Fight } from "./combat.ts";
+import { chargeVisible } from "./rhythm.ts";
 import { bank, sampleRate, type Sample } from "./sound-bank.ts";
 
 const samples = new Map<Sample, AudioBuffer>();
@@ -27,6 +28,9 @@ class Stage {
   beat = 0;
   hits = 0;
   lastCut = -1;
+  tension?: GainNode;
+  drawReady = false;
+  bait = false;
   dash?: Fight["dash"];
   skipUntil = new Map<string, number>();
   constructor(ctx: AudioContext) {
@@ -100,6 +104,7 @@ class Stage {
       gain.connect(p).connect(bus);
     } else gain.connect(bus);
     voice.start(when);
+    return gain;
   }
 }
 
@@ -148,6 +153,34 @@ export function reverseCue(action: "parry" | "reverse" = "reverse") {
   }
 }
 
+// Advance on the fight's time, not a schedule begun by a pointer press.
+// Early release, a defence cancel and a pause must never sound the cue.
+export function bladeCue(f: Fight) {
+  const m = mix;
+  if (!m) return;
+  const p = position(f.hero.x);
+  const bait = !!f.fox?.reading;
+  if (bait && !m.bait) {
+    m.play("block", 0.19, 0.83, -p);
+    m.play("stick", 0.14, 1.67, -p, 0.07);
+  }
+  m.bait = bait;
+  if (chargeVisible(f) && !f.drawReady) {
+    if (!m.tension) {
+      m.duck(0.17);
+      m.tension = m.play("tension", 0.205, 1, p);
+    }
+  } else if (m.tension) {
+    m.tension.gain.setTargetAtTime(0, m.ctx.currentTime, 0.009);
+    m.tension = undefined;
+  }
+  if (f.drawReady && !m.drawReady) {
+    m.duck(0.12);
+    m.play("release", 0.31, 1, p);
+  }
+  m.drawReady = f.drawReady;
+}
+
 export function sound(e: Effect) {
   const m = mix;
   if (!m) return;
@@ -191,6 +224,15 @@ export function sound(e: Effect) {
     case "finisher":
       m.duck(0.29);
       m.skipUntil.set("contact", m.ctx.currentTime + 0.064);
+      if (e.size >= 3) {
+        const from = p || 0.48;
+        m.play("shear", 0.49, 1.2, -from, 0, false, from);
+        m.play("shear", 0.35, 0.74, from, 0.057, false, -from);
+        m.play("parry", 0.189, 0.53, p, 0.05);
+        m.play("harp", 0.15, pitch(7), -from, 0.095);
+        m.play("shards", 0.26, 0.79, -from, 0.13);
+        break;
+      }
       m.play("cut", 0.45, 0.81, p);
       m.play("drop", 0.375, 0.91, p, 0.011);
       m.play("parry", 0.157, 0.76, p, 0.047);

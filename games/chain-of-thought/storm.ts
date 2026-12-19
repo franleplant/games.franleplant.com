@@ -29,6 +29,7 @@ export class Storm {
   shots: Thunder[] = [];
   bite?: { from: Point; to: Point; progress: number };
   private bitePending = false;
+  private biteMissed = false;
   lastNode = 0;
   linkTime = 0;
   constructor(f: Fight) {
@@ -46,6 +47,9 @@ export class Storm {
   get charge() {
     const beam = this.beam;
     return beam && !beam.fired ? Math.min(1, beam.time / beam.delay) : 0;
+  }
+  get groundable() {
+    return this.shielded && this.charge > 0;
   }
   get open() {
     return this.nodes.filter((n) => n.id !== this.guarded);
@@ -79,16 +83,24 @@ export class Storm {
   // Holding a direction deliberately selects a conductor, including the guarded one.
   // Neutral auto-targeting takes the safe two-stop route. Cross both for extra damage.
   auto(f: Fight, dir: Point) {
-    if (this.shielded) return;
     if (f.marks.includes(this.head.id)) return;
+    // While the crown is charging, both conductors are live. Let either
+    // stick direction pick the first one and trace a circuit to the head.
+    if (this.shielded) {
+      if (!this.groundable) return;
+      const side = Math.sign(dir.x || f.hero.x);
+      const next =
+        (!f.marks.length && this.nodes.find((n) => Math.sign(n.x) === side)) ||
+        this.nodes.find((n) => !f.marks.includes(n.id));
+      f.mark(next?.id ?? this.head.id);
+      return;
+    }
     if (!f.marks.length && this.linkTime > 0 && this.valid(this.lastNode)) {
       f.mark(this.head.id);
       return;
     }
     if (!f.marks.length && this.exposed <= 0) {
-      const n = dir.x
-        ? this.nodes.find((n) => Math.sign(n.x) === Math.sign(dir.x))
-        : this.open[0];
+      const n = dir.x ? this.nodes.find((n) => Math.sign(n.x) === Math.sign(dir.x)) : this.open[0];
       f.mark(n!.id);
       return;
     }
@@ -108,6 +120,12 @@ export class Storm {
   }
   strike(f: Fight, u: Unit) {
     if (u.kind === "node") {
+      // Ground the beam at physical contact with the second orb. This must
+      // be one sweep, not two unrelated taps or a late hit after the bolt.
+      if (this.groundable && f.strikes === 1 && f.marks[0] === this.head.id) {
+        this.interrupt(f);
+        f.effect("shatter", this.head, 1.7);
+      }
       this.lastNode = u.id;
       this.linkTime = 1;
       u.hit = 0.26;
@@ -128,7 +146,11 @@ export class Storm {
     // A hint to hit an exposed head expires as soon as the cut lands.
     f.messageTime = 0;
     const over = f.strikes >= 2;
-    const amount = this.exposed > 0 ? 6 : over ? 5 : 3;
+    // A full overload or timed counter can finish the ten remaining
+    // points of the campaign dragon in one opening.
+    const heavy = f.run.duel || f.run.assist ? 9 : 10;
+    const amount = this.exposed > 0 ? (f.crosscut || over ? heavy : 6) : over ? 5 : 3;
+    if (this.biteMissed && this.exposed) f.rewardCounter();
     if (source) this.guarded = source;
     this.exposed = 0;
     const before = u.hp;
@@ -142,14 +164,17 @@ export class Storm {
       f.effect("shatter", u, 1.5);
       // The first shield comes with enough charge to try a Burst. A
       // mistimed Burst still leaves a parry on every subsequent cast.
-      this.shielded = !!f.run.duel && !f.run.assist;
+      this.shielded = !f.run.assist;
+      // Close the crown before the vault ends. A buffered auto-attack
+      // cannot fly to the next orb and dodge the bite on its own.
+      this.bitePending = this.shielded && !f.run.duel;
       if (this.shielded) f.run.charge = Math.max(f.run.charge, f.cost);
       else f.say("Storm surge  ·  Leave the circles");
     } else if (this.rage && f.run.duel && !f.run.assist && u.hp > 0) {
       // Re-form the crown after each exposed hit. Keep the next beam on
       // the player's heels as the vault lands.
       this.shielded = true;
-      this.bitePending = u.hp === 12;
+      this.bitePending = before > 12 && u.hp <= 12;
       this.wait = this.bitePending ? 0.53 : Math.min(this.wait, 0.68);
     } else if (over) {
       f.say("Overload  +500");
@@ -235,6 +260,7 @@ export class Storm {
     this.surge = Math.max(0, this.surge - dt);
     this.linkTime = Math.max(0, this.linkTime - dt);
     this.exposed = Math.max(0, this.exposed - dt);
+    if (!this.exposed) this.biteMissed = false;
     for (const u of f.units) {
       u.hit = Math.max(0, u.hit - dt);
       u.age += dt;
@@ -249,7 +275,10 @@ export class Storm {
       if (event & 2) {
         f.effect("slam", to, 2.3, a);
         if (dist(f.hero, to) < biteRadius && f.dash?.id !== 0) f.hurt(true);
-        else this.interrupt(f);
+        else {
+          this.biteMissed = true;
+          this.interrupt(f);
+        }
         f.hitstop = 0.067;
       }
       if (event & 1) {

@@ -37,8 +37,8 @@ function silk(short: boolean) {
       color: short ? 0xb21519 : 0xee2017,
       side: T.DoubleSide,
       vertexColors: true,
-      shininess: 18,
-      specular: 0x8e5044,
+      shininess: 27,
+      specular: 0x704638,
       emissive: 0x300000,
     }),
   );
@@ -73,13 +73,25 @@ function silk(short: boolean) {
       diffuseColor.rgb = mix(diffuseColor.rgb, .04*diffuseColor.rgb+vec3(.019,.012,.03),lining*.91);
       diffuseColor.rgb = mix(diffuseColor.rgb, foil, max(.91*thread,band));
       diffuseColor.rgb = mix(diffuseColor.rgb, foil*barbs+shaft*.33,blade*lining*(.63+.32*detail));
-      diffuseColor.rgb *= 1.+detail*.045*sin(vUv.x*231.);
+      // A jacquard figure, woven through the warp rather than a decal.
+      float repeatY = fract(vUv.y*6.0);
+      float burr = abs(x + (repeatY*repeatY-.36)*.117);
+      float fan = (1.-smoothstep(.012,.024+width,abs(burr-.21*sin(3.14159*repeatY))));
+      float figure = fan*smoothstep(.04,.27,repeatY)*(1.-smoothstep(.81,.95,repeatY));
+      diffuseColor.rgb *= .95+detail*(.046*sin(vUv.x*231.)+.035*sin(vUv.y*622.));
+      diffuseColor.rgb = mix(diffuseColor.rgb, foil, .31*figure*detail*(1.-lining));
 
     `,
     );
   };
   mesh.frustumCulled = false;
-  return { mesh, nodes: [] as T.Vector3[], previous: [] as T.Vector3[] };
+  return {
+    mesh,
+    nodes: [] as T.Vector3[],
+    previous: [] as T.Vector3[],
+    roll: new Float32Array(links),
+    spin: new Float32Array(links),
+  };
 }
 
 // Project the next segment away from the face. This also runs on a frozen
@@ -106,9 +118,11 @@ export class Scarf {
     for (const tail of this.tails) {
       tail.nodes.length = 0;
       tail.previous.length = 0;
+      tail.roll.fill(0);
+      tail.spin.fill(0);
     }
   }
-  update(rig: Model, time: number, dt: number) {
+  update(rig: Model, time: number, dt: number, reduced = false) {
     rig.knot.getWorldPosition(anchor);
     // Use the planted heading. The transverse axis stays level through
     // a somersault, so the wind won't reverse when the head dips under.
@@ -118,11 +132,12 @@ export class Scarf {
     wind.x -= 0.97 * Math.abs(back.z);
     wind.normalize();
     // Keep inertial displacements on a fixed clock even at 120 Hz.
+    const response = reduced ? 0.12 : 1;
     const h = 1 / 100;
     this.lag += min(0.09, dt);
     const steps = Math.floor(this.lag / h);
     this.lag -= steps * h;
-    for (const [k, { mesh, nodes, previous }] of this.tails.entries()) {
+    for (const [k, { mesh, nodes, previous, roll, spin }] of this.tails.entries()) {
       const spacing = k ? 0.096 : 0.131;
       if (!nodes.length) {
         for (let i = 0; i < links; i++) {
@@ -131,10 +146,19 @@ export class Scarf {
           p.z -= i * spacing * (k ? 0.27 : 0.06);
           nodes.push(p);
           previous.push(p.clone());
+          roll[i] = response * sin(time * 5 - 0.29 * i + k) * 0.44 + k * 0.65;
         }
       }
       root.copy(nodes[0]);
-      const breeze = 0.215 / (1 + (8 * root.distanceTo(anchor)) / max(1, steps));
+      const speed = root.distanceTo(anchor) / (h * max(1, steps));
+      const breeze = 0.22 / (1 + 0.08 * speed * response);
+      const bank =
+        response *
+        T.MathUtils.clamp(
+          ((anchor.x - root.x) * back.z - (anchor.z - root.z) * back.x) / (h * max(1, steps) * 6),
+          -1,
+          1,
+        );
       for (let n = 0; n < steps; n++) {
         const t = time - (steps - n - 1) * h;
         nodes[0].lerpVectors(root, anchor, (n + 1) / steps);
@@ -145,34 +169,48 @@ export class Scarf {
             old = previous[i];
           const q = i / (links - 1),
             phase = t * 6.5 - q * 7.4 + k * 0.75;
-          next.subVectors(p, old).multiplyScalar(0.688).clampLength(0, 0.125);
+          // Integrate the twist of each cross-section. The free end carries
+          // angular momentum after the spine stops rotating, while the
+          // upstream and downstream sections resist a sharp reversal.
+          const twist = roll[i];
+          const laplacian = roll[i - 1] + roll[min(i + 1, links - 1)] - 2 * twist;
+          const drive =
+            response * (0.76 * sin(phase * 0.92) + 0.31 * cos(1.54 * phase) - 0.94 * bank) +
+            0.73 * k;
+          spin[i] = 0.883 * spin[i] + h * (272 * (drive - twist) + 1185 * laplacian);
+          roll[i] = twist + h * spin[i];
+          next
+            .subVectors(p, old)
+            .multiplyScalar(0.65 + 0.075 * response)
+            .clampLength(0, 0.125);
           old.copy(p);
           p.add(next);
           p.addScaledVector(wind, h * h * (49 + 8 * sin(t * 1.7)));
-          p.z += h * h * (22 * sin(phase) - k * 19 + 6);
+          p.z += h * h * (response * 22 * sin(phase) - k * 19 + 6);
           p.y +=
             h *
             h *
             ((nodes[0].y - p.y) * 43 -
               11 -
               k * 8 +
-              28 * sin(phase + 0.49) +
-              9 * sin(phase * 2.7));
+              response * (28 * sin(phase + 0.49) + 9 * sin(phase * 2.7)));
           if (i <= 4) {
             // Lead away from the neck before the crosswind catches the tip.
             p.addScaledVector(back, 0.009 * (5 - i));
           }
           airflow.set(
             wind.x,
-            0.42 * sin(phase) - 0.24 * k + 0.15 * cos(phase * 1.48) - 0.162 * (1 - q),
-            wind.z + 0.28 * sin(phase + 0.74) - k * 0.38 - 0.082,
+            response * (0.42 * sin(phase) + 0.15 * cos(phase * 1.48)) -
+              0.24 * k -
+              0.162 * (1 - q),
+            wind.z + response * 0.28 * sin(phase + 0.74) - k * 0.38 - 0.082,
           );
           p.sub(a).normalize();
           if (i >= 2) {
             projected.subVectors(a, nodes[i - 2]).normalize();
             // Limit buckling when a stop compresses several links at once.
             const bend = projected.dot(p);
-            p.lerp(projected, min(0.89, 0.25 + 0.46 * max(0, 0.8 - bend)));
+            p.lerp(projected, min(0.93, 0.36 + 0.56 * max(0, 0.93 - bend)));
           }
           p.lerp(airflow, breeze).normalize();
           drape(p, a, i, spacing);
@@ -208,16 +246,18 @@ export class Scarf {
         if (Math.abs(tangent.dot(across)) > 0.998) across.set(0, 0, 1);
         across.addScaledVector(tangent, -across.dot(tangent)).normalize();
         normal.crossVectors(tangent, across);
-        const roll = sin(phase * 0.73) * 0.81 + cos(phase * 1.37) * 0.29 + k * 0.46;
-        const lateral = cos(roll),
-          vertical = sin(roll);
+        const lateral = cos(roll[i]),
+          vertical = sin(roll[i]);
         // Gather tightly at the knot and fan out again near the swallowtail.
         const width =
           (k ? 0.102 : 0.163) * (0.74 + 0.25 * sin(3.9 * q) + 0.38 * q ** 6) * (i ? 1 : 0.65);
         for (let j = 0; j <= folds; j++) {
           const x = (2 * j) / folds - 1;
           const pleat =
-            (1 - x * x) * (0.285 * sin(phase + x * 4.6) + 0.158 * cos(phase * 1.46 + x * 2.7)) +
+            (1 - x * x) *
+              (0.18 * sin(phase + x * 4.6) +
+                0.12 * cos(phase * 1.46 + x * 2.7) +
+                0.012 * spin[i]) +
             0.069 * sin(x * 10.7 - phase * 0.7) +
             0.15 * x * x * cos(phase * 1.19);
           next
@@ -229,7 +269,7 @@ export class Scarf {
               tangent,
               width * (1.27 * Math.abs(x) + (k ? -x : x) * 0.37 - 0.36),
             );
-          attr.setXYZ(i * (folds + 1) + j, next.x, next.y, next.z);
+          attr.setXYZ(i * (folds + 1) + j, next.x, max(0.027, next.y), next.z);
         }
       }
       attr.needsUpdate = true;

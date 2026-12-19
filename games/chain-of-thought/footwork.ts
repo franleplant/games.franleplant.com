@@ -112,7 +112,7 @@ export class Footwork {
   lateral = 0;
   reverse = 0;
   dt = 0;
-  prepare(m: Model, dt: number, suspended: boolean) {
+  prepare(m: Model, dt: number, suspended: boolean, landing: boolean) {
     const parent = m.root.parent;
     this.dt = this.ready ? dt : 0;
     this.ready = true;
@@ -135,7 +135,9 @@ export class Footwork {
     // The fastest target changes need a hop turn. Unweight the feet,
     // carry the legs behind the waist and let the outside boot land first.
     const angular = this.dt ? smoothstep(Math.abs(yaw) / this.dt, 6, 19) : 0;
-    const rate = angular > this.swivel ? 78 : 21;
+    // End a landing pivot as soon as the target is in front. Keeping
+    // the turn lift through the next lunge leaves both feet in the air.
+    const rate = angular > this.swivel ? 78 : landing ? 96 : 21;
     this.swivel = this.dt ? angular + (this.swivel - angular) * Math.exp(-rate * dt) : 0;
     const distance = Math.hypot(dx, dz);
     this.speed = this.dt ? distance / this.dt : 0;

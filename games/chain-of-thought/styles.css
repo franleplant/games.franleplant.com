@@ -769,6 +769,7 @@ kbd {
   text-shadow: none;
   --paint: #14161af5;
   --paint-speed: 0s;
+  transition: transform 0.18s;
 }
 #hud button:before {
   transform: rotate(-1.4deg);
@@ -885,6 +886,25 @@ kbd {
   font: 500 clamp(14px, 1.3vw, 22px) / 1.22 Barlow;
   letter-spacing: 0;
   text-transform: none;
+}
+#hint.attack {
+  color: #a7ffeb;
+  font-weight: 800;
+}
+#hint.fire {
+  color: #081a22;
+  text-shadow: none;
+  background: linear-gradient(90deg, transparent, #97ffed 23% 77%, transparent);
+  mask: var(--stroke) center/100% 89% no-repeat;
+}
+#enemy.exposed strong {
+  color: #a7ffeb;
+}
+#enemy.trap strong {
+  color: #ffbade;
+}
+#enemy.trap i {
+  background: linear-gradient(95deg, #ee316b, #ffacdf 97%, white);
 }
 #hint:empty {
   display: none;
@@ -1058,6 +1078,55 @@ kbd {
   }
   #core {
     font-size: 14px;
+  }
+}
+/* Pair the two thumbs across the hint in landscape. In portrait they
+   meet in the middle for the parry → cut handoff. */
+@media (pointer: coarse) {
+  #cut {
+    right: calc(var(--edge) + var(--slot) + var(--space));
+  }
+  #hud #cut {
+    --paint: #204340;
+    color: #bcfff0;
+  }
+  #hud #cut:after {
+    background: #83ffdb;
+  }
+  #hud #cut svg {
+    color: inherit;
+  }
+  #hud #cut.open {
+    --paint: #9cffe8;
+    color: #08262a;
+    transition: none;
+    filter: drop-shadow(0 0 9px #51ffd37d);
+  }
+  #hud #cut.fire {
+    --paint: #fff9cf;
+    filter: drop-shadow(0 0 12px #affeef);
+  }
+  #hud #burst {
+    width: var(--slot);
+  }
+  #cost {
+    display: none;
+  }
+}
+@media (pointer: coarse) and (aspect-ratio > 1/1) {
+  #hint {
+    left: calc(var(--edge) + 2 * var(--slot) + var(--space));
+    right: calc(var(--edge) + 2 * var(--slot) + var(--space));
+  }
+}
+@media (pointer: coarse) and (max-aspect-ratio: 1/1) {
+  #hud {
+    --space: 2vw;
+    --slot: min(calc((100vw - 2 * var(--edge) - 3 * var(--space)) / 4), 155px);
+  }
+  #hud button {
+    font-size: clamp(10px, 3vw, 16px);
+    gap: 0.2em;
   }
 }
 

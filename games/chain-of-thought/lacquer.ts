@@ -1,5 +1,6 @@
 import { anatomy } from "./anatomy.ts";
-import { cuirass } from "./ronin.ts";
+import { scarf } from "./ronin.ts";
+import { cuirass } from "./trunk.ts";
 import type { Parts } from "./models.ts";
 import { form, line, loop, stud, surface, tau, sides, type P3 } from "./forge.ts";
 
@@ -93,7 +94,13 @@ export function sash(p: Parts, c: Suit) {
 }
 
 export function mantle(p: Parts, l: Parts, c: Suit) {
-  if (c.hero) return cuirass(p, l, c);
+  if (c.hero || c.fox) {
+    cuirass(p, c);
+    if (c.hero) return scarf(p, c);
+  } else basicCuirass(p, l, c);
+  collar(p, c);
+}
+function basicCuirass(p: Parts, l: Parts, c: Suit) {
   form(
     p,
     deep,
@@ -187,71 +194,9 @@ export function mantle(p: Parts, l: Parts, c: Suit) {
       );
     stud(l, c.trim, 0, 0.326, -0.257, 0.025, 0.065, 0.015);
   }
-  if (c.fox) {
-    // Lacquered ribs fitted over the cuirass, raised gold edging and a
-    // steel gorget. Leave the shoulder socket open for the draw.
-    for (const s of sides) {
-      for (let i = 0; i < 4; i++) {
-        const panel = (u: number, v: number): P3 => {
-          const a = 1.5 * u;
-          const r = 0.265 + 0.018 * i + 0.015 * sin(v * PI);
-          return [
-            s * (0.007 + r * sin(a)),
-            0.042 + 0.073 * i + 0.091 * v + 0.054 * u + 0.039 * (1 - u) ** 5,
-            (0.197 + 0.014 * i + 0.009 * sin(v * PI)) * cos(a) + 0.006,
-          ];
-        };
-        surface(p, i % 2 ? 0x343341 : 0x292637, 12, 4, panel);
-        surface(p, i === 3 ? gold : copper, 12, 1, (u, v) => panel(u, 0.062 * v));
-        for (const t of [0.2, 0.69]) {
-          const [x, y, z] = panel(t, 0.38);
-          stud(p, gold, x, y, z, 0.011);
-          line(
-            p,
-            c.silk,
-            [
-              [x * s, y - 0.008, z, 0.007],
-              [x * s + 0.016, y + 0.012, z + 0.007, 0.01],
-              [x * s + 0.02, y + 0.047, z + 0.008, 0.007],
-            ],
-            s,
-            5,
-            1,
-          );
-        }
-      }
-      for (let j = 0; j < 4; j++) {
-        const vane = (u: number, v: number): P3 => {
-          const x = 0.064 + 0.193 * v - 0.016 * j;
-          const border = 0.048 * (u - 0.5) * sin(PI * v);
-          return [
-            s * x,
-            0.257 + 0.045 * j + (0.015 + 0.036 * j) * v + 0.036 * v * v + border,
-            -0.254 + 0.031 * v + 0.094 * v * v - 0.016 * sin(PI * u),
-          ];
-        };
-        surface(p, j % 2 ? copper : gold, 4, 8, vane);
-      }
-    }
-    for (const y of [0.106, 0.157]) {
-      line(
-        p,
-        copper,
-        [
-          [-0.2, y + 0.041, -0.174, 0.011],
-          [-0.13, y, -0.199, 0.012],
-          [0, y - 0.011, -0.209, 0.013],
-          [0.13, y, -0.199, 0.012],
-          [0.2, y + 0.041, -0.174, 0.011],
-        ],
-        1,
-        6,
-      );
-    }
-    stud(p, c.shell, 0, 0.267, 0.262, 0.044, 0.069, 0.016);
-    loop(p, gold, 0, 0.27, 0.264, 0.058, 0.008);
-    stud(l, c.trim, 0, 0.267, 0.278, 0.017, 0.038, 0.006);
-  }
+}
+
+function collar(p: Parts, c: Suit) {
   // Rolls of silk are pinched near the nape and overlap diagonally.
   const layers = c.fox ? 5 : 3;
   for (let i = 0; i < layers; i++) {

@@ -18,7 +18,8 @@ import { daySeed } from "./memory.ts";
 import grove from "./grove.jpg";
 import { photoMode } from "./photo.ts";
 import { View } from "./view.ts";
-import { audio, gong, music, reverseCue, sound, swordSwing } from "./sound.ts";
+import { chargeVisible, duelHint } from "./rhythm.ts";
+import { audio, bladeCue, gong, music, reverseCue, sound, swordSwing } from "./sound.ts";
 
 type Mode =
   | "armory"
@@ -48,6 +49,8 @@ let suit = closet.equipped,
   turn: { id: number; x: number } | undefined;
 let returnTo = "start";
 const touch = matchMedia("(pointer:coarse)").matches;
+const cut = el("cut");
+cut.hidden = !touch;
 let assist = saved?.assist ?? false,
   enabled = true,
   record = 0;
@@ -60,8 +63,8 @@ const canvas = find<HTMLCanvasElement>("#world"),
 const pad = (n: number) => String(n).padStart(2, "0");
 const pressed = new Set<string>();
 let drag: { id: number; p: Point; swiping: boolean } | undefined;
-let keyboard = false,
-  autoTime = 0;
+let strike: "space" | { id: number; origin: Point; aim?: Point } | undefined;
+let autoTime = 0;
 let last = performance.now();
 const title = (j: Journey) =>
   j.memory
@@ -88,7 +91,7 @@ function updateButtons() {
 function cancel() {
   pressed.clear();
   drag = undefined;
-  keyboard = false;
+  strike = undefined;
   f?.cancelInput();
 }
 function set(next: Mode) {
@@ -309,7 +312,7 @@ function duels() {
     b.id = ["fox", "tempest", "architect"][i];
     b.className = "opponent";
     const hint = [
-      "Parry gold. Dash out of red. Strike three times.",
+      "Flank her guard. Vary your finish.",
       "Cut a gold orb, then the dragon.",
       "Parry the blades. Break both mirrors.",
     ][i];
@@ -372,6 +375,11 @@ function inspect() {
   set("photo");
   photoMode(view!, f, resume);
 }
+function counterAward() {
+  return f.counterBonus
+    ? "<p><b>Clean counter  +" + f.counterBonus.toLocaleString() + "</b></p>"
+    : "";
+}
 function pause() {
   if (mode === "pause") {
     resume();
@@ -385,19 +393,26 @@ function pause() {
     "Paused",
     "<p>" +
       (touch
-        ? "Tap enemies to combo. Swipe and lift to chain. Tap Parry on gold."
-        : "Tap Space for a combo or hold to chain. Press F on gold to parry. Shift dashes.") +
+        ? "Tap Cut to attack or hold to chain. Tap empty ground to dash. Tap Parry on gold."
+        : "Move with WASD. Tap Space to cut or hold to chain. F parries gold. Shift dashes.") +
       "</p><p>" +
       (f.fox
-        ? "Parry every gold flash. Dash clear of the red landing circle. Strike three times when the guard breaks."
+        ? "Strike from outside her attack lane or parry to open her guard. She learns repeated combos and can counter your second hit."
         : f.storm
-          ? "Strike a gold orb before the head. Switch sides after a hit. Parry the beam or dodge the bite to break the shield."
-          : f.boss && f.run.duel
+          ? "Link a gold orb to the head. Dash out of a red bite. Break a charging shield with a parry or a chain through both orbs to the head."
+          : f.boss && f.swordExchange
             ? "Parry the thrust on gold. Break the mirrors, then dodge the red sweep and parry the next thrust."
             : f.rival
-              ? "Break the duelist’s guard with a parry, then tap three times."
+              ? "Flank the duelist or break her guard with a parry."
               : "Burst clears fire and violet replays. Dash on the white flash to reverse a replay.") +
       "</p>" +
+      (f.rival || f.boss || f.storm
+        ? "<p><b>Crosscut.</b> " +
+          (touch
+            ? "Hold Cut when their guard breaks. Slide to steer. Lift"
+            : "Hold Space on an exposed boss. Steer with WASD. Release") +
+          " as the blades meet. Tap first for extra damage.</p>"
+        : "") +
       (f.run.mods.length
         ? "<p><b>Equipped</b> &nbsp; " +
           f.run.mods.map((i) => skills[i].name).join(" · ") +
@@ -455,11 +470,16 @@ function finish() {
     );
   } else if (f.result === "lost") {
     const hint = f.fox
-      ? "Parry each gold strike and dash out of red. Wait for the guard to break before your three-hit combo."
+      ? "Parry gold or strike from her side. If she reads your combo, " +
+        (touch ? "hold Cut" : "hold Space") +
+        " and release on the chime for a Crosscut."
       : f.storm
         ? "Cut a gold orb and finish on the head. Alternate sides. Parry the beam on gold."
         : f.rival
-          ? "Parry on the gold flash to break the duelist’s guard, then tap three times."
+          ? (touch ? "Tap Parry" : "Press F") +
+            " on the gold flash to break her guard. Then tap " +
+            (touch ? "Cut" : "Space") +
+            " three times."
           : f.copy
             ? "Dash when the ring flashes white to reverse a replay. Red replays resist Burst."
             : touch
@@ -481,7 +501,13 @@ function finish() {
       "won",
       "Boss duel  /  " + (j.assist ? "Story" : "Standard"),
       f.fox ? "The Fox falls" : f.storm ? "Stormcoil slain" : "Architect down",
-      "<p>" + best + "</p>" + stats,
+      "<p>" +
+        best +
+        (f.crosscuts
+          ? "  ·  " + f.crosscuts + (f.crosscuts === 1 ? " Crosscut" : " Crosscuts")
+          : "") +
+        "</p>" +
+        stats,
       [
         ["Fight again", retry],
         ["Boss duel", duels],
@@ -496,6 +522,7 @@ function finish() {
       "All five trials complete",
       "Unbound",
       "<p>The Architect falls. For the first time, no one is recording your next move.</p>" +
+        counterAward() +
         stats,
       [
         ["Endless", endless],
@@ -520,7 +547,7 @@ function finish() {
       "upgrade",
       title(j) + " clear",
       paths[j.stage] ? "Choose a mod" : "Sector clear",
-      "<p>" + (j.endless ? stats : story) + "</p>",
+      counterAward() + "<p>" + (j.endless ? stats : story) + "</p>",
       choices,
     );
     if (!j.endless) {
@@ -654,7 +681,19 @@ el("guide").onclick = () =>
     "help",
     "Neural combat system",
     "How to play",
-    "<p><b>Clash.</b> Tap a swordsman or press Space three times to combo. Press Parry or F on the gold flash to break a duelist’s guard.</p><p><b>Chain.</b> Drag across enemies and release to slash in order. Or hold Space and steer with WASD or arrows.</p>" +
+    "<p><b>Break guard.</b> " +
+      (touch
+        ? "Tap Cut or tap an enemy to attack. Tap empty ground to dash."
+        : "Move with WASD or arrows. Tap Space to cut. Shift dashes.") +
+      " Strike from the Fox’s side as she winds up or parry on gold" +
+      (touch ? "." : " with F.") +
+      " Dash out of red.</p>" +
+      "<p><b>Crosscut.</b> After a guard break, tap for a combo or " +
+      (touch ? "hold Cut and slide" : "hold Space and steer") +
+      " for a heavy strike. Release as the blades meet. Tap first for extra damage. The Fox learns repeated combos.</p>" +
+      "<p><b>Chain.</b> Drag across enemies and release to slash in order. Or " +
+      (touch ? "hold Cut and slide to steer." : "hold Space and steer with WASD.") +
+      "</p>" +
       "<p><b>Evade.</b> Dash with Shift or tap empty ground. Leave the violet trail before the AI replays your cut. Dash as the ring flashes white to reverse it for two links. Vary your escape so it can’t predict you.</p>" +
       "<p><b>Burst.</b> Each extra target in a cut adds a link. Tap Burst, right-click or press E to clear fire and echoes. Red replays resist Burst. Destroy both Mirrors to disable the Architect’s shield.</p>" +
       "<p>Story difficulty gives extra health and slower enemies. Pause with P or Esc. M toggles sound. Endless, Boss Duel and Last Memory keep your campaign save intact.</p>",
@@ -693,7 +732,7 @@ function burst() {
     return;
   }
   drag = undefined;
-  keyboard = false;
+  strike = undefined;
   f.burst();
 }
 function actionButton(id: string, action: () => void) {
@@ -719,7 +758,7 @@ function dash() {
   }
   if (f.evade({ x: h.x + dir.x * 4, z: h.z + dir.z * 4 })) {
     drag = undefined;
-    keyboard = false;
+    strike = undefined;
   }
 }
 actionButton("evade", dash);
@@ -752,8 +791,31 @@ function render(dt: number) {
     sound(event);
   }
   f.events = [];
+  bladeCue(f);
   swordSwing(f.dash);
-  view!.draw(f, dt, drag?.p);
+  view!.draw(f, dt, f.drawTime && !drag?.swiping ? undefined : drag?.p);
+  if (view!.opening < 0.8) {
+    // Reuse the opening matte. No controls appear over the character study.
+    const { ctx, width, height, opening } = view!;
+    const first = f.rival
+      ? touch
+        ? "TAP GROUND TO DASH     /     PARRY GOLD"
+        : "WASD TO MOVE     /     F TO PARRY GOLD"
+      : f.storm
+        ? "LINK A GOLD ORB TO THE HEAD"
+        : touch
+          ? "PARRY GOLD     /     DASH OUT OF RED"
+          : "F TO PARRY GOLD     /     SHIFT TO DASH";
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, (0.8 - opening) * 8);
+    ctx.font =
+      "800 " + Math.floor(Math.min(height * 0.041, width * 0.047, 18)) + "px Barlow,sans-serif";
+    ctx.fillStyle = "#ffe9b7";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(first, width * 0.5, height * 0.958, width * 0.92);
+    ctx.restore();
+  }
   if (f.decided) {
     el("pause").hidden = true;
     el("hud").hidden = true;
@@ -799,27 +861,42 @@ function render(dt: number) {
   el("evade").classList.toggle("primed", primed);
   el("evade").classList.toggle("danger", f.danger);
   find("#evade span").textContent = primed ? "Reverse" : "Dash";
+  const opening = !!f.crossTarget;
+  if (touch) {
+    cut.classList.toggle("open", opening || f.canFlank);
+    cut.classList.toggle("fire", f.drawReady);
+  }
+  el("enemy").classList.toggle("exposed", opening && !f.fox?.reading);
+  el("enemy").classList.toggle("trap", !!f.fox?.reading || !!f.fox?.riposte);
   write(
     "bossState",
-    f.storm
-      ? f.storm.shielded
-        ? "Stormcoil  /  Shielded"
-        : f.storm.exposed > 0
-          ? "Stormcoil  /  Exposed"
-          : f.storm.rage
-            ? "Stormcoil  /  II"
-            : "Stormcoil"
-      : f.rival
-        ? f.rival.stun
-          ? "Guard broken"
-          : f.fox && f.secondPhase
-            ? "The Fox  /  II"
-            : "The Fox"
-        : f.shielded
-          ? "Shielded · Kill both mirrors"
-          : f.secondPhase
-            ? "Architect  /  II"
-            : "The Architect",
+    f.fox?.reading
+      ? "The Fox  /  Combo predicted"
+      : f.fox?.riposte
+        ? "The Fox  /  Counter"
+        : f.canFlank
+          ? "Open flank"
+          : f.storm
+            ? f.storm.shielded
+              ? "Stormcoil  /  Shielded"
+              : f.storm.exposed > 0
+                ? "Stormcoil  /  Exposed"
+                : f.storm.rage
+                  ? "Stormcoil  /  II"
+                  : "Stormcoil"
+            : f.rival
+              ? f.rival.stun
+                ? "Guard broken"
+                : f.fox && f.secondPhase
+                  ? "The Fox  /  II"
+                  : "The Fox"
+              : opening
+                ? "Guard broken"
+                : f.shielded
+                  ? "Shielded · Kill both mirrors"
+                  : f.secondPhase
+                    ? "Architect  /  II"
+                    : "The Architect",
   );
   write("score", j.score.toLocaleString());
   const boss = f.storm?.head ?? f.rival ?? f.boss;
@@ -840,16 +917,18 @@ function render(dt: number) {
     }
     el("combo").style.setProperty("--chain", (f.chainTime / 2.5) * 100 + "%");
   }
+  const hint = el("hint");
+  hint.classList.toggle("attack", !!(opening || f.canFlank));
+  hint.classList.toggle("fire", chargeVisible(f) && f.drawReady);
   write("hint", combatHint(ready));
 }
 
 function combatHint(ready: boolean) {
   const j = f.run,
     threat = f.threat;
-  if (f.canParry) return touch ? "Parry now!" : "F  /  Parry now!";
-  if (f.danger) return touch ? "Dash out of red!" : "Shift  /  Dash out of red!";
+  const decision = duelHint(f, touch);
+  if (decision !== undefined) return decision;
   if (f.fox?.leap || f.storm?.bite || f.judgement?.red) return "";
-  if (f.judgement) return touch ? "Parry the thrust on gold" : "F on gold  /  Deflect the blades";
   if (f.storm) {
     if (!f.storm.head.hp) return "";
     if (f.storm.shielded) {
@@ -873,21 +952,6 @@ function combatHint(ready: boolean) {
     if (f.storm.charge > 0) return touch ? "Parry on gold or dash" : "F on gold or Shift to dash";
     return f.storm.preview;
   }
-  if (f.rival?.stun) {
-    if (f.combo === 1) return "Two more hits!";
-    if (f.combo === 2) return touch ? "Tap to finish!" : "Space  /  Finisher!";
-    return touch ? "Tap the Fox three times!" : "Tap Space three times!";
-  }
-  if (f.fox && f.rival) {
-    if (f.fox.retreat) return "";
-    if (f.messageTime && f.message === "Parry again!") return "Wait for the next gold flash";
-    if (f.rival.wind) return touch ? "Wait for gold to parry" : "Wait for gold  ·  F to parry";
-    return touch
-      ? "Parry gold  ·  Dash out of red circles"
-      : "F on gold  ·  Shift out of red circles";
-  }
-  if (f.rival && !f.focus)
-    return touch ? "Parry on gold, then tap the Fox" : "F on gold  ·  Tap Space to combo";
   if (f.rifts.some((r) => !r.fired)) return "Leave the gold X!";
   if (f.boss?.stun && !f.shielded)
     return f.run.duel
@@ -909,7 +973,11 @@ function combatHint(ready: boolean) {
     if (f.risking) return "Red route · Reverse after cutting";
     const count = f.marks.length,
       available = Math.min(f.units.length, f.capacity);
+    if (strike && count < available)
+      return count + " / " + available + " marked  ·  Keep holding to chain";
     if (!count) return "Sweep across enemies";
+    if (strike && count === f.units.length)
+      return touch ? "All marked  ·  Lift to cut!" : "All marked  ·  Release Space!";
     if (touch && innerWidth < 440) return count + " marked · Lift to cut";
     const marked =
       count < available
@@ -926,7 +994,9 @@ function combatHint(ready: boolean) {
     !j.duel &&
     ((!j.stage && !f.linked && f.units.length > 1) || (j.memory && !j.kills))
   ) {
-    return touch ? "Swipe across enemies. Lift to cut." : "Hold Space to chain. Release to cut.";
+    return touch
+      ? "Swipe across enemies or hold Cut to chain."
+      : "Hold Space to chain. Release to cut.";
   }
   if (f.shielded) return "Destroy the pink Mirrors to break the shield.";
   if (f.time < 4.5 && (j.stage || j.endless)) {
@@ -943,6 +1013,7 @@ function combatHint(ready: boolean) {
   return f.wave === 2 ? "Each extra target charges Burst." : "";
 }
 function direction() {
+  if (strike && strike !== "space" && strike.aim) return strike.aim;
   const key = (a: string, b: string) => Number(pressed.has(a) || pressed.has(b));
   return {
     x: key("KeyD", "ArrowRight") - key("KeyA", "ArrowLeft"),
@@ -952,6 +1023,53 @@ function direction() {
 function pt(e: PointerEvent) {
   return { x: e.clientX, z: e.clientY };
 }
+// Cut and Space share the same one-hit buffer, charge timing and chain.
+// A thumb on Cut steers relative to its starting point, so it never has
+// to cross the fight to aim. Direct taps and drawn routes stay on canvas.
+function beginStrike(source: NonNullable<typeof strike>) {
+  if (mode !== "playing" || drag || strike) return;
+  if (f.dash || f.buffered) {
+    if (!f.holdNext()) {
+      f.quick();
+      return;
+    }
+  } else {
+    f.begin();
+    const exposed = f.crossTarget ?? (f.canFlank ? f.rival : undefined);
+    if (exposed) f.mark(exposed.id);
+    else f.auto(direction());
+  }
+  strike = source;
+  autoTime = 0.225;
+}
+cut.onpointerdown = (e) => {
+  if (e.button || mode !== "playing") return;
+  e.preventDefault();
+  cut.setPointerCapture(e.pointerId);
+  beginStrike({ id: e.pointerId, origin: pt(e) });
+};
+function steerCut(e: PointerEvent) {
+  if (!strike || strike === "space" || strike.id !== e.pointerId) return;
+  const x = e.clientX - strike.origin.x,
+    z = e.clientY - strike.origin.z;
+  const length = Math.hypot(x, z);
+  strike.aim = length < 9 ? undefined : { x: x / length, z: z / length };
+}
+cut.onpointermove = steerCut;
+cut.onpointerup = (e) => {
+  if (!strike || strike === "space" || strike.id !== e.pointerId) return;
+  steerCut(e);
+  const aim = strike.aim,
+    target = f.drawTime ? f.crossTarget : undefined;
+  strike = undefined;
+  f.release(aim && target ? { x: target.x + aim.x, z: target.z + aim.z } : undefined);
+};
+cut.onlostpointercapture = (e) => {
+  if (strike && strike !== "space" && strike.id === e.pointerId) cancel();
+};
+cut.onclick = (e) => {
+  if (!e.detail && mode === "playing" && !drag && !strike) f.quick();
+};
 canvas.oncontextmenu = (e) => e.preventDefault();
 canvas.onpointerdown = (e) => {
   if (mode !== "playing") return;
@@ -961,17 +1079,21 @@ canvas.onpointerdown = (e) => {
     burst();
     return;
   }
-  if (e.button || drag || keyboard) return;
+  if (e.button || drag || strike) return;
+  const p = pt(e);
+  const target = view!.target(f, p);
   if (f.dash || f.buffered) {
-    const u = view!.target(f, pt(e));
-    if (u) f.quick(u.id);
-    return;
+    if (!target) return;
+    if (!f.holdNext(target.id)) {
+      f.quick(target.id);
+      return;
+    }
+  } else {
+    f.begin();
+    if (target) f.mark(target.id);
   }
   canvas.setPointerCapture(e.pointerId);
-  f.begin();
-  drag = { id: e.pointerId, p: pt(e), swiping: false };
-  const target = view!.target(f, drag.p);
-  if (target) f.mark(target.id);
+  drag = { id: e.pointerId, p, swiping: false };
 };
 // A stationary tap always hits one opponent, even if hit areas overlap.
 function continueDrag(e: PointerEvent) {
@@ -979,14 +1101,14 @@ function continueDrag(e: PointerEvent) {
   const next = pt(e);
   if (!drag.swiping && Math.hypot(next.x - drag.p.x, next.z - drag.p.z) < 6) return;
   drag.swiping = true;
-  view!.sweep(f, drag.p, next);
+  if (!f.holdingNext && f.drawTime < 0.14) view!.sweep(f, drag.p, next);
   drag.p = next;
 }
 canvas.onpointermove = continueDrag;
 canvas.onpointerup = (e) => {
   if (drag?.id !== e.pointerId) return;
   continueDrag(e);
-  f.release(view!.ground(pt(e)));
+  f.release(f.drawTime && !drag.swiping ? undefined : view!.ground(pt(e)));
   drag = undefined;
 };
 canvas.onlostpointercapture = (e) => {
@@ -1025,22 +1147,13 @@ window.addEventListener("keydown", (e) => {
   pressed.add(e.code);
   if (e.code === "KeyE") burst();
   if (e.code === "KeyF") parry();
-  if (e.code === "Space" && !drag && (f.dash || f.buffered)) {
-    f.quick();
-    return;
-  }
   if (e.code.startsWith("Shift")) dash();
-  if (e.code === "Space" && !drag && !f.dash && !f.buffered) {
-    keyboard = true;
-    f.begin();
-    f.auto(direction());
-    autoTime = 0.225;
-  }
+  if (e.code === "Space") beginStrike("space");
 });
 window.addEventListener("keyup", (e) => {
   pressed.delete(e.code);
-  if (e.code === "Space" && keyboard) {
-    keyboard = false;
+  if (e.code === "Space" && strike === "space") {
+    strike = undefined;
     f.release();
   }
 });
@@ -1173,15 +1286,15 @@ function frame(now: number) {
   if (!still) dt = view!.finalCut.step(f, dt);
   if (!f.decided) elapsed += dt;
   const dir = direction();
-  if (keyboard && (autoTime -= dt) <= 0) {
+  if (strike && !f.holdingNext && !f.drawTime && (autoTime -= dt) <= 0) {
     f.auto(dir);
     autoTime += 0.225;
   }
-  if (drag?.swiping) view!.sweep(f, drag.p, drag.p);
+  if (drag?.swiping && !f.holdingNext && f.drawTime < 0.14) view!.sweep(f, drag.p, drag.p);
   view!.clock.advance(f, dt, dir);
-  if (!f.focus) {
+  if (!f.focus && !f.holdingNext) {
     drag = undefined;
-    keyboard = false;
+    strike = undefined;
   }
   music(
     !!f.focus,

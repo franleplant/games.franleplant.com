@@ -86,7 +86,7 @@ export const chapters = [
   {
     name: "First breath",
     intro: "Parry on gold. Strike three times to finish the rival.",
-    waves: ["brb", "bbbb", "rbe|be"],
+    waves: ["r", "bbbb", "rbe|be"],
   },
   {
     name: "Watchers",
@@ -111,16 +111,31 @@ export const chapters = [
 ];
 export const skills = [
   { name: "Parallel blades", info: "Mark two more targets in one sweep." },
-  { name: "Second skin", info: "Add two integrity segments and repair two extra." },
-  { name: "Time dilation", info: "Aim for 50% longer. The world slows even further." },
+  {
+    name: "Second skin",
+    info: "Add two integrity segments and repair two extra.",
+  },
+  {
+    name: "Time dilation",
+    info: "Aim for 50% longer. The world slows even further.",
+  },
   {
     name: "Aftershock",
     info: "Burst costs one fewer link and hits the entire arena at six links.",
   },
-  { name: "Vampire code", info: "Repair a segment on every successful reversal." },
-  { name: "Fracture", info: "The last hit of a multi-target cut deals double damage." },
+  {
+    name: "Vampire code",
+    info: "Repair a segment on every successful reversal.",
+  },
+  {
+    name: "Fracture",
+    info: "The last hit of a multi-target cut deals double damage.",
+  },
   { name: "Ghost step", info: "Double the protection window after every cut." },
-  { name: "Overclock", info: "Each kill adds an extra link to your burst meter." },
+  {
+    name: "Overclock",
+    info: "Each kill adds an extra link to your burst meter.",
+  },
 ] as const;
 export const paths = [
   [0, 1],
@@ -237,7 +252,15 @@ export class Fight {
   bolts: Bolt[] = [];
   events: Effect[] = [];
   marks: number[] = [];
-  dash?: { vault?: boolean; from: Point; to: Point; time: number; length: number; id: number };
+  dash?: {
+    vault?: boolean;
+    from: Point;
+    to: Point;
+    time: number;
+    length: number;
+    id: number;
+    cross?: { turn: number; exit: Point };
+  };
   trail: Point[] = [];
   focus = 0;
   buffered = false;
@@ -262,6 +285,12 @@ export class Fight {
   parryCooldown = 0;
   combo = 0;
   comboTime = 0;
+  crosscuts = 0;
+  counterBonus = 0;
+  drawTime = 0;
+  holdingNext = false;
+  readonly drawStart = 0.32;
+  private aim = { x: 0, z: 0 };
   private queued?: number;
   recovery = 0;
   damageTaken = 0;
@@ -272,6 +301,7 @@ export class Fight {
   judgement?: Judgement;
   private nextExchange = true;
   private mirrorsBroken = false;
+  private counter = false;
   get warning() {
     const bite = this.storm?.bite;
     if (bite && bite.progress < 0.76) return { ...bite, radius: biteRadius, impact: 0.76 };
@@ -292,12 +322,33 @@ export class Fight {
   get shielded() {
     return this.secondPhase && this.units.some((u) => u.kind === "mirror" && u.hp > 0);
   }
+  // Story keeps its ranged final fight. In Standard the last mirror
+  // releases the same six-blade attack available in the timed duel.
+  get swordExchange() {
+    return !!this.run.duel || (this.secondPhase && !this.run.endless && !this.run.assist);
+  }
   get guarding() {
     const u = this.boss;
     return !!(
       this.judgement ||
-      (this.run.duel && !this.run.assist && u && !u.stun && (this.secondPhase || u.wind))
+      (this.swordExchange && !this.run.assist && u && !u.stun && (this.secondPhase || u.wind))
     );
+  }
+  get counterReady() {
+    return this.counter && !!this.boss?.stun;
+  }
+  breakBlades(u: Unit, clean: boolean, duration: number) {
+    this.counter = !this.run.duel && clean;
+    this.combo = this.comboTime = 0;
+    u.stun = duration;
+  }
+  // Credit the first hit on the opening, whether a quick cut, a chain
+  // or a heavy finisher. Waiting for another exchange cannot farm points.
+  rewardCounter() {
+    if (this.counterBonus || this.run.duel || this.run.assist) return;
+    this.counterBonus = 2500;
+    this.run.score += this.counterBonus;
+    this.say("Clean counter  +2,500");
   }
   escape?: Point;
   repetitions = 0;
@@ -357,10 +408,7 @@ export class Fight {
   }
   get risking() {
     if (!this.memory || !this.marks.length) return false;
-    const route = [
-      this.hero,
-      ...this.marks.flatMap((id) => this.units.filter((u) => u.id === id)),
-    ];
+    const route = [this.hero, ...this.marks.flatMap((id) => this.units.filter((u) => u.id === id))];
     return this.crosses(route);
   }
   crosses(path: Point[]) {
@@ -414,6 +462,32 @@ export class Fight {
   get rival() {
     return this.units.find((u) => u.kind === "duelist");
   }
+  get crossTarget() {
+    if (this.memory || this.result !== "fight" || this.decided) return;
+    if (this.storm?.exposed && this.storm.head.hp > 0) return this.storm.head;
+    const rival = this.rival;
+    if (rival?.stun) return rival;
+    const boss = this.boss;
+    if (boss?.stun && !this.shielded && !this.judgement) return boss;
+  }
+  get drawEnd() {
+    return this.run.assist ? 0.78 : 0.54;
+  }
+  get drawReady() {
+    return this.drawTime >= this.drawStart && this.drawTime <= this.drawEnd;
+  }
+  get crosscut() {
+    return !!this.dash?.cross;
+  }
+  get canFlank() {
+    const u = this.rival;
+    return !!(u && this.flanking(u, this.hero));
+  }
+  private flanking(u: Unit, at: Point) {
+    if (!u.wind || u.kind !== "duelist" || this.memory) return false;
+    const separation = dist(at, u);
+    return separation >= 0.85 && separation <= 4.5 && Math.cos(angle(u, at) - u.face) < 0.5;
+  }
   limit(p: Point) {
     p.x = clamp(p.x, -this.bounds.x, this.bounds.x);
     p.z = clamp(p.z, -this.bounds.z, this.bounds.z);
@@ -440,6 +514,7 @@ export class Fight {
       ...this.echoes.flatMap((e) => (e.prediction ? [...e.path, e.prediction] : e.path)),
     ];
     if (this.dash) points.push(this.dash.from, this.dash.to);
+    if (this.dash?.cross) points.push(this.dash.cross.exit);
     for (const p of new Set(points)) {
       p.x *= sx;
       p.z *= sz;
@@ -500,15 +575,17 @@ export class Fight {
     const rot = this.rand() * TAU;
     [...line].forEach((char, i) => {
       const a = (i * TAU) / line.length + rot;
-      const p = { x: Math.sin(a) * this.bounds.x * 0.86, z: Math.cos(a) * this.bounds.z * 0.84 };
+      const p = {
+        x: Math.sin(a) * this.bounds.x * 0.86,
+        z: Math.cos(a) * this.bounds.z * 0.84,
+      };
       if (dist(p, this.hero) < 3) {
         p.x *= -0.67;
         p.z *= -0.67;
       }
       if (this.wave === 1 && this.run.stage === 0 && !this.run.endless) {
-        p.x =
-          char === "r" ? Math.min(2.31, this.bounds.x * 0.34) : (i - 1) * this.bounds.x * 0.635;
-        p.z = this.bounds.z * (this.fox ? -0.08 : i === 0 ? -0.48 : i === 1 ? -0.31 : -0.08);
+        p.x = char === "r" ? Math.min(2.31, this.bounds.x * 0.34) : (i - 1) * this.bounds.x * 0.635;
+        p.z = this.bounds.z * (this.fox ? -0.08 : char === "r" ? -0.31 : i === 0 ? -0.48 : -0.08);
         if (char === "r") this.hero.face = angle(this.hero, p);
       }
       if (this.run.duel && line === "Dbeb" && i > 0) {
@@ -535,9 +612,6 @@ export class Fight {
                   : "blade",
         p,
       );
-      // Give the first duel enough space for a full parry and three taps.
-      if (this.run.stage === 0 && !this.run.endless && this.wave === 1 && char === "b")
-        this.units.at(-1)!.delay = 2.21;
       if (char === "m") this.say("Mirror  ·  Red trails resist Burst");
       if (char === "D" && !this.run.duel) {
         this.boss!.delay = 1.58;
@@ -547,6 +621,8 @@ export class Fight {
     });
   }
   cancelInput() {
+    this.drawTime = 0;
+    this.holdingNext = false;
     this.queued = undefined;
     // Keep the path of a cut that is already in flight.
     if (this.focus || this.buffered) {
@@ -556,11 +632,31 @@ export class Fight {
     }
   }
   begin() {
-    if (this.result !== "fight" || this.decided || this.dash || this.focus || this.buffered)
-      return;
+    if (this.result !== "fight" || this.decided || this.dash || this.focus || this.buffered) return;
     this.queued = undefined;
     this.focus = 0.0001;
     this.marks = [];
+  }
+  // Keep the active mark until contact. Releasing before that contact
+  // leaves a normal buffered tap. Continuing to hold inherits the time
+  // already spent drawing, even during the first cut's impact stop.
+  holdNext(id?: number) {
+    const u = this.crossTarget;
+    if (
+      !u ||
+      !this.dash ||
+      this.crosscut ||
+      this.queued !== undefined ||
+      this.marks.length !== 1 ||
+      this.dash.id !== u.id ||
+      u.kind === "coil" ||
+      (id !== undefined && id !== u.id)
+    )
+      return false;
+    this.queued = u.id;
+    this.holdingNext = true;
+    this.drawTime = 0.0001;
+    return true;
   }
   // Remember just the next tap. Holding or mashing never queues a whole combo.
   quick(id?: number) {
@@ -584,6 +680,7 @@ export class Fight {
     if (this.storm && this.marks.includes(this.storm.head.id)) return;
     if (this.judgement?.red && unit.kind === "god") return;
     this.marks.push(id);
+    this.drawTime = this.marks.length === 1 && this.crossTarget === unit ? 0.0001 : 0;
     this.effect(
       "mark",
       unit,
@@ -592,12 +689,13 @@ export class Fight {
     );
   }
   auto(dir: Point) {
+    if (!this.focus || this.drawTime >= 0.14) return;
     if (this.storm) {
       this.storm.auto(this, dir);
       return;
     }
     if (
-      this.run.duel &&
+      this.swordExchange &&
       this.boss?.stun &&
       !this.marks.length &&
       !this.shielded &&
@@ -629,11 +727,88 @@ export class Fight {
       .sort((a, b) => cost(a) - cost(b))[0];
     if (next) this.mark(next.id);
   }
+  private crossPath(u: Unit, target?: Point) {
+    const dx = target ? target.x - u.x : this.aim.x;
+    const dz = target ? target.z - u.z : this.aim.z;
+    if (u.kind === "coil") {
+      const side = Math.abs(dx) > 0.38 ? Math.sign(dx) : this.hero.x > 0 ? -1 : 1;
+      return {
+        turn: 0,
+        exit: { x: this.bounds.x * side * 0.58, z: this.bounds.z * 0.41 },
+      };
+    }
+    const yaw = angle(u, this.hero);
+    // A stick direction or a swipe chooses the outgoing flank. With no aim,
+    // take the side with room on the roof. Avoid scraping the perimeter on
+    // the way round, even if the selected landing itself would be clear.
+    const reach = u.kind === "god" ? 2.62 : 2.05;
+    let best = -Infinity,
+      turn = 0,
+      exit = pos(this.hero);
+    const directed = Math.hypot(dx, dz) > 0.38;
+    for (const side of [1, -1]) {
+      for (const span of [2.42, 1.88, 1.27, 0.69, 0]) {
+        const arc = side * span;
+        const end = shift(u, reach, yaw + arc);
+        let score = span * 0.6;
+        for (const portion of [0.33, 0.66, 1]) {
+          const r = dist(this.hero, u) * (1 - portion) + reach * portion;
+          const p = shift(u, r, yaw + arc * portion);
+          const margin = Math.min(this.bounds.x - Math.abs(p.x), this.bounds.z - Math.abs(p.z));
+          score += margin < 0 ? margin * 12 : Math.min(margin, 2) * 0.08;
+        }
+        if (directed) score += 2.3 * Math.cos(yaw + arc - Math.atan2(dx, dz));
+        if (score > best) {
+          best = score;
+          turn = arc;
+          exit = end;
+        }
+      }
+    }
+    return { turn, exit: this.limit(exit) };
+  }
+  crossExit(target?: Point) {
+    const u = this.crossTarget;
+    return u ? this.crossPath(u, target).exit : undefined;
+  }
+  private overdraw(u?: Unit) {
+    this.cancelInput();
+    this.combo = this.comboTime = 0;
+    this.lock = 0.26;
+    this.effect("guard", this.hero);
+    if (u?.kind === "duelist" && this.fox) this.fox.disengage(this, u);
+    else if (u?.kind === "coil" && this.storm) this.storm.exposed = 0;
+    else if (u) u.stun = 0;
+    this.say("Too late  ·  Recover!");
+  }
   release(target?: Point) {
+    if (this.holdingNext) {
+      this.holdingNext = false;
+      this.drawTime = 0;
+      return;
+    }
     if (!this.focus) return;
+    const u = this.drawTime ? this.crossTarget : undefined;
+    if (this.drawTime >= this.drawStart && (!u || !this.drawReady)) {
+      this.overdraw(u);
+      return;
+    }
+    const cross = u && this.drawReady ? this.crossPath(u, target) : undefined;
+    this.drawTime = 0;
     this.focus = 0;
     this.strikes = 0;
     this.trail = [pos(this.hero)];
+    if (cross && u && u.id === this.marks[0]) {
+      this.next();
+      const d = this.dash!;
+      d.cross = cross;
+      d.length = 0.246;
+      if (u.kind !== "coil") {
+        d.to = cross.exit;
+        u.stun = Math.max(u.stun, d.length * this.speed + 0.04);
+      } else if (this.storm) this.storm.exposed = Math.max(this.storm.exposed, d.length + 0.04);
+      return;
+    }
     if (this.marks.length && this.lock > 0) {
       this.buffered = true;
       return;
@@ -648,12 +823,22 @@ export class Fight {
     this.messageTime = 1.05;
   }
   get parryWindow() {
-    return this.run.assist ? 0.36 : 0.25;
+    // Give a new player one generous flash before the regular tempo.
+    const opening =
+      !this.run.stage &&
+      !this.run.duel &&
+      !this.run.endless &&
+      !this.memory &&
+      this.wave === 1 &&
+      !this.damageTaken &&
+      !this.parries;
+    return this.run.assist ? 0.36 : opening ? 0.34 : 0.25;
   }
   get guardRecovery() {
     return this.run.assist ? 0.52 : this.run.duel ? 0.94 : 0.68;
   }
   get focusRate() {
+    if (this.drawReady && !this.run.assist) return 0.82;
     if (this.memory || this.run.assist) return this.mod(2) ? 0.055 : 0.13;
     return this.mod(2) ? 0.2 : 0.43;
   }
@@ -727,10 +912,12 @@ export class Fight {
       if (!this.dash) this.hero.face = angle(this.hero, source);
       if (source.kind === "god") {
         if (this.judgement) {
+          // A sweep that found its mark leaves fewer blades committed.
+          // There is still time to counter with a quick combo.
+          const clean = this.judgement.clean;
+          this.breakBlades(source, clean, clean || this.run.duel ? 1.82 : 0.92);
           this.judgement = undefined;
           this.bindBlades(source, contactRange);
-          this.combo = this.comboTime = 0;
-          source.stun = 1.82;
         } else source.stun = 0.88;
       }
       if (source.kind === "duelist") {
@@ -747,6 +934,8 @@ export class Fight {
       : this.hero;
     this.effect(follow ? "clash" : "parry", point, 2, this.hero.face);
     this.hitstop = 0.115;
+    if (this.focus && this.marks.length === 1 && this.marks[0] === this.crossTarget?.id)
+      this.drawTime = 0.0001;
     if (follow) {
       this.say(this.fox?.leap ? "Dash away!" : "Parry again!");
       return;
@@ -793,6 +982,8 @@ export class Fight {
     const dest = this.limit(pos(target));
     if (dist(dest, this.hero) < 0.28) return false;
     this.focus = 0;
+    this.drawTime = 0;
+    this.holdingNext = false;
     this.marks = [];
     this.buffered = false;
     this.queued = undefined;
@@ -813,7 +1004,10 @@ export class Fight {
     this.walkFrom = undefined;
     const d = dist(this.hero, dest);
     if (!d) return;
-    const dir = { x: (dest.x - this.hero.x) / d, z: (dest.z - this.hero.z) / d };
+    const dir = {
+      x: (dest.x - this.hero.x) / d,
+      z: (dest.z - this.hero.z) / d,
+    };
     this.repetitions =
       this.escape && this.escape.x * dir.x + this.escape.z * dir.z > 0.73
         ? this.repetitions + 1
@@ -891,17 +1085,23 @@ export class Fight {
         harmless: true,
       });
     }
-    if (this.run.duel && !this.units.length) return;
+    if (this.swordExchange && !this.units.length) return;
     if (
       this.copy &&
       this.trail.length > 1 &&
       !this.judgement &&
-      !(this.run.duel && this.boss?.stun && this.trail.length === 2)
+      !(this.swordExchange && this.boss?.stun && this.trail.length === 2)
     ) {
       const delay = this.run.assist ? 1.9 : this.run.stage >= 4 ? 1.1 : 1.42;
       const sealed =
         this.units.some((u) => u.kind === "mirror") || !!(this.boss && this.secondPhase);
-      const e: Echo = { path: this.trail.map(pos), time: 0, delay, fired: false, sealed };
+      const e: Echo = {
+        path: this.trail.map(pos),
+        time: 0,
+        delay,
+        fired: false,
+        sealed,
+      };
       if (this.memory) {
         e.crossing = this.crosses(e.path);
         e.sealed = e.crossing;
@@ -929,7 +1129,7 @@ export class Fight {
       this.effect("armor", u, 1.45, this.hero.face);
       // Guarding never resets an incoming swing, even on a six-target sweep.
       if (!burst) {
-        if (this.fox) this.fox.blocked++;
+        if (this.fox) this.fox.provoke(this, u);
         else if (!u.wind && u.swing <= 0.147) this.challenge(u, true);
         if (!this.fox?.leap) this.say("Blocked  ·  Parry on gold");
         this.combo = this.comboTime = 0;
@@ -950,10 +1150,22 @@ export class Fight {
       return;
     }
     const single = !burst && !this.memory && !this.strikes && !this.marks.length;
+    if (this.crosscut && u.kind === "duelist" && this.fox?.reading) amount++;
+    // Dodge the sweep and catch the thrust to turn all six blades back.
+    // Two setup cuts and the heavy counter can take the entire last half.
+    if (boss && !burst && this.counterReady) {
+      this.rewardCounter();
+      if (single && this.crosscut) {
+        amount += 6;
+        this.counter = false;
+        this.effect("shatter", u, 1.4);
+      }
+    }
     const events = strike(this, u, amount, burst, single);
     if (events & 1) {
-      this.effect("finisher", u, 2, this.hero.face);
-      this.say("Finisher  +250");
+      if (this.crosscut) this.crosscuts++;
+      this.effect("finisher", u, this.crosscut ? 3 : 2, this.hero.face);
+      this.say(this.crosscut ? "Crosscut  +250" : "Finisher  +250");
     }
     if (this.fox && u.kind === "duelist" && events & 2) {
       this.secondPhase = true;
@@ -968,7 +1180,10 @@ export class Fight {
       u.delay = this.run.duel && !this.run.assist ? 0.41 : 1.6;
       this.bossTimer = 3;
       for (const side of [-1, 1])
-        this.add("mirror", { x: this.bounds.x * 0.71 * side, z: -this.bounds.z * 0.6 });
+        this.add("mirror", {
+          x: this.bounds.x * 0.71 * side,
+          z: -this.bounds.z * 0.6,
+        });
       this.effect("shatter", u, 3);
       this.say("Phase II  ·  Break both mirrors");
     }
@@ -983,8 +1198,7 @@ export class Fight {
       this.run.score += 400;
     }
     const dead = u.hp <= 0;
-    if (!dead && this.fox && u.kind === "duelist" && this.combo === 3 && !burst)
-      this.fox.disengage(this, u);
+    if (!dead && this.fox && u.kind === "duelist" && !burst) this.fox.answered(this, u);
     this.effect(
       dead ? "kill" : u.kind === "guard" ? "armor" : "impact",
       u,
@@ -993,7 +1207,9 @@ export class Fight {
     );
     if (dead) {
       this.run.kills++;
-      if (boss && this.run.duel) this.echoes = [];
+      // The recording stops with the Architect. The final blow should
+      // never replay over the victory pose and take the last heart.
+      if (boss && this.swordExchange) this.echoes = [];
     }
   }
   sweep() {
@@ -1012,6 +1228,12 @@ export class Fight {
       const last = !this.marks.length;
       if (this.storm) {
         this.storm.strike(this, u);
+        if (d.cross) {
+          this.crosscuts++;
+          this.effect("finisher", u, 3, this.hero.face);
+          this.say("Crosscut  +250");
+          this.run.score += 250;
+        }
         this.strikes++;
         this.hero.cut = 0.24;
         this.hitstop = u.kind === "node" ? 0.035 : u.hp ? 0.08 : 0.14;
@@ -1024,7 +1246,7 @@ export class Fight {
           this.dash = {
             id: 0,
             from: pos(this.hero),
-            to: { x: 0, z: this.bounds.z * 0.51 },
+            to: d.cross?.exit ?? { x: 0, z: this.bounds.z * 0.51 },
             time: 0,
             length: 0.41,
             vault: true,
@@ -1037,11 +1259,19 @@ export class Fight {
       const damage =
         (u.kind === "god" && last ? 1 + this.strikes : 1) *
         (last && this.strikes > 0 && this.mod(5) ? 2 : 1);
+      if (this.flanking(u, d.from)) {
+        this.fox?.open(this, u, true);
+        this.combo = this.comboTime = 0;
+        u.wind = u.flurry = u.swing = 0;
+        u.stun = this.run.assist ? 1.65 : 1.06;
+        this.say("Flanked  ·  Guard broken");
+        this.run.score += 175;
+      }
       this.hit(u, damage);
       this.hero.cut = 0.24;
       this.hitstop = this.combo === 3 ? 0.09 : u.hp > 0 ? 0.028 : last ? 0.06 : 0.035;
       if (last && u.kind === "duelist" && u.hp > 0) {
-        this.hitstop = 0.05;
+        this.hitstop = d.cross ? 0.115 : 0.05;
         this.hero.face = angle(this.hero, u);
         if (u.wind > 0.27) {
           u.face = angle(u, this.hero);
@@ -1058,9 +1288,10 @@ export class Fight {
     this.finish();
   }
   burst() {
-    if (this.dash || this.decided || this.run.charge < this.cost || this.result !== "fight")
-      return;
+    if (this.dash || this.decided || this.run.charge < this.cost || this.result !== "fight") return;
     const n = this.run.charge;
+    this.drawTime = 0;
+    this.holdingNext = false;
     this.focus = 0;
     this.marks = [];
     this.buffered = false;
@@ -1082,6 +1313,13 @@ export class Fight {
   hurt(piercing = false) {
     if (!hurt(this, piercing)) return;
     this.damageTaken++;
+    if (this.drawReady) this.cancelInput();
+    else {
+      // A wound interrupts a charge, never a quick tap that was already
+      // on the way when a bolt arrived.
+      this.drawTime = 0;
+      this.holdingNext = false;
+    }
     this.chain = this.chainTime = 0;
     this.combo = this.comboTime = 0;
     this.effect("hurt", this.hero);
@@ -1169,7 +1407,7 @@ export class Fight {
     u.hit = Math.max(0, u.hit - dt);
 
     if (this.fox?.move(this, u, dt)) return true;
-    if (u.kind === "god" && this.run.duel && !this.shielded) {
+    if (u.kind === "god" && this.swordExchange && !this.shielded) {
       const broken = this.secondPhase && !this.mirrorsBroken;
       if (broken || (this.nextExchange && !u.stun && !u.wind && u.age >= 0.23 && u.delay <= dt)) {
         this.mirrorsBroken = this.secondPhase;
@@ -1184,6 +1422,7 @@ export class Fight {
     if (this.judgement) return true;
     if (u.stun > 0) {
       u.stun = Math.max(0, u.stun - dt);
+      if (!u.stun && u.kind === "god") this.counter = false;
       if (!u.stun && this.fox) this.fox.disengage(this, u);
       return true;
     }
@@ -1225,7 +1464,7 @@ export class Fight {
     }
     if (events & 8) {
       if (this.fox) {
-        if (!this.fox.next(this, u)) this.fox.disengage(this, u);
+        if (!this.fox.next(this, u)) this.fox.recover(this, u);
       } else if (u.flurry) this.challenge(u);
       else {
         u.stun = this.run.assist ? 1.6 : u.punished ? 0.16 : 0.92;
@@ -1244,6 +1483,18 @@ export class Fight {
   tick(real: number, dir: Point) {
     if (this.result !== "fight") return;
     if (this.clash && (this.clash.time += real) >= 0.235) this.clash = undefined;
+    // Charge on the player's clock. A hold started inside a 115 ms parry
+    // freeze must take exactly as long as one started in open play.
+    if (this.focus || this.holdingNext) {
+      this.aim.x = dir.x;
+      this.aim.z = dir.z;
+      if (this.drawTime) {
+        this.drawTime += real;
+        if (this.holdingNext && this.crossTarget?.id !== this.queued) this.cancelInput();
+        else if (this.drawTime > this.drawEnd || (this.drawReady && !this.crossTarget))
+          this.overdraw(this.crossTarget);
+      }
+    }
     if (this.hitstop > 0) {
       this.hitstop -= real;
       return;
@@ -1282,12 +1533,18 @@ export class Fight {
     if (!this.dash && !this.buffered && !this.focus && this.queued !== undefined) {
       const id = this.queued;
       this.queued = undefined;
-      this.quick(id || undefined);
+      if (this.holdingNext) {
+        const elapsed = this.drawTime;
+        this.holdingNext = false;
+        this.begin();
+        this.mark(id);
+        this.drawTime = elapsed;
+      } else this.quick(id || undefined);
     }
     if (!this.chainTime) this.chain = 0;
     if (this.dash) {
       const d = this.dash;
-      if (!d.time && d.id) {
+      if (!d.time && d.id && (!d.cross || this.storm)) {
         const target = this.units.find((u) => u.id === d.id);
         if (target) {
           d.to = pos(target);
@@ -1317,7 +1574,14 @@ export class Fight {
           }
         }
       }
-      const done = travel(Path.Dash, dt, h, d.from, d.to, h, d.time, d.length);
+      const pivot = d.cross && !this.storm ? this.units.find((u) => u.id === d.id) : undefined;
+      const done = pivot
+        ? travel(Path.Crosscut, dt, h, d.from, d.to, pivot, d.time, d.length, d.cross!.turn)
+        : travel(Path.Dash, dt, h, d.from, d.to, h, d.time, d.length);
+      if (pivot) {
+        this.limit(h);
+        h.face = angle(h, pivot);
+      }
       d.time = packet[6];
       if (done) this.sweep();
     } else if (!this.focus && !this.decided && Math.hypot(dir.x, dir.z) > 0) {
@@ -1326,7 +1590,10 @@ export class Fight {
       h.step = packet[6];
       this.limit(h);
       if (this.walkFrom && dist(h, this.walkFrom) >= 0.65) {
-        this.learn({ x: 2 * h.x - this.walkFrom.x, z: 2 * h.z - this.walkFrom.z });
+        this.learn({
+          x: 2 * h.x - this.walkFrom.x,
+          z: 2 * h.z - this.walkFrom.z,
+        });
       }
     }
     const world = real * this.enemyRate;

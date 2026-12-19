@@ -2,24 +2,24 @@
 
 [Play Ashen Vow](https://games.franleplant.com/ashen-vow/) · Side-scrolling action RPG · 1 player
 
-Dash through leaping wolves, shatter shield walls and reflect lantern barrages on the road to three mountain gates.
+Hunt nine gatekeepers along an endless mountain road. Dash through wolf packs, freeze a boss mid-strike or call down Starfall.
 
 Free in a browser with JavaScript. No account required.
 
 ## Getting started
 
-Choose Start run. You sprint and swing automatically. When four foes line up, follow the counter prompt to scatter them for 4 bonus run XP. At each gate, strike the exposed keeper to break three seals, one at a time.
+Choose Start run. Your swordsman runs and swings automatically. Follow each warning to counter, then strike while the keeper is exposed. Break three seals to clear a gate. From gate 10 the keepers shuffle and new rules change each road. Pause to read them.
 
 ## Keyboard
 
-Press 1–4 for Dash, Tide, Bolt and Bloom. Press U to open upgrades and 1–3 to choose one. P or Escape pauses and M toggles sound.
+Use 1–4 for Dash, Tide, Bolt and Bloom. At 100% charge, choose 5 for Blood Moon, 6 for Winter Seal or 7 for Starfall. U opens upgrades and 1–3 pick a perk. P or Escape pauses and M toggles sound.
 
 ## Mouse and touch
 
-Tap a skill to cast it or Upgrade to choose a perk. Open Skill tree between runs to spend your Mastery points.
+Tap a skill to cast it. When the shared meter reads Ready, tap one of the three signatures. Tap Upgrade to pick a perk or open Skill tree to spend Mastery points for your next run.
 
 ## Tip
 
-When ×2 appears, counter the first attack to stop both. Use Tide against the Red Oni, Bloom against the River Spirit’s Skyfall and Dash on the Ashen Lord’s final lunge after a Feint.
+Match the ×2 prompt to cancel both blows. If the right skill is recharging, use Winter Seal during the windup, then Tide to shatter the frozen keeper.
 
 [Franleplant Arcade](https://games.franleplant.com/) · [Game guide](https://games.franleplant.com/guides/#ashen-vow)

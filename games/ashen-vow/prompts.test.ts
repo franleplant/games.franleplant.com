@@ -31,6 +31,10 @@ function combat(...enemies: Enemy[]) {
     hp: 240,
     maxHp: 240,
     dash: 0,
+    charge: 0,
+    fury: 0,
+    frost: 0,
+    storm: 0,
     swing: 12,
     combo: 0,
     level: 1,
@@ -180,6 +184,85 @@ test("Finisher predictions use level, Edge and Echo, rounded down at every damag
 function captain(attack: number, tell: number) {
   return { ...boss(0, tell), kind: 2, move: attack, leader: 1 };
 }
+test("Crossfire waits for the last 24 ticks and never flashes a cooling Bolt", () => {
+  const lead = captain(move.crossfire, 25),
+    s = combat(lead);
+  assert.equal(promptFor(s, lead).wait, true);
+  lead.tell = 24;
+  assert.equal(promptFor(s, lead).slot, 2);
+  s.cooldown[2] = 30;
+  assert.notEqual(promptFor(s, lead).slot, 2);
+});
+test("Dark ritual takes a soaked Dash even early, or a charged signature", () => {
+  const lead = captain(move.ritual, 36),
+    s = combat(lead);
+  assert.equal(promptFor(s, lead).slot, 1);
+  lead.soaked = 60;
+  assert.equal(promptFor(s, lead).slot, 0);
+  s.cooldown[0] = 60;
+  s.charge = 100;
+  assert.equal(promptFor(s, lead).message, "Any signature");
+  s.charge = 0;
+  assert.notEqual(promptFor(s, lead).message, "Any signature");
+});
+test("Borrowed attacks and every mirror variant follow the actual chain", () => {
+  for (const [moveId, chain] of [
+    [move.roots, 2],
+    [move.blink, 1],
+    [move.toll, 4],
+    [move.blizzard, 2],
+    [move.mirror, 1],
+    [move.mirror, 2],
+    [move.mirror, 4],
+    [move.eclipse, 4],
+  ]) {
+    const foe = { ...boss(chain), move: moveId },
+      s = combat(foe);
+    assert.equal(promptFor(s, foe).slot, chain - 1);
+    s.cooldown.fill(60);
+    s.charge = 100;
+    assert.equal(promptFor(s, foe).slot, 5);
+  }
+});
+test("Road signatures need a live pack in range and a full, unused meter", () => {
+  const s = combat();
+  s.charge = 100;
+  assert.equal(promptFor(s).slot, undefined);
+  const foe = { ...boss(0, 0), kind: 2 };
+  s.enemies.push(foe, { ...foe, id: 2, x: 666 }, { ...foe, id: 3, hp: 0 });
+  s.hp = 150;
+  assert.equal(promptFor(s).slot, undefined);
+  s.enemies[1].x = 500;
+  assert.equal(promptFor(s).slot, 4);
+  s.charge = 99;
+  assert.equal(promptFor(s).slot, undefined);
+  s.charge = 100;
+  s.frost = 2;
+  assert.equal(promptFor(s).slot, undefined);
+});
+test("Starfall clears large or soaked packs after higher-priority counters, heals and combos", () => {
+  const pack = Array.from({ length: 4 }, (_, i) => ({
+    ...boss(0, 0),
+    kind: 2,
+    id: i + 2,
+  }));
+  const s = combat(...pack);
+  s.charge = 100;
+  assert.equal(promptFor(s).slot, 6);
+  const wall = captain(move.wall, 30);
+  s.enemies.push(wall);
+  assert.equal(promptFor(s, encounter(s.enemies)).slot, 1);
+  s.enemies.length = 2;
+  assert.equal(promptFor(s).slot, undefined);
+  for (const foe of s.enemies) foe.soaked = 65;
+  assert.equal(promptFor(s).slot, 2);
+  s.cooldown[2] = 45;
+  assert.equal(promptFor(s).slot, 6);
+  s.hp = 55;
+  assert.equal(promptFor(s).slot, 3);
+  s.cooldown[3] = 90;
+  assert.equal(promptFor(s).slot, 4);
+});
 test("Only the captain signals a formation, and only while its line is attacking", () => {
   const lead = captain(move.wall, 30);
   const wing = { ...lead, id: 2, slot: 1 };

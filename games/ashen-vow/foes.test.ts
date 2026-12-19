@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { enemyPose, recoverPose, visibleBoss } from "./foes.ts";
+import { enemyPose, recoverPose, visibleBoss, impactAge } from "./foes.ts";
+import { defeatStance, monsterStance } from "./rig-motion.ts";
 import { fireWaveEdge, type Mark } from "./combat-fx.ts";
 import { imminentSwing } from "./hero-motion.ts";
 import { fx, move, type Enemy } from "./sim.ts";
@@ -35,6 +36,85 @@ const options = {
   recoil: 0,
   reduced: false,
 };
+test("Projectile impacts never pull a follow-up melee windup into contact", () => {
+  for (const [attack, next] of [
+    [move.mirror, move.rush],
+    [move.roots, move.slam],
+    [move.eclipse, move.blink],
+  ]) {
+    const e = { ...lord, x: 490, move: next, open: 0, tell: 30 };
+    const mark: Mark = {
+      id: e.id,
+      kind: fx.hit,
+      target: e.kind,
+      damage: 14,
+      x: e.x,
+      y: 0,
+      attack,
+      tick: 5,
+      start: 5,
+      scroll: 0,
+      order: 0,
+    };
+    const incoming = impactAge(e, [mark], 5);
+    assert.equal(incoming, 1);
+    const p = enemyPose({ ...options, e, incoming, skeletal: true });
+    assert.ok(p.x > 2.45);
+    assert.equal(impactAge(e, [{ ...mark, attack: next }], 5), 0);
+  }
+});
+test("Flying and grounded rigs do not begin defeat before a delayed strike", () => {
+  for (const kind of [1, 3, 6, 9])
+    for (const cause of [fx.dash, fx.star, fx.tide, fx.riposte]) {
+      const e = { ...lord, kind, open: 0 };
+      const p = enemyPose({ ...options, e, skeletal: true, incoming: 1 });
+      const mark: Mark = {
+        id: e.id,
+        kind: cause,
+        target: -kind,
+        damage: 42,
+        x: e.x,
+        y: p.y,
+        tick: 5,
+        start: 5.2,
+        scroll: 0,
+        order: 0,
+        pose: p,
+        held: e,
+      };
+      const base = monsterStance({
+        ...options,
+        e,
+        p,
+        incoming: 1,
+        bossId: 0,
+        locked: false,
+        wound: 1,
+      });
+      assert.equal(defeatStance(mark, base, 5.199), undefined);
+      const hit = defeatStance(mark, base, 5.2)!;
+      assert.equal(hit.flash, 1);
+      assert.equal(hit.y, p.y);
+      assert.equal(hit.dissolve, 0);
+    }
+});
+test("At the gate, archers and moths leave a clear lane for the keeper", () => {
+  const sample = (kind: number, x: number) =>
+    enemyPose({
+      ...options,
+      escort: true,
+      skeletal: true,
+      bossId: 6,
+      incoming: 1,
+      e: { ...lord, kind, x, move: 0, open: 0 },
+    });
+  const boss = sample(6, 478),
+    archer = sample(7, 508),
+    moth = sample(9, 440);
+  assert.ok(boss.x - archer.x > 0.75);
+  assert.ok(boss.y - boss.size > moth.y);
+  assert.ok(archer.depth! < -0.2 && moth.depth! < -0.2);
+});
 test("The Lord's blade reaches chest height on the damage tick on phones and desktop", () => {
   for (const ratio of [0.00514, 0.00895, 0.012]) {
     const p = enemyPose({ ...options, ratio });
@@ -179,4 +259,24 @@ test("Wall followers stay planted while the hero guards until sword range", () =
     ]),
     true,
   );
+});
+
+test("All keeper and horde variants have valid painted stand-ins and continuous rig scale", () => {
+  for (const bossId of Array.from({ length: 9 }, (_, i) => i)) {
+    for (const kind of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+      const e = { ...lord, kind, tell: 4, open: 0, move: move.orb };
+      const opts = { ...options, bossId, e, incoming: 1 };
+      const cel = enemyPose(opts);
+      assert.ok(cel.sprite >= 0 && cel.sprite < 6);
+      assert.ok(cel.frame >= 0 && cel.frame < [6, 6, 3, 12, 6, 9][cel.sprite]);
+      const moving = enemyPose({ ...opts, skeletal: true });
+      const braced = enemyPose({
+        ...opts,
+        e: { ...e, tell: 30 },
+        skeletal: true,
+      });
+      assert.ok(moving.size > 0);
+      assert.equal(moving.size, braced.size);
+    }
+  }
 });

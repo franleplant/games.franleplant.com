@@ -46,12 +46,16 @@
       </defs>
     </svg>
     <main>
+      <div id="loading" role="status">
+        <img src="./cover.jpg" alt="" />
+        <span>Opening the pass</span>
+      </div>
       <canvas id="world" aria-label="The mountain road"></canvas>
       <section id="title">
         <a href="../" class="ink" id="arcade"
           ><svg><use href="#arrow" /></svg>Arcade</a
         >
-        <h1><img id="logo" alt="Ashen Vow" /></h1>
+        <h1 id="logo" aria-label="Ashen Vow"></h1>
         <div class="start">
           <button id="begin" class="brush" disabled>
             Start run <svg><use href="#arrow" /></svg>
@@ -86,6 +90,7 @@
             </div>
             <div id="enemyFace" class="portrait"></div>
           </div>
+          <div id="rules" hidden></div>
           <div id="duel" hidden>
             <span id="phase"></span><span id="tip"></span>
             <i id="clock"></i>
@@ -95,7 +100,16 @@
         <button class="brush" id="upgrade" hidden>
           <svg><use href="#up" /></svg><span id="upgradeLabel"></span>
         </button>
-        <div id="skills" role="group" aria-label="Skills"></div>
+        <div id="skills" role="group" aria-label="Skills">
+          <div id="core"></div>
+          <div id="signatures" role="group" aria-label="Signature skills">
+            <div id="charge">
+              <span id="chargeHeading">Signature</span>
+              <div class="track"><i id="energy"></i></div>
+              <strong id="chargeLabel"></strong>
+            </div>
+          </div>
+        </div>
       </section>
       <nav>
         <button id="audio" class="ink" aria-label="Mute">
@@ -112,6 +126,7 @@
           <h2 id="heading"></h2>
           <p id="sub"></p>
           <div id="actions"></div>
+          <button id="guide" hidden>How to play</button>
           <div id="training" hidden>
             <div class="mastery">
               <strong id="trainingRank"></strong>

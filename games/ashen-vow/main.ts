@@ -1,5 +1,4 @@
 import bytes from "./engine.wasm";
-import logo from "./nameplate.webp";
 import { checkpoint } from "../../src/checkpoint.ts";
 import {
   battle,
@@ -8,6 +7,10 @@ import {
   fps,
   fx,
   gate,
+  bossNames,
+  signatureNames,
+  ruleNames,
+  ruleDescriptions,
   type Run,
   type Enemy,
 } from "./sim.ts";
@@ -25,7 +28,7 @@ import * as sound from "./audio.ts";
 const spells = [
   [
     "Dash",
-    "Wait for “Dash now” on leaps and feints. Dodge to heal 8% and halve the cooldown.",
+    "Dodge in the last 0.5s to heal 8% and halve the cooldown. After Tide, break a dark ritual.",
     "0 0",
     "#ff511559",
   ],
@@ -37,7 +40,7 @@ const spells = [
   ],
   [
     "Bolt",
-    "Hit soaked foes and the strongest. After Tide, scatter a lantern barrage.",
+    "Hit soaked foes and the strongest. Scatter Crossfire in the last 0.8s.",
     "0 100%",
     "#961bef59",
   ],
@@ -47,18 +50,37 @@ const spells = [
     "100% 100%",
     "#26eb9159",
   ],
+  [
+    signatureNames[0],
+    "Slash twice as fast across the road. Each swing heals up to 1% of max HP.",
+    "0 0",
+    "#ff2c2659",
+  ],
+  [
+    signatureNames[1],
+    "Freeze enemies and interrupt a winding-up boss. Shatter soaked foes, then use Tide to shatter again.",
+    "50% 0",
+    "#46cfff59",
+  ],
+  [
+    signatureNames[2],
+    "Rain stars every 0.5s. Soak two targets each second for Bolt.",
+    "100% 0",
+    "#ffb02759",
+  ],
 ];
+const signatureTicks = [150, 90, 120];
 // Each cell in upgrades.webp follows the run-upgrade order in engine.rs.
 const upgrades = [
-  ["Honed steel", "+28% blade damage", 0],
+  ["Honed steel", "+28% blade damage", 100],
   ["Quickdraw", "", 5],
   ["Fox eyes", "+10% critical chance", 6],
   ["Wind cut", "Longer, stronger third strike", 4],
   ["Soul drink", "Heal 1 HP per kill", 3],
   ["Iron heart", "+74 max HP and heal 74", 3],
-  ["Spirit arts", "+40% skill damage", 0],
+  ["Spirit arts", "+40% skill damage", 100],
   ["Flow", "−8% base cooldowns", 3],
-  ["Foxfire", "A spirit attacks every 1.3s", 0],
+  ["Foxfire", "A spirit attacks every 1.3s", 100],
 ] as const;
 function perkDetail(id: number, rank: number) {
   if (id === 1) return "Swing every " + ((14 - rank) / fps).toFixed(2) + "s";
@@ -67,7 +89,6 @@ function perkDetail(id: number, rank: number) {
   return upgrades[id][1];
 }
 const areas = ["Maple Pass", "Lantern Ford", "Snow Keep"];
-const bosses = ["Red Oni", "River Spirit", "Ashen Lord"];
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const btn = (id: string) => el<HTMLButtonElement>(id);
@@ -90,6 +111,7 @@ type Screen =
   | "playing"
   | "pause"
   | "learn"
+  | "guide"
   | "upgrade"
   | "dead"
   | "quit";
@@ -137,11 +159,12 @@ function mute() {
   store();
 }
 label();
-el<HTMLImageElement>("logo").src = logo;
 function icon(i: number) {
   const [, , pos, light] = spells[i];
   return (
-    '<span class="icon" style="--pos:' +
+    '<span class="icon' +
+    (i >= 4 ? " signature" : "") +
+    '" style="--pos:' +
     pos +
     ";--light:" +
     light +
@@ -151,7 +174,12 @@ function icon(i: number) {
 // Buffer the last few ticks of a cooldown. Never carry a cast across an
 // empty stretch of road, even if another spell cleared its target this frame.
 function cast(i: number) {
-  if (screen !== "playing" || queue.includes(i) || s.cooldown[i] > 5) return;
+  if (screen !== "playing" || queue.includes(i)) return;
+  if (i >= 4) {
+    if (canCast(s, i) && !queue.some((slot) => slot >= 4)) queue.push(i);
+    return;
+  }
+  if (s.cooldown[i] > 5) return;
   const needsTarget = i === 1 || i === 2;
   // Parrying on a shield's last point can make a queued Bolt legal.
   const afterTide = i === 2 && queue.includes(1);
@@ -194,7 +222,15 @@ const buttons = spells.map(([name, description], i) => {
     "</kbd><em></em>";
   b.style.setProperty(
     "--accent",
-    ["#ff8a40", "#61e2ff", "#d38bff", "#9bff95"][i],
+    [
+      "#ff8a40",
+      "#61e2ff",
+      "#d38bff",
+      "#9bff95",
+      "#ff5944",
+      "#85e8ff",
+      "#ffcc6a",
+    ][i],
   );
   b.onpointerdown = (e) => {
     if (e.button === 0) cast(i);
@@ -202,7 +238,7 @@ const buttons = spells.map(([name, description], i) => {
   b.onclick = (e) => {
     if (!e.detail || !window.PointerEvent) cast(i);
   };
-  el("skills").append(b);
+  el(i < 4 ? "core" : "signatures").append(b);
   return { b, timer: b.querySelector("b")!, hint: b.querySelector("em")! };
 });
 function notice(msg: string, length = 1.65) {
@@ -260,12 +296,18 @@ function hud() {
   const atGate = s.travel === gate;
   el("journey").classList.toggle("boss", atGate);
   if (atGate)
-    el("enemyFace").style.backgroundPosition = [
-      "100% 0",
-      "0 100%",
-      "100% 100%",
-    ][r];
-  write("area", atGate ? bosses[r] : s.stage + " · " + areas[r]);
+    el("enemyFace").style.backgroundPosition =
+      (s.bossId % 3) * 50 + "% " + Math.floor(s.bossId / 3) * 50 + "%";
+  write("area", atGate ? bossNames[s.bossId] : s.stage + " · " + areas[r]);
+  el("rules").hidden = !s.rule;
+  if (s.rule)
+    write(
+      "rules",
+      [s.rule, s.secondRule]
+        .filter(Boolean)
+        .map((n) => ruleNames[n])
+        .join(" · "),
+    );
   for (const [key, v] of [
     ["life", s.hp / s.maxHp],
     ["xp", s.xp / s.goal],
@@ -290,7 +332,45 @@ function hud() {
   if (s.bank)
     write("upgradeLabel", "Upgrade" + (s.bank > 1 ? " ×" + s.bank : ""));
 
+  const active = [s.fury, s.frost, s.storm];
+  const signature = active.findIndex((n) => n > 0);
+  const full = canCast(s, 4);
+  const time = active[signature];
+  const sig = el("signatures");
+  sig.classList.toggle("charged", full);
+  sig.classList.toggle("running", signature >= 0);
+  write(
+    "chargeHeading",
+    signature >= 0 ? "Active" : full ? "Cast one" : "Signature",
+  );
+  write(
+    "chargeLabel",
+    signature >= 0
+      ? (Math.ceil((10 * time) / fps) / 10).toFixed(1) + "s"
+      : full
+        ? "Ready"
+        : s.charge + "%",
+  );
+  el("energy").style.transform =
+    "scaleX(" +
+    (signature >= 0 ? time / signatureTicks[signature] : s.charge / 100) +
+    ")";
   buttons.forEach(({ b, timer, hint }, i) => {
+    if (i >= 4) {
+      const running = signature === i - 4;
+      b.classList.toggle("active", running);
+      b.classList.toggle("dormant", !running && !full);
+      b.classList.toggle("prompt", cue.slot === i && full);
+      const label = running
+        ? "Active"
+        : cue.slot === i && full
+          ? (cue.action ?? "")
+          : "";
+      if (hint.textContent !== label) hint.textContent = label;
+      if (b.getAttribute("aria-disabled") !== String(!full))
+        b.setAttribute("aria-disabled", String(!full));
+      return;
+    }
     const cd = s.cooldown[i],
       display = cd
         ? cd < fps
@@ -345,6 +425,7 @@ function dialog(
   write("heading", heading);
   write("sub", sub);
   el("training").hidden = !(screen === "pause" || screen === "dead");
+  btn("guide").hidden = screen !== "pause";
   panel.dataset.page = page;
   if (!el("training").hidden) training();
   el("actions").replaceChildren();
@@ -373,34 +454,55 @@ function showTitle() {
   saved.save();
 }
 function help() {
+  const paused = screen === "pause";
   dialog(
-    "learn",
+    paused ? "guide" : "learn",
     "How to play",
-    "Auto-run and fight. Follow prompts to scatter packs for +4 XP and break boss seals. Match ×2 to stop both hits.",
-    "Start run",
-    "Back",
+    "Your hero runs and attacks automatically. Follow the prompts to scatter packs for +4 XP. Match ×2 to cancel both hits and break one seal per opening.",
+    paused ? "Resume" : "Start run",
+    paused ? "Back to pause" : "Back",
   );
-  const { ranks } = tree.stats();
-  el("actions").innerHTML = spells
-    .map(
-      ([name, desc], i) =>
-        '<div class="row">' +
-        icon(i) +
-        "<div><strong>" +
-        name +
-        " · " +
-        (base[i] / fps - (i === 0 || i === 2 ? ranks[i] : 0)) +
-        "s</strong>" +
-        (i === 3
-          ? "Heal " +
-            (40 + 15 * ranks[10]) +
-            "%. Reflect shots and Skyfall for " +
-            (2 + ranks[3]) +
-            "s."
-          : desc) +
-        "</div></div>",
-    )
-    .join("");
+  const ranks = paused ? sim.save().talents : tree.stats().ranks;
+  const rows = spells.map(
+    ([name, desc], i) =>
+      '<div class="row">' +
+      icon(i) +
+      "<div><strong>" +
+      name +
+      " · " +
+      (i >= 4
+        ? signatureTicks[i - 4] / fps
+        : paused
+          ? (s.duration[i] / fps).toFixed(1)
+          : base[i] / fps - (i === 0 || i === 2 ? ranks[i] : 0)) +
+      "s</strong>" +
+      (i === 3
+        ? "Heal " +
+          (40 + 15 * ranks[10]) /
+            (paused && [s.rule, s.secondRule].includes(2) ? 2 : 1) +
+          "%. Reflect shots, barrages and Skyfall for " +
+          (2 + ranks[3]) +
+          "s."
+        : desc) +
+      "</div></div>",
+  );
+  const chapter = (title: string, copy: string) =>
+    '<div class="chapter"><strong>' + title + "</strong>" + copy + "</div>";
+  el("actions").innerHTML =
+    rows.slice(0, 4).join("") +
+    chapter(
+      "Signatures",
+      "Hits, kills and counters fill one shared meter. At 100%, tap one of the three to cast. Any signature breaks a dark ritual. Charge resumes when the effect ends.",
+    ) +
+    rows.slice(4).join("") +
+    chapter(
+      "Gate rules",
+      "From gate 10, each road has a special rule. Two apply from gate 37. Pause to check their effects.",
+    ) +
+    chapter(
+      "Controls",
+      "Tap a skill or press 1–7. Use U to upgrade and 1–3 to choose. Press P to pause.",
+    );
 }
 function stats() {
   return (
@@ -415,12 +517,21 @@ function stats() {
   );
 }
 function pause() {
-  if (screen !== "playing" && screen !== "quit") return;
+  if (screen !== "playing" && screen !== "quit" && screen !== "guide") return;
   const build = upgrades.flatMap(([name], i) =>
     s.ranks[i] ? [name + " " + s.ranks[i]] : [],
   );
   dialog("pause", "Paused", stats(), "Resume", "End run");
-  if (build.length) el("actions").textContent = build.join(" · ");
+  for (const n of [s.rule, s.secondRule])
+    if (n) {
+      const rule = document.createElement("div");
+      rule.className = "rule";
+      const title = document.createElement("strong");
+      title.textContent = ruleNames[n] + " · ";
+      rule.append(title, ruleDescriptions[n]);
+      el("actions").append(rule);
+    }
+  if (build.length) el("actions").append(build.join(" · "));
 }
 function apply(i: number) {
   const name = upgrades[s.choices[i]][0];
@@ -467,7 +578,7 @@ function start(restore = false) {
   }
 }
 function pick(i: number) {
-  if (screen !== "upgrade" || !s.bank) return;
+  if (screen !== "upgrade" || !s.bank || i >= s.choices.length) return;
   apply(i);
   resume();
   sound.chime();
@@ -503,7 +614,8 @@ function choose() {
     const rank = s.ranks[n] + 1;
     const icon = (n % 3) * 50 + "% " + Math.floor(n / 3) * 50 + "%";
     b.innerHTML = `<span class="perk" style="background-position:${icon}"></span>
-     <span><strong>${name} <em>Rank ${rank}${cap ? "/" + cap : ""}</em></strong>${perkDetail(n, rank)}</span>`;
+     <span><strong>${name} <em>Rank ${rank}/${cap}</em></strong>${perkDetail(n, rank)}</span>`;
+    b.insertAdjacentHTML("beforeend", "<kbd>" + (i + 1) + "</kbd>");
     b.onclick = () => pick(i);
     el("actions").append(b);
   });
@@ -528,6 +640,7 @@ function back() {
   switch (screen) {
     case "playing":
     case "quit":
+    case "guide":
       pause();
       break;
     case "pause":
@@ -541,7 +654,7 @@ function back() {
   }
 }
 function confirm() {
-  if (screen === "pause" || screen === "quit") resume();
+  if (screen === "pause" || screen === "quit" || screen === "guide") resume();
   else if (screen === "title" || screen === "dead" || screen === "learn")
     start();
 }
@@ -554,6 +667,7 @@ btn("cancel").onclick = () => {
       "Keep running",
       "End run",
     );
+  else if (screen === "guide") pause();
   else if (screen === "upgrade") resume();
   else showTitle();
 };
@@ -561,7 +675,7 @@ btn("panelTree").onclick = btn("openTree").onclick = openTree;
 btn("audio").onclick = mute;
 btn("ok").onclick = btn("begin").onclick = confirm;
 btn("pause").onclick = pause;
-btn("help").onclick = help;
+btn("guide").onclick = btn("help").onclick = help;
 btn("upgrade").onclick = choose;
 panel.oncancel = (e) => {
   e.preventDefault();
@@ -578,7 +692,7 @@ window.addEventListener("keydown", (e) => {
   if (key === "u") choose();
   if (key === "enter" && !document.activeElement?.matches("button,a,input"))
     confirm();
-  if (/^[1-4]$/.test(key)) {
+  if (/^[1-7]$/.test(key)) {
     const i = Number(key) - 1;
     if (screen === "upgrade" && i < 3) pick(i);
     else cast(i);
@@ -606,7 +720,7 @@ function tick() {
   const delays = view.update(s, previous);
   if (!reduced.matches) hitStop = Math.max(hitStop, view.contactStop(s));
   sound.score(s, delays);
-  if (skill !== undefined && !s.cooldown[skill])
+  if (skill !== undefined && skill < 4 && !s.cooldown[skill])
     notice(
       s.enemies.some((e) => e.kind === 6 && !e.open)
         ? "Guarded · Wait for an opening"
@@ -624,7 +738,12 @@ function tick() {
     cancelUntil = cancelAt + fps;
   }
   if (s.effects.some((e) => e.kind === fx.evade))
-    notice("Perfect dodge · +8% HP · ½ cooldown", 1.3);
+    notice(
+      [s.rule, s.secondRule].includes(4)
+        ? "Perfect dodge · +8% HP · Dash ready"
+        : "Perfect dodge · +8% HP · ½ cooldown",
+      1.3,
+    );
   if (s.effects.some((e) => e.kind === fx.reflect)) notice("Reflected", 1);
   if (s.level > previous.level) {
     if (auto.checked) apply(0);
@@ -668,10 +787,15 @@ scene(el("world"))
       btn("help").disabled =
         false;
     if (sim.restore(saved.initial)) start(true);
-    else showTitle();
+    else {
+      view.title(performance.now() / 1000);
+      showTitle();
+    }
+    el("loading").remove();
     requestAnimationFrame(frame);
   })
   .catch(() => {
+    el("loading")?.remove();
     el("record").hidden = false;
     write("record", "Unable to load the road. Reload to retry.");
   });

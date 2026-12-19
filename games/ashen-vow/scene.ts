@@ -1,8 +1,18 @@
 import oniAtlas from "./oni.webp";
+import { modelStage } from "./model-stage.ts";
+import type { HeroFrame } from "./rig-motion.ts";
+import { overlays } from "./overlays.ts";
+import { terrain } from "./terrain.ts";
 import lordAtlas from "./lord.webp";
 import huntAtlas from "./hunt.webp";
 import ritesAtlas from "./rites.webp";
-import { enemyPose, recoverPose, visibleBoss, waveStep } from "./foes.ts";
+import {
+  enemyPose,
+  recoverPose,
+  visibleBoss,
+  waveStep,
+  impactAge,
+} from "./foes.ts";
 import stepAtlas from "./footwork.webp";
 import { heroCels } from "./hero-cels.ts";
 import {
@@ -21,7 +31,6 @@ import elementAtlas from "./elements.webp";
 import hero from "./hero.webp";
 import horde from "./horde.webp";
 import attack from "./attack.webp";
-import road from "./road.webp";
 import maple from "./maples.webp";
 import pass from "./pass.webp";
 import dusk from "./dusk.webp";
@@ -99,39 +108,19 @@ function white(sprite: HTMLCanvasElement) {
 // Registration and scale align the mask and grounded foot across the cels.
 const cutSize = [0.726, 0.97, 0.808, 0.852, 0.86, 0.855];
 const cutAnchor = [0.59, 0.452, 0.42, 0.602, 0.42, 0.65];
+function sheet(
+  atlas: HTMLImageElement,
+  cells: [number, number, number, number][],
+) {
+  return cells.map((rect) => sprite(atlas, ...rect));
+}
+
 async function art() {
-  const heroArt = heroCels();
-  const [
-    fox,
-    a,
-    b,
-    land,
-    props,
-    ko,
-    stroke,
-    effect,
-    demon,
-    foot,
-    coals,
-    lord,
-    hunt,
-    rites,
-    ...skies
-  ] = [
-    hero,
-    horde,
-    attack,
-    road,
+  const environment = terrain();
+  const [props, effect, coals, ...skies] = [
     maple,
-    fallen,
-    cutAtlas,
     elementAtlas,
-    oniAtlas,
-    stepAtlas,
     cinderAtlas,
-    lordAtlas,
-    huntAtlas,
-    ritesAtlas,
     pass,
     dusk,
     snow,
@@ -140,23 +129,62 @@ async function art() {
     aurora,
   ].map(load);
   await Promise.all(
-    [
-      fox,
-      a,
-      b,
-      land,
+    [props, effect, coals, ...skies].map((img) => img.decode()),
+  );
+  const elements = sheet(effect, [
+    [0, 4, 249, 245],
+    [250, 21, 265, 211],
+    [516, 0, 252, 254],
+    [0, 275, 254, 213],
+    [296, 256, 161, 234],
+    [484, 280, 284, 205],
+  ]);
+  const cinders = sheet(coals, [
+    [0, 0, 248, 250],
+    [249, 0, 264, 250],
+    [514, 0, 254, 250],
+    [0, 296, 260, 172],
+    [262, 256, 239, 241],
+    [503, 253, 265, 245],
+  ]);
+  return {
+    elements,
+    cinders,
+    landscape: await environment,
+    skies,
+    tree: sprite(
       props,
-      ko,
-      stroke,
-      effect,
-      demon,
-      foot,
-      coals,
-      lord,
-      hunt,
-      rites,
-      ...skies,
-    ].map((img) => img.decode()),
+      0,
+      0,
+      640,
+      504,
+      [0, 0, 640, 0, 640, 196, 322, 202, 327, 504, 0, 504],
+    ),
+    gate: sprite(props, 322, 203, 291, 291),
+    lamp: sprite(props, 619, 174, 148, 319),
+  };
+}
+
+// Do not decode and retain hundreds of painted animation cels on devices
+// with WebGL. The same fallback can be loaded on a lost graphics context.
+async function painted() {
+  const heroArt = heroCels();
+  const [fox, a, b, ko, stroke, demon, foot, lord, hunt, rites] = [
+    hero,
+    horde,
+    attack,
+    fallen,
+    cutAtlas,
+    oniAtlas,
+    stepAtlas,
+    lordAtlas,
+    huntAtlas,
+    ritesAtlas,
+  ].map(load);
+  await Promise.all(
+    [fox, a, b, ko, stroke, demon, foot, lord, hunt, rites].map((img) =>
+      img.decode(),
+    ),
   );
   const poses = [
     sprite(fox, 9, 266, 184, 227),
@@ -238,12 +266,6 @@ async function art() {
       ),
     ],
   ];
-  function sheet(
-    atlas: HTMLImageElement,
-    cells: [number, number, number, number][],
-  ) {
-    return cells.map((rect) => sprite(atlas, ...rect));
-  }
   const cuts = sheet(stroke, [
     [15, 71, 191, 168],
     [249, 28, 260, 213],
@@ -251,14 +273,6 @@ async function art() {
     [15, 262, 188, 197],
     [239, 264, 268, 192],
     [508, 280, 226, 215],
-  ]);
-  const elements = sheet(effect, [
-    [0, 4, 249, 245],
-    [250, 21, 265, 211],
-    [516, 0, 252, 254],
-    [0, 275, 254, 213],
-    [296, 256, 161, 234],
-    [484, 280, 284, 205],
   ]);
   const defeated = sheet(ko, [
     [29, 40, 210, 189],
@@ -269,14 +283,6 @@ async function art() {
     [486, 257, 282, 251],
   ]);
   foes.forEach((pair, i) => pair.push(defeated[i]));
-  const cinders = sheet(coals, [
-    [0, 0, 248, 250],
-    [249, 0, 264, 250],
-    [514, 0, 254, 250],
-    [0, 296, 260, 172],
-    [262, 256, 239, 241],
-    [503, 253, 265, 245],
-  ]);
   const steps = sheet(foot, [
     [9, 21, 211, 212],
     [255, 20, 212, 213],
@@ -346,45 +352,37 @@ async function art() {
     skills: await heroArt,
     poses,
     steps,
-    cinders,
     cuts,
-    elements,
     foes,
     flashes: foes.map((pair) => pair.map(white)),
-    land,
-    skies,
-    tree: sprite(
-      props,
-      0,
-      0,
-      640,
-      504,
-      [0, 0, 640, 0, 640, 196, 322, 202, 327, 504, 0, 504],
-    ),
-    gate: sprite(props, 322, 203, 291, 291),
-    lamp: sprite(props, 619, 174, 148, 319),
   };
 }
 
 export async function scene(canvas: HTMLCanvasElement) {
   const c = canvas.getContext("2d", { alpha: false })!;
   const v = canvasArt(c, reduced);
+  const layers = overlays(c, v, reduced);
+  const models = modelStage(c, reduced);
+  let skeletal = models?.available() ?? false;
+  let bossId = 0,
+    escort = false,
+    frozenTicks = 0;
   const { glow, ellipse, ring, star } = v;
-  const {
-    skills,
-    poses,
-    steps,
-    cinders,
-    cuts,
-    elements,
-    foes,
-    flashes,
-    land,
-    skies,
-    tree,
-    gate,
-    lamp,
-  } = await art();
+  const fallback = skeletal ? undefined : painted();
+  const { cinders, elements, landscape, skies, tree, gate, lamp } = await art();
+  let sprites = await fallback;
+  let loadingSprites = false;
+  function ready() {
+    skeletal = models?.available() ?? false;
+    if (skeletal || sprites) return true;
+    if (!loadingSprites) {
+      loadingSprites = true;
+      void painted().then((art) => {
+        sprites = art;
+      });
+    }
+    return false;
+  }
   let w = 1,
     h = 1,
     floor = 1,
@@ -418,6 +416,8 @@ export async function scene(canvas: HTMLCanvasElement) {
   }
   resize();
   function reset() {
+    models?.clear();
+    bossId = frozenTicks = 0;
     lastCut = transition = -100;
 
     marks = [];
@@ -475,8 +475,6 @@ export async function scene(canvas: HTMLCanvasElement) {
     if (menu) {
       draw(tree, w * 0.036, floor, treeH * 1.06, 1, 0.22);
       draw(tree, w * 0.967, floor, treeH * 0.74, -1, 0.22);
-      draw(lamp, w * 0.087, floor, treeH * 0.26);
-      draw(lamp, w * 0.92, floor, treeH * 0.24);
     } else {
       const offset = scroll * unit * 0.41;
       const first = Math.floor(offset / span);
@@ -493,32 +491,31 @@ export async function scene(canvas: HTMLCanvasElement) {
         }
         c.globalAlpha = 1;
       }
-      const step = span * (index === 1 ? 0.31 : 0.48);
+      const step = span * (index === 1 ? 0.45 : 0.84);
       for (let x = -(scroll * unit * 0.78) % step; x < w + step; x += step) {
         const lx = x + 0.08 * w;
-        draw(lamp, lx, floor, treeH * 0.31);
+        const base = floor - body * 0.3;
+        draw(lamp, lx, base, treeH * 0.25);
         if (index === 1)
           glow(
             lx,
-            floor - treeH * 0.185,
+            base - treeH * 0.15,
             treeH * (0.106 + 0.012 * sin(t * 6)),
             orange,
           );
       }
     }
-    const tile = max(w * 0.88, h * 0.89);
-    const start = -(scroll * unit) % tile;
-    const y = floor - (tile * 498) / 1672;
-    c.fillStyle = "#031122";
-    c.fillRect(0, floor, w, h - floor);
-    for (let x = start; x < w; x += tile)
-      c.drawImage(land, x, y, tile + 1, (tile * 941) / 1672);
-    const g = c.createLinearGradient(0, floor + tile * 0.01, 0, h);
-    g.addColorStop(0, "#06112200");
-    g.addColorStop(0.48, "#071220c5");
-    g.addColorStop(1, "#05101df0");
-    c.fillStyle = g;
-    c.fillRect(0, floor, w, h - floor);
+    landscape(c, {
+      w,
+      h,
+      floor,
+      body,
+      scroll: scroll * unit,
+      t,
+      stageIndex,
+      menu,
+      reduced,
+    });
     // Floating leaves in front and distant specks behind the combat plane.
     for (let j = 0; j < 48; j++) {
       const r = (j * 89.7) % 1;
@@ -553,8 +550,18 @@ export async function scene(canvas: HTMLCanvasElement) {
     }
   }
   function title(t: number) {
+    if (!ready()) return;
     scenery(0, 0, t, true);
     const size = min(w * 0.293, h * 0.316);
+    if (models?.available()) {
+      const foeSize = min(w * 0.37, h * 0.386);
+      const batHeight =
+        foeSize * (portrait && w / h < 0.75 ? 0.98 : 0.59) +
+        sin(t * 3) * foeSize * 0.044;
+      models.title(w, h, floor, size, foeSize, t, batHeight);
+      return;
+    }
+    const { poses, foes } = sprites!;
     const x = w * 0.268;
     shadow(x, size);
     draw(poses[0], x, floor, size, 1, 0.65);
@@ -590,22 +597,19 @@ export async function scene(canvas: HTMLCanvasElement) {
     fraction: number,
     prev?: Enemy,
   ): Pose {
-    const landed = marks.findLast(
-      (m) =>
-        m.id === e.id &&
-        t >= m.start &&
-        (m.kind === fx.hit || m.kind === fx.evade),
-    );
     const age = pain(e, t);
     const live = enemyPose({
       e,
+      escort,
       stage,
-      time: t,
+      bossId,
+      skeletal,
+      time: t - frozenTicks / fps,
       fraction,
       ratio: unit / body,
       prev,
       reduced,
-      incoming: landed ? t - landed.start : 1,
+      incoming: impactAge(e, marks, t),
       recoil: ease(age / 0.059) * (1 - ease((age - 0.063) / 0.21)),
     });
     if (e.kind !== 6 || e.tell) return live;
@@ -650,9 +654,9 @@ export async function scene(canvas: HTMLCanvasElement) {
 
   function actor(e: Enemy, p: Pose, t: number, fraction: number) {
     const { x, y, sprite, size, anchor, frame } = p;
-    const img = foes[sprite][frame];
+
     const boss = e.kind === 6;
-    if (sprite !== 2 && sprite !== 4)
+    if (!skeletal && sprite !== 2 && sprite !== 4)
       ellipse(
         x,
         max(-0.14, y),
@@ -675,45 +679,55 @@ export async function scene(canvas: HTMLCanvasElement) {
       ellipse(x, 0, 0.59, 0.05, "#fff1a0");
     }
     const timing = e.tell - fraction;
-    const rush = e.move === move.rush || e.move === move.feint;
-    const backstep = boss ? waveStep(e, fraction) : 1;
-    if (!reduced && backstep > 0 && backstep < 1) {
+    if (!skeletal) {
+      const { foes, flashes } = sprites!;
+      const img = foes[sprite][frame];
+      const rush = e.move === move.rush || e.move === move.feint;
+      const backstep = boss ? waveStep(e, fraction) : 1;
+      if (!reduced && backstep > 0 && backstep < 1) {
+        c.save();
+        const speed = sin(PI * backstep);
+        for (let i = 3; i > 0; i--) {
+          c.globalAlpha = (0.28 - i * 0.063) * speed;
+          v.draw(
+            img,
+            x - 0.13 * i * speed,
+            y + 0.033 * i * speed,
+            size,
+            anchor,
+          );
+        }
+        c.restore();
+      }
+      if (!reduced && e.tell && rush && timing < 10) {
+        for (let i = 3; i > 0; i--) {
+          c.globalAlpha = (0.37 - i * 0.092) * clamp((10 - timing) * 0.7);
+          v.draw(img, x + i * 0.22, y, size, anchor);
+        }
+        c.globalAlpha = 1;
+      }
       c.save();
-      const speed = sin(PI * backstep);
-      for (let i = 3; i > 0; i--) {
-        c.globalAlpha = (0.28 - i * 0.063) * speed;
-        v.draw(img, x - 0.13 * i * speed, y + 0.033 * i * speed, size, anchor);
+      c.translate(x, y);
+      c.rotate(p.angle);
+      v.draw(img, 0, 0, size, anchor);
+      const flash = clamp(1 - pain(e, t) * 7.5);
+      if (flash) {
+        c.globalAlpha = flash * 0.57;
+        v.draw(flashes[sprite][frame], 0, 0, size, anchor);
       }
       c.restore();
-    }
-    if (!reduced && e.tell && rush && timing < 10) {
-      for (let i = 3; i > 0; i--) {
-        c.globalAlpha = (0.37 - i * 0.092) * clamp((10 - timing) * 0.7);
-        v.draw(img, x + i * 0.22, y, size, anchor);
+      if (sprite === 5 && frame === 6 && (rush || backstep === 0)) {
+        // Follow the katana from its high guard through the actual thrust.
+        const f = clamp(1 - timing / 2.4);
+        const tip = x - 1.11;
+        c.save();
+        c.translate(tip, y - 0.54);
+        c.rotate(0.52);
+        c.globalAlpha = 0.42 + 0.32 * f;
+        v.draw(cinders[3], 0, 0.27, 0.49, 0.02);
+        c.restore();
+        glow(tip, y - 0.54, 0.17, orange);
       }
-      c.globalAlpha = 1;
-    }
-    c.save();
-    c.translate(x, y);
-    c.rotate(p.angle);
-    v.draw(img, 0, 0, size, anchor);
-    const flash = clamp(1 - pain(e, t) * 7.5);
-    if (flash) {
-      c.globalAlpha = flash * 0.57;
-      v.draw(flashes[sprite][frame], 0, 0, size, anchor);
-    }
-    c.restore();
-    if (sprite === 5 && frame === 6 && (rush || backstep === 0)) {
-      // Follow the katana from its high guard through the actual thrust.
-      const f = clamp(1 - timing / 2.4);
-      const tip = x - 1.11;
-      c.save();
-      c.translate(tip, y - 0.54);
-      c.rotate(0.52);
-      c.globalAlpha = 0.42 + 0.32 * f;
-      v.draw(cinders[3], 0, 0.27, 0.49, 0.02);
-      c.restore();
-      glow(tip, y - 0.54, 0.17, orange);
     }
     if (e.leader && !e.stun && e.move === move.wall && !e.slot && e.tell > 3) {
       // The ward travels with the captain until the club clears it.
@@ -762,7 +776,7 @@ export async function scene(canvas: HTMLCanvasElement) {
       }
     }
   }
-  function runner(s: State, t: number, scroll: number) {
+  function runner(s: State, t: number, scroll: number): HeroFrame {
     const advance = scroll / 141 + t * 0.48;
     const age = t - lastCut;
     const ready = imminentSwing(s, previousFrame?.enemies);
@@ -789,12 +803,12 @@ export async function scene(canvas: HTMLCanvasElement) {
     let x = 0.17 * follow - 0.17 * recoil,
       turn = 0;
     let y = -jump;
-    let img = poses[0],
+    let img: HTMLCanvasElement | undefined,
       size = 1,
       anchor = 0.65;
     let running = false;
     if (stagger) {
-      img = steps[3];
+      img = sprites?.steps[3];
       size = 0.91;
       anchor = 0.54;
       y = 0;
@@ -802,13 +816,13 @@ export async function scene(canvas: HTMLCanvasElement) {
       const phase = t - dash.start;
       const p = dashPose(dash, phase, reduced);
       ({ x, y, turn } = p);
-      ({ img, size, anchor } = skills.dash[p.frame]);
+      if (sprites) ({ img, size, anchor } = sprites.skills.dash[p.frame]);
       if (phase > 0.235 && phase < 0.364) glow(x, -0.36, 0.8, gold);
-      if (!reduced && phase > 0.055 && phase < 0.47) {
+      if (!skeletal && !reduced && phase > 0.055 && phase < 0.47) {
         c.save();
         for (let i = 4; i >= 1; i--) {
           const tail = dashPose(dash, phase - i * 0.014, false);
-          const cel = skills.dash[tail.frame];
+          const cel = sprites!.skills.dash[tail.frame];
           c.globalAlpha = 0.37 - i * 0.069;
           v.draw(cel.img, tail.x, tail.y, cel.size, cel.anchor);
         }
@@ -816,23 +830,23 @@ export async function scene(canvas: HTMLCanvasElement) {
       }
     } else if (blocked || magic) {
       const frame = blocked ? 5 : spellPose(magic!.kind, t - magic!.start);
-      ({ img, size, anchor } = skills.channeling[frame]);
+      if (sprites) ({ img, size, anchor } = sprites.skills.channeling[frame]);
       x = blocked ? -0.045 : 0;
       y = 0;
     } else if (age >= 0 && age < (leap ? 0.345 : 0.28)) {
       if (age < (leap ? touchdown : 0.15)) {
         const frame = leap ? 4 : combo === 1 ? 1 : 2;
-        img = cuts[frame];
+        img = sprites?.cuts[frame];
         size = cutSize[frame];
         anchor = cutAnchor[frame];
       } else {
         const frame = leap ? 5 : combo === 1 ? 2 : 0;
-        img = cuts[frame];
+        img = sprites?.cuts[frame];
         size = cutSize[frame];
         anchor = cutAnchor[frame];
       }
     } else if (settling) {
-      img = steps[5];
+      img = sprites?.steps[5];
       anchor = 0.62;
       size = 1;
     } else if (ready) {
@@ -840,35 +854,38 @@ export async function scene(canvas: HTMLCanvasElement) {
         (e) => e.x < 240 && (e.kind === 5 || e.kind === 3),
       );
       if (airborne || s.combo === 2) {
-        img = cuts[3];
+        img = sprites?.cuts[3];
         size = cutSize[3];
         anchor = cutAnchor[3];
         y = -0.053 * (1 - s.swing / 5);
       } else {
-        img = poses[1];
+        img = sprites?.poses[1];
         anchor = 0.56;
       }
     } else if (guarding || age < 0.368) {
-      img = steps[4];
+      img = sprites?.steps[4];
       size = 0.978;
       anchor = 0.63;
       if (!reduced) turn = 0.026 * sin(t * 6.1);
     } else {
       running = true;
-      const beat = (advance * 2) % 1;
-      const i = Math.floor((advance % 1) * skills.stride.length);
-      ({ img, size, anchor } = skills.stride[i]);
-      // Counter the road motion under the planted foot and release at toe-off.
-      const phase = (beat * 5) % 1;
-      const airborne = sin(PI * clamp((beat - 0.45) / 0.55));
-      y = reduced ? 0 : -airborne * 0.092;
-      if (!reduced)
-        x +=
-          beat < 0.6
-            ? (0.5 - phase) * min(0.084, (unit / body) * 11)
-            : 0.017 * airborne;
+      if (!skeletal) {
+        const { skills } = sprites!;
+        const beat = (advance * 2) % 1;
+        const i = Math.floor((advance % 1) * skills.stride.length);
+        ({ img, size, anchor } = skills.stride[i]);
+        // Counter the road motion under the planted foot and release at toe-off.
+        const phase = (beat * 5) % 1;
+        const airborne = sin(PI * clamp((beat - 0.45) / 0.55));
+        y = reduced ? 0 : -airborne * 0.092;
+        if (!reduced)
+          x +=
+            beat < 0.6
+              ? (0.5 - phase) * min(0.084, (unit / body) * 11)
+              : 0.017 * airborne;
+      }
     }
-    ellipse(x, 0, 0.39 / (1 - y), 0.055, "#26172baa");
+    if (!skeletal) ellipse(x, 0, 0.39 / (1 - y), 0.055, "#26172baa");
     if (s.shield) {
       const r = 0.637;
       ellipse(x, y - 0.48, r, r, "#04ebae39");
@@ -887,11 +904,19 @@ export async function scene(canvas: HTMLCanvasElement) {
         star(x + r * cos(a), y - 0.48 + r * sin(a), 0.057, "#eaffdc", a);
       }
     }
-    if (!stagger && !settling && !magic && !dash && !blocked && follow > 0.1) {
+    if (
+      !skeletal &&
+      !stagger &&
+      !settling &&
+      !magic &&
+      !dash &&
+      !blocked &&
+      follow > 0.1
+    ) {
       c.save();
       for (let i = 3; i > 0; i--) {
         c.globalAlpha = (0.35 - i * 0.09) * follow;
-        v.draw(img, x - i * 0.106, y + i * jump * 0.18, size, anchor);
+        v.draw(img!, x - i * 0.106, y + i * jump * 0.18, size, anchor);
       }
       c.restore();
     }
@@ -899,7 +924,7 @@ export async function scene(canvas: HTMLCanvasElement) {
       const a = clamp((t - evade.start) / 0.19);
       c.save();
       c.globalAlpha = 0.57 * (1 - a);
-      v.draw(steps[4], -0.18 * a, 0, 0.95, 0.63);
+      if (!skeletal) v.draw(sprites!.steps[4], -0.18 * a, 0, 0.95, 0.63);
       c.globalAlpha = 1 - a;
       ring(0, -0.45, 0.29 + 0.4 * ease(a), aqua, 0.043 * (1 - a));
       star(-0.08, -0.53, 0.316 * (1 - a), "#e0fffa", -PI / 4);
@@ -915,11 +940,13 @@ export async function scene(canvas: HTMLCanvasElement) {
       v.draw(elements[5], 0, 0.095, 0.19);
       c.restore();
     }
-    c.save();
-    c.translate(x, y - size / 2);
-    if (turn) c.rotate(turn);
-    v.draw(img, 0, size / 2, size, anchor);
-    c.restore();
+    if (!skeletal) {
+      c.save();
+      c.translate(x, y - size / 2);
+      if (turn) c.rotate(turn);
+      v.draw(img!, 0, size / 2, size, anchor);
+      c.restore();
+    }
     if (running && !reduced) {
       for (let j = 0; j < 6; j++) {
         const f = (advance * 2 + j * 0.16) % 1;
@@ -934,12 +961,34 @@ export async function scene(canvas: HTMLCanvasElement) {
       }
       c.globalAlpha = 1;
     }
+    return {
+      x,
+      y,
+      stride: scroll / 111,
+      pace: (111 * unit) / body / 0.94,
+      cut: age,
+      combo,
+      reach: (reach * unit) / body,
+      attackY,
+      windup: ready ? clamp((5 - s.swing) / 4) : 0,
+      run: running,
+      settle: settling,
+      stagger: sinceHit,
+      block: !!blocked,
+      dash: dash ? t - dash.start : -1,
+      spell: magic?.kind ?? 0,
+      cast: magic ? t - magic.start : 0,
+      fury: !!s.fury,
+    };
   }
 
   // Skill decisions stay immediate. Schedule each visible wound, its label and
   // any hit stop against the exact same point on the traveling blade or wave.
   function update(s: State, previous: State) {
     previousFrame = previous;
+    escort = previous.travel === gateDistance;
+    bossId = s.bossId;
+    if (s.frost) frozenTicks++;
     const tick = s.tick / fps;
     if (s.effects.some((e) => e.kind === fx.hit && e.damage)) hurt = tick;
     const edge = (w - ox) / body;
@@ -948,7 +997,9 @@ export async function scene(canvas: HTMLCanvasElement) {
       .sort((a, b) => a.x - b.x);
     const swing = max(tick, hurt + 0.135);
     const spell = s.effects.find(
-      (e) => e.kind >= fx.dash && e.kind <= fx.bloom,
+      (e) =>
+        (e.kind >= fx.dash && e.kind <= fx.bloom) ||
+        (e.kind >= fx.fury && e.kind <= fx.storm),
     );
     if (spell) {
       // Leave room for the extended front foot and the whole braking skid.
@@ -998,6 +1049,8 @@ export async function scene(canvas: HTMLCanvasElement) {
       let start = blade ? swing : tick;
       let flight: number | undefined;
       if (k === fx.dash && dash) start += cutTime(distance, dash.end);
+      else if (k === fx.shatter) start += 0.1;
+      else if (k === fx.star) start += 0.082;
       else if (k === fx.tide || k === fx.parry)
         start += tideTime(distance, edge);
       else if (k === fx.bolt) start += 0.122 + min(0.078, distance * 0.015);
@@ -1035,6 +1088,7 @@ export async function scene(canvas: HTMLCanvasElement) {
         k === fx.rout ? casts.findLast((c) => tick - c.start <= 0.45)?.kind : k;
       marks.push({
         ...e,
+        keeper: s.bossId,
         x,
         start,
         y,
@@ -1046,9 +1100,13 @@ export async function scene(canvas: HTMLCanvasElement) {
         flight,
         cause,
         held:
-          (e.target > 0 || e.target === -6) &&
+          e.target !== 0 &&
           start > tick &&
-          (e.damage || k === fx.tide || k === fx.dash || k === fx.bolt)
+          (e.target < 0 ||
+            e.damage ||
+            k === fx.tide ||
+            k === fx.dash ||
+            k === fx.bolt)
             ? source
             : undefined,
         before: shape,
@@ -1136,7 +1194,7 @@ export async function scene(canvas: HTMLCanvasElement) {
         }
         c.translate(p.x + 0.28, p.y - 0.425);
         c.rotate(-1.01 + 1.74 * clamp((age - 0.055) / 0.18));
-        v.draw(elements[0], 0, 0.66, 1.39);
+        if (!skeletal) v.draw(elements[0], 0, 0.66, 1.39);
       } else if (age < 0.34) {
         v.draw(cinders[4], p.x, 0, 0.81);
       } else {
@@ -1225,7 +1283,12 @@ export async function scene(canvas: HTMLCanvasElement) {
       k = m.kind;
     const x = m.x * unit,
       y = m.y;
-    if (k === fx.gate || k === fx.banish || (!m.target && k === fx.dash))
+    if (
+      k >= fx.fury ||
+      k === fx.gate ||
+      k === fx.banish ||
+      (!m.target && k === fx.dash)
+    )
       return;
     if (m.flight !== undefined && t >= m.flight && age < 0.11) {
       const f = clamp((t - m.flight) / (m.start - m.flight));
@@ -1437,6 +1500,9 @@ export async function scene(canvas: HTMLCanvasElement) {
   }
 
   function paint(s: State, fraction: number, _dt: number) {
+    if (!ready()) return;
+    escort = s.travel === gateDistance;
+    bossId = s.bossId;
     const t = (s.tick + fraction) / fps;
     const scroll = mix(
       roadPosition(previousFrame ?? s),
@@ -1464,6 +1530,9 @@ export async function scene(canvas: HTMLCanvasElement) {
       floor + body * shake * cos(71 * t),
     );
     c.scale(body, body);
+    if (skeletal) models!.begin(w, h, ox, floor, body, t);
+    const motionFraction = s.frost ? 0 : fraction;
+    const clock = (s.tick + motionFraction - frozenTicks) / fps;
     const visible = s.enemies
       .filter((e) => e.x * unit < w - ox + body)
       .sort((a, b) => b.x - a.x);
@@ -1476,7 +1545,17 @@ export async function scene(canvas: HTMLCanvasElement) {
           p: held.before,
         };
       const prev = previousFrame?.enemies.find((p) => p.id === e.id);
-      return { e, prev, p: pose(e, s.stage, t, fraction, prev) };
+      return {
+        e,
+        prev,
+        p: pose(
+          e,
+          s.stage,
+          t - (fraction - motionFraction) / fps,
+          motionFraction,
+          prev,
+        ),
+      };
     });
     drawLinks(actors, t);
     // Track the current chest socket for reflected shots, chained attacks,
@@ -1496,15 +1575,61 @@ export async function scene(canvas: HTMLCanvasElement) {
         m.scroll = s.distance;
       }
     }
-    for (const { e, p } of actors) actor(e, p, t, fraction);
+    for (const { e, p, prev } of actors) {
+      actor(e, p, t, motionFraction);
+      if (skeletal) {
+        models!.foe({
+          e,
+          p,
+          prev,
+          bossId,
+          time: clock,
+          fraction: motionFraction,
+          incoming: impactAge(e, marks, t),
+          wound: pain(e, t),
+          reduced,
+          locked: !!s.frost,
+        });
+      }
+    }
     for (const m of marks)
-      if (m.pose) v.defeat(m, t, foes, flashes, ratio, elements[4], cinders);
-    for (const { e, p } of actors)
-      if (e.shot >= 0) v.projectile(e, p, t, fraction, cinders);
+      if (m.pose) {
+        if (skeletal) models!.defeated(m, clock, !!s.frost);
+        v.defeat(
+          m,
+          t,
+          sprites?.foes,
+          sprites?.flashes,
+          ratio,
+          elements[4],
+          cinders,
+          skeletal,
+        );
+      }
     casts = casts.filter((a) => t - a.start < 0.8);
     for (const a of casts) cast(a, t - a.start);
-    runner(s, t, scroll);
+    const hero = runner(s, t, scroll);
+    const overlay = {
+      s,
+      t,
+      fraction: motionFraction,
+      actors,
+      marks,
+      ratio,
+      edge: (w - ox) / body,
+      hero,
+      casts,
+    };
+    layers.back(overlay);
+    if (skeletal) {
+      models!.hero(hero);
+      models!.flush();
+    }
+    for (const { e, p } of actors)
+      if (e.shot >= 0 && e.move < move.snipe)
+        v.projectile(e, p, clock, motionFraction, cinders);
     if (
+      !skeletal &&
       !casts.some(
         (a) =>
           (a.kind === fx.dash && t - a.start < 0.5) ||
@@ -1513,14 +1638,25 @@ export async function scene(canvas: HTMLCanvasElement) {
     )
       slash(t);
     for (const m of marks) strike(m, t, ratio);
+    layers.front(overlay);
     occupied.length = 0;
     const threats = actors
       .filter(({ e }) => e.tell && !(e.leader && e.slot))
-      .sort((a, b) => a.e.tell - b.e.tell || a.p.x - b.p.x);
+      .sort(
+        (a, b) =>
+          Number(b.e.kind === 6) - Number(a.e.kind === 6) ||
+          a.e.tell - b.e.tell ||
+          a.p.x - b.p.x,
+      );
     const first = threats[0];
     if (first) {
       const { x, y, size } = first.p;
-      occupied.push({ x, y: y - size - 0.186, half: 0.3, size: 0.41 });
+      occupied.push({
+        x,
+        y: y - size - (first.e.kind === 6 ? 0.55 : 0.186),
+        half: 0.3,
+        size: 0.41,
+      });
     }
     // Reserve the first warning before placing health bars and damage labels.
     for (const { e, p } of actors) {
@@ -1543,7 +1679,7 @@ export async function scene(canvas: HTMLCanvasElement) {
     }
     for (let i = marks.length - 1; i >= 0; i--) label(marks[i], t, s, ratio);
     for (const a of actors)
-      if (a.e.tell) v.telegraph(a.e, a.p, t, fraction, a === first);
+      if (a.e.tell) v.telegraph(a.e, a.p, t, motionFraction, a === first);
     c.restore();
     if (t - transition < 0.65 && !reduced) {
       c.fillStyle = "#ffedd1";

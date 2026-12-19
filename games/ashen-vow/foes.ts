@@ -6,6 +6,18 @@ const beat = (n: number) => n - floor(n);
 const pulse = (n: number) => sin(PI * clamp(n));
 const smooth = (n: number) => n * n * (3 - 2 * n);
 
+// A projectile's impact and the next windup can share a simulation tick.
+// Keep contact recovery associated with the attack that actually landed.
+export function impactAge(e: Enemy, marks: Mark[], t: number) {
+  const landed = marks.findLast(
+    (m) =>
+      m.id === e.id &&
+      m.start <= t &&
+      (m.kind === fx.hit || m.kind === fx.evade),
+  );
+  return landed?.attack === e.move ? t - landed.start : 1;
+}
+
 // A chained wave starts on the melee contact tick. Its short windup includes
 // the step back to casting distance. Preserve the thrust through contact.
 export function waveStep(e: Enemy, fraction: number) {
@@ -108,7 +120,10 @@ const registration: [number, number][][] = [
 
 type Motion = {
   e: Enemy;
+  escort?: boolean;
   stage: number;
+  bossId?: number;
+  skeletal?: boolean;
   time: number;
   fraction: number;
   ratio: number;
@@ -119,7 +134,10 @@ type Motion = {
 };
 export function enemyPose({
   e,
+  escort = false,
   stage,
+  bossId = (stage - 1) % 3,
+  skeletal = false,
   time,
   fraction,
   ratio,
@@ -129,7 +147,11 @@ export function enemyPose({
   prev,
 }: Motion): Pose {
   const boss = e.kind === 6;
-  const sprite = boss ? 3 + ((stage - 1) % 3) : e.kind - 1;
+  // Closest painted stand-in when WebGL2 is unavailable. In the 3D pass
+  // the same lookup identifies grounded, winged and hovering locomotion.
+  const sprite = boss
+    ? ([3, 4, 5, 4, 5, 3, 4, 5, 4][bossId] ?? 5)
+    : ([0, 0, 1, 2, 3, 4, 5, 0, 3, 4][e.kind] ?? 0);
   const air = sprite === 2 || sprite === 4;
   const captain = e.leader && !e.slot;
   const tell = e.tell > 0;
@@ -140,11 +162,15 @@ export function enemyPose({
   const walking =
     !tell && !e.retreat && !e.stun && !e.open && (!prev || prev.x > e.x);
   const leap = mix(prev?.leap ?? e.leap, e.leap, fraction) / 100;
-  const step = reduced || !walking ? 0 : pulse(beat(phase * 2));
+  const step = reduced || !walking || skeletal ? 0 : pulse(beat(phase * 2));
   const retreat = clamp((e.retreat - fraction) / (boss ? 18 : 11));
   const position = mix(prev?.x ?? e.x, e.x, fraction) * ratio;
   const rest = max(boss ? 1.46 : air ? 0.72 : 0.88, position);
-  const rush = e.move === move.rush || e.move === move.feint;
+  const rush =
+    e.move === move.rush ||
+    e.move === move.feint ||
+    e.move === move.blink ||
+    e.move === move.brace;
   const wave = e.move === move.wave;
   const windup = rush
     ? 10
@@ -166,14 +192,20 @@ export function enemyPose({
   const attack = committed && tell ? clamp(1 - left / windup) ** 1.62 : 0;
   const impact = committed ? 1 - ease((incoming - 0.055) / 0.26) : 0;
   const contact = max(attack, impact);
-  const target = [
-    0.58,
-    0.49,
-    0.277,
-    boss ? (rush ? 0.96 : 0.87) : captain ? 0.86 : 0.71,
-    1.28,
-    1.14,
-  ][sprite];
+  const target = skeletal
+    ? boss
+      ? rush
+        ? 1.28
+        : 1.07
+      : [0.56, 0.47, 0.23, captain ? 0.84 : 0.71, 1.28, 1.19][sprite]
+    : [
+        0.58,
+        0.49,
+        0.277,
+        boss ? (rush ? 0.96 : 0.87) : captain ? 0.86 : 0.71,
+        1.28,
+        1.14,
+      ][sprite];
   let x =
     mix(rest, target, contact) + recoil * (boss ? 0.078 : 0.15) * (1 - contact);
   let y = -leap - step * (sprite === 3 ? 0.037 : 0.072);
@@ -191,7 +223,11 @@ export function enemyPose({
         ? 1 - ease(incoming / 0.37)
         : 0;
     if (backstep < 1) {
-      x = mix(sprite === 5 ? 1.14 : 0.87, max(2.86, rest), smooth(backstep));
+      x = mix(
+        skeletal ? (sprite === 5 ? 1.28 : 1.07) : sprite === 5 ? 1.14 : 0.87,
+        max(2.86, rest),
+        smooth(backstep),
+      );
       if (!reduced) y -= 0.22 * pulse(backstep);
     } else {
       x += max(0, 2.86 - rest) * retreating;
@@ -252,7 +288,7 @@ export function enemyPose({
       else if (walking) frame = [5, 0, 4, 3][floor(phase * 4)];
       else frame = e.retreat ? 3 : 1;
       y -= 0.19 * contact;
-      if (walking) y -= 0.058 * pulse(phase * 2);
+      if (walking && !skeletal) y -= 0.058 * pulse(phase * 2);
       if (tell && left > 10) angle = 0.07 * sin(progress * PI);
       break;
     }
@@ -360,22 +396,53 @@ export function enemyPose({
   if (e.leader && e.slot) {
     const depth = (e.slot % 2 ? 1 : 0) + e.slot * 0.18;
     scale *= 1 - 0.135 * depth;
-    if (sprite !== 0) y -= 0.136 * depth;
+    if (sprite !== 0 && (!skeletal || air)) y -= 0.136 * depth;
   }
-  if (!boss && !e.leader && !air && !contact) {
+  let depth: number | undefined;
+  if (skeletal && escort && !boss) {
+    // Leave the keeper's silhouette and warning clear. Support casters
+    // advance on the far edge of the paving and flyers take the high lane.
+    const spread =
+      (1 - contact) * smooth(clamp((728 - position / ratio) / 220));
+    const archer = e.kind === 7;
+    const caster = e.kind === 5 || e.kind === 9;
+    depth = mix(groundLane(e), -0.265, spread) * (1 - contact);
+    x -= spread * (archer ? 0.97 : caster ? 0.86 : 0.17);
+    y += air ? -spread * (caster ? 0.94 : 0.58) : depth;
+    scale *= 1 - spread * 0.125;
+  } else if (skeletal && !boss && !air) {
+    // Send the front and rear ranks through different depths of the road.
+    // On the last few steps, close from either flank onto the hero's lane.
+    const lane = (depth = groundLane(e) * (1 - contact));
+    y += lane;
+    scale *= 1 + lane * 0.39;
+  } else if (!boss && !e.leader && !air && !contact) {
     const depth = (e.id % 3) * 0.037;
     y -= depth;
     scale *= 1 - depth;
   }
   const [height, anchor] = registration[sprite][frame];
+  // A rig never changes scale when bending or drawing a weapon.
+  const rigSize = boss
+    ? ([1.48, 1.31, 1.43, 1.34, 1.35, 1.52, 1.28, 1.44, 1.39][bossId] ?? 1.41)
+    : ([1, 0.71, 0.74, 0.62, 1.131, 0.856, 1.42, 0.87, 1.05, 0.92][e.kind] ??
+        0.8) * scale;
   angle += recoil * (boss ? 0.076 : 0.24) * (1 - contact);
   return {
+    depth,
     x,
     y,
     frame,
     sprite,
     anchor,
-    size: height * scale,
+    size: skeletal ? rigSize : height * scale,
     angle: reduced ? 0 : angle,
   };
+}
+
+export function groundLane(e: Enemy) {
+  if (e.kind === 6) return 0;
+  return e.leader
+    ? ([0, 0.112, -0.132, 0.067][e.slot] ?? 0)
+    : [-0.14, 0.12, -0.029, 0.065][e.id % 4];
 }

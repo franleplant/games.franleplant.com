@@ -15,7 +15,72 @@ export const move = {
   howl: 10,
   wall: 11,
   barrage: 12,
+  snipe: 13,
+  brace: 14,
+  hex: 15,
+  roots: 16,
+  blink: 17,
+  toll: 18,
+  blizzard: 19,
+  mirror: 20,
+  eclipse: 21,
+  crossfire: 22,
+  ritual: 23,
 } as const;
+export const bossNames = [
+  "Red Oni",
+  "River Spirit",
+  "Ashen Lord",
+  "Thorn Matron",
+  "Dusk Ronin",
+  "Bell Keeper",
+  "Frost Wyrm",
+  "Twin Mask",
+  "Sun Eater",
+];
+export const moveNames = [
+  "",
+  "Slash",
+  "Pounce",
+  "Slam",
+  "Spirit orb",
+  "Fire wave",
+  "Rush",
+  "Volley",
+  "Skyfall",
+  "Feint",
+  "Pack leap",
+  "Shield wall",
+  "Lantern barrage",
+  "Snipe",
+  "Brace",
+  "Hex",
+  "Briar snare",
+  "Blink strike",
+  "Death knell",
+  "Blizzard",
+  "Mirror dance",
+  "Eclipse",
+  "Crossfire",
+  "Dark ritual",
+];
+export const ruleNames = [
+  "",
+  "Revenants",
+  "Blood Price",
+  "Downpour",
+  "Wild Hunt",
+  "Iron Guard",
+];
+export const ruleDescriptions = [
+  "",
+  "Every sixth kill calls a hunting wolf.",
+  "Half healing from Bloom. Double charge from kills.",
+  "Rain soaks enemies every six seconds. Foes move faster.",
+  "Shorter windups. A perfect dodge fully restores Dash.",
+  "Armored windups take half damage until soaked.",
+];
+export const signatureNames = ["Blood Moon", "Winter Seal", "Starfall"];
 export const fx = {
   cut: 1,
   finish: 2,
@@ -33,9 +98,14 @@ export const fx = {
   break: 14,
   banish: 15,
   rout: 16,
+  fury: 17,
+  frost: 18,
+  storm: 19,
+  shatter: 20,
+  star: 21,
 } as const;
 export type Run = {
-  version: 4;
+  version: 5;
   talents: number[];
   seed: number;
   ticks: number;
@@ -77,10 +147,14 @@ export function canTarget(e: Enemy, skill: number) {
   return e.hp % (e.maxHp / 3) !== 1 || (skill === 1 && e.tell > 0);
 }
 export function canCast(
-  s: Pick<State, "enemies" | "hp" | "cooldown">,
+  s: Pick<State, "enemies" | "hp" | "cooldown"> &
+    Partial<Pick<State, "charge" | "fury" | "frost" | "storm">>,
   skill: number,
 ) {
-  if (s.hp <= 0 || s.cooldown[skill] !== 0) return false;
+  if (s.hp <= 0 || !Number.isInteger(skill)) return false;
+  if (skill >= 4)
+    return skill <= 6 && s.charge === 100 && !s.fury && !s.frost && !s.storm;
+  if (s.cooldown[skill] !== 0) return false;
   return (
     skill === 0 || skill === 3 || s.enemies.some((e) => canTarget(e, skill))
   );
@@ -93,9 +167,10 @@ export type Effect = {
   damage: number;
   id: number;
 };
-const header = 35,
+const header = 42,
   stride = 19,
   eventOffset = header + 20 * stride;
+const maxReplayTicks = 24 * 60 * 60 * fps;
 export function battle(bytes: Uint8Array<ArrayBuffer>) {
   const engine = new WebAssembly.Instance(new WebAssembly.Module(bytes))
     .exports as unknown as Engine;
@@ -117,18 +192,27 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
   reset(1);
   function advance(skill = -1) {
     if (!data[5]) return;
-    if (!Number.isInteger(skill) || skill < 0 || skill > 3) skill = -1;
+    if (!Number.isInteger(skill) || skill < 0 || skill > 6) skill = -1;
     if (skill >= 0) actions.push(data[0] * 10 + skill);
     engine.step(skill);
   }
   function choose(i: number) {
-    if (!data[5] || !data[14] || !Number.isInteger(i) || i < 0 || i > 2) return;
-    actions.push(data[0] * 10 + 4 + i);
+    if (
+      !data[5] ||
+      !data[14] ||
+      !Number.isInteger(i) ||
+      i < 0 ||
+      i > 2 ||
+      data[23 + i] < 0
+    )
+      return false;
+    actions.push(data[0] * 10 + 7 + i);
     engine.grant(i);
+    return true;
   }
   function save(): Run {
     return {
-      version: 4,
+      version: 5,
       talents: talents.slice(),
       seed,
       ticks: data[0],
@@ -138,32 +222,37 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
   function restore(run?: Run) {
     if (
       !run ||
-      run.version !== 4 ||
+      run.version !== 5 ||
       !Array.isArray(run.talents) ||
       run.talents.length !== 12 ||
       run.talents.some((v) => v !== 0 && v !== 1) ||
       !Number.isInteger(run.seed) ||
+      run.seed < 0 ||
+      run.seed > 0xffffffff ||
       !Number.isInteger(run.ticks) ||
       run.ticks < 0 ||
-      run.ticks > 108000 ||
+      run.ticks > maxReplayTicks ||
       !Array.isArray(run.actions) ||
       run.actions.length > run.ticks * 2
     )
       return false;
+    // Reject malformed journals before paying for a long simulation.
+    // A tick can contain several upgrades followed by at most one cast.
+    let earliest = 0;
+    for (const action of run.actions) {
+      if (!Number.isSafeInteger(action) || action < earliest) return false;
+      const tick = Math.floor(action / 10);
+      earliest = (tick + Number(action % 10 < 7)) * 10;
+      if (earliest > run.ticks * 10) return false;
+    }
     reset(run.seed, run.talents);
     let i = 0;
     while (data[5]) {
       const tick = data[0],
         a = run.actions[i];
-      if (
-        i < run.actions.length &&
-        (!Number.isInteger(a) || a < tick * 10 || a % 10 > 6)
-      )
-        return false;
       const due = Math.floor(a / 10) === tick;
-      if (due && a % 10 >= 4) {
-        if (!data[14]) return false;
-        choose((a % 10) - 4);
+      if (due && a % 10 >= 7) {
+        if (!choose((a % 10) - 7)) return false;
         i++;
       } else if (tick === run.ticks) return i === run.actions.length;
       else {
@@ -209,6 +298,9 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
         id: data[i + 4],
       });
     }
+    // A depleted pool may have fewer than three upgrades left.
+    let end = 26;
+    while (end > 23 && data[end - 1] < 0) end--;
     return {
       tick: data[0],
       stage: data[1],
@@ -227,8 +319,15 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
       bank: data[14],
       cooldown: data.slice(15, 19),
       duration: data.slice(19, 23),
-      choices: data.slice(23, 26),
+      choices: data.slice(23, end),
       ranks: data.slice(26, 35),
+      bossId: data[35],
+      rule: data[36],
+      secondRule: data[37],
+      charge: data[38],
+      fury: data[39],
+      frost: data[40],
+      storm: data[41],
       enemies,
       effects,
     };

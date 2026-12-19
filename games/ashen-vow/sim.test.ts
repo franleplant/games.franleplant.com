@@ -304,7 +304,7 @@ test("a clear stretch separates the final pack and the gatekeeper's entrance", (
   }
 });
 
-test("matching the returning Oni's counter skips its second attack", () => {
+test("matching the Thorn Matron's counter skips its second attack", () => {
   const game = create(4);
   const lord = (s: State) => s.enemies.find((e) => e.kind === 6)!;
   for (let t = 0; t < 7000; t++) {
@@ -507,4 +507,205 @@ test("later roads shuffle captains by seed without a repeat at the gate", () => 
     routes.length,
   );
   assert.deepEqual(route(1), routes[0]);
+});
+
+test("a full charge buys one signature and restores its exact activation on replay", () => {
+  const g = create();
+  for (const slot of [4, 5, 6]) {
+    assert.equal(canCast(g.read(), slot), false);
+    g.advance(slot);
+    assert.equal(
+      g.read().effects.some((e) => e.kind >= fx.fury),
+      false,
+    );
+  }
+  const charged = until(
+    g,
+    (s) =>
+      s.charge === 100 && s.enemies.some((e) => e.leader === 0 && e.x <= 500),
+  );
+  assert.equal(charged.stage, 1);
+  const replay = g.save();
+  for (const [slot, fxType] of [
+    [4, fx.fury],
+    [5, fx.frost],
+    [6, fx.storm],
+  ]) {
+    assert.ok(g.restore(replay));
+    assert.ok(canCast(g.read(), slot));
+    g.advance(slot);
+    const s = g.read();
+    assert.ok(s.effects.some((e) => e.kind === fxType));
+    assert.equal(s.charge, 0);
+    assert.equal(canCast(s, 4), false);
+    if (slot === 4) {
+      assert.equal(s.fury, 5 * fps);
+      assert.ok(s.swing <= 7);
+      assert.ok(
+        s.effects.some(
+          (e) =>
+            e.kind === fx.cut || e.kind === fx.finish || e.kind === fx.riposte,
+        ),
+      );
+    }
+    if (slot === 5) assert.equal(s.frost, 3 * fps);
+    if (slot === 6) {
+      assert.equal(s.storm, 4 * fps);
+      assert.ok(s.effects.some((e) => e.kind === fx.star));
+    }
+    for (let i = 0; i < 10; i++) g.advance();
+    const next = g.read();
+    assert.equal(next.charge, 0);
+    const restored = create();
+    assert.ok(restored.restore(g.save()));
+    assert.deepEqual(restored.read(), next);
+  }
+});
+
+test("Winter Seal interrupts a keeper, freezes the opening and shatters Tide's soak", () => {
+  const g = create();
+  const lord = (s: State) => s.enemies.find((e) => e.kind === 6)!;
+  const start = until(g, (s) => !!lord(s)?.tell);
+  assert.ok(canCast(start, 5));
+  g.advance(5);
+  const frozen = lord(g.read());
+  assert.equal(frozen.tell, 0);
+  assert.ok(frozen.open);
+  for (let i = 0; i < 5; i++) g.advance();
+  assert.equal(lord(g.read()).open, frozen.open);
+  g.advance(1);
+  const shattered = g.read();
+  assert.ok(
+    shattered.effects.some((e) => e.kind === fx.shatter && e.target === 6),
+  );
+  assert.equal(lord(shattered).soaked, 0);
+  assert.equal(lord(shattered).hp, (2 * frozen.maxHp) / 3);
+  assert.ok(lord(shattered).retreat);
+});
+
+test("Crossfire rewards Bolt after launch, Dark ritual accepts a signature or Tide and Dash", () => {
+  const g = create();
+  g.reset(22, [1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1]);
+  let crossfire = false;
+  for (let i = 0; i < 11000; i++) {
+    const s = g.read();
+    assert.ok(s.hp);
+    if (s.bank) g.choose(0);
+    const lead = s.enemies.find((e) => e.id === e.leader && e.tell);
+    if (lead?.move === move.crossfire && !crossfire) {
+      const journal = g.save();
+      assert.ok(lead.tell > 24);
+      g.advance(2);
+      assert.ok(!g.read().effects.some((e) => e.kind === fx.rout));
+      assert.ok(g.restore(journal));
+      until(
+        g,
+        (s) => s.enemies.some((e) => e.id === lead.id && e.tell === 24),
+        30,
+      );
+      g.advance(2);
+      checkRout(g, lead.id);
+      crossfire = true;
+      assert.ok(g.restore(journal));
+    }
+    if (lead?.move === move.ritual) {
+      assert.ok(crossfire);
+      const journal = g.save();
+      g.advance(6);
+      checkRout(g, lead.id);
+      assert.ok(g.restore(journal));
+      g.advance(1);
+      g.advance(0);
+      checkRout(g, lead.id);
+      return;
+    }
+    g.advance(
+      s.hp < s.maxHp * 0.78 && !s.cooldown[3]
+        ? 3
+        : s.enemies.some((e) => e.tell && e.tell < 15) && !s.cooldown[0]
+          ? 0
+          : -1,
+    );
+  }
+  assert.fail("missing late formation");
+});
+
+test("the seeded nine-keeper deck, layered rules and all three powers sustain long runs", () => {
+  const a = simulate(27, "expert", 2700);
+  const b = simulate(1, "expert", 1500);
+  assert.ok(a.gates >= 46);
+  assert.ok(a.peak <= 0.48);
+  assert.ok(a.signatures.every((n) => n > 0));
+  const order = (r: typeof a) => r.stages.map((e) => e.bossId);
+  const bosses = order(a);
+  const deck = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+  assert.deepEqual(bosses.slice(0, 9), deck);
+  assert.notDeepEqual(bosses.slice(9, 18), order(b).slice(9, 18));
+  for (let i = 9; i + 9 <= bosses.length; i += 9) {
+    assert.notEqual(bosses[i - 1], bosses[i]);
+    assert.deepEqual(bosses.slice(i, i + 9).sort(), deck);
+  }
+  assert.equal(new Set(a.stages.slice(9).map((e) => e.rule)).size, 5);
+  for (const [i, s] of a.stages.entries()) {
+    assert.equal(!!s.rule, s.stage >= 10);
+    if (s.rule) assert.notEqual(s.rule, a.stages[i - 1].rule);
+    assert.equal(!!s.secondRule, s.stage >= 37);
+    if (s.secondRule) assert.notEqual(s.rule, s.secondRule);
+  }
+});
+
+test("formerly runaway expert routes end naturally within the replay window", () => {
+  for (const seed of [20, 51, 69]) {
+    const run = simulate(seed, "expert", 4 * 60 * 60);
+    assert.ok(run.gates >= 72);
+    assert.equal(run.alive, false, "seed " + seed);
+    assert.ok(run.peak <= 0.48);
+  }
+});
+
+test("oversized or invalid journals fail before replacing a live run", () => {
+  const game = create(88);
+  game.advance(0);
+  const live = game.save();
+  const ticks = 24 * 60 * 60 * fps;
+  assert.equal(game.restore({ ...live, ticks: ticks + 1 }), false);
+  assert.equal(game.restore({ ...live, ticks, actions: [ticks * 10] }), false);
+  assert.equal(game.restore({ ...live, ticks, actions: [1, 2] }), false);
+  assert.deepEqual(game.save(), live);
+});
+
+test("the last two upgrades exhaust the pool while levels keep advancing", () => {
+  // Seed an extreme rank layout directly in the C header. Normal runs
+  // finish long before a player can spend all 324 upgrade points.
+  const engine = new WebAssembly.Instance(new WebAssembly.Module(bytes))
+    .exports as unknown as {
+    memory: WebAssembly.Memory;
+    reset(seed: number, talents: number): number;
+    step(skill: number): void;
+    grant(slot: number): void;
+  };
+  const header = new Int32Array(engine.memory.buffer, engine.reset(73, 0), 35);
+  const choices = () => [...header.subarray(23, 26)];
+  const levelUp = () => {
+    header[8] = header[9];
+    engine.step(-1);
+  };
+  header.set([100, 5, 6, 4, 3, 3, 99, 3, 99], 26);
+  header[7] = 323;
+  levelUp();
+  levelUp();
+  levelUp();
+  assert.equal(header[14], 2);
+  assert.deepEqual(choices(), [6, 8, -1]);
+  engine.grant(2);
+  assert.equal(header[14], 2);
+  engine.grant(1);
+  assert.deepEqual(choices(), [6, -1, -1]);
+  engine.grant(0);
+  assert.deepEqual(choices(), [-1, -1, -1]);
+  const maxHp = header[6];
+  levelUp();
+  assert.equal(header[14], 0);
+  assert.equal(header[7], 327);
+  assert.equal(header[6], maxHp + 12);
 });

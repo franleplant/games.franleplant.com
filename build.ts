@@ -99,6 +99,10 @@ for (const game of games) {
       videoHeaders.push(`/${slug}/${basename(path)}\n  X-Media-Length: ${statSync(path).size}\n`);
     }
   }
+  for (const path of globSync(`${source}/models/*.glb`)) {
+    mkdirSync(`${destination}/models`, { recursive: true });
+    copyFileSync(path, `${destination}/models/${basename(path)}`);
+  }
   page(
     `${destination}/index.html`,
     read(`${source}/index.html`),

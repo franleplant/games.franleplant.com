@@ -12,6 +12,11 @@ import { createHero } from "./hero-model.ts";
 import { bowDraw, createEnemy } from "./enemy-models.ts";
 import { createKeeper } from "./keeper-models.ts";
 import type { Rig } from "./model-kit.ts";
+import {
+  createGlbActor,
+  getLoadedGlbRig,
+  preloadGlbModels,
+} from "./glb-rig.ts";
 import { clamp, mix, type Mark } from "./combat-fx.ts";
 import {
   applyStance,
@@ -43,6 +48,7 @@ type Stance = ReturnType<typeof heroStance>;
 type Model = {
   rig: Rig;
   shader: ShaderMaterial;
+  syncPose?: () => void;
   id: number;
   seen: number;
   lastTime: number;
@@ -152,6 +158,7 @@ export function modelStage(
     premultipliedAlpha: true,
   });
   if (!context) return;
+  void preloadGlbModels();
   const cutPitch = createCutPitch(rigBytes);
   const cloth = clothBatch(cutPitch.engine);
   const renderer = new WebGLRenderer({
@@ -164,7 +171,7 @@ export function modelStage(
   const scene = new Scene();
   const spirit = spiritRig(scene, pitch, rise, reduced);
   const lighting = stageLight(c, reduced);
-  const active: { shader: ShaderMaterial; x: number; y: number }[] = [];
+  const active: { model: Model; x: number; y: number }[] = [];
   const camera = new OrthographicCamera(-1, 4, 3, -0.5, 0.1, 45);
   camera.position.set(0, pitch * 20, rise * 20);
   camera.rotation.x = -elevation;
@@ -207,6 +214,25 @@ export function modelStage(
     enemyTrails.length = 0;
     pack.length = 0;
     for (const actor of scene.children) actor.visible = false;
+    // Switch an entire species between frames, before sampling a single
+    // socket. The pool shares geometry but owns individual bone textures.
+    for (const [key, pool] of models) {
+      if (pool[0]?.syncPose) continue;
+      const template = getLoadedGlbRig(key);
+      if (!template) continue;
+      const retired = new Set<SkinnedMesh["geometry"]>();
+      for (const m of pool) {
+        const mesh = m.rig.root.children.find(
+          (node) => node instanceof SkinnedMesh,
+        )!;
+        mesh.removeFromParent();
+        retired.add(mesh.geometry);
+        mesh.skeleton.dispose();
+        m.shader.dispose();
+        Object.assign(m, createGlbActor(template, m));
+      }
+      for (const geometry of retired) geometry.dispose();
+    }
     const from = -origin / body;
     const distance = width / body;
     const top = min(floor / body, 3.28),
@@ -221,6 +247,17 @@ export function modelStage(
     camera.bottom = bottom;
     camera.updateProjectionMatrix();
   }
+  function procedural(pool: Model[], kind: number, bossId: number) {
+    const rig = pool.length
+      ? copyRig(pool[0].rig)
+      : kind === 0
+        ? createHero(cutPitch.engine)
+        : kind === 6
+          ? createKeeper(bossId, cutPitch.engine)
+          : createEnemy(kind, cutPitch.engine);
+    const mesh = rig.root.children.find((node) => node instanceof SkinnedMesh)!;
+    return { rig, shader: mesh.material as ShaderMaterial };
+  }
   function acquire(kind: number, bossId: number, id: number) {
     const key = kind === 6 ? 100 + bossId : kind;
     let pool = models.get(key);
@@ -231,19 +268,11 @@ export function modelStage(
     let m =
       pool.find((a) => a.id === id) ?? pool.find((a) => a.seen < frame - 1);
     if (!m) {
-      const rig: Rig = pool.length
-        ? copyRig(pool[0].rig)
-        : kind === 0
-          ? createHero(cutPitch.engine)
-          : kind === 6
-            ? createKeeper(bossId, cutPitch.engine)
-            : createEnemy(kind, cutPitch.engine);
-      const model = rig.root.children.find(
-        (item) => item instanceof SkinnedMesh,
-      ) as SkinnedMesh;
+      const template = getLoadedGlbRig(key);
       m = {
-        rig,
-        shader: model.material as ShaderMaterial,
+        ...(template
+          ? createGlbActor(template)
+          : procedural(pool, kind, bossId)),
         id,
         seen: 0,
         lastTime: time,
@@ -314,7 +343,7 @@ export function modelStage(
     r.root.position.set(x, (-y + pitch * z) / rise, z);
     applyStance(r, p, clock, cutPitch);
     cloth.queue(r, p, clock);
-    active.push({ shader: m.shader, x, y: y - size * 0.53 });
+    active.push({ model: m, x, y: y - size * 0.53 });
     const u = m.shader.uniforms;
     u.pixel.value = (camera.right - camera.left) / layer.width;
     u.flash.value = reduced ? 0.52 * flash : flash;
@@ -1060,7 +1089,10 @@ export function modelStage(
     spirit(overlay);
     const tip = drawing ? sword.path.at(-1) : undefined;
     lighting.gather(overlay, flame ?? tip);
-    for (const a of active) lighting.apply(a.shader, a.x, a.y);
+    for (const { model, x, y } of active) {
+      model.syncPose?.();
+      lighting.apply(model.shader, x, y);
+    }
     lighting.reflect();
     // Drop inactive rigs from Three's matrix traversal. Active actors stay
     // attached between frames and geometry remains cached by species.
@@ -1086,6 +1118,7 @@ export function modelStage(
     begin(48, 48, 24, 38, 32, 0);
     const m = acquire(0, 0, -1);
     place(m, heroStance(idle, 0, true), 0, 0, 0, 1, false, 0);
+    m.syncPose?.();
     renderer.render(scene, camera);
     clear();
   }

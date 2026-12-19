@@ -51,6 +51,34 @@ function smooth(x: number) {
   return f * f * (3 - 2 * f);
 }
 
+// The near leg trails. With the pelvis turned, the ankles sit 0.180 and
+// 0.152 from their hip sockets. A drop of 0.039 gives 16° and 28° of flexion.
+// Breathe through the ribs and wrists without pumping the planted knees.
+export function readyGuard(time: number, menu: boolean) {
+  const beat = time * 3.8;
+  const breath = sin(beat);
+  const follow = sin(beat - 0.64);
+  return {
+    right: -0.178,
+    left: 0.166,
+    shift: 0.008,
+    crouch: 0.0394 + 0.001 * follow,
+    yaw: menu ? -0.56 : -0.4,
+    pelvis: -0.1 - 0.012 * breath,
+    twist: 0.015 + 0.027 * follow,
+    bank: -0.068 + 0.009 * breath,
+    lean: 0.14 + 0.016 * breath,
+    look: 0.04 - 0.012 * breath,
+    arm: (menu ? 0.95 : 0.78) + 0.026 * follow,
+    elbow: 0.85 - 0.018 * breath,
+    blade: (menu ? 0.46 : 0.51) + 0.018 * follow,
+    sweep: menu ? 0.22 : 0.15,
+    spread: 0.13,
+    off: 0.18 + 0.016 * follow,
+    bend: 1.25 - 0.022 * breath,
+  };
+}
+
 // The forward sole catches the body first. The shoulders continue past
 // the belt, rock back, then lower as the rear foot takes weight again.
 export function stopPhase(age: number) {
@@ -61,12 +89,13 @@ export function stopPhase(age: number) {
   return { catchStep, rock, settle };
 }
 
-// A sharp check at the shoulders precedes the slower bend of the knee.
+// The block cue starts the intercept. The blade checks for two frames,
+// then the rear hip takes the load and the lead knee catches the riposte.
 export function parryPhase(age: number) {
-  const shock = smooth(age / 0.028) * (1 - smooth((age - 0.045) / 0.066));
-  const load = smooth(age / 0.058) * (1 - smooth((age - 0.077) / 0.096));
-  const answer = sin(PI * clamp((age - 0.079) / 0.142)) ** 2;
-  return { shock, load, answer };
+  const shock = smooth(age / 0.03) * (1 - smooth((age - 0.03 - snap) / 0.039));
+  const load = smooth(age / 0.082) * (1 - smooth((age - 0.09) / 0.055));
+  const answer = sin(PI * clamp((age - 0.096) / 0.125)) ** 2;
+  return { phase: clamp(age / 0.221), shock, load, answer };
 }
 // Keep the crossing locked to cutTime. Match its velocity with short
 // acceleration and braking ramps whose travel is capped on wide arenas.
@@ -188,15 +217,16 @@ export function spellPose(kind: number, age: number) {
 // The damage socket is fixed at 36 ms. Start the hip turn before the
 // two-frame wrist release, leaving time for a planted hold and a slow catch.
 export function swordPhase(age: number, fury = false, spin = false) {
-  const t = age + max(0, age - 0.067) * (fury ? 0.43 : 0);
+  const releaseHold = 0.036 + (spin ? 3 / 60 : snap);
+  const t = age + max(0, age - releaseHold) * (fury ? 0.43 : 0);
   const release = 0.036 - snap;
   const coil = spin ? 0.15 : 0.21;
   const load = spin ? -0.078 : -0.047;
-  const lead = spin ? 0.316 : 0.27;
+  const lead = spin ? 0.316 : 0.292;
   if (t < load) return coil * smooth((t + 0.125) / (load + 0.125));
   if (t < release) {
     const f = (t - load) / (release - load);
-    return mix(coil, lead, spin ? f * f : f * f * f);
+    return mix(coil, lead, spin ? f * f : f * (0.34 + 0.66 * f));
   }
   if (t < 0.036) {
     const f = (t - release) / snap;
@@ -204,11 +234,9 @@ export function swordPhase(age: number, fury = false, spin = false) {
   }
   // The edge runs ahead of the weight. Brake first at the elbow, then
   // let the hips settle over the front foot before rising into guard.
-  // Give the extended diagonal one full display frame, even if the
-  // damage tick falls between two presents. Fury only retimes recovery.
-  const releaseHold = 0.036 + 1 / 60;
+  // Keep the damage socket fixed for two frames, three on the finisher.
   if (t < releaseHold) return 0.42;
-  const carry = spin ? 0.098 : 0.089;
+  const carry = spin ? 0.13 : 0.116;
   if (t < carry) {
     const f = (t - releaseHold) / (carry - releaseHold);
     return 0.42 + 0.112 * f * (1.62 - 0.62 * f);
@@ -231,5 +259,14 @@ export function dashClipPhase(t: number) {
     const brake = smooth((t - landing + 0.047) / 0.047);
     return 0.29 + (0.17 * (t - launch)) / traverse + 0.12 * brake;
   }
-  return 0.58 + 0.42 * clamp((t - landing) / (0.5 - landing));
+  // Set the point while the back leg is still long. Break the knee
+  // before the return hop so the rebound starts from compression.
+  if (t < landing + snap) return mix(0.58, 0.6, (t - landing) / snap);
+  if (t < returnStart)
+    return mix(
+      0.6,
+      0.68,
+      (t - landing - snap) / (returnStart - landing - snap),
+    );
+  return mix(0.68, 1, clamp((t - returnStart) / (0.5 - returnStart)));
 }

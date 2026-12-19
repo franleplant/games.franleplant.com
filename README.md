@@ -6,7 +6,7 @@
 
 ## Fusefall
 
-[Play Fusefall](https://games.franleplant.com/fusefall/) · [Jugar en español](https://games.franleplant.com/fusefall/?lang=es). Dash around corners, set off chain reactions and survive a collapsing sky garden. Win two rounds to take the crown. Play against bots at three difficulties or invite up to three friends. [Controls, the Rust/WebAssembly engine and room deployment](games/fusefall/README.md).
+[Play Fusefall](https://games.franleplant.com/fusefall/) · [Watch the English tutorial](https://games.franleplant.com/fusefall/?watch=1) · [Jugar en español](https://games.franleplant.com/fusefall/?lang=es). Dash around corners, set off chain reactions and survive a collapsing sky garden. Win two rounds to take the crown. Play against bots at three difficulties or invite up to three friends. [Controls, the Rust/WebAssembly engine and room deployment](games/fusefall/README.md).
 
 ## Ashen Vow
 

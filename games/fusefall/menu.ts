@@ -1,4 +1,5 @@
 import { names, goal, type Score } from "./match.ts";
+import { standardPad } from "./gamepad.ts";
 
 export const el = (id: string) => document.getElementById(id)!;
 export const icon = (id: string) => '<svg aria-hidden="true"><use href="#' + id + '"/></svg>';
@@ -14,7 +15,6 @@ const defaults = {
   hero: 0,
   level: 1,
   muted: false,
-  language: "",
 };
 export const record = { ...defaults };
 try {
@@ -46,12 +46,14 @@ export function award(score: Score, seat: number, solo: boolean) {
   } else record.streak = 0;
   save();
 }
-let es = (query.get("lang") || record.language || navigator.language).startsWith("es");
+let es = query.get("lang") === "es";
 export const t = (en: string, spa: string) => (es ? spa : en);
 export function language() {
   es = !es;
-  record.language = t("en", "es");
-  save();
+  const url = new URL(location.href);
+  if (es) url.searchParams.set("lang", "es");
+  else url.searchParams.delete("lang");
+  history.replaceState(null, "", url);
   labels();
 }
 const label = (id: string, text: string) => el(id).setAttribute("aria-label", text);
@@ -144,6 +146,11 @@ const crowns = (i: number) =>
     .join("");
 const faces = (render: (n: string, i: number) => string) =>
   '<div class="faces">' + names.map(render).join("") + "</div>";
+const gamepadHint = () =>
+  t(
+    "Gamepad · Move with the left stick or D-pad. A plants a bomb, B or X dashes and Start opens the menu.",
+    "Control · Movete con la palanca izquierda o la cruceta. A pone una bomba, B o X da impulso y Start abre el menú.",
+  );
 export function setup() {
   show(
     t("Pick your spirit", "Elegí tu espíritu"),
@@ -183,15 +190,17 @@ export function setup() {
       "</p>" +
       button("start", icon("play") + t("Start match", "Empezar")) +
       '<p class="fine">' +
-      (matchMedia("(pointer:coarse)").matches
-        ? t(
-            "Drag to move. Tap Bomb beside a crate, then dash around a corner.",
-            "Arrastrá para moverte. Tocá Bomba junto a una caja y escapá a la vuelta de la esquina.",
-          )
-        : t(
-            "Move with WASD or drag. Space plants a bomb. Shift dashes.",
-            "Usá WASD o arrastrá. Espacio pone una bomba y Shift da impulso.",
-          )) +
+      (standardPad()
+        ? gamepadHint()
+        : matchMedia("(pointer:coarse)").matches
+          ? t(
+              "Drag to move. Tap Bomb beside a crate, then dash around a corner.",
+              "Arrastrá para moverte. Tocá Bomba junto a una caja y escapá a la vuelta de la esquina.",
+            )
+          : t(
+              "Move with WASD or drag. Space plants a bomb. Shift dashes.",
+              "Usá WASD o arrastrá. Espacio pone una bomba y Shift da impulso.",
+            )) +
       "</p>",
   );
 }
@@ -201,7 +210,9 @@ export function help() {
     t("How to play", "Cómo jugar"),
     "<p>" +
       objective() +
-      '</p><div class="row">' +
+      "</p>" +
+      button("watch", icon("play") + t("Watch tutorial", "Ver video en inglés"), "secondary") +
+      '<div class="row">' +
       k("WASD / ↑←↓→") +
       t("Move or drag", "Mover o arrastrar") +
       "</div>" +
@@ -217,8 +228,8 @@ export function help() {
       "</div>" +
       "<p>" +
       t(
-        "Plant beside a crate. Turn a corner before the 2.4 s fuse runs out. Blasts travel in a cross and set off nearby bombs. Stone stops fire.",
-        "Poné una bomba al lado de una caja. Doblá la esquina antes de que pasen 2,4 s. La explosión en cruz activa otras bombas. La piedra frena el fuego.",
+        "Plant beside a crate. Arrows mark the blast. Get clear before the 2.4-second fuse runs out. Stone stops fire. Bombs in the blast go off immediately.",
+        "Poné una bomba junto a una caja. Las flechas marcan el alcance. Salí de esas líneas antes de que pasen 2,4 s. La piedra frena el fuego. Las bombas en su camino explotan al instante.",
       ) +
       "</p>" +
       '<div class="prizes">' +
@@ -231,9 +242,37 @@ export function help() {
         "A shield absorbs one hit. Dashing cannot protect you from fire. When the edge flashes red, run for the center.",
         "El escudo resiste un golpe. El impulso no protege del fuego. Cuando el borde parpadee en rojo, corré hacia el centro.",
       ) +
+      '</p><p class="fine">' +
+      gamepadHint() +
       "</p>" +
       button("close", t("Got it", "Entendido")),
   );
+}
+export function walkthrough(autoplay: boolean) {
+  show(
+    t("How to play", "Cómo jugar"),
+    '<video controls playsinline preload="none" poster="./cover.jpg" src="./how-to-play.mp4" aria-labelledby="headline">' +
+      '<track kind="captions" label="English" srclang="en" src="./how-to-play.vtt" default></video>' +
+      '<div class="film-actions">' +
+      button("close", icon("back") + t("Back", "Volver"), "secondary") +
+      button("toggle-video", t("Play", "Reproducir")) +
+      "</div>",
+    false,
+  );
+  const video = dialog.querySelector("video")!;
+  const toggle = dialog.querySelector<HTMLButtonElement>('[data-id="toggle-video"]')!;
+  video.onplay = () => (toggle.textContent = t("Pause", "Pausar"));
+  video.onpause = () => (toggle.textContent = t("Play", "Reproducir"));
+  video.onerror = () => {
+    toggle.replaceWith(
+      Object.assign(document.createElement("a"), {
+        href: "./how-to-play.mp4",
+        className: "primary",
+        textContent: t("Open MP4", "Abrir MP4"),
+      }),
+    );
+  };
+  if (autoplay) void video.play().catch(() => {});
 }
 export function records() {
   show(

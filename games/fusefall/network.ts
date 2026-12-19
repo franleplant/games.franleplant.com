@@ -1,6 +1,6 @@
 import { Engine } from "./engine.ts";
 import { advance, combine, protocol, type RoomStatus } from "./match.ts";
-import type { Frame } from "./types.ts";
+import { DASH, type Frame, type Player } from "./types.ts";
 
 export function connect(
   code: string,
@@ -65,6 +65,14 @@ export class Prediction {
   private delay = 100;
   constructor(module: WebAssembly.Module) {
     this.copy = new Engine(module);
+  }
+  // Render samples can arrive before the server has acknowledged the dash.
+  // Retain the turn until acknowledgment or the prediction timeout.
+  turnLocked(player: Player, now: number) {
+    return (
+      player.dashing ||
+      (!player.dash && this.pending.some((p) => p.keys & DASH && now - p.at < 500))
+    );
   }
   change(keys: number, now: number) {
     if (keys === this.previous && now - this.sent < 650) return;

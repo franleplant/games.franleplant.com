@@ -20,7 +20,8 @@
 		"binding": "ASSETS",
 		"run_worker_first": [
 			"/count/*",
-			"/daily/feed.xml"
+			"/daily/feed.xml",
+			"/fusefall/how-to-play.mp4"
 		],
 		"directory": "./site",
 		"html_handling": "auto-trailing-slash",

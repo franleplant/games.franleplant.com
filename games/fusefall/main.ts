@@ -39,6 +39,7 @@ import {
   show,
   soundLabel,
   t,
+  walkthrough,
 } from "./menu.ts";
 
 const module = new WebAssembly.Module(wasm);
@@ -288,6 +289,8 @@ function update(next: Frame) {
   hud();
 }
 function endRound(result: Score, winner: number) {
+  // The server can finish a round while the online match menu is open.
+  dialog.close();
   phase = "break";
   score = result;
   remaining = ceremony;
@@ -380,6 +383,7 @@ function join(code: string, create = false) {
 async function copy() {
   const url = new URL(location.href);
   url.searchParams.set("room", room!.code);
+  url.searchParams.delete("lang");
   try {
     await navigator.clipboard.writeText(url.href);
     const target = dialog.querySelector('[data-id="copy"]');
@@ -423,7 +427,13 @@ function action(id: string) {
   }
   if (id === "pause" && dialog.open) id = "close";
   if (id === "close") {
-    if (active()) resume();
+    const video = dialog.querySelector("video");
+    if (video) {
+      video.pause();
+      music.scene("menu");
+      help();
+      dialog.querySelector<HTMLElement>('[data-id="watch"]')?.focus();
+    } else if (active()) resume();
     else home();
     return;
   }
@@ -442,6 +452,16 @@ function action(id: string) {
     case "help":
       help();
       break;
+    case "watch":
+      music.scene("silent");
+      walkthrough(true);
+      break;
+    case "toggle-video": {
+      const video = dialog.querySelector("video")!;
+      if (video.paused) void video.play().catch(() => {});
+      else video.pause();
+      break;
+    }
     case "records":
       records();
       break;
@@ -520,13 +540,14 @@ function animate(now: number) {
   if (phase === "play") {
     if (elapsed > 520) callout.hidden = true;
     if (room) {
-      const packet = prediction!.change(keys.read(), now);
+      const locked = prediction!.turnLocked(frame.players[seat], now);
+      const packet = prediction!.change(keys.read(locked), now);
       if (packet) room.send(packet);
     } else {
       debt += dt * HZ * (speeding ? 18 : 1);
       const inputs = [0, 0, 0, 0];
       if (debt >= 1000) {
-        inputs[seat] = keys.read();
+        inputs[seat] = keys.read(frame.players[seat].dashing);
         while (debt >= 1000) {
           engine.step(inputs);
           inputs[seat] &= 15;
@@ -544,6 +565,7 @@ function animate(now: number) {
   render(dt / 1000);
 }
 function loop(now: number) {
+  keys.poll(now);
   animate(now);
   requestAnimationFrame(loop);
 }
@@ -584,6 +606,15 @@ field.addEventListener("webglcontextlost", (e) => {
     false,
   );
 });
-const invite = new URL(location.href).searchParams.get("room");
+const url = new URL(location.href);
+const invite = url.searchParams.get("room");
+if (url.searchParams.has("watch")) {
+  url.searchParams.delete("watch");
+  history.replaceState(null, "", url);
+  if (!invite) {
+    music.scene("silent");
+    walkthrough(false);
+  }
+}
 if (invite) join(invite.toUpperCase());
 requestAnimationFrame(loop);

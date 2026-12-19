@@ -1,5 +1,6 @@
 import { validCounter } from "./metrics.ts";
 import { dailyFeed } from "./feed.ts";
+import { videoResponse } from "./video.ts";
 
 type Statement = { bind(...values: string[]): Statement };
 type Env = {
@@ -18,6 +19,9 @@ const increment = `INSERT INTO plays VALUES (date('now'), ?, ?, ?, 1)
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/fusefall/how-to-play.mp4") {
+      return videoResponse(request, await env.ASSETS.fetch(request));
+    }
     if (url.pathname === "/daily/feed.xml" && ["GET", "HEAD"].includes(request.method)) {
       return new Response(request.method === "HEAD" ? null : dailyFeed(), {
         headers: {

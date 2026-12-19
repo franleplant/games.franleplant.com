@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { copyFileSync, globSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, globSync, readFileSync, writeFileSync, mkdirSync, statSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { daily, shelves, library, readGame, type Game } from "./arcade/catalog.ts";
 import { metadata, origin, sitemap, sky } from "./arcade/discovery.ts";
@@ -85,12 +85,20 @@ function page(path: string, markup: string, css: string, script: string, game?: 
   writeFileSync(path, html + "\n<!--\n" + credits(licenses).replaceAll("--", "- -") + "\n-->");
 }
 
+const videoHeaders: string[] = [];
 for (const game of games) {
   const { slug } = game;
   const source = `games/${slug}`;
   const destination = `site/${slug}`;
   mkdirSync(destination, { recursive: true });
   copyFileSync(`${source}/cover.jpg`, `${destination}/cover.jpg`);
+  for (const path of globSync(`${source}/how-to-play.{mp4,vtt}`)) {
+    copyFileSync(path, `${destination}/${basename(path)}`);
+    // The Worker needs the byte count even when ASSETS omits Content-Length.
+    if (path.endsWith(".mp4")) {
+      videoHeaders.push(`/${slug}/${basename(path)}\n  X-Media-Length: ${statSync(path).size}\n`);
+    }
+  }
   page(
     `${destination}/index.html`,
     read(`${source}/index.html`),
@@ -159,7 +167,7 @@ writeFileSync(
   Link: <${origin}/:slug/>; rel="canonical", </llms.txt>; rel="describedby"
 /catalog.json
   Link: <${origin}/>; rel="canonical", </llms.txt>; rel="describedby"
-`,
+${videoHeaders.join("")}`,
 );
 writeFileSync("site/sitemap.xml", sitemap(catalog));
 writeFileSync(

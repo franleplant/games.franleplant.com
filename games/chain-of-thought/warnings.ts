@@ -34,9 +34,11 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     c.fillStyle = color;
     c.fillText(s, p.x, p.z);
   };
-  const hero = v.screen(f.hero, 1);
+  const aiming = f.focus && !(f.clash && f.hitstop > 0);
+  const quickAim = aiming && f.run.duel && f.marks.length <= 1 && f.focus < 0.14;
+  const hero = v.screen(v.hero.group.position, 1);
   const px = v.pixels(f.hero);
-  if (f.focus) {
+  if (aiming && !quickAim) {
     c.fillStyle = "#000e205c";
     c.fillRect(0, 0, w, h);
     ring(hero, px * 1.42, "#150c12", 6);
@@ -278,17 +280,20 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     c.save();
     if (t === 1) c.globalAlpha = clamp((1 - leap.progress) / 0.11, 0, 1);
     disc(1);
-    c.fillStyle = "#df02273d";
+    const fade = c.createLinearGradient(0, floor(facing + Math.PI, 1).z, 0, floor(facing, 1).z);
+    fade.addColorStop(0, "#df02270e");
+    fade.addColorStop(1, "#df022763");
+    c.fillStyle = fade;
     c.fill();
-    c.strokeStyle = "#570116dc";
+    c.strokeStyle = "#57011688";
     c.lineWidth = 6.5;
     c.stroke();
-    c.strokeStyle = "#ff1939";
+    c.strokeStyle = "#ff1939ac";
     c.lineWidth = 3.4;
     c.stroke();
     for (let i = 0; i < 3; i++) {
       const a = (i * tau) / 3 + t * 1.07;
-      groundArc(at, slamRadius, a, 2.12, "#ff132e99", 0.57);
+      groundArc(at, slamRadius, a, 2.12, "#ff132e62", 0.36);
       groundArc(at, slamRadius * 0.985, a, 1.7, "#ff9284", 0.056);
       groundArc(at, slamRadius * (0.24 + 0.76 * t), a + 0.22, 2.04, "#fff3d4", 0.078 + 0.044 * t);
     }
@@ -439,7 +444,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         );
     }
     const mark = f.marks.indexOf(u.id);
-    if (mark < 0 && f.focus) {
+    if (mark < 0 && aiming && !quickAim) {
       const a = Math.max(17, r * 0.92);
       for (let i = 0; i < 4; i++) {
         const x = i % 2 ? 1 : -1,
@@ -468,11 +473,13 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     line(path, "#fff4d5", px * 0.07);
   }
   const marks = f.marks.map((id) => f.units.find((u) => u.id === id)!).filter(Boolean);
-  if (f.focus || (!f.storm && marks.length && f.trail.length + marks.length > 2)) {
+  if (aiming || (!f.storm && !f.focus && marks.length && f.trail.length + marks.length > 2)) {
     const path = [hero, ...marks.map((u) => v.center(u))];
     if (f.focus && pointer) path.push(pointer);
-    line(path, f.memory ? "#ffba337e" : "#fc311693", 6);
-    line(path, "#fff5e9", 1.65);
+    if (!quickAim || pointer) {
+      line(path, f.memory ? "#ffba337e" : f.dash ? "#fc31164b" : "#fc311693", f.dash ? 3 : 6);
+      line(path, f.dash ? "#fff5e980" : "#fff5e9", f.dash ? 1 : 1.65);
+    }
     if (f.memory) {
       const chain = [f.hero, ...marks];
       for (let i = 1; i < chain.length; i++)
@@ -487,6 +494,26 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     marks.forEach((u, i) => {
       const p = v.center(u);
       const r = Math.max(20, v.pixels(u) * (u.kind === "god" ? 1.57 : 1));
+      if (quickAim || (f.dash && !f.focus)) {
+        for (const s of [-1, 1]) {
+          const x = p.x + s * r;
+          const points = [
+            { x: x - 5 * s, z: p.z - 10 },
+            { x, z: p.z },
+            { x: x - 5 * s, z: p.z + 10 },
+          ];
+          line(points, "#2f1011c9", 5);
+          line(points, "#ffde99", 2);
+        }
+        const q = v.screen(u, u.kind === "god" ? 4.95 : u.kind === "duelist" ? 3.31 : 2.52);
+        label(
+          String(i + 1 + (f.dash ? f.strikes : 0)),
+          { x: q.x, z: Math.max(56, q.z) },
+          "#ffe4ac",
+          14,
+        );
+        return;
+      }
       ring(p, r, "#311915d9", 5);
       ring(p, r, "#ff4927", 2.7);
       ring(p, r + 4, "#fff1da", 1);
@@ -513,8 +540,8 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     ring(p, r, "#b8ffff", r);
   }
   c.globalCompositeOperation = "source-over";
-  if (!f.dash && !parry && (f.boss || f.bolts.length || w < h)) {
-    const p = v.screen(f.hero, 2.91);
+  if ((!parry || f.dash) && (f.boss || f.bolts.length || w < h || (f.storm && f.dash))) {
+    const p = v.screen(v.hero.group.position, f.dash ? 3.21 : 2.91);
     const marker = [{ x: p.x - 7, z: p.z - 6 }, p, { x: p.x + 7, z: p.z - 6 }];
     line(marker, "#230e12", 6);
     line(marker, "#fff4cb", 2.9);

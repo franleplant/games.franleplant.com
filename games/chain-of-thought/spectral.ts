@@ -150,7 +150,17 @@ export class Phantom {
   style = 0;
   material = new T.ShaderMaterial({
     vertexShader: `varying vec3 n; varying float h;
-    void main(){vec4 p=modelMatrix*vec4(position,1.);h=p.y;n=normalMatrix*normal;gl_Position=projectionMatrix*viewMatrix*p;}`,
+    #include <skinning_pars_vertex>
+    void main(){
+      #include <beginnormal_vertex>
+      #include <skinbase_vertex>
+      #include <skinnormal_vertex>
+      #include <begin_vertex>
+      #include <skinning_vertex>
+      vec4 p=modelMatrix*vec4(transformed,1.);
+      h=p.y;n=normalMatrix*objectNormal;
+      gl_Position=projectionMatrix*viewMatrix*p;
+    }`,
     fragmentShader: `uniform vec3 hue; uniform float age; uniform float strength;
     varying vec3 n; varying float h;
     void main(){
@@ -169,6 +179,7 @@ export class Phantom {
   wear(n: number) {
     if (this.style === n) return;
     const old = this.rig.root;
+    this.rig.weave?.mesh.skeleton.dispose();
     this.rig = model("hero", n);
     this.style = n;
     this.coat();

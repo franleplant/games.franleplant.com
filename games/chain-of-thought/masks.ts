@@ -459,39 +459,6 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
   }
 }
 
-export function plume(p: Parts, s: number) {
-  for (let i = -2; i <= 2; i++) {
-    const dx = i * 0.043,
-      h = 0.052 * cos(i * 1.24);
-    const t = s ? 0.98 : 1.3;
-    line(
-      p,
-      i % 2 ? 0xe1c7c6 : ivory,
-      [
-        [0, 0, 0, 0.071],
-        [s * 0.097 + dx, 0.147 + h, -0.213, 0.101, 0.069],
-        [s * 0.216 + dx, 0.107 + h, -0.473, 0.083, 0.063],
-        [s * 0.278 + dx, -0.064 + h, -0.686, 0.055, 0.041],
-        [s * 0.358 + 2 * dx, -0.187 + h, -0.846, 0],
-      ],
-      1,
-      6,
-    );
-    line(
-      p,
-      i % 2 ? 0x501c52 : 0x732366,
-      [
-        [s * 0.211 + dx, 0.116 + h, -0.48, 0.022],
-        [s * 0.278 + dx, -0.05 + h, -0.693, 0.067, 0.043],
-        [s * 0.351 + 1.6 * dx, -0.109 + h, -0.821, 0.053, 0.035],
-        [s * 0.498 + dx * 2, -0.031 + h, -t, 0],
-      ],
-      1,
-      5,
-    );
-  }
-}
-
 // Layered hat with a low, slightly uneven brim. Each radial spoke passes beneath
 // the rim so the silhouette breaks into frayed reeds at the edge.
 export function kasa(p: Parts, l: Parts, style: number, c: Suit) {
@@ -501,11 +468,18 @@ export function kasa(p: Parts, l: Parts, style: number, c: Suit) {
       r = 0.056 + 0.608 * v;
     return [
       r * sin(a),
-      0.387 - 0.305 * v + 0.047 * v * v - 0.018 * v * cos(a) + 0.004 * cos(9 * a) * v + off,
+      0.387 -
+        0.305 * v +
+        0.047 * v * v -
+        0.018 * v * cos(a) +
+        0.008 * cos(9 * a) * v +
+        0.028 * v ** 5 +
+        0.018 * v ** 4 * cos(2 * a) +
+        off,
       r * cos(a),
     ];
   };
-  surface(p, 0x4b4035, 64, 5, (u, v) => cone(u, v), "straw");
+  surface(p, 0x58423a, 80, 10, (u, v) => cone(u, v), "straw");
   surface(p, ink, 64, 3, (u, v) => cone(u, v, -0.015));
   for (const v of [0.34, 0.594, 0.86])
     surface(l, 0x342621, 48, 1, (u, t) => cone(u, v + 0.009 * t, -0.024));
@@ -536,6 +510,67 @@ export function kasa(p: Parts, l: Parts, style: number, c: Suit) {
       );
     }
     if (i % 4 === 0) stud(p, gold, x * 0.97, y + 0.017, z * 0.97, 0.008, 0.006, 0.009);
+  }
+  if (style === 0) {
+    // Red lacquer under a braided rush rim. The raised bands follow the
+    // actual conic surface all the way around, including the rear silhouette.
+    surface(p, red, 80, 3, (u, v) => cone(u, 0.84 + v * 0.13, 0.01));
+    for (const band of [0.835, 0.931, 0.969])
+      surface(p, gold, 80, 1, (u, v) => cone(u, band + v * 0.013, 0.012));
+    for (let j = 0; j < 24; j++) {
+      const t = j / 24;
+      surface(p, ink, 2, 6, (u, v) =>
+        cone(t + 0.006 * u + 0.006 * sin(v * PI), 0.84 + v * 0.13, 0.014),
+      );
+      const [x, y, z] = cone(t + 0.023, 0.884, 0.016);
+      stud(p, ivory, x, y, z, 0.01, 0.006, 0.01);
+    }
+    for (const s of sides) {
+      for (let i = 0; i < 3; i++) {
+        // Three brass feathers sweep back from the red glass brow jewel.
+        const feather = (u: number, v: number): P3 => {
+          const r = 0.366 + 0.104 * i + 0.14 * v;
+          const a = 0.02 + (0.57 - 0.065 * i) * v;
+          const w = (u - 0.5) * sin(PI * v) * 0.091;
+          return [
+            s * (sin(a) * r + w * 0.32),
+            0.241 - 0.038 * i + 0.122 * v * v + 0.014 * sin(u * PI) + w,
+            cos(a) * r + 0.008 * sin(u * PI),
+          ];
+        };
+        surface(p, i === 1 ? bronze : gold, 5, 9, feather);
+        surface(p, ivory, 1, 9, (u, v) => feather(0.44 + u * 0.05, v));
+      }
+      line(
+        p,
+        gold,
+        [
+          [0, 0.134, 0.598, 0.013],
+          [0.046, 0.199, 0.524, 0.015],
+          [0.036, 0.272, 0.414, 0.012],
+          [0.017, 0.338, 0.26, 0.003],
+        ],
+        s,
+        7,
+      );
+    }
+    stud(p, gold, 0, 0.207, 0.536, 0.049, 0.064, 0.022);
+    stud(l, trim, 0, 0.212, 0.552, 0.021, 0.042, 0.018);
+    for (let i = 0; i < 5; i++) {
+      const a = i * 1.27;
+      line(
+        p,
+        hair,
+        [
+          [0, 0.419, -0.027, 0.04],
+          [0.067 * cos(a), 0.469 + 0.016 * sin(a), -0.057, 0.036],
+          [0.039 * cos(a), 0.489 + 0.026 * sin(a), -0.114, 0.027],
+          [0.052 * cos(a), 0.414 + 0.023 * sin(a), -0.182, 0.004],
+        ],
+        1,
+        7,
+      );
+    }
   }
   p.orb(hair, 0, 0.409, -0.012, 0.104, 0.064, 0.091);
   for (let i = 0; i < 3; i++)

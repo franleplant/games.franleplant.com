@@ -1,4 +1,5 @@
-import { clamp, dist, pos, type Fight, type Point, type Unit } from "./combat.ts";
+import { Path, packet, travel } from "./engine.ts";
+import { dist, pos, type Fight, type Point, type Unit } from "./combat.ts";
 
 export const sweepRadius = 2.65;
 export const contactRange = 3.72;
@@ -32,25 +33,22 @@ export class Judgement {
     return !this.red && time > 0 && time <= f.parryWindow && this.covers(f);
   }
   tick(f: Fight, u: Unit, dt: number) {
-    const p = this.progress;
-    const t = (this.progress = Math.min(1, p + dt / 0.96));
-    const a = Math.atan2(this.to.x - this.from.x, this.to.z - this.from.z);
-    const v = clamp((t - 0.65) / 0.15, 0, 1);
-    // A player who steps towards a thrust intercepts it. Keep the body
-    // behind the crossing all the way through the parry window.
-    let length = dist(this.from, this.to);
-    if (!this.red && p < 0.8 && this.covers(f)) {
-      const advance =
-        (f.hero.x - this.from.x) * Math.sin(a) + (f.hero.z - this.from.z) * Math.cos(a);
-      length = Math.min(length, Math.max(0, advance));
-    }
-    if (p < 0.8) this.travel = (length - contactRange) * v * v * (3 - 2 * v);
-    const travel = this.travel;
-    u.face = a;
-    u.x = this.from.x + Math.sin(a) * travel;
-    u.z = this.from.z + Math.cos(a) * travel;
+    const event = travel(
+      this.red ? Path.Sweep : Path.Thrust,
+      dt,
+      u,
+      this.from,
+      this.to,
+      f.hero,
+      this.progress,
+      this.travel,
+      contactRange,
+    );
+    this.progress = packet[6];
+    this.travel = packet[8];
+    const a = u.face;
     f.limit(u);
-    if (p < 0.8 && t >= 0.8) {
+    if (event & 2) {
       f.effect(
         this.red ? "slam" : "impact",
         this.red || !this.covers(f) ? this.to : f.hero,
@@ -60,7 +58,7 @@ export class Judgement {
       if (this.covers(f)) f.hurt(true);
       f.hitstop = this.red ? 0.062 : 0.043;
     }
-    if (t < 1) return;
+    if (!(event & 1)) return;
     f.judgement = this.red ? new Judgement(f, u, false) : undefined;
     u.delay = 0.39;
   }

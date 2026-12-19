@@ -1,3 +1,4 @@
+import { FightClock } from "./clock.ts";
 import { BossCamera, entrance, matte, FinalCut, DuelCamera } from "./cinema.ts";
 import { Arcs } from "./arcs.ts";
 import { SpiritFan } from "./foxfire.ts";
@@ -75,6 +76,10 @@ export class View {
   camera = new T.PerspectiveCamera(35, 1, 0.15, 100);
   aim = new T.Vector3();
   hero = actor("hero");
+  clock = new FightClock();
+  private armed = false;
+  private pass = new T.Vector3();
+  private spark?: Effect;
   style = 0;
   suits = new Map([[0, this.hero]]);
   outfit(n: number) {
@@ -229,9 +234,18 @@ export class View {
     this.scarf.clear();
     this.trail.history = [];
   }
+  private newGhost() {
+    const ghost = new Phantom();
+    ghost.wear(this.style);
+    this.roof.scene.add(ghost.rig.root);
+    this.ghosts.push(ghost);
+    return ghost;
+  }
   reset(stage: number) {
     if (this.dragon) this.dragon.root.visible = false;
     this.ink.reset();
+    this.spark = undefined;
+    this.clock = new FightClock();
     this.opening = 1;
     this.finalCut.time = 1;
     this.finalCut.played = false;
@@ -241,6 +255,8 @@ export class View {
     this.hero.group.visible = true;
     this.follow.set(0, 1.03, 0);
     this.shards.chips = [];
+    this.armed = false;
+    this.pass.set(0, 0, 0);
     this.previousCut = 0;
     this.startCount = 0;
     this.walk = this.lastStep = 0;
@@ -252,6 +268,12 @@ export class View {
     }
     if (this.crane) this.crane.root.visible = stage === -1;
     this.roof.region(stage, this.bounds, this.camera.aspect);
+    if ((stage >= 2 || stage === -1) && !this.ghosts.length) {
+      const ghost = this.newGhost();
+      // Compile both solid and skinned passes during the stage intro.
+      void this.renderer.compileAsync(ghost.rig.root, this.camera, this.roof.scene);
+      ghost.rig.root.visible = false;
+    }
     for (const [id, a] of this.actors) this.recycle(id, a);
     this.scarf.clear();
     this.trail.history = [];
@@ -259,6 +281,7 @@ export class View {
     this.arcs.update(10);
     this.wind = 0;
     this.hero.surface.damage.value = 0;
+    this.hero.surface.edgeBoost.value = 0;
     this.zoom = this.shake = this.impact = 0;
   }
   recycle(id: number, a: ReturnType<typeof actor>) {
@@ -357,7 +380,13 @@ export class View {
     }
     for (const hit of hits.sort((v, w) => v.order - w.order)) f.mark(hit.id);
   }
-  emit(e: Effect) {
+  // Bind effects follow the edge, which takes three presentation frames
+  // to reach the lock even while the duel clock is frozen.
+  emit(e: Effect, binding = false) {
+    if (binding && (e.kind === "clash" || e.kind === "parry")) {
+      this.spark = e;
+      return;
+    }
     const { kind, size, x, z } = e;
     if (kind === "mark" || kind === "leap" || (kind === "spawn" && this.startCount === 0)) return;
     this.ink.hit(e);
@@ -458,6 +487,10 @@ export class View {
     this.shadows.start();
     if (f.time === 0) this.startCount = f.serial;
     if (f.fox && f.secondPhase) this.roof.eclipse(real, reduce);
+    if (this.spark && (!clash || clash.time >= 0.046)) {
+      this.emit(this.spark);
+      this.spark = undefined;
+    }
     this.ink.tick(real);
     this.fx(dt);
     this.shards.update(dt);
@@ -528,10 +561,14 @@ export class View {
     // through the lens at the edit.
     this.hero.group.visible = this.opening < 0.49 || this.opening > 0.71;
     this.hero.group.position.set(h.x, 0, h.z);
+    const interpolate =
+      f.result === "fight" && !clash && f.hitstop <= 0 && !(f.dash && !f.dash.time);
+    if (interpolate) this.clock.interpolate(this.hero.group.position, 0);
     const previousYaw = this.hero.group.rotation.y;
     const to = -0.38 + Math.min(1.7, finish) * 0.235 - 0.54;
     const finishTurn = Math.atan2(Math.sin(to - h.face), Math.cos(to - h.face));
-    const pivoting = f.run.duel && !clash && !f.dash?.id && !finish && real && f.time > 0;
+    const pivoting =
+      f.run.duel && (!clash || f.dash?.id === 0) && !f.dash?.id && !finish && real && f.time > 0;
     this.hero.group.rotation.y = pivoting
       ? pivot(this.hero.group.rotation.y, h.face, real)
       : h.face + finishTurn * (1 - Math.pow(1 - clamp(finish / 0.83, 0, 1), 3));
@@ -555,11 +592,29 @@ export class View {
     } else this.hero.group.rotation.x = 0;
     const hold = f.hitstop > 0 && !!h.cut && f.dash?.time === 0;
     const active = !!f.dash?.id && !hold;
+    const edge = this.hero.surface.edgeBoost;
+    const crowded =
+      (f.storm || f.boss || f.units.length > 1) && (active || (f.strikes > 0 && h.cut > 0.11));
+    edge.value += ((crowded && !reduce ? 1 : 0) - edge.value) * (1 - Math.exp(-real * 41));
     if (f.storm && !f.storm.head.hp && !reduce)
       this.hero.group.position.y = 0.62 * clamp(h.cut / 0.24, 0, 1);
     if (active && f.storm && f.dash!.id === f.storm.head.id) {
       this.hero.group.position.y = 0.62 * stroke + Math.sin(stroke * PI) * 0.55;
     }
+    // Chain paths run through the centre of a mark. Bank around a large
+    // target on the camera side, so the hilt clears the body on the way
+    // through. The weapon still crosses the marked path at impact.
+    const boss = f.boss;
+    if (boss && !clash && !finish) {
+      vec.subVectors(this.camera.position, this.aim).setY(0).normalize();
+      const dx = h.x - boss.x,
+        dz = h.z - boss.z;
+      const separation = Math.hypot(dx, dz);
+      const near = 1 - T.MathUtils.smoothstep(separation, 0.45, 2.14);
+      vec.multiplyScalar(near * (1.43 - 0.4 * clamp(dx * vec.x + dz * vec.z, -1, 1)));
+      this.pass.lerp(vec, real ? 1 - Math.exp(-(near > 0.5 ? 62 : 32) * real) : 1);
+      this.hero.group.position.add(this.pass);
+    } else this.pass.set(0, 0, 0);
     if (active && stroke > 0.4) this.ink.block = 0;
     this.wind += ((f.focus ? 0.93 : 0) - this.wind) * (1 - Math.exp(-real * 24));
     if (active && f.run.duel && !f.fox && !clash && stroke < 0.83)
@@ -570,10 +625,13 @@ export class View {
       );
     else if (active && f.strikes > 0 && stroke < 0.48)
       this.hero.group.rotation.y = turn(f.impactHeading, h.face, stroke / 0.48);
+    if (f.run.duel && real && f.time > 0 && !finish && !clash)
+      this.hero.group.rotation.y = pivot(previousYaw, this.hero.group.rotation.y, real * 1.18);
     if (active && this.previousCut !== f.lastCut) {
       this.trail.history = [];
       this.previousCut = f.lastCut;
     }
+    if (active) this.armed = f.combo === 2 && !f.strikes && f.marks.length === 1;
     pose(this.hero.rig, {
       step: h.step,
       elapsed: real,
@@ -594,9 +652,7 @@ export class View {
       draw: Math.min(1, this.opening * 1.44),
       run: this.walk,
       wind: active ? 0 : this.wind,
-      finisher:
-        (active && f.combo === 2 && !f.strikes && f.marks.length === 1) ||
-        (!active && f.combo === 3 && h.cut > 0),
+      finisher: this.armed && (active || (f.combo === 3 && h.cut > 0)),
       attack: active ? stroke : 0,
       recovery: active ? 0 : h.cut / 0.24,
       direction:
@@ -629,12 +685,7 @@ export class View {
     let shown = 0;
     for (const e of f.echoes) {
       if (reduce || e.delay - e.time > 0.5 || finish) continue;
-      if (!this.ghosts[shown]) {
-        const ghost = new Phantom();
-        ghost.wear(this.style);
-        this.roof.scene.add(ghost.rig.root);
-        this.ghosts.push(ghost);
-      }
+      if (!this.ghosts[shown]) this.newGhost();
       this.ghosts[shown++].show(e);
     }
     for (let i = shown; i < this.ghosts.length; i++) this.ghosts[i].rig.root.visible = false;
@@ -648,7 +699,7 @@ export class View {
         this.roof.scene.add(this.dragon.root);
       }
       this.dragon.root.visible = !finish && this.opening >= 0.49;
-      this.dragon.update(f.storm, f.bounds, reduce, clock - f.time);
+      this.dragon.update(f.storm, f.bounds, reduce, clock - f.time, this.finalCut.weight);
       this.lightning!.update(f.storm, this.dragon.muzzle, reduce);
     }
     for (const u of f.units) {
@@ -667,6 +718,7 @@ export class View {
         this.opening > 0.695 || (this.opening >= 0.49 && (u === f.boss || u === f.rival));
       const bound = clash?.id === u.id;
       group.position.set(u.x, f.fox?.height ?? 0, u.z);
+      if (interpolate) this.clock.interpolate(group.position, u.id);
       if (bound && clash.time < 0.052) {
         const weight =
           u.kind === "god" ? 1 - contact * contact * (3 - 2 * contact) : (1 - contact) ** 2;
@@ -682,7 +734,8 @@ export class View {
       // fighter runs in reverse as the next opponent materialises.
       const appear = reduce || u.id <= this.startCount ? 0 : Math.max(0, 1 - u.age * 4);
       a.surface.burn.value = appear;
-      a.surface.damage.value = clamp(u.hit / 0.32, 0, 1) * (u.kind === "god" ? 0.47 : 1);
+      a.surface.damage.value =
+        clamp(u.hit / 0.32, 0, 1) * (bound ? 0.23 : u.kind === "god" ? 0.47 : 0.71);
       a.surface.edge.value.copy(this.roof.rim.color);
       rig.root.position.y = 0.87 * appear * appear;
       light.material.opacity = u.wind ? 0.94 : 0.15;
@@ -713,10 +766,12 @@ export class View {
         attack: u.swing > 0.147 ? Math.max(0.001, 1 - (u.swing - 0.147) / 0.163) : 0,
         recovery: clamp(u.swing / 0.147, 0, 1),
         hit: u.hit / 0.32,
+        incoming: f.lastCut % 2 ? 1 : -1,
+        powerful: f.combo === 3,
         broken: u.hp === 1,
         charged: f.secondPhase,
       });
-      a.spirit?.update(f, u, real, reduce);
+      a.spirit?.update(f, u, real, reduce, rig.hips.position);
       if (a.trail && rig.hilt && rig.tip)
         a.trail.update(
           rig,
@@ -739,7 +794,10 @@ export class View {
       this.camera,
       this.aim,
       clock,
-      this.performanceMode && this.opening === 1 && !finish && !this.finalCut.weight,
+      (this.performanceMode || (this.width < 650 && !active && !clash)) &&
+        this.opening === 1 &&
+        !finish &&
+        !this.finalCut.weight,
     );
     if (this.opening < 1) matte(this.ctx, this.width, this.height, this.opening);
     else if (this.finalCut.weight > 0.47) {

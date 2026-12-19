@@ -1,4 +1,5 @@
 import * as T from "three";
+import { Footwork } from "./footwork.ts";
 import type { Model } from "./models.ts";
 
 export type Motion = {
@@ -14,6 +15,8 @@ export type Motion = {
   blocking?: number;
   stunned?: number;
   hit?: number;
+  incoming?: number;
+  powerful?: boolean;
   broken?: boolean;
   charged?: boolean;
   draw?: number;
@@ -38,9 +41,7 @@ export function ease(t: number) {
   return n * n * (3 - 2 * n);
 }
 
-const delta = new T.Vector3(),
-  previous = new T.Vector3(),
-  cross = new T.Vector3();
+const delta = new T.Vector3();
 export class Arm {
   position = new T.Vector3();
   orientation = new T.Quaternion();
@@ -60,28 +61,17 @@ export class Arm {
     target.copy(this.position);
     facing.copy(this.orientation);
   }
-
-  // Transport the previous hinge around the line to the wrist. A fixed
-  // pole flips the elbow by half a turn as the hand passes the hip.
-  bend(side: T.Vector3, aim: T.Vector3, dt: number) {
-    previous.copy(this.hinge).addScaledVector(aim, -this.hinge.dot(aim));
-    if (dt && previous.lengthSq() > 0.001) {
-      previous.normalize();
-      const rotation = Math.atan2(
-        cross.crossVectors(previous, side).dot(aim),
-        previous.dot(side),
-      );
-      const limit = dt * 12;
-      if (Math.abs(rotation) > limit)
-        side.copy(previous).applyAxisAngle(aim, Math.sign(rotation) * limit);
-    }
-    this.hinge.copy(side);
-  }
 }
 
 const states = new WeakMap<Model, Flow>();
 class Flow {
   arms: Arm[];
+  stance?: Footwork;
+  response = 0;
+  wind = 0;
+  windSide = 1;
+  hurt = 0;
+  weight = 1;
   time = NaN;
   age = 0;
   dt = 0;
@@ -96,6 +86,7 @@ class Flow {
   side = 1;
   dead = false;
   constructor(m: Model) {
+    if (m.kind === "hero" || m.kind === "duelist") this.stance = new Footwork();
     this.arms = m.arms.map(() => new Arm());
   }
   update({
@@ -109,6 +100,9 @@ class Flow {
     retreat = 0,
     defeat = 0,
     combo = 0,
+    hit = 0,
+    incoming = 1,
+    powerful = false,
     direction = 1,
     attack = 0,
     recovery = 0,
@@ -132,6 +126,15 @@ class Flow {
     const dt = this.dt;
     const approach = (v: number, goal: number, seconds: number) =>
       dt ? v + Math.max(-dt / seconds, Math.min(dt / seconds, goal - v)) : goal;
+    // A parry and a regular wound use the same damage clock.
+    // Latch the incoming cut once, then keep its direction during recoil.
+    if (hit > this.hurt || reset) {
+      this.response = incoming;
+      this.weight = powerful ? 1.37 : 1;
+    }
+    this.hurt = hit;
+    if (reset || this.wind <= wind) this.windSide = direction;
+    this.wind = wind;
     this.guard = approach(this.guard, blocking, 0.062);
     this.stagger = approach(this.stagger, stunned, 0.14);
     if (reset) this.landing = 0;

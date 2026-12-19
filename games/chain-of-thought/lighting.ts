@@ -6,6 +6,7 @@ import type { Model } from "./models.ts";
 export function lightArmor(root: T.Group) {
   const damage = { value: 0 },
     burn = { value: 0 },
+    edgeBoost = { value: 0 },
     edge = { value: new T.Color(0xffbd7f) };
   const surfaces = new Map<T.Material, T.Material>();
   const flares: T.Sprite[] = [];
@@ -25,24 +26,24 @@ export function lightArmor(root: T.Group) {
     const material = m.clone();
     material.customProgramCacheKey = () => (lit ? "ronin-metal" : "ronin-inlay");
     material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, { injury: damage, burn, edge });
+      Object.assign(shader.uniforms, { injury: damage, burn, edge, edgeBoost });
       shader.vertexShader =
         `varying vec3 platePoint;
       varying float altitude;
       ` +
         shader.vertexShader.replace(
-          "#include <begin_vertex>",
+          "#include <project_vertex>",
           `
-        #include <begin_vertex>
+        #include <project_vertex>
         platePoint=position;
-        altitude=(modelMatrix*vec4(position,1.)).y;
+        altitude=(modelMatrix*vec4(transformed,1.)).y;
       `,
         );
       shader.fragmentShader =
         `
         varying vec3 platePoint;
         varying float altitude;
-        uniform float injury,burn;
+        uniform float injury,burn,edgeBoost;
         uniform vec3 edge;
         float fleck(vec3 p){
           p=fract(p*.1031);
@@ -50,9 +51,26 @@ export function lightArmor(root: T.Group) {
           return fract((p.x+p.y)*p.z);
         }
       ` +
-        shader.fragmentShader.replace(
-          "#include <opaque_fragment>",
-          `
+        shader.fragmentShader
+          .replace(
+            "#include <lights_phong_fragment>",
+            `
+        #include <lights_phong_fragment>
+        // Dielectrics retain a neutral highlight. Inlay reflects the tint of
+        // the underlying metal. The atlas separates silk and straw from steel.
+        #ifdef USE_MAP
+          float weave=step(.25,vMapUv.y);
+          float metal=(1.-weave)*smoothstep(.04,.30,vColor.r-vColor.b)*smoothstep(.05,.20,vColor.g);
+          vec3 F0=mix(vec3(.045),clamp(vColor.rgb,vec3(.05),vec3(.95)),metal);
+          material.specularColor=F0;
+          material.specularShininess=mix(54.+metal*36.,15.,weave);
+          material.diffuseColor*=1.-.38*metal;
+        #endif
+      `,
+          )
+          .replace(
+            "#include <opaque_fragment>",
+            `
         vec3 P=platePoint;
         #ifdef PHONG
           vec3 V=normalize(vViewPosition);
@@ -67,9 +85,11 @@ export function lightArmor(root: T.Group) {
           outgoingLight*=1.+(grain*.13+satin*.16-.145)*detail;
           vec3 sheen=vec3(.48,.72,1.)*sky+edge*band*.86;
           float rim=pow(grazing,3.3)*smoothstep(-.45,.9,normal.y+normal.x*.72);
-          outgoingLight+=sheen*polish*(.015+.20*grazing*grazing)+edge*rim*.60;
+          vec3 coat=material.specularColor+(1.-material.specularColor)*pow(grazing,5.);
+          outgoingLight+=sheen*polish*(.019+.25*coat)+edge*rim*.56;
+          outgoingLight+=vec3(1.,.58,.22)*edgeBoost*(.046+1.54*pow(grazing,2.65));
           outgoingLight*=mix(.51,1.,smoothstep(-.05,.83,altitude));
-          outgoingLight+=vec3(1.,.26,.08)*injury*(.08+.59*grazing);
+          outgoingLight+=vec3(1.,.29,.11)*injury*(.022+.45*pow(grazing,3.));
         #endif
         if(burn>0.){
           // The leading edge of the disintegration breaks into gold chips.
@@ -80,12 +100,12 @@ export function lightArmor(root: T.Group) {
         }
         #include <opaque_fragment>
       `,
-        );
+          );
     };
     surfaces.set(m, material);
     o.material = material;
   });
-  return { damage, burn, edge, flares };
+  return { damage, burn, edge, edgeBoost, flares };
 }
 
 // Project a tapered umbra along each moving limb. A single instanced draw

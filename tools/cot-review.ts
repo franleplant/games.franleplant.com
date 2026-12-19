@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Object3D, Vector3 } from "three";
 import type { Fight } from "../games/chain-of-thought/combat.ts";
+import type { Model } from "../games/chain-of-thought/models.ts";
 import type { View } from "../games/chain-of-thought/view.ts";
 
 const args = process.argv.slice(2);
@@ -49,6 +50,7 @@ const bundle = await build({
     ".webp": "dataurl",
     ".jpg": "dataurl",
     ".mp3": "base64",
+    ".wasm": "binary",
   },
   plugins: [
     {
@@ -60,7 +62,7 @@ const bundle = await build({
             loader: "ts",
             contents:
               readFileSync(path, "utf8") +
-              "\nwindow.observe = () => ({f,view})",
+              '\nimport {Box3, Line3, Ray} from "three"; window.observe = () => ({f,view, Box3, Line3, Ray})',
           }),
         );
       },
@@ -77,7 +79,10 @@ writeFileSync(entry, html);
 
 declare global {
   interface Window {
-    observe(): { f: Fight; view: View };
+    observe(): { f: Fight; view: View } & Pick<
+      typeof import("three"),
+      "Box3" | "Line3" | "Ray"
+    >;
     stepDuel(): void;
     runDuel: ReturnType<typeof startDuel>;
   }
@@ -86,6 +91,9 @@ function clock() {
   let seed = 1234,
     id = 0,
     now = 0;
+  // The game also reads performance.now() when entering a duel. Using
+  // wall time for that one frame changes the outcome of later parries.
+  performance.now = () => now;
   Math.random = () =>
     (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   const queued = new Map<number, FrameRequestCallback>();
@@ -99,7 +107,6 @@ function clock() {
   window.stepDuel = () => {
     const calls = [...queued.values()];
     queued.clear();
-    if (!now) now = performance.now();
     now += 1000 / 60;
     for (const cb of calls) cb(now);
   };
@@ -108,7 +115,7 @@ function clock() {
 function startDuel({ boss, delay }: { boss: string; delay: number }) {
   document.getElementById("duel")!.click();
   document.getElementById(boss)!.click();
-  const { f, view: v } = window.observe();
+  const { f, view: v, Box3, Line3, Ray } = window.observe();
   v.opening = 1;
   document.getElementById("hud")!.hidden = false;
   document.getElementById("pause")!.hidden = false;
@@ -119,9 +126,10 @@ function startDuel({ boss, delay }: { boss: string; delay: number }) {
     camera.updateMatrixWorld();
   };
   let effects: string[] = [];
-  v.emit = (e) => {
-    effects.push(e.kind);
-    emit(e);
+  v.emit = (e, binding) => {
+    if (!binding || (e.kind !== "clash" && e.kind !== "parry"))
+      effects.push(e.kind);
+    emit(e, binding);
   };
 
   // Dispatch real controls. React to gold and red after 183 ms or 300 ms.
@@ -188,11 +196,106 @@ function startDuel({ boss, delay }: { boss: string; delay: number }) {
     return [x, z].map(Math.round);
   };
   const floor = v.aim.clone().set(0, 0, 0);
+  // Use the rendered joints, including procedural offsets and hitstop poses.
+  // Shoulder and wrist steps exclude the entire actor's translation and yaw.
+  const orientation = (node: Object3D) =>
+    node.getWorldQuaternion(node.quaternion.clone());
+  const ground = (node: Object3D) => new Box3().setFromObject(node, true).min.y;
+  const snapshot = (rig: Model) => ({
+    root: orientation(rig.root.parent!),
+    body: orientation(rig.body),
+    origin: position(rig.root),
+    wrists: rig.arms.map((a) => rig.root.worldToLocal(position(a.hand))),
+    shoulders: rig.arms.map((a) => rig.root.worldToLocal(position(a.arm))),
+    feet: rig.legs.map(({ foot }) => ({
+      sole: foot.localToWorld(floor.clone().set(0, -0.118, 0.064)),
+      height: ground(foot),
+    })),
+  });
+  const previous = new WeakMap<Model, ReturnType<typeof snapshot>>();
+  const fixed = (n: number) => +n.toFixed(4);
+  const degrees = 180 / Math.PI;
+  function motion(rig: Model) {
+    const prev = previous.get(rig),
+      now = snapshot(rig);
+    previous.set(rig, now);
+    if (!prev) return;
+    const limb = (key: "wrists" | "shoulders") =>
+      fixed(Math.max(...now[key].map((p, i) => p.distanceTo(prev[key][i]))));
+    // Conservative support slip proxy. Ignore fast travel, airborne feet
+    // and the stepping foot if the other boot stays planted.
+    const slips = now.feet.flatMap(({ sole, height }, i) => {
+      const old = prev.feet[i];
+      return Math.max(height, old.height) < 0.025
+        ? [Math.hypot(sole.x - old.sole.x, sole.z - old.sole.z)]
+        : [];
+    });
+    return {
+      turn: fixed(now.root.angleTo(prev.root) * degrees),
+      spine: fixed(now.body.angleTo(prev.body) * degrees),
+      shoulder: limb("shoulders"),
+      wrist: limb("wrists"),
+      floor: fixed(Math.min(...now.feet.map((a) => a.height))),
+      slip:
+        slips.length && now.origin.distanceTo(prev.origin) < 0.06
+          ? fixed(Math.min(...slips))
+          : undefined,
+    };
+  }
+
+  // Distance between finite straight blade centerlines. Clamp the ray
+  // at the tip so crossing the extension never counts as a successful bind.
+  function contact(hero: Model, rival: Model) {
+    const hilt = position(hero.hilt),
+      tip = position(hero.tip);
+    const edge = new Ray(hilt, tip.clone().sub(hilt).normalize());
+    const closest = hilt.clone();
+    function gap(a: Vector3, b: Vector3) {
+      const sq = edge.distanceSqToSegment(a, b, closest);
+      return closest.distanceToSquared(hilt) <= tip.distanceToSquared(hilt)
+        ? Math.sqrt(sq)
+        : new Line3(a, b)
+            .closestPointToPoint(tip, true, closest)
+            .distanceTo(tip);
+    }
+    return {
+      bind: f.clash
+        ? fixed(
+            Math.min(
+              ...rival.arms.map(({ hand }) =>
+                gap(
+                  hand.localToWorld(rival.hilt.position.clone()),
+                  hand.localToWorld(rival.tip.position.clone()),
+                ),
+              ),
+            ),
+          )
+        : undefined,
+      // A skeleton clearance for inspecting near misses, not mesh collision.
+      clearance: fixed(
+        Math.min(
+          gap(position(rival.hips), position(rival.head)),
+          ...rival.legs.flatMap(({ thigh, knee, foot }) => [
+            gap(position(thigh), position(knee)),
+            gap(position(knee), position(foot)),
+          ]),
+        ),
+      ),
+    };
+  }
+  let muzzle: Vector3 | undefined,
+    hp: number | undefined,
+    lastCut = 0;
   function sample() {
     const target = f.storm?.head || f.boss || f.rival;
     const actor = target && v.actors.get(target.id);
     const dragon = v.dragon as unknown as
-      | { skull: Object3D; jaw: Object3D }
+      | {
+          skull: Object3D;
+          jaw: Object3D;
+          muzzle: Vector3;
+          limbs: { wrist: Object3D }[];
+        }
       | undefined;
     const head = dragon?.skull ?? actor?.rig.head;
     const hero = v.hero.rig;
@@ -210,8 +313,30 @@ function startDuel({ boss, delay }: { boss: string; delay: number }) {
             return a.addScaledVector(edge, t).distanceTo(center);
           })
         : [];
+    const strike =
+      f.lastCut !== lastCut && hp !== undefined && target && target.hp < hp;
+    hp = target?.hp;
+    lastCut = f.lastCut;
+    const bite =
+      dragon && target?.hp
+        ? {
+            travel: muzzle && fixed(dragon.muzzle.distanceTo(muzzle)),
+            floor: fixed(
+              Math.min(
+                ground(dragon.jaw),
+                ...dragon.limbs.map((l) => ground(l.wrist)),
+              ),
+            ),
+          }
+        : undefined;
+    muzzle = dragon?.muzzle.clone();
     return {
       frame,
+      player: motion(hero),
+      rival: actor && motion(actor.rig),
+      bite,
+      strike: !!strike,
+      ...(actor && contact(hero, actor.rig)),
       life: f.run.life,
       hp: target?.hp,
       result: f.result,
@@ -301,6 +426,78 @@ function report(frames: Frame[]) {
       const d = a.yaw! - b.yaw!;
       return (Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180) / Math.PI;
     }),
+  );
+  // Thresholds select frames for visual inspection, not pass/fail criteria.
+  // Distances are world units, angles are degrees per 60 Hz sample.
+  function inspect(
+    name: string,
+    read: (r: Frame) => number | undefined,
+    limit: number,
+  ) {
+    const samples = frames
+      .flatMap((r) => {
+        const value = read(r);
+        return value === undefined ? [] : [{ frame: r.frame, value }];
+      })
+      .sort((a, b) => b.value - a.value);
+    if (!samples.length) return;
+    const worst = samples[0];
+    console.log(
+      name,
+      "p95",
+      samples[Math.floor(samples.length * 0.05)].value,
+      "worst",
+      worst.value,
+      "@",
+      worst.frame,
+      "over",
+      limit,
+      samples.filter((s) => s.value > limit).length + "/" + samples.length,
+    );
+  }
+  const penetration = (height?: number) =>
+    height === undefined ? undefined : Math.max(0, -height);
+  for (const actor of ["player", "rival"] as const) {
+    for (const [key, limit] of [
+      ["turn", 45],
+      ["spine", 45],
+      ["wrist", 0.5],
+      ["shoulder", 0.25],
+      ["slip", 0.04],
+    ] as const)
+      inspect(actor + " " + key, (r) => r[actor]?.[key], limit);
+    inspect(
+      actor + " boot penetration",
+      (r) => penetration(r[actor]?.floor),
+      0.03,
+    );
+  }
+  inspect("muzzle travel", (r) => r.bite?.travel, 0.5);
+  inspect("jaw or paw penetration", (r) => penetration(r.bite?.floor), 0.03);
+  // A bind ramps in and out. Score its closest frame, not the start pose.
+  inspect(
+    "blade bind gap",
+    (r) => {
+      if (r.bind === undefined || frames[r.frame - 2]?.bind !== undefined)
+        return;
+      let gap = r.bind;
+      for (let i = r.frame; frames[i]?.bind !== undefined; i++)
+        gap = Math.min(gap, frames[i].bind!);
+      return gap;
+    },
+    0.07,
+  );
+  inspect(
+    "hit to body axis",
+    (r) => {
+      if (!r.strike || r.clearance === undefined) return;
+      return Math.min(
+        ...frames
+          .slice(Math.max(0, r.frame - 4), r.frame + 3)
+          .map((o) => o.clearance ?? Infinity),
+      );
+    },
+    0.5,
   );
   for (const [i, r] of frames.entries()) {
     const previous = frames[i - 1];

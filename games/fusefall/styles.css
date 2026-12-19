@@ -1211,3 +1211,236 @@ input {
     animation: none;
   }
 }
+
+/* Star Rush */
+#rush {
+  --lip: #3f226c;
+  border-color: #e6bcff;
+  background: linear-gradient(#9461cd, #50308b);
+  text-shadow: 0 2px #3d205a;
+}
+#rush svg,
+.course-time svg,
+.rush-result .lit,
+#collected .lit {
+  color: var(--sun);
+  filter: drop-shadow(0 2px 0 #8e4216);
+}
+dialog:has(.courses) {
+  width: min(94vw, 550px);
+}
+.courses {
+  display: grid;
+  gap: 14px;
+}
+.course0 {
+  --preview: url("./rush-0.jpg");
+  --sky: #115d64;
+  --edge: #8debdc;
+}
+.course1 {
+  --preview: url("./rush-1.jpg");
+  --sky: #6c353b;
+  --edge: #ffbc7c;
+}
+.course2 {
+  --preview: url("./rush-2.jpg");
+  --sky: #392865;
+  --edge: #c3b6ff;
+}
+.courses .course {
+  border-radius: 21px;
+  display: grid;
+  align-content: center;
+  align-items: center;
+  justify-content: start;
+  text-align: left;
+  padding: 8px 20px;
+  background:
+    linear-gradient(90deg, var(--sky) max(40%, 100% - 192px), transparent max(70%, 100% - 123px)),
+    var(--preview) right center / auto 100% no-repeat,
+    var(--sky);
+  border: 2px solid var(--edge);
+  color: var(--paper);
+  width: 100%;
+  min-height: clamp(88px, 13dvh, 116px);
+  gap: 3px;
+  box-shadow:
+    inset 0 2px 0 #ffffff38,
+    0 4px 0 #031528;
+  margin: 0;
+  font: 700 16px Barlow;
+  letter-spacing: normal;
+  text-shadow: 0 2px 3px #021522a8;
+}
+.course strong {
+  font: 400 clamp(23px, 5.7vw, 31px) / 1 Changa;
+}
+.course-meta {
+  font: 900 13px Barlow;
+  letter-spacing: 0.1em;
+  color: var(--edge);
+}
+.course-time,
+.rush-result,
+#collected {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.course-time {
+  gap: 7px;
+  justify-content: flex-start;
+}
+.course-time svg {
+  font-size: 14px;
+}
+.ghost-switch i {
+  width: 38px;
+  padding: 3px;
+  border-radius: 16px;
+  background: #45647b;
+}
+.ghost-switch i:after {
+  content: "";
+  display: block;
+  background: #c0e7ef;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+}
+.ghost-switch[aria-pressed="true"] i {
+  background: var(--mint);
+}
+.ghost-switch[aria-pressed="true"] i:after {
+  margin-left: auto;
+  background: var(--ink);
+}
+.rush-stars {
+  min-width: 156px;
+  gap: 2px;
+}
+.rush-best {
+  color: var(--sun);
+  min-width: 114px;
+}
+#collected,
+.rush-result {
+  color: #47657a;
+  font-size: 19px;
+  gap: 4px;
+}
+#collected b,
+.rush-result b {
+  display: inline-flex;
+}
+#collected b:not(.lit),
+.rush-result b:not(.lit) {
+  --star-shine: currentColor;
+}
+.rush-result {
+  margin: 18px 0;
+  font-size: clamp(24px, 6vw, 38px);
+  gap: 8px;
+}
+.run-time {
+  font: 400 45px/1 Changa;
+  color: var(--mint);
+}
+@media (max-width: 759px), (max-height: 500px) {
+  .clock.rush-best {
+    min-width: 74px;
+  }
+  .clock.rush-stars {
+    min-width: 102px;
+  }
+  #collected {
+    font-size: 12px;
+    gap: 2px;
+  }
+}
+@media (max-width: 420px) {
+  .courses .course {
+    padding-left: 13px;
+    font-size: 14px;
+  }
+}
+@media (max-aspect-ratio: 11/10) {
+  #menu {
+    margin-bottom: max(3.8dvh, env(safe-area-inset-bottom));
+  }
+  .actions {
+    gap: clamp(11px, 1.7dvh, 16px);
+  }
+  .actions button {
+    min-height: clamp(44px, 6.8dvh, 74px);
+    padding: 8px;
+  }
+  #subtitle {
+    margin: 0.9em auto 1.35em;
+  }
+  .links {
+    margin-top: 2.1dvh;
+  }
+}
+@media (max-height: 560px) and (min-aspect-ratio: 11/10) {
+  #menu {
+    width: min(42vw, 66dvh);
+    transform: translateY(6dvh);
+  }
+  #subtitle {
+    margin: 0.6em auto 0.8em;
+    gap: 0.6em;
+    letter-spacing: 0.14em;
+    white-space: nowrap;
+  }
+  .actions {
+    width: 92%;
+    gap: 8px;
+  }
+  .actions button {
+    min-height: clamp(32px, 10dvh, 45px);
+    padding: 4px;
+  }
+  .links {
+    margin-top: 8px;
+  }
+}
+@media (max-height: 530px) and (orientation: landscape) {
+  dialog:has(.courses) {
+    width: min(93vw, 740px);
+    padding: 11px 16px;
+  }
+  .courses {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .courses .course {
+    background:
+      linear-gradient(0deg, var(--sky) 0 42%, transparent 77%),
+      var(--preview) 72% 0 / auto 65% no-repeat,
+      var(--sky);
+    align-content: end;
+    justify-content: center;
+    justify-items: center;
+    padding: 6px;
+    min-height: clamp(138px, 45dvh, 191px);
+    font-size: 14px;
+  }
+  .course strong {
+    font-size: clamp(17px, 3.4vw, 24px);
+  }
+  .course-meta {
+    font-size: 11px;
+  }
+  dialog .ghost-switch.plain {
+    margin-top: 3px;
+  }
+  .rush-result {
+    font-size: 20px;
+    margin: 5px 0;
+  }
+  .run-time {
+    font-size: 31px;
+  }
+}

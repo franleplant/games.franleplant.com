@@ -31,8 +31,8 @@ console.log(
   `Per room: ${memory.buffer.byteLength} B initial Wasm linear memory, ${rooms[0].game.snapshot().byteLength} B snapshot`,
 );
 
-// Run the same two-step packet and frame read as the room server, as fast
-// as possible on one thread. Alternate bombing the two exits, then retreat.
+// Run two-step packets on one thread. As in a room, the server can check
+// the winner without extracting a frame. Read the exact tick on knockout.
 const routes = [
   [RIGHT, LEFT, DOWN, UP],
   [LEFT, RIGHT, UP, DOWN],
@@ -71,10 +71,11 @@ function run(mask: number, batches: number) {
         if (mask & (1 << i)) continue;
         packet[i + 1] = scriptedInput(tick, i, index);
       }
-      const frame = advance(game, packet);
-      steps += frame.tick - tick;
-      room.tick = frame.tick;
-      if (frame.winner !== -2) {
+      if (advance(game, packet) === -2) {
+        steps += 2;
+        room.tick += 2;
+      } else {
+        steps += game.read().tick - tick;
         finished++;
         game.reset(seed++, mask, 1);
         room.tick = 0;

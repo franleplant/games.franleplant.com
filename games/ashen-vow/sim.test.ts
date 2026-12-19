@@ -5,7 +5,9 @@ import { simulate } from "./balance.ts";
 import {
   battle,
   canCast,
+  canFox,
   canTarget,
+  foxWindow,
   fps,
   fx,
   gate,
@@ -98,6 +100,126 @@ test("Bolt doubles on its primary target and chains to the rest of a drenched pa
     assert.ok(Math.abs(amount - expected) <= Math.ceil(expected * 0.05));
   }
 });
+test("a soaked Bolt offers one free fox that strikes on contact and resumes mid-flight", () => {
+  const game = create();
+  game.advance(7);
+  assert.equal(canFox(game.read()), false);
+  assert.equal(game.read().foxForm, -1);
+  game.reset(1);
+  game.advance(1);
+  game.advance(2);
+  const window = game.read();
+  assert.equal(window.foxTicks, foxWindow);
+  assert.equal(window.foxSlot, 2);
+  assert.equal(canCast(window, 2), false);
+  assert.equal(canCast(window, 7), true);
+  assert.equal(canFox(window), true);
+  // Let the next pack close, then release.
+  for (let i = 0; i < 32; i++) game.advance();
+  const before = game.read();
+  game.advance(7);
+  const launch = game.read();
+  assert.equal(launch.foxSlot, -1);
+  assert.equal(launch.foxTicks, 0);
+  assert.equal(launch.foxCombo, 1);
+  assert.equal(launch.foxForm, 2);
+  assert.equal(launch.foxTails, 1);
+  assert.equal(launch.foxAge, 0);
+  assert.equal(launch.cooldown[2], before.cooldown[2] - 1);
+  assert.deepEqual(launch.effects, [
+    { kind: fx.fox, target: 0, id: 0, damage: 2, x: 1 },
+  ]);
+  const hit = new Set<number>();
+  const copy = create();
+  for (let age = 1; age <= 18; age++) {
+    game.advance(age === 1 ? 7 : -1);
+    const s = game.read();
+    if (age === 10) assert.ok(copy.restore(game.save()));
+    if (age > 10) copy.advance();
+    if (age >= 10) assert.deepEqual(copy.read(), s);
+    assert.ok(!s.effects.some((e) => e.kind === fx.fox));
+    for (const e of s.effects.filter((e) => e.kind === fx.fang)) {
+      assert.ok(e.x <= ((age - 4) * 700) / 13);
+      assert.ok(!hit.has(e.id));
+      hit.add(e.id);
+    }
+  }
+  assert.equal(hit.size, 4);
+  assert.equal(game.read().foxForm, -1);
+  assert.equal(game.read().foxTails, 0);
+});
+
+test("three defenses call Nine Tails, a missed window resets the streak", () => {
+  const game = create();
+  game.advance(1);
+  game.advance(2);
+  game.advance(7);
+  formation(game, move.howl, 8);
+  game.advance(0);
+  assert.equal(game.read().foxSlot, 0);
+  const second = game.save();
+  const active = until(game, (s) => s.foxTicks === 1);
+  assert.equal(active.foxCombo, 1);
+  game.advance();
+  assert.equal(game.read().foxCombo, 0);
+  assert.ok(!canFox(game.read()));
+  assert.ok(game.restore(second));
+  game.advance(7);
+  assert.equal(game.read().foxCombo, 2);
+  formation(game, move.wall, 33);
+  game.advance(1);
+  assert.equal(game.read().foxSlot, 1);
+  until(game, (s) => s.foxTicks === 1);
+  game.advance(7);
+  const third = game.read();
+  assert.equal(third.foxTails, 9);
+  assert.equal(third.foxCombo, 0);
+  assert.equal(third.foxForm, 1);
+  assert.ok(third.effects.some((e) => e.kind === fx.fox && e.x === 9));
+});
+
+test("v5 core skills and upgrade choices replay exactly into a v6 journal", () => {
+  const g = create(26);
+  g.advance(1);
+  g.advance(2);
+  until(g, (s) => s.bank === 1);
+  g.choose(2);
+  g.advance(3);
+  const saved = g.save();
+  const old = {
+    ...saved,
+    version: 5 as const,
+    actions: saved.actions.map(
+      (n) => 10 * Math.floor(n / 11) + (n % 11) - Number(n % 11 >= 8),
+    ),
+  };
+  const copy = create();
+  assert.ok(copy.restore(old));
+  assert.deepEqual(copy.save(), saved);
+  assert.deepEqual(copy.read(), g.read());
+});
+
+test("Wild Hunt refunds Dash immediately and leaves the button free", () => {
+  // Isolate the rule on a known leaping formation.
+  const g = create();
+  formation(g, move.howl, 8);
+  const engine = new WebAssembly.Instance(new WebAssembly.Module(bytes))
+    .exports as unknown as {
+    memory: WebAssembly.Memory;
+    reset(seed: number, talents: number): number;
+    step(skill: number): void;
+  };
+  const header = new Int32Array(engine.memory.buffer, engine.reset(1, 0), 48);
+  for (let i = 0; i < g.read().tick; i++) engine.step(-1);
+  header[36] = 4;
+  engine.step(0);
+  assert.equal(header[15], 0);
+  assert.equal(header[42], -1);
+  assert.equal(header[43], 0);
+  engine.step(0);
+  assert.equal(header[15], 150);
+});
+
 test("a charged Bolt breaks one exposed seal and forces a new stance, never a whole boss", () => {
   const game = create();
   const start = until(game, (s) =>
@@ -174,6 +296,12 @@ test("Bloom reflects an advancing flame wave and protects its caster", () => {
     fps,
   );
   assert.ok(reflected.hp >= before.hp);
+  assert.equal(reflected.foxSlot, 3);
+  game.advance(7);
+  const guard = game.read();
+  assert.equal(guard.foxForm, 3);
+  assert.equal(guard.shield, Math.min(60, reflected.shield + 11));
+  assert.equal(guard.cooldown[3], reflected.cooldown[3] - 1);
 });
 test("Bloom heals and guards against an incoming hit", () => {
   const game = create();
@@ -654,6 +782,18 @@ test("the seeded nine-keeper deck, layered rules and all three powers sustain lo
   }
 });
 
+test("timed spirit calls reward all four counters without defeating late pressure", () => {
+  const hunter = simulate(27, "hunter", 4 * 60 * 60);
+  const mash = simulate(27, "mash", 4 * 60 * 60);
+  assert.ok(hunter.firstFox < 3);
+  assert.ok(hunter.foxes.every((n) => n > 0));
+  assert.ok(hunter.nineTails > 0);
+  assert.ok(hunter.fangHits > hunter.nineTails);
+  assert.ok(!hunter.alive);
+  assert.ok(hunter.gates > mash.gates && hunter.gates >= 46);
+  assert.ok(hunter.peak <= 0.48);
+});
+
 test("formerly runaway expert routes end naturally within the replay window", () => {
   for (const seed of [20, 51, 69]) {
     const run = simulate(seed, "expert", 4 * 60 * 60);
@@ -669,7 +809,10 @@ test("oversized or invalid journals fail before replacing a live run", () => {
   const live = game.save();
   const ticks = 24 * 60 * 60 * fps;
   assert.equal(game.restore({ ...live, ticks: ticks + 1 }), false);
-  assert.equal(game.restore({ ...live, ticks, actions: [ticks * 10] }), false);
+  for (const version of [5, 6] as const) {
+    const actions = [ticks * (version === 5 ? 10 : 11)];
+    assert.equal(game.restore({ ...live, version, ticks, actions }), false);
+  }
   assert.equal(game.restore({ ...live, ticks, actions: [1, 2] }), false);
   assert.deepEqual(game.save(), live);
 });

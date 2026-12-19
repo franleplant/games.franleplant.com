@@ -13,6 +13,31 @@ Tap or click a skill, or press its number. **P** or **Escape** pauses and resume
 | 3 | Bolt | 9s | Strike the foe with the most health in range and every soaked target. A soaked primary target takes double damage. |
 | 4 | Bloom | 13s | Restore 40% of maximum health, block hits and reflect projectiles for two seconds. |
 
+## Gate Trials
+
+Choose **Gate Trials** on the title screen to duel any of the nine keepers immediately. Tap a portrait or use the arrow keys, then press **Fight** or **Enter**. Every attempt starts with a fixed character for that gate and a full signature meter. Road upgrades and skill tree bonuses stay on the road.
+
+The timer starts when the keeper enters and stops at the final blow. Break three seals for **bronze**. Beat or match the displayed time or finish without taking damage for **silver**. Do both for **gold**. A blocked hit keeps your clean streak. Healing does not erase a hit.
+
+Choose **Retry** for the same duel or **Choose keeper** for a different one. The gallery saves your best medal and fastest time separately in this browser. Trials award no Mastery XP and create no road checkpoint. Reloading ends the attempt.
+
+## Call the Fox Spirit
+
+Try **Tide** then **Bolt** against the opening pack. As the next group arrives, tap whichever skill shows **Fox Spirit**. You have up to **2.5 seconds**. This free follow-up leaves the original cooldown running. Each enemy takes one hit as the fox reaches it.
+
+| Glowing skill | How to earn it | Spirit effect |
+| --- | --- | --- |
+| Dash | Dodge at the last instant or scatter the wolves or ritual with Dash. | Damage grows with the number of enemies nearby at launch, up to five. |
+| Tide | Parry a strike or scatter the shield wall. | Soak enemies for at least three seconds. Interrupt individual soaked attackers, except keepers. |
+| Bolt | Hit a soaked individual or scatter Crossfire or Lantern barrage with Bolt. | Deal double damage to soaked targets. |
+| Bloom | Reflect a projectile or turn back Lantern barrage. | Add up to 0.4 seconds to your shield. |
+
+One skill can glow at a time. Wait for the fox to finish crossing before earning another. Each shield can earn one call. A fully recharged button always casts its original skill. A perfect dodge under Wild Hunt restores Dash immediately, so that dodge skips the fox.
+
+Answer **three calls in a row** for **Nine Tails**. That fox hits twice as hard, ignores armor on ordinary enemies and adds 5 signature charge if the meter is filling. Nine Tails with Tide can also interrupt dry individual attackers. A missed window resets the chain. An instant cooldown refund preserves it. The first nine ranks each of Honed steel, Spirit arts and Foxfire strengthen every call.
+
+From road **46**, Nine Tails draws a pursuer after it passes. Dash draws a knight, Tide an archer, Bolt a wolf and Bloom a witch. From **73**, a second pursuer can follow. The last stretch before the gate and the keeper’s defeat stay clear.
+
 ## Spend one charge on a signature
 
 All three signatures share a meter. At **100%**, tap one of the three signature buttons or press **5**, **6** or **7**. Core skills stay available while the power is active. Charge starts building again when it ends.
@@ -73,7 +98,7 @@ Twin Mask also chooses an attack from your last core skill. Dash leads to Rush, 
 
 ## After gate nine
 
-Maple Pass, Lantern Ford and Snow Keep cycle every three roads. From gate **10**, each set of nine gates shuffles all nine keepers. Openers rotate and the right counter depends on the move. Follow the ×2 prompt even when you recognize the keeper.
+Maple Pass, Lantern Ford and Snow Keep each have two routes. Roads **7–9** ascend Rime Peak, cross Mirror Lake and enter the caldera at Sunfall. From gate **10**, each set of nine gates shuffles all nine keepers. Openers rotate and the right counter depends on the move. Follow the ×2 prompt even when you recognize the keeper.
 
 One rule applies from gate **10** and two apply from **37**. Pause to check the current rules.
 
@@ -101,7 +126,7 @@ Honed steel, Spirit arts and Foxfire each reach rank 100. Once fewer than three 
 
 WebGL 2 renders the hero, enemies and keepers as live 3D models over the painted scenery. Browsers without WebGL 2 use the 2D sprite renderer with the same combat rules.
 
-Reload in the same browser to resume at a paused checkpoint. **Journal version 5** adds the three signature inputs and changes how upgrade choices are recorded. Runs saved in version 4 or earlier cannot resume. Mastery, talent choices and best distance carry over in separate saves. Clearing site data removes local progress.
+Reload in the same browser to resume at a paused checkpoint. **Journal version 6** records Fox Spirit calls separately from regular casts. Version 5 runs resume and convert to version 6 at the next save. Runs saved in version 4 or earlier cannot resume. Mastery, talent choices and best distance carry over in separate saves. Clearing site data removes local progress.
 
 Checkpoint replay supports up to 24 hours of active game time in one run. Time spent paused doesn’t count.
 
@@ -117,7 +142,7 @@ npm run build
 npm run serve
 ```
 
-The balance command accepts a seed count and a time limit in minutes, defaulting to 24 and 60. It compares 12 play styles. Use `idle`, `auto` and `casual` for low-input play. Compare `spam`, `timed` and `trained` to isolate timing and talents. Compare `optimized` and `pair` to test all four skills against Dash and Bloom alone. The `patient` and `counters` policies read enemy warnings. The `signature` and `expert` policies spend shared charge on top of the counters and optimized strategies.
+The balance command accepts a seed count and a time limit in minutes, defaulting to 24 and 60. It compares 14 play styles. Use `idle`, `auto` and `casual` for low-input play. Compare `spam`, `timed` and `trained` to isolate timing and talents. Compare `optimized` and `pair` to test all four skills against Dash and Bloom alone. The `patient` and `counters` policies read enemy warnings. The `signature` and `expert` policies spend shared charge on top of the counters and optimized strategies. Compare `hunter` with `expert` for timed spirit calls and `mash` with `spam` for immediate follow-ups.
 
 Rust advances combat at 30 ticks per second. TypeScript handles controls, rendering, audio and saves. The renderer shares target contact times with Web Audio. Checkpoints replay the seed, starting talents and input journal up to the saved tick. Bump the journal version in `sim.ts` whenever rule changes invalidate replays.
 

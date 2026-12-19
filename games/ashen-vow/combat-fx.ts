@@ -1,3 +1,4 @@
+import type { keeperSprites } from "./keeper-cels.ts";
 import { fx, move, type Enemy, type Effect } from "./sim.ts";
 
 const { sin, cos, max, min, PI } = Math;
@@ -9,6 +10,22 @@ export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 // a visible approach. Remaining runs from one at release to zero at impact.
 export function fireWaveEdge(caster: number, remaining: number) {
   return mix(0.078, max(1.81, caster - 0.84), remaining ** 0.76);
+}
+
+// Both the brass clock and the arrows on the ground follow simulation
+// time. A feint changes to an actual lunge at the final half second.
+export function warningPhase(
+  e: Pick<Enemy, "move" | "windup" | "tell">,
+  fraction: number,
+) {
+  const left = max(0, e.tell - fraction);
+  const progress = clamp(1 - left / max(1, e.windup));
+  return {
+    progress,
+    urgent: left <= min(15, e.windup * 0.4),
+    feint: e.move === move.feint && left > 15,
+    closing: clamp(1 - left / 15),
+  };
 }
 
 export const jade = "#46ffac",
@@ -45,6 +62,7 @@ export const colors = [
 // Combat art uses a stage coordinate system with the hero's feet at the
 // origin. One unit is the height of the standing swordsman on this device.
 export type Pose = {
+  keeperCel?: number;
   depth?: number;
   sprite: number;
   frame: number;
@@ -171,6 +189,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     soul: Sprite,
     cinders: Sprite[],
     skeletal = false,
+    keeper?: ReturnType<typeof keeperSprites>,
   ) {
     const p = m.pose!;
     const boss = m.target === -6;
@@ -183,7 +202,8 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       c.save();
       c.translate(mix(lead.x, p.x, progress), mix(lead.y, p.y, progress));
       c.rotate(mix(lead.angle, p.angle, progress));
-      draw(foes![p.sprite][p.frame], 0, 0, p.size, p.anchor);
+      if (boss) keeper!(m.keeper ?? 0, p.keeperCel ?? 0, 0, 0, p.size);
+      else draw(foes![p.sprite][p.frame], 0, 0, p.size, p.anchor);
       c.restore();
       return;
     }
@@ -196,12 +216,19 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const { sprite } = p;
     const fallen = f > 0.052;
     const frame = fallen ? 2 : p.frame;
-    const size = fallen
-      ? [0.73, 0.77, 0.53, boss ? 1.18 : 0.94, boss ? 1.38 : 0.88, 1.13][sprite]
-      : p.size;
+    const size =
+      fallen && (skeletal || !boss)
+        ? [0.73, 0.77, 0.53, boss ? 1.18 : 0.94, boss ? 1.38 : 0.88, 1.13][
+            sprite
+          ]
+        : p.size;
     const anchor = fallen
       ? [0.5, 0.46, 0.5, 0.55, 0.47, 0.47][sprite]
       : p.anchor;
+    function piece(flash = false) {
+      if (boss) keeper!(m.keeper ?? 0, p.keeperCel ?? 0, 0, 0.5, 1, flash, f);
+      else draw((flash ? flashes! : foes!)[sprite][frame], 0, 0.5, 1, anchor);
+    }
 
     // Pin the defeated body for a beat, then carry its momentum into a
     // knockback arc or collapse before the silhouette scatters into cinders.
@@ -269,9 +296,9 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         if (shatter && !reduced)
           draw(cinders[4], 0.09, 0.47, 1 + shatter * 0.92);
       } else if (!shatter || reduced) {
-        draw(foes![sprite][frame], 0, 0.5, 1, anchor);
+        piece();
         c.globalAlpha = a * (0.045 + 0.87 * clamp(1 - f * 13));
-        draw(flashes![sprite][frame], 0, 0.5, 1, anchor);
+        piece(true);
       } else {
         for (const shard of fragments) {
           const drift = shatter * (0.715 + sin(m.id + shard.x * 73) * 0.32);
@@ -283,7 +310,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
           c.rotate(shard.y * shatter * 1.93);
           c.scale(a, a);
           c.clip(shard.path);
-          draw(foes![sprite][frame], 0, 0.5, 1, anchor);
+          piece();
           // Ember edges trace the moving fracture before it burns away.
           c.strokeStyle = color;
           c.lineWidth = 0.009;
@@ -337,37 +364,200 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       m.damage < 0 || m.target === -6 || k === fx.riposte || k === fx.reflect;
     const color =
       k === fx.hit && !m.damage ? jade : colors[m.cause ?? k] || gold;
-    const count = reduced ? 0 : m.target === -6 ? 28 : heavy ? 14 : 7;
+    const rout = k === fx.rout;
+    const count = reduced ? 0 : m.target === -6 ? 15 : heavy || rout ? 11 : 6;
     c.save();
     c.translate(x, y);
-    c.globalAlpha = clamp(1 - f * f);
-    if (f < 0.46) {
-      glow(0, 0, (heavy ? 0.47 : 0.28) * (1 - f * 1.2), color);
-      star(
-        0,
-        0,
-        (heavy ? 0.49 : 0.223) * (1 - f * 2),
-        "#fffcec",
-        (m.id % 3) - 0.71,
-      );
+    const kick = heavy || rout;
+    const axis =
+      k === fx.hit
+        ? -2.63
+        : k === fx.bolt
+          ? -1.39
+          : k === fx.tide || k === fx.parry
+            ? -0.91
+            : -0.34 + 0.38 * sin(m.id * 19.7);
+    if (f < 0.44) {
+      const flash = 1 - f / 0.44;
+      c.globalAlpha = flash;
+      glow(0, 0, (kick ? 0.51 : 0.28) * (0.59 + flash * 0.41), color);
+      star(0, 0, (kick ? 0.47 : 0.23) * flash, "#fffcec", axis);
+      if (kick && !reduced) {
+        c.save();
+        c.rotate(axis);
+        const stretch = (rout ? 0.89 : 0.67) * (0.6 + ease(f * 8));
+        c.globalCompositeOperation = "lighter";
+        ellipse(0.14, 0, stretch, 0.063 * flash, color);
+        ellipse(0.14, 0, stretch * 0.82, 0.017 * flash, "#fffbd6");
+        c.restore();
+      }
     }
-    if ((heavy || k === fx.parry) && !reduced)
-      ring(0, 0, 0.58 * ease(f), color, 0.056 * (1 - f));
+    // Thin directional splinters streak away from the blade. Only the
+    // largest sparks keep a hot spoke at their core as the trail cools.
+    const front = ease(f);
+    c.globalAlpha = 1 - f * f;
     for (let i = 0; i < count; i++) {
-      const angle = i * 2.4 + m.id;
-      const v = (1 + 0.41 * sin(i * 108)) * (heavy ? 1 : 0.65) * ease(f);
-      const px = v * cos(angle),
-        py = v * sin(angle) - f * 0.6 + f * f * 0.85;
-      ellipse(px, py, (1 - f) * 0.085, 0.017, i % 3 ? color : "#fff5ce", angle);
+      const bias = sin(i * 18.43 + m.id * 2.54);
+      const angle = axis + bias * (i % 3 ? 0.84 : 2.96);
+      const distance =
+        (0.77 + 0.3 * cos(i * 6.61 + m.id)) * (kick ? 1 : 0.59) * front;
+      const dx = cos(angle),
+        dy = sin(angle);
+      const px = distance * dx,
+        py = distance * dy - 0.39 * f + 0.72 * f * f;
+      const trail =
+        (1 - f) * (0.54 + 0.43 * sin(i * 11 + m.id)) * (kick ? 0.31 : 0.155);
+      const width = (i % 3 ? 0.015 : 0.025) * (1 - f);
+      c.fillStyle = i % 3 ? color : "#ffefc7";
+      c.beginPath();
+      c.moveTo(px + dx * 0.025, py + dy * 0.025);
+      c.lineTo(px + dy * width, py - dx * width);
+      c.lineTo(px - dx * trail, py - dy * trail);
+      c.lineTo(px - dy * width, py + dx * width);
+      c.fill();
+      if (i % 3 === 1 && f < 0.59)
+        ellipse(px, py, width * 1.91, width * 0.59, "#fff9cd", angle);
     }
     c.restore();
   }
-
   function spellColor(e: Enemy) {
     if (e.move === move.orb || e.move === move.rain || e.move === move.wall)
       return aqua;
     if (e.move === move.barrage) return jade;
     return e.move === move.volley ? violet : orange;
+  }
+  // The red lacquer hangs over the attacker's head. Keep the brass clock
+  // separate from the pendant so the counter color cannot obscure time left.
+  const blade = new Path2D(
+    "M0 -0.79 Q.12 -.76 .22 -.63 L.068 .18 L-.065 .24 L-.22 -.59 Z",
+  );
+  const doubt = new Path2D(
+    "M-.4 -.42 C-.34 -.96 .52 -.92 .4 -.33 Q.37 -.14 .15 -.04 L.05 .22 L-.11 .22 Q-.16 -.05 .055 -.27 C.28 -.54 -.15 -.71 -.19 -.31 Z",
+  );
+  const fin = new Path2D(
+    "M.7 -.26 Q1.36 -.21 1.91 -.93 L1.64 -.25 L1.84 -.38 Q1.45 .26 .85 .44 Z",
+  );
+  const brass = new Path2D(
+    "M0 -1.38 L1.13 -.32 L1.1 .37 L0 1.47 L-1.1 .37 L-1.13 -.32 Z",
+  );
+  const notch = new Path2D("M-.16 1.07 L0 1.37 L.16 1.07 L0 1.16 Z");
+  function lacquer(feint: boolean, urgent: boolean) {
+    const tile = document.createElement("canvas");
+    tile.width = tile.height = 144;
+    const g = tile.getContext("2d")!;
+    g.translate(72, 72);
+    g.scale(46, 46);
+    const metal = g.createLinearGradient(-0.8, -1, 0.34, 1.35);
+    for (const [pos, tint] of [
+      "#61361e",
+      "#fff1ad",
+      "#f2b53d",
+      "#55281a",
+      "#f9bd54",
+      "#fff7cd",
+    ].entries())
+      metal.addColorStop(pos / 5, tint);
+    g.lineJoin = "round";
+    g.strokeStyle = "#190610";
+    g.lineWidth = 0.135;
+    g.stroke(brass);
+    g.fillStyle = metal;
+    g.fill(brass);
+    g.fillStyle = "#260f19";
+    g.beginPath();
+    g.arc(0, 0, 1.1, 0, tau);
+    g.fill();
+    const gem = g.createRadialGradient(-0.25, -0.49, 0, 0, 0, 0.94);
+    gem.addColorStop(0, feint ? "#e584ff" : urgent ? "#ffad29" : "#ff5337");
+    gem.addColorStop(0.42, feint ? "#ab32d7" : urgent ? "#ff4424" : "#ba0517");
+    gem.addColorStop(0.9, feint ? "#38123f" : urgent ? "#990519" : "#51031c");
+    gem.addColorStop(1, "#1d0916");
+    g.fillStyle = gem;
+    g.beginPath();
+    g.arc(0, 0, 0.88, 0, tau);
+    g.fill();
+    g.strokeStyle = "#fff7d56a";
+    g.lineWidth = 0.042;
+    g.beginPath();
+    g.arc(0, 0, 0.738, -2.84, -1.92);
+    g.stroke();
+    const mark = feint ? doubt : blade;
+    g.strokeStyle = "#4e0e10";
+    g.lineWidth = 0.072;
+    g.stroke(mark);
+    g.fillStyle = "#fff9d8";
+    g.fill(mark);
+    g.beginPath();
+    g.moveTo(0, 0.34);
+    g.lineTo(0.176, 0.526);
+    g.lineTo(0, 0.72);
+    g.lineTo(-0.176, 0.526);
+    g.closePath();
+    g.stroke();
+    g.fill();
+    g.fillStyle = "#fffed3";
+    g.fill(notch);
+    return tile;
+  }
+  const emblems = [
+    lacquer(false, false),
+    lacquer(false, true),
+    lacquer(true, false),
+  ];
+
+  // Project onto the causeway below the player. The two live edges converge
+  // exactly at impact and hold still when a Winter Seal freezes the tell.
+  function ground(e: Enemy, fraction: number) {
+    if (e.kind !== 6 && !e.leader && e.move !== move.slam) return;
+    const { progress: f, feint, closing: heat } = warningPhase(e, fraction);
+    const hue = feint ? violet : red;
+    const extent = feint ? 0.48 : 0.65;
+    c.save();
+    c.scale(extent, extent * 0.205);
+    c.globalAlpha = (0.61 + 0.36 * f) * ease(f * 5);
+    glow(0, 0, 1.58, hue);
+    ellipse(0, 0, 1, 0.995, feint ? "#380b76ad" : "#70041294");
+    ring(0, 0, 0.98, "#210920bc", 0.115);
+    ring(0, 0, 0.99, hue, 0.077);
+    ring(0, 0, 0.79, hue + "9f", 0.034);
+    for (const side of [-1, 1]) {
+      c.save();
+      c.scale(side, 1);
+      const phase = reduced ? 0 : f * 0.61;
+      for (let i = 0; i < 3; i++) {
+        const a = (i * PI) / 3 + phase - 0.82;
+        ring(0, 0, 1.08, "#ffba71", 0.018, a, 0.71);
+        star(0.78 * cos(a), 0.78 * sin(a), 0.083, "#ffe5a4", a);
+      }
+      const x = 1.06 - 0.82 * heat;
+      const k = heat * 0.07;
+      c.fillStyle = "#ffebaa";
+      c.beginPath();
+      c.moveTo(x - 0.11 - k, 0);
+      c.lineTo(x + 0.11, -0.51);
+      c.lineTo(x + 0.044, 0);
+      c.lineTo(x + 0.11, 0.51);
+      c.fill();
+      c.restore();
+    }
+    c.restore();
+    if (reduced) return;
+    c.save();
+    c.globalCompositeOperation = "lighter";
+    c.globalAlpha = 0.34 + 0.48 * f;
+    for (let i = 0; i < 9; i++) {
+      const phase = (f * 2.85 + i * 0.618) % 1;
+      const x = sin(i * 46.45) * extent * (1 - 0.14 * phase);
+      ellipse(
+        x,
+        -0.027 - phase * 0.21,
+        0.008,
+        0.018 * (1 - phase),
+        i % 3 ? hue : gold,
+        phase * 0.41,
+      );
+    }
+    c.restore();
   }
   function telegraph(
     e: Enemy,
@@ -376,12 +566,10 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     fraction: number,
     primary: boolean,
   ) {
-    const left = e.tell - fraction;
-    const f = clamp(1 - left / max(1, e.windup));
+    const { progress: f, feint, urgent } = warningPhase(e, fraction);
     const color = spellColor(e);
     const boss = e.kind === 6;
     const rain = e.move === move.rain;
-    const feint = e.move === move.feint && left > 15;
     const wave = e.move === move.wave;
     const shot =
       wave ||
@@ -429,52 +617,53 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       c.restore();
       return;
     }
-    if (boss || e.leader || e.move === move.slam) {
-      c.globalAlpha = clamp(f * 6) * (0.67 + 0.093 * sin(t * 17));
-      const width = feint ? 0.42 : 0.73;
-      ellipse(0, 0, width, 0.066, feint ? violet : red);
-      ellipse(0, 0, width * f, 0.031, "#fff0a0");
+    const r = boss ? 0.15 : e.leader ? 0.135 : 0.113;
+    const x = p.x,
+      y = p.y - p.size - r * (e.chain ? 1.83 : 1.57) - (boss ? 0.25 : 0);
+    const size = r * (reduced ? 1 : 1 + 0.125 * ease((f - 0.64) * 4));
+    c.globalAlpha = 1;
+    c.translate(x, y);
+    c.scale(size, size);
+    const accent =
+      e.chain === 1
+        ? orange
+        : e.chain === 2
+          ? aqua
+          : e.chain === 4
+            ? jade
+            : color;
+    if (urgent || e.chain) {
+      c.globalAlpha = urgent ? 0.73 : 0.48;
+      glow(0, 0, 2.05, urgent ? red : accent);
       c.globalAlpha = 1;
     }
-    const r = boss ? 0.165 : e.leader ? 0.151 : 0.121;
-    const x = p.x,
-      y = p.y - p.size - r * (e.chain ? 1.83 : 1.43) - (boss ? 0.28 : 0);
-    if (boss && e.chain) {
-      const link = e.chain === 1 ? orange : e.chain === 2 ? aqua : jade;
-      ring(x, y, r * 1.41, link, 0.03, -t * 3, PI * 0.79);
-      ring(x, y, r * 1.41, link, 0.03, PI - t * 3, PI * 0.79);
-      star(x - r * 1.47, y, 0.069, link);
-      star(x + r * 1.47, y, 0.069, link);
-    }
-    if (e.leader) {
+    if (e.chain || e.leader) {
       for (const side of [-1, 1]) {
-        c.fillStyle = color;
-        c.beginPath();
-        c.moveTo(x + side * r * 0.8, y);
-        c.lineTo(x + side * r * 2.05, y - r * 0.78);
-        c.lineTo(x + side * r * 1.45, y + r * 0.16);
-        c.lineTo(x + side * r * 0.74, y + r * 0.49);
-        c.fill();
+        c.save();
+        c.scale(side, 1);
+        c.fillStyle = accent;
+        line(fin, "#22131be3", 0.14);
+        c.fill(fin);
+        line(fin, "#fff0a4", 0.047);
+        star(1.39, -0.093, 0.165, "#fff6ce", -0.6);
+        c.restore();
       }
     }
-    ellipse(x, y, r * 1.13, r * 1.13, "#35181e");
-    ellipse(
-      x,
-      y,
-      r * 0.82,
-      r * 0.82,
-      feint ? "#7a389d" : f > 0.78 ? "#ff3618" : "#bd2414",
+    const reach = 72 / 46;
+    c.drawImage(
+      emblems[feint ? 2 : urgent ? 1 : 0],
+      -reach,
+      -reach,
+      reach * 2,
+      reach * 2,
     );
-    ring(x, y, r * 1.03, "#ffe095", r * 0.17, -PI / 2, (1 - f) * tau);
-    c.fillStyle = "white";
-    c.translate(x, y);
-    c.scale(0.01, 0.01);
-    c.font = "900 " + r * 151 + "px sans-serif";
-    c.textAlign = "center";
-    c.fillText(feint ? "?" : "!", 0, r * 53.5);
+    const arc = (1 - f) * tau;
+    ring(0, 0, 0.97, urgent ? "#fff4bb" : "#ffcc5e", 0.179, -PI / 2, arc);
+    const sx = 0.97 * sin(arc),
+      sy = -0.97 * cos(arc);
+    star(sx, sy, 0.265, "white", arc);
     c.restore();
   }
-
   function projectile(
     e: Enemy,
     p: Pose,
@@ -544,6 +733,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     defeat,
     burst,
     telegraph,
+    ground,
     projectile,
   };
 }

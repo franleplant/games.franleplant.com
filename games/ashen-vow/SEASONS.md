@@ -1,6 +1,6 @@
 # Return visits
 
-The first three stages use the original views from [ART.md](ART.md). Stages 4–6 take a second route through Maple Pass, Lantern Ford and Snow Keep. This six-stage sequence repeats. The title always opens on the original Maple Pass.
+The first three stages use the original views from [ART.md](ART.md). Stages 4–6 take a second route through Maple Pass, Lantern Ford and Snow Keep. The last three roads lead to Rime Peak, Mirror Lake and Sunfall. This nine-stage sequence repeats. The title always opens on the original Maple Pass.
 
 ## Generation prompts
 
@@ -23,3 +23,21 @@ Snow Keep, the aurora. A breathtaking winter midnight panorama of an ancient iso
 ## Encoding
 
 Each PNG was encoded with `cwebp -m 6 -resize 1536 864 -q 85`. For `fireflies.webp`, the quality setting was 87 to preserve the sunset gradients.
+
+## Rime Peak, Mirror Lake and Sunfall
+
+The built-in ImageGen tool used the following shared brief and the individual prompt for each landscape. The three original 1672 × 941 PNGs were encoded with `cwebp -m 6 -q 86`.
+
+Use case: stylized-concept. Paint a single gorgeous full-bleed WIDE 16:9 cinematic environment plate for Ashen Vow, an original premium Japanese dark fantasy side-scrolling action RPG. Image 1 is an art-direction reference ONLY, for the exquisite fine brushwork, spacious depth, slightly grainy gouache and graphic ukiyo-e composition. Invent an entirely different landscape, new dramatic mood and palette. Epic scale. Layered panoramic depth, everything distant. Cluster the iconic landmark around 44% across the canvas and 38% down so a narrow center crop remains spectacular. Reserve the lower third as bright hazy atmosphere, soft, simple and low contrast behind the protagonists, who are composited later. No foreground, walkway or ground plane. No people, no combatants, no interface, no typography, no framing, no lettering, no watermark, no photographic textures.
+
+### rime.webp
+
+The Frost Wyrm's lair. An immense arcing, sinuous, serpentine dragon of fractured translucent glacial ice, carved like a gigantic ancient statue around the very top of a needle-like mountain in an otherworldly Himalayan landscape at blue hour. Its long narrow regal head with antler-like horns bends down right in profile, ancient chunks missing, long pale whiskers of ice and one burning tiny gold eye. Tiny glowing orange windows of a single Japanese mountain shrine beneath it convey staggering scale. Celadon and deep blue ice cliffs, trees bent under snow, hairline waterfalls, dusty gold morning sun grazing the ice, luminous silvery turquoise layers of distant snowy mist and clouds. No sun disk.
+
+### mirror.webp
+
+The Twin Mask's mirror lagoon at indigo dusk. Two enormous, enigmatic ancient Japanese theatrical masks carved from stone, one pale ivory laughing and one dark indigo sorrowful, turned slightly apart in dramatic three-quarter view. They rise from a placid lake of ghostly violet mist close together, each with delicate gold kintsugi veins. Enormous lilac wisteria trees and long delicate lavender flower clusters drape around them. Low vermilion arched bridge, a few tiny floating peach lanterns and rose gold shafts of light reflecting in a hazy lavender lake. Tiny shinto shrine silhouettes on distant steep spires. Dreamlike lost world.
+
+### eclipse.webp
+
+The Sun Eater's apocalyptic sanctuary. A perfectly round black total solar eclipse wreathed with a narrow, intensely bright, boiling molten-gold corona and long uneven brilliant saffron streamers, ominous over a sea of glowing orange billowing volcanic thunderclouds. The eclipse is about one quarter the full height of the picture. Vast spiralling charcoal clouds and scattered fiery cinders, orange god rays, immense black volcanic peaks, tiny rows of ancient Japanese temple ruins and pagoda silhouettes on the rim of a distant jagged caldera. The bottom third is a luminous sea of pale peach smoky vapor, calm and ethereal. Richest black-scarlet, persimmon, warm ivory and ochre palette. Grand, powerful and majestic.

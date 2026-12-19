@@ -11,7 +11,18 @@
 import { readFileSync } from "node:fs";
 // Signature uses the counters build and spends charge selectively. Expert
 // tests the same powers with the more aggressive optimized input policy.
-import { battle, canCast, fps, fx, gate, move, type State } from "./sim.ts";
+// Hunter adds deliberate fox follow-ups to Expert. Mash spends every fox
+// as soon as it lights up, using the same upgrades as Spam.
+import {
+  battle,
+  canCast,
+  canFox,
+  fps,
+  fx,
+  gate,
+  move,
+  type State,
+} from "./sim.ts";
 
 const bytes = readFileSync(new URL("engine.wasm", import.meta.url));
 export const strategies = [
@@ -27,13 +38,20 @@ export const strategies = [
   "counters",
   "signature",
   "expert",
+  "hunter",
+  "mash",
 ] as const;
 type Strategy = (typeof strategies)[number];
 
 function focused(policy: Strategy) {
-  return ["optimized", "pair", "counters", "signature", "expert"].includes(
-    policy,
-  );
+  return [
+    "optimized",
+    "pair",
+    "counters",
+    "signature",
+    "expert",
+    "hunter",
+  ].includes(policy);
 }
 function pick(s: State, policy: Strategy) {
   if (focused(policy)) {
@@ -47,8 +65,26 @@ function pick(s: State, policy: Strategy) {
   return s.choices.findIndex((n) => score(n) === best);
 }
 
-function cast(s: State, policy: Strategy) {
+function cast(s: State, policy: Strategy): number {
   if (policy === "idle" || policy === "auto") return -1;
+  if (policy === "mash") return canFox(s) ? 7 : cast(s, "spam");
+  if (policy === "hunter") {
+    const skill = cast(s, "expert");
+    if (!canFox(s)) return skill;
+    // Prioritize a live defense. Save a spirit for an approaching crowd or
+    // a keeper's opening. Spend the last half second to keep the streak.
+    const nearby = s.enemies.filter((e) => !e.leader && e.x <= 700);
+    const threats = s.enemies.some((e) => e.tell && e.tell <= 16);
+    if (skill >= 0 && (threats || skill === 3 || skill >= 4)) return skill;
+    if (
+      nearby.some((e) => e.kind === 6 && e.open > 10) ||
+      nearby.length >= 3 ||
+      (s.foxSlot === 3 && s.shield < 12) ||
+      s.foxTicks <= 15
+    )
+      return 7;
+    return skill;
+  }
   const [dash, tide, bolt, bloom] = s.cooldown;
   if ((policy === "signature" || policy === "expert") && canCast(s, 4)) {
     const nearby = s.enemies.filter((e) => e.x <= 665);
@@ -200,6 +236,10 @@ export function simulate(seed: number, policy: Strategy, seconds = 1800) {
     empty = 0,
     peak = 0;
   const signatures = [0, 0, 0];
+  const foxes = [0, 0, 0, 0];
+  let nineTails = 0,
+    fangHits = 0,
+    firstFox = 0;
   const recent = new Int32Array(16);
   const stages: {
     damage: number;
@@ -215,9 +255,16 @@ export function simulate(seed: number, policy: Strategy, seconds = 1800) {
   let route = { bossId: 0, rule: 0, secondRule: 0 };
   for (;;) {
     const s = game.read();
-    for (const e of s.effects)
+    for (const e of s.effects) {
       if (e.kind >= fx.fury && e.kind <= fx.storm)
         signatures[e.kind - fx.fury]++;
+      if (e.kind === fx.fox) {
+        foxes[e.damage]++;
+        if (e.x === 9) nineTails++;
+        if (!firstFox) firstFox = s.tick / fps;
+      }
+      if (e.kind === fx.fang && e.damage) fangHits++;
+    }
     if (s.travel < gate) {
       road++;
       if (!s.enemies.some((e) => e.x <= 665)) empty++;
@@ -263,6 +310,10 @@ export function simulate(seed: number, policy: Strategy, seconds = 1800) {
       return {
         stages,
         signatures,
+        foxes,
+        firstFox,
+        nineTails,
+        fangHits,
         bossHits,
         bossDamage,
         earlyHits,
@@ -346,6 +397,8 @@ if (import.meta.main) {
       firstLevelSec: average(runs.map((r) => r.first)),
       tapsPerMin: average(runs.map((r) => (r.taps * 60) / r.seconds)),
       powers: average(runs.map((r) => r.signatures.reduce((a, b) => a + b))),
+      foxes: average(runs.map((r) => r.foxes.reduce((a, b) => a + b))),
+      nineTails: average(runs.map((r) => r.nineTails)),
       [`aliveAt${minutes}min`]: runs.filter((r) => r.alive).length,
     });
     if (
@@ -355,7 +408,8 @@ if (import.meta.main) {
       policy === "optimized" ||
       policy === "counters" ||
       policy === "signature" ||
-      policy === "expert"
+      policy === "expert" ||
+      policy === "hunter"
     ) {
       for (const stage of [
         1, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 37, 46, 55, 64, 73, 82, 91,

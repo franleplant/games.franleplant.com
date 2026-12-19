@@ -157,6 +157,30 @@ test("A chained fire wave keeps clear of the hero until the final approach", () 
   assert.ok(fireWaveEdge(p.x, 0) < 0.1);
 });
 
+test("Flying keepers retain valid poses through a chained wave, even on a fatal hit", () => {
+  for (const bossId of [1, 3, 6, 8])
+    for (const skeletal of [true, false])
+      for (let half = 0; half <= 18; half++) {
+        const e = {
+          ...lord,
+          open: 0,
+          move: move.wave,
+          windup: 31,
+          tell: 31 - Math.floor(half / 2),
+        };
+        const p = enemyPose({
+          ...options,
+          e,
+          bossId,
+          skeletal,
+          fraction: (half % 2) / 2,
+        });
+        assert.equal(p.sprite, 4);
+        assert.ok(p.frame >= 0 && p.frame <= 5);
+        assert.ok(Number.isFinite(p.anchor) && p.size > 0);
+      }
+});
+
 test("Chained waves start at the preceding thrust and backstep before release", () => {
   for (const ratio of [0.00514, 0.00895, 0.012]) {
     const impact = enemyPose({ ...options, ratio });

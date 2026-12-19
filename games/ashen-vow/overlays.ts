@@ -1032,6 +1032,59 @@ export function overlays(
     else sky(f, age, clock);
     c.restore();
   }
+  // Each linked enemy falls three ticks after the previous one. The
+  // ruptured binding follows the actual order of hits, including a wall
+  // whose captain is the last to fall.
+  function sever(f: OverlayFrame, index: number, age: number) {
+    const m = f.marks[index];
+    for (let j = index - 1; j >= 0; j--) {
+      const before = f.marks[j];
+      if (m.tick - before.tick > 0.16) return;
+      if (before.kind !== fx.rout) continue;
+      if (before.id === m.id) return;
+      const x = m.x * f.ratio,
+        y = m.y;
+      const dx = (before.x - m.x) * f.ratio,
+        dy = before.y - y;
+      const stretch = Math.hypot(dx, dy);
+      if (stretch < 0.12 || stretch > 2.9) return;
+      const progress = age / 0.236;
+      const strength = 1 - progress;
+      const col =
+        m.attack === move.wall
+          ? frost
+          : m.attack === move.ritual
+            ? purple
+            : gold;
+      c.save();
+      c.translate(x, y);
+      c.rotate(atan2(dy, dx));
+      c.globalAlpha = strength;
+      c.globalCompositeOperation = "lighter";
+      for (let side = -1; side <= 1; side += 2) {
+        const p = new Path2D();
+        p.moveTo(stretch * 0.11 * progress, 0);
+        p.quadraticCurveTo(
+          stretch * 0.38,
+          side * (0.11 + 0.48 * progress),
+          stretch * (1 - progress * 0.61),
+          0,
+        );
+        line(p, col + "63", 0.089 * strength);
+        line(p, pearl, 0.019 * strength);
+        const delta = side * (0.071 + progress * 0.48);
+        star(
+          stretch * 0.47,
+          delta,
+          0.086 * strength,
+          pearl,
+          progress * side * 2,
+        );
+      }
+      c.restore();
+      return;
+    }
+  }
   function front(f: OverlayFrame) {
     const { s, t, marks, actors } = f;
     c.save();
@@ -1074,6 +1127,14 @@ export function overlays(
       const m = marks[i];
       const age = t - m.start;
       if (t < m.tick || age > 0.54) continue;
+      if (
+        m.kind === fx.rout &&
+        m.target < 0 &&
+        !reduced &&
+        age >= 0 &&
+        age < 0.236
+      )
+        sever(f, i, age);
       if (m.kind === fx.star && age < 0.32) {
         thunder(f, m, age, previous?.tick === m.tick ? previous : undefined);
         previous = m;

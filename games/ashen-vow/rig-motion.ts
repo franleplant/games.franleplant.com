@@ -35,6 +35,7 @@ export type HeroFrame = {
   windup: number;
   run: boolean;
   settle: boolean;
+  victory?: number;
   stagger: number;
   block: boolean;
   dash: number;
@@ -349,6 +350,32 @@ export function heroStance(f: HeroFrame, time: number, menu = false) {
       twist: -0.41,
     });
   if (f.dash >= 0) dash(p, f.dash);
+  if (f.victory !== undefined && f.dash < 0) {
+    // Recover into a high guard, clear the edge and turn the blade down
+    // as the last of the keeper's light returns to the mask.
+    const age = f.victory;
+    const lift = smooth((age - 0.227) / 0.28);
+    const sweep = smooth((age - 0.535) / 0.152);
+    const step = smooth((age - 0.38) / 0.29);
+    blend(
+      p,
+      {
+        yaw: -0.31 - 0.52 * lift + 0.25 * sweep,
+        lean: 0.32 - 0.33 * lift + 0.17 * sweep,
+        blade: -0.69 + 2.73 * lift - 2.93 * sweep,
+        arm: 0.48 + 1.28 * lift - 1.63 * sweep,
+        elbow: 0.33 + 0.44 * lift - 0.47 * sweep,
+        twist: 0.54 * lift - 0.81 * sweep,
+        right: -0.2 + 0.11 * step,
+        heel: 0.14 * arc((age - 0.37) / 0.31),
+        left: 0.17,
+        wind: 0.36 + 0.51 * arc((age - 0.47) / 0.36),
+        off: 0.58 - 0.71 * lift + 0.44 * sweep,
+        look: 0.19 - 0.12 * lift - 0.18 * sweep,
+      },
+      pulse(age, 0.174, 0.311, 0.85, 0.979),
+    );
+  }
   if (f.stagger < 0.3)
     blend(
       p,
@@ -679,7 +706,9 @@ export function defeatStance(m: Mark, base: Stance, t: number) {
     (age - (boss ? 0.45 : 0.318)) / (boss ? 0.47 : 0.392),
   );
   const p = { ...base };
-  const collapse = smooth((age - 0.173) / 0.254);
+  const collapse = boss
+    ? smooth((age - 0.207) / 0.26)
+    : smooth((age - 0.173) / 0.254);
   blend(
     p,
     {
@@ -708,6 +737,27 @@ export function defeatStance(m: Mark, base: Stance, t: number) {
     },
     recoil,
   );
+  if (boss) {
+    const shock = arc((age - 0.025) / 0.335);
+    const rebound = arc((age - 0.448) / 0.176);
+    blend(
+      p,
+      {
+        lean: -0.81 + 0.99 * collapse + 0.37 * rebound,
+        arm: -0.34 + 1.79 * shock + 0.64 * collapse,
+        off: 0.37 + 1.92 * shock - 0.51 * collapse,
+        bend: 1.02 - 0.89 * shock,
+        spread: 0.19 + 0.83 * shock + 0.17 * collapse,
+        look: 0.45 - 0.81 * collapse,
+        crouch: 0.025 + 0.23 * collapse - 0.049 * rebound,
+        yaw: -0.63 - 0.5 * shock - 0.28 * collapse,
+        twist: 0.33 * shock - 0.42 * collapse,
+        roll: 0.26 * shock - 0.39 * collapse,
+        blade: 1.42 - 2.13 * collapse,
+      },
+      recoil,
+    );
+  }
   const x =
     m.pose!.x +
     recoil *
@@ -715,7 +765,8 @@ export function defeatStance(m: Mark, base: Stance, t: number) {
     min(0.3, m.order * 0.099) * recoil;
   const y =
     m.pose!.y * (1 - collapse) -
-    (wave ? 0.84 : skid ? 0.07 : crumple || boss ? 0 : 0.23) * arc(age / 0.41);
+    (boss ? 0.115 : wave ? 0.84 : skid ? 0.07 : crumple ? 0 : 0.23) *
+      arc(age / 0.41);
   return { p, x, y, flash: clamp(1 - age * 12), dissolve: breakApart };
 }
 

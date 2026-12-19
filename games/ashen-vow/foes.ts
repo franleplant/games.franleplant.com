@@ -147,8 +147,8 @@ export function enemyPose({
   prev,
 }: Motion): Pose {
   const boss = e.kind === 6;
-  // Closest painted stand-in when WebGL2 is unavailable. In the 3D pass
-  // the same lookup identifies grounded, winged and hovering locomotion.
+  // Both renderers use the same grounded, winged and hovering locomotion.
+  // Keeper artwork is selected independently of this motion family.
   const sprite = boss
     ? ([3, 4, 5, 4, 5, 3, 4, 5, 4][bossId] ?? 5)
     : ([0, 0, 1, 2, 3, 4, 5, 0, 3, 4][e.kind] ?? 0);
@@ -369,7 +369,9 @@ export function enemyPose({
   if (boss && wave) {
     const step = waveStep(e, fraction);
     if (step < 1) {
-      frame = step === 0 ? 6 : step < 0.64 ? 8 : sprite === 5 ? 3 : 4;
+      // Match each family's shot, recoil and next windup registration.
+      if (sprite === 4) frame = step === 0 ? 5 : step < 0.64 ? 3 : 1;
+      else frame = step === 0 ? 6 : step < 0.64 ? 8 : sprite === 5 ? 3 : 4;
       if (!reduced) angle += 0.077 * pulse(step);
     }
   }

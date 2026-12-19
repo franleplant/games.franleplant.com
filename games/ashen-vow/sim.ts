@@ -1,7 +1,8 @@
 // One WebAssembly instance per run. Rebuild a checkpoint from the seed and
 // player input journal so the next encounter, upgrades and criticals agree.
 export const fps = 30,
-  gate = 8400;
+  gate = 8400,
+  foxWindow = 75;
 export const move = {
   slash: 1,
   pounce: 2,
@@ -103,9 +104,12 @@ export const fx = {
   storm: 19,
   shatter: 20,
   star: 21,
+  // Launch has no target. x is the tail count and damage is the skill slot.
+  fox: 22,
+  fang: 23,
 } as const;
 export type Run = {
-  version: 5;
+  version: 5 | 6;
   talents: number[];
   seed: number;
   ticks: number;
@@ -114,6 +118,7 @@ export type Run = {
 type Engine = {
   memory: WebAssembly.Memory;
   reset(seed: number, talents: number): number;
+  trial(keeper: number): number;
   step(skill: number): void;
   grant(slot: number): void;
 };
@@ -146,12 +151,19 @@ export function canTarget(e: Enemy, skill: number) {
   if (e.kind !== 6 || e.open || skill === 0) return true;
   return e.hp % (e.maxHp / 3) !== 1 || (skill === 1 && e.tell > 0);
 }
+type FoxState = Pick<State, "hp"> &
+  Partial<Pick<State, "foxSlot" | "foxTicks">>;
+export function canFox(s: FoxState) {
+  return s.hp > 0 && (s.foxTicks ?? 0) > 0 && (s.foxSlot ?? -1) >= 0;
+}
 export function canCast(
   s: Pick<State, "enemies" | "hp" | "cooldown"> &
+    FoxState &
     Partial<Pick<State, "charge" | "fury" | "frost" | "storm">>,
   skill: number,
 ) {
   if (s.hp <= 0 || !Number.isInteger(skill)) return false;
+  if (skill === 7) return canFox(s);
   if (skill >= 4)
     return skill <= 6 && s.charge === 100 && !s.fury && !s.frost && !s.storm;
   if (s.cooldown[skill] !== 0) return false;
@@ -167,10 +179,14 @@ export type Effect = {
   damage: number;
   id: number;
 };
-const header = 42,
+const header = 48,
   stride = 19,
   eventOffset = header + 20 * stride;
 const maxReplayTicks = 24 * 60 * 60 * fps;
+// Version 6 adds one distinct input for the free follow-up. A queued core
+// cast remains a core cast even if the fox lights up in the meantime.
+const casts = 8,
+  strideV6 = casts + 3;
 export function battle(bytes: Uint8Array<ArrayBuffer>) {
   const engine = new WebAssembly.Instance(new WebAssembly.Module(bytes))
     .exports as unknown as Engine;
@@ -178,22 +194,35 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
     seed: number,
     actions: number[],
     talents: number[];
+  let trial = false;
+  function frame(address: number) {
+    return new Int32Array(
+      engine.memory.buffer,
+      address,
+      eventOffset + 1 + 128 * 5,
+    );
+  }
+  function startTrial(keeper: number) {
+    if (!Number.isInteger(keeper) || keeper < 0 || keeper >= bossNames.length)
+      throw new RangeError("Unknown gatekeeper");
+    trial = true;
+    actions = [];
+    data = frame(engine.trial(keeper));
+  }
   function reset(next: number, ranks: readonly number[] = []) {
+    trial = false;
     talents = Array.from({ length: 12 }, (_, i) => Number(ranks[i] === 1));
     const mask = talents.reduce((bits, v, i) => bits | (v << i), 0);
     seed = next >>> 0;
     actions = [];
-    data = new Int32Array(
-      engine.memory.buffer,
-      engine.reset(seed, mask),
-      eventOffset + 1 + 128 * 5,
-    );
+    data = frame(engine.reset(seed, mask));
   }
   reset(1);
   function advance(skill = -1) {
     if (!data[5]) return;
-    if (!Number.isInteger(skill) || skill < 0 || skill > 6) skill = -1;
-    if (skill >= 0) actions.push(data[0] * 10 + skill);
+    if (!Number.isInteger(skill) || skill < 0 || skill >= casts) skill = -1;
+    if (trial && data[2] < gate) skill = -1;
+    if (!trial && skill >= 0) actions.push(data[0] * strideV6 + skill);
     engine.step(skill);
   }
   function choose(i: number) {
@@ -206,13 +235,14 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
       data[23 + i] < 0
     )
       return false;
-    actions.push(data[0] * 10 + 7 + i);
+    actions.push(data[0] * strideV6 + casts + i);
     engine.grant(i);
     return true;
   }
   function save(): Run {
+    if (trial) throw new Error("Gate Trials have no road checkpoint");
     return {
-      version: 5,
+      version: 6,
       talents: talents.slice(),
       seed,
       ticks: data[0],
@@ -222,7 +252,7 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
   function restore(run?: Run) {
     if (
       !run ||
-      run.version !== 5 ||
+      (run.version !== 5 && run.version !== 6) ||
       !Array.isArray(run.talents) ||
       run.talents.length !== 12 ||
       run.talents.some((v) => v !== 0 && v !== 1) ||
@@ -238,25 +268,27 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
       return false;
     // Reject malformed journals before paying for a long simulation.
     // A tick can contain several upgrades followed by at most one cast.
+    const width = run.version === 5 ? 10 : strideV6;
+    const slots = width - 3;
     let earliest = 0;
     for (const action of run.actions) {
       if (!Number.isSafeInteger(action) || action < earliest) return false;
-      const tick = Math.floor(action / 10);
-      earliest = (tick + Number(action % 10 < 7)) * 10;
-      if (earliest > run.ticks * 10) return false;
+      const tick = Math.floor(action / width);
+      earliest = (tick + Number(action % width < slots)) * width;
+      if (earliest > run.ticks * width) return false;
     }
     reset(run.seed, run.talents);
     let i = 0;
     while (data[5]) {
       const tick = data[0],
         a = run.actions[i];
-      const due = Math.floor(a / 10) === tick;
-      if (due && a % 10 >= 7) {
-        if (!choose((a % 10) - 7)) return false;
+      const due = Math.floor(a / width) === tick;
+      if (due && a % width >= slots) {
+        if (!choose((a % width) - slots)) return false;
         i++;
       } else if (tick === run.ticks) return i === run.actions.length;
       else {
-        advance(due ? a % 10 : -1);
+        advance(due ? a % width : -1);
         if (due) i++;
       }
     }
@@ -328,10 +360,16 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
       fury: data[39],
       frost: data[40],
       storm: data[41],
+      foxSlot: data[42],
+      foxTicks: data[43],
+      foxCombo: data[44],
+      foxForm: data[45],
+      foxAge: data[46],
+      foxTails: data[47],
       enemies,
       effects,
     };
   }
-  return { reset, advance, choose, read, save, restore };
+  return { reset, startTrial, advance, choose, read, save, restore };
 }
 export type State = ReturnType<ReturnType<typeof battle>["read"]>;

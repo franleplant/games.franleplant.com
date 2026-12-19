@@ -3,7 +3,7 @@ import {
   gameOutput,
   releaseGameAudio,
 } from "../../src/audio-session.ts";
-import { fps, fx, gate, move, type Enemy, type State } from "./sim.ts";
+import { fps, fx, gate, move, canFox, type Enemy, type State } from "./sim.ts";
 import { encounter } from "./prompts.ts";
 
 let context: AudioContext | undefined;
@@ -12,7 +12,10 @@ let noise: AudioBuffer | undefined;
 let nextBeat = 0,
   pulse = 0,
   nextThreat = 0,
-  charged = false;
+  charged = false,
+  lit = -1,
+  fangAt = 0,
+  strongFox = false;
 const voices: number[] = [];
 
 export function enable(on: boolean) {
@@ -20,7 +23,9 @@ export function enable(on: boolean) {
     releaseGameAudio();
     context = mix = undefined;
     nextBeat = nextThreat = voices.length = 0;
-    charged = false;
+    charged = strongFox = false;
+    lit = -1;
+    fangAt = 0;
     return;
   }
   const ctx = gameAudio();
@@ -66,6 +71,7 @@ function note(
   delay = 0,
   wave: OscillatorType | "noise" = "sine",
   attack = 0.004,
+  pan = 0,
 ) {
   const ctx = context;
   if (!ctx || !mix || !noise) return;
@@ -77,7 +83,12 @@ function note(
   envelope.gain.setValueAtTime(0, t);
   envelope.gain.linearRampToValueAtTime(volume, t + attack);
   envelope.gain.exponentialRampToValueAtTime(0.0001, t + length);
-  envelope.connect(mix);
+  if (pan) {
+    const side = ctx.createStereoPanner();
+    side.pan.setValueAtTime(-pan, t);
+    side.pan.linearRampToValueAtTime(pan, t + length * 0.76);
+    envelope.connect(side).connect(mix);
+  } else envelope.connect(mix);
   if (wave === "noise") {
     const source = ctx.createBufferSource();
     source.buffer = noise;
@@ -107,6 +118,68 @@ function bell(f: number, volume: number, delay = 0) {
 export function chime(win = true) {
   const tones = win ? [293.66, 440, 587.33, 880] : [220, 164.8, 146.83, 73.42];
   tones.forEach((f, i) => bell(f, 0.052, i * (win ? 0.11 : 0.24)));
+}
+
+export function denied() {
+  note(195, 118, 0.082, 0.036, 0, "triangle");
+  note(1260, 310, 0.051, 0.064, 0, "noise");
+}
+
+// Strike an inharmonic bronze plate under the cut-in. Each keeper's
+// answering pair of notes comes from the same mode as the battle music.
+export function challenge(keeper: number) {
+  const root = [73.42, 110, 61.74, 98, 82.41, 55, 123.47, 87.31, 65.41][keeper];
+  note(540, 1680, 0.44, 0.23, 0, "noise", 0.11, -0.56);
+  note(195, 38, 0.91, 0.16, 0.087);
+  for (const [partial, level] of [
+    [1, 0.08],
+    [2.03, 0.033],
+    [2.69, 0.026],
+    [5.33, 0.017],
+  ])
+    note(
+      root * (partial + 0.09),
+      root * partial,
+      1.84,
+      level,
+      0.08,
+      "sine",
+      0.026,
+    );
+  note(4260, 420, 0.67, 0.17, 0.109, "noise");
+  const fifth = keeper % 2 ? 1.5 : 0.75;
+  for (const [t, f] of [
+    [0.22, root * 2],
+    [0.49, root * 2 * fifth],
+  ]) {
+    note(f * 0.94, f, 0.78, 0.057, t, "triangle", 0.04);
+    note(f * 2.04, f * 2, 0.83, 0.025, t, "sine", 0.092);
+  }
+}
+
+function spirit(slot: number, nine: boolean) {
+  const f = [440, 587.33, 659.26, 493.88][slot];
+  strongFox = nine;
+  fangAt = 0;
+  // A drawn breath, a leaping two-part cry, then a wide rush of air.
+  note(870, 4270, 0.29, 0.219, 0, "noise", 0.09, 0.55);
+  note(f * 0.76, f * 1.25, 0.44, 0.047, 0.068, "sine", 0.072, 0.42);
+  note(f * 1.245, f * 0.7, 0.42, 0.044, 0.227, "sine", 0.02);
+  note(2130, 174, 0.7, 0.23, 0.11, "noise", 0.16, 0.69);
+  note(172, 53, 0.33, 0.13, 0.14, "triangle");
+  if (nine) {
+    note(66, 36, 0.85, 0.21, 0.19);
+    for (const [i, partial] of [1, 1.5, 2, 3].entries())
+      note(
+        f * partial,
+        f * partial * 0.99,
+        0.9,
+        0.029,
+        0.08 + i * 0.066,
+        "sine",
+        0.027,
+      );
+  }
 }
 
 // Eight subdivisions per bar. Digits are pentatonic scale degrees, dots are rests.
@@ -413,6 +486,13 @@ export function score(s: State, delays: readonly number[] = []) {
     note(988, 988, 0.73, 0.026, 0.089);
   }
   charged = s.charge === 100;
+  const fox = canFox(s) ? s.foxSlot : -1;
+  if (fox >= 0 && fox !== lit) {
+    note(739.99, 880, 0.27, 0.043);
+    note(1318, 1318, 0.49, 0.036, 0.068);
+    if (s.foxCombo === 2) bell(1760, 0.032, 0.115);
+  }
+  lit = fox;
   music(s, lead?.kind === 6, now);
   if (!s.effects.length) return;
 
@@ -471,6 +551,25 @@ export function score(s: State, delays: readonly number[] = []) {
 
   for (const [kind, t] of contacts) {
     switch (kind) {
+      case fx.fox: {
+        const event = s.effects.find((effect) => effect.kind === fx.fox)!;
+        spirit(event.damage, event.x === 9);
+        break;
+      }
+      case fx.fang:
+        if (now >= fangAt) {
+          fangAt = now + 0.066;
+          note(5000, 541, 0.135, 0.23, t, "noise", 0.002);
+          note(
+            231,
+            strongFox ? 36 : 72,
+            0.24,
+            strongFox ? 0.16 : 0.115,
+            t,
+            "triangle",
+          );
+        }
+        break;
       case fx.fury:
         note(92, 46, 0.88, 0.141, t, "triangle");
         note(144, 440, 0.83, 0.072, t + 0.042, "sine", 0.18);
@@ -569,7 +668,9 @@ export function score(s: State, delays: readonly number[] = []) {
           note(f, f * 0.92, 0.52, 0.037, t + 0.022 + i * 0.039);
         break;
       case fx.gate:
-        chime();
+        note(146.83, 146.83, 2.3, 0.068, 0, "triangle", 0.025);
+        for (const [i, f] of [293.66, 440, 587.33, 739.99, 880].entries())
+          bell(f, 0.055, i * 0.09);
         break;
     }
   }

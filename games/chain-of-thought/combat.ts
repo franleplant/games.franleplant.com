@@ -1,5 +1,6 @@
-import { Storm } from "./storm.ts";
-import { Fox } from "./fox.ts";
+import { Storm, biteRadius } from "./storm.ts";
+import { Fox, slamRadius } from "./fox.ts";
+import { Judgement, contactRange, sweepRadius } from "./judgement.ts";
 import { Memory, origin, radius } from "./memory.ts";
 export type Point = { x: number; z: number };
 export type Kind = "blade" | "eye" | "guard" | "mirror" | "god" | "node" | "coil" | "duelist";
@@ -59,6 +60,7 @@ export type Effect = Point & {
     | "thunder"
     | "spark"
     | "guard"
+    | "draw"
     | "clash"
     | "leap"
     | "slam"
@@ -258,6 +260,21 @@ export class Fight {
   memory?: Memory;
   storm?: Storm;
   fox?: Fox;
+  judgement?: Judgement;
+  private nextExchange = true;
+  private mirrorsBroken = false;
+  get warning() {
+    const bite = this.storm?.bite;
+    if (bite && bite.progress < 0.76) return { ...bite, radius: biteRadius, impact: 0.76 };
+    const cut = this.judgement;
+    if (cut?.red && cut.progress < 0.8) return { ...cut, radius: sweepRadius, impact: 0.8 };
+    const leap = this.fox?.danger;
+    if (leap) return { ...leap, radius: slamRadius, impact: 0.89 };
+  }
+  get danger() {
+    const w = this.warning;
+    return !!w && dist(this.hero, w.to) < w.radius && this.dash?.id !== 0;
+  }
   clash?: { id: number; from: Point; time: number };
   walkFrom?: Point;
   impactHeading = 0;
@@ -268,7 +285,10 @@ export class Fight {
   }
   get guarding() {
     const u = this.boss;
-    return !!(this.run.duel && !this.run.assist && u && !u.stun && (this.secondPhase || u.wind));
+    return !!(
+      this.judgement ||
+      (this.run.duel && !this.run.assist && u && !u.stun && (this.secondPhase || u.wind))
+    );
   }
   escape?: Point;
   repetitions = 0;
@@ -402,6 +422,8 @@ export class Fight {
       ...this.units.map((u) => u.launch),
       ...this.units.flatMap((u) => (u.plant ? [u.plant] : [])),
       ...(this.storm?.shots.flatMap((s) => [s.from, s.to]) ?? []),
+      ...(this.storm?.bite ? [this.storm.bite.from, this.storm.bite.to] : []),
+      ...(this.judgement ? [this.judgement.from, this.judgement.to] : []),
       ...(this.walkFrom ? [this.walkFrom] : []),
       ...this.rifts.flatMap((r) => [r.a, r.b]),
       ...this.bolts,
@@ -551,6 +573,7 @@ export class Fight {
     if (!unit || !this.focus || this.marks.length >= this.capacity || this.marks.includes(id))
       return;
     if (this.storm && this.marks.includes(this.storm.head.id)) return;
+    if (this.judgement?.red && unit.kind === "god") return;
     this.marks.push(id);
     this.effect(
       "mark",
@@ -562,6 +585,17 @@ export class Fight {
   auto(dir: Point) {
     if (this.storm) {
       this.storm.auto(this, dir);
+      return;
+    }
+    if (
+      this.run.duel &&
+      this.boss?.stun &&
+      !this.marks.length &&
+      !this.shielded &&
+      !dir.x &&
+      !dir.z
+    ) {
+      this.mark(this.boss.id);
       return;
     }
     const from = this.units.find((u) => u.id === this.marks.at(-1)) ?? this.hero;
@@ -627,6 +661,7 @@ export class Fight {
     return u.kind === "duelist" ? 1.12 : u.kind === "guard" ? 1.35 : 0.9;
   }
   parryable(u: Unit) {
+    if (this.judgement) return u.kind === "god" && this.judgement.parryable(this);
     if (u.kind === "god")
       return u.wind > 0 && u.wind <= this.parryWindow * this.speed && dist(u, this.hero) < 3.6;
     if (u.kind === "eye" || u.kind === "node" || u.kind === "coil") return false;
@@ -690,8 +725,12 @@ export class Fight {
       source.delay = 0.28;
       if (!this.dash) this.hero.face = angle(this.hero, source);
       if (source.kind === "god") {
-        source.stun = 0.88;
-        this.say("Cast broken");
+        if (this.judgement) {
+          this.judgement = undefined;
+          this.bindBlades(source, contactRange);
+          this.combo = this.comboTime = 0;
+          source.stun = 1.82;
+        } else source.stun = 0.88;
       }
       if (source.kind === "duelist") {
         this.combo = this.comboTime = 0;
@@ -719,13 +758,14 @@ export class Fight {
           : "Perfect parry  +350",
     );
   }
-  private bindBlades(u: Unit) {
+  private bindBlades(u: Unit, reach = 2.05) {
     const h = this.hero;
     if (this.dash && this.dash.id !== u.id) return;
     const face = dist(u, h) > 0.1 ? angle(h, u) : h.face;
     const from = pos(u);
-    const plant = this.limit(shift(h, 2.05, face));
-    const to = dist(plant, h) > 1.8 ? plant : this.limit(shift(h, 2.05, angle(h, origin)));
+    const plant = this.limit(shift(h, reach, face));
+    const to =
+      dist(plant, h) > reach - 0.25 ? plant : this.limit(shift(h, reach, angle(h, origin)));
     Object.assign(u, to);
     u.face = angle(u, h);
     h.face = angle(h, u);
@@ -747,12 +787,7 @@ export class Fight {
     );
   }
   evade(target: Point) {
-    if (
-      (this.dash && !(this.fox?.danger && this.dash.id)) ||
-      this.result !== "fight" ||
-      this.decided
-    )
-      return false;
+    if ((this.dash && !this.danger) || this.result !== "fight" || this.decided) return false;
     if (this.recovery > 0 && !this.echoes.some((e) => this.canReverse(e))) return false;
     const dest = this.limit(pos(target));
     if (dist(dest, this.hero) < 0.28) return false;
@@ -816,6 +851,7 @@ export class Fight {
       return;
     }
     this.go(pos(target), target.id);
+    if (target.kind === "coil") this.dash!.length = 0.206;
     if (target.kind === "duelist" && this.marks.length === 1) {
       const finisher = !this.strikes && this.combo === 2;
       this.dash!.length = finisher ? 0.152 : 0.115;
@@ -854,7 +890,13 @@ export class Fight {
         harmless: true,
       });
     }
-    if (this.copy && this.trail.length > 1) {
+    if (this.run.duel && !this.units.length) return;
+    if (
+      this.copy &&
+      this.trail.length > 1 &&
+      !this.judgement &&
+      !(this.run.duel && this.boss?.stun && this.trail.length === 2)
+    ) {
       const delay = this.run.assist ? 1.9 : this.run.stage >= 4 ? 1.1 : 1.42;
       const sealed =
         this.units.some((u) => u.kind === "mirror") || !!(this.boss && this.secondPhase);
@@ -878,6 +920,10 @@ export class Fight {
   hit(u: Unit, amount: number, burst = false) {
     if (u.hp <= 0 || u.kind === "coil" || u.kind === "node") return;
     const boss = u.kind === "god";
+    if (boss && this.judgement) {
+      this.effect("armor", u, 1.3, this.hero.face);
+      return;
+    }
     if (u.kind === "duelist" && !u.stun) {
       this.effect("armor", u, 1.45, this.hero.face);
       // Guarding never resets an incoming swing, even on a six-target sweep.
@@ -968,7 +1014,10 @@ export class Fight {
       u.kind === "god" ? 2.4 : 1,
       this.hero.face,
     );
-    if (dead) this.run.kills++;
+    if (dead) {
+      this.run.kills++;
+      if (boss && this.run.duel) this.echoes = [];
+    }
   }
   sweep() {
     const d = this.dash!;
@@ -997,10 +1046,10 @@ export class Fight {
           // Spring back clear of the jaw so the ronin stays visible between cuts.
           this.dash = {
             id: 0,
-            from: pos(u),
+            from: pos(this.hero),
             to: { x: 0, z: this.bounds.z * 0.51 },
             time: 0,
-            length: 0.34,
+            length: 0.41,
             vault: true,
           };
           return;
@@ -1148,6 +1197,19 @@ export class Fight {
     u.hit = Math.max(0, u.hit - dt);
     const rival = u.kind === "duelist";
     if (this.fox?.move(this, u, dt)) return;
+    if (u.kind === "god" && this.run.duel && !this.shielded) {
+      const broken = this.secondPhase && !this.mirrorsBroken;
+      if (broken || (this.nextExchange && !u.stun && !u.wind && u.age >= 0.23 && u.delay <= dt)) {
+        this.mirrorsBroken = this.secondPhase;
+        this.nextExchange = false;
+        this.judgement = new Judgement(this, u, this.secondPhase);
+      }
+      if (this.judgement) {
+        this.judgement.tick(this, u, clock);
+        return;
+      }
+    }
+    if (this.judgement) return;
     if (u.stun > 0) {
       u.stun = Math.max(0, u.stun - dt);
       if (!u.stun && this.fox) this.fox.disengage(this, u);
@@ -1233,6 +1295,7 @@ export class Fight {
       return;
     }
     if (!rival && u.delay <= 0 && (distance < (guard ? 4.8 : 2.8) || eye || boss)) {
+      if (boss) this.nextExchange = true;
       u.aim = pos(h);
       u.wind = boss ? 0.83 : guard ? 0.9 : 0.68;
       return;
@@ -1326,6 +1389,13 @@ export class Fight {
         if (target) {
           d.to = pos(target);
           h.face = angle(h, target);
+          if (target.kind === "coil") {
+            const head = this.storm?.bite?.from ?? target;
+            const linked = this.storm?.valid(undefined) && !this.storm.shielded;
+            const side = linked ? Math.sign(h.x - head.x) || (this.lastCut % 2 ? -1 : 1) : 0;
+            d.to = this.limit({ x: head.x + 1.78 * side, z: head.z + 2.44 });
+            h.face = angle(d.to, head);
+          }
           if (
             (target.kind === "duelist" || target.kind === "god" || target.kind === "guard") &&
             this.marks.length === 1 &&
@@ -1438,7 +1508,7 @@ export class Fight {
       }
       return;
     }
-    if (this.boss) {
+    if (this.boss && !this.judgement) {
       if (this.secondPhase && (this.riftTimer -= world) <= 0) this.crossfire();
       for (const r of this.rifts) {
         r.time += dt;

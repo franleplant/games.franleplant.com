@@ -1,8 +1,9 @@
-import { entrance, matte, FinalCut, DuelCamera } from "./cinema.ts";
+import { BossCamera, entrance, matte, FinalCut, DuelCamera } from "./cinema.ts";
 import { Arcs } from "./arcs.ts";
 import { SpiritFan } from "./foxfire.ts";
 import { Shadows, lightArmor } from "./lighting.ts";
 import { Ink } from "./impact.ts";
+import { Discharge } from "./thunder.ts";
 import { Dragon } from "./dragon.ts";
 import { armor } from "./armor.ts";
 import { Crane, Phantom, turn } from "./spectral.ts";
@@ -42,6 +43,7 @@ function actor(kind: Model["kind"], style = 0) {
   if (spirit) group.add(spirit.root);
   const trail = kind === "duelist" ? new SwordTrail() : undefined;
   if (trail) trail.color.setHex(0xbc3aff);
+  const blades = kind === "god" && !reduce ? rig.arms.map(() => new SwordTrail()) : [];
   const light = glow(
     kind === "hero" ? armor[style].trim : kind === "guard" ? 0xff8a13 : 0x00bfff,
     2.1,
@@ -49,7 +51,7 @@ function actor(kind: Model["kind"], style = 0) {
   );
   light.position.y = 0.12;
   group.add(rig.root, light);
-  return { rig, group, light, surface, trail, spirit, walk: 0, step: 0 };
+  return { rig, group, light, surface, trail, blades, spirit, walk: 0, step: 0 };
 }
 type Spark = {
   x: number;
@@ -122,10 +124,12 @@ export class View {
   ink = new Ink();
   finalCut = new FinalCut();
   duel = new DuelCamera();
+  bosses = new BossCamera();
   opening = 1;
   close = 0;
   follow = new T.Vector3();
   dragon?: Dragon;
+  lightning?: Discharge;
   crane?: Crane;
   ghosts: Phantom[] = [];
   startCount = 0;
@@ -232,6 +236,7 @@ export class View {
     this.finalCut.time = 1;
     this.finalCut.played = false;
     this.duel = new DuelCamera();
+    this.bosses = new BossCamera();
     this.close = 0;
     this.hero.group.visible = true;
     this.follow.set(0, 1.03, 0);
@@ -266,6 +271,10 @@ export class View {
       this.roof.scene.remove(a.trail.mesh);
       a.trail.history = [];
     }
+    for (const trail of a.blades) {
+      this.roof.scene.remove(trail.mesh);
+      trail.history.length = 0;
+    }
     a.group.rotation.set(0, 0, 0);
     a.rig.root.rotation.set(0, 0, 0);
     a.surface.burn.value = 0;
@@ -287,8 +296,8 @@ export class View {
       a.spirit?.collapse(t);
       a.group.position.x += o.dx * travel;
       a.group.position.z += o.dz * travel;
-      a.group.position.y = Math.sin(t * PI) * 0.31;
-      if (a.rig.kind === "eye" || a.rig.kind === "god") {
+      a.group.position.y = a.rig.kind === "god" ? 0 : Math.sin(t * PI) * 0.31;
+      if (a.rig.kind === "eye") {
         a.rig.root.rotation.x = -0.97 * t;
         a.rig.root.rotation.z = t * 0.6;
       } else if (o.age > 0) {
@@ -298,7 +307,8 @@ export class View {
           elapsed: dt,
           wind: 0,
           run: 0,
-          defeat: clamp(o.age / 0.29, 0, 1),
+          reduced: reduce,
+          defeat: a.rig.kind === "god" ? t : clamp(o.age / 0.29, 0, 1),
         });
       }
       a.light.material.opacity = 0.46 * (1 - t);
@@ -371,6 +381,7 @@ export class View {
       kind === "parry" ||
       kind === "clash" ||
       kind === "spark" ||
+      kind === "draw" ||
       kind === "guard" ||
       kind === "reverse" ||
       kind === "saved"
@@ -492,6 +503,8 @@ export class View {
       this.aim.y + distance * Math.sin(angle) + (Math.random() - 0.5) * this.shake,
       this.aim.z + distance * Math.cos(angle) * Math.sqrt(1 - offset ** 2),
     );
+    if (!reduce && f.run.duel && !f.fox)
+      this.bosses.frame(this.camera, this.aim, f, real, contact, this.impact);
     if (f.fox && !reduce) this.duel.frame(this.camera, this.aim, f, real, contact, this.impact);
     if (finish) {
       const t = 1 - Math.pow(1 - clamp(finish / 0.73, 0, 1), 4);
@@ -515,9 +528,10 @@ export class View {
     // through the lens at the edit.
     this.hero.group.visible = this.opening < 0.49 || this.opening > 0.71;
     this.hero.group.position.set(h.x, 0, h.z);
+    const previousYaw = this.hero.group.rotation.y;
     const to = -0.38 + Math.min(1.7, finish) * 0.235 - 0.54;
     const finishTurn = Math.atan2(Math.sin(to - h.face), Math.cos(to - h.face));
-    const pivoting = f.fox && !clash && !f.dash?.id && !finish && real && f.time > 0;
+    const pivoting = f.run.duel && !clash && !f.dash?.id && !finish && real && f.time > 0;
     this.hero.group.rotation.y = pivoting
       ? pivot(this.hero.group.rotation.y, h.face, real)
       : h.face + finishTurn * (1 - Math.pow(1 - clamp(finish / 0.83, 0, 1), 3));
@@ -532,7 +546,7 @@ export class View {
       // along the floor while the head passed below the roof.
       const roll = -stroke * 2 * PI;
       const waist = 1.06;
-      const lift = 4 * stroke * (1 - stroke) * 1.34;
+      const lift = 4 * stroke * (1 - stroke) * 1.42 + 0.62 * (1 - stroke);
       this.hero.group.rotation.order = "YXZ";
       this.hero.group.rotation.x = roll;
       this.hero.group.position.y = lift + waist * (1 - Math.cos(roll));
@@ -541,9 +555,20 @@ export class View {
     } else this.hero.group.rotation.x = 0;
     const hold = f.hitstop > 0 && !!h.cut && f.dash?.time === 0;
     const active = !!f.dash?.id && !hold;
+    if (f.storm && !f.storm.head.hp && !reduce)
+      this.hero.group.position.y = 0.62 * clamp(h.cut / 0.24, 0, 1);
+    if (active && f.storm && f.dash!.id === f.storm.head.id) {
+      this.hero.group.position.y = 0.62 * stroke + Math.sin(stroke * PI) * 0.55;
+    }
     if (active && stroke > 0.4) this.ink.block = 0;
     this.wind += ((f.focus ? 0.93 : 0) - this.wind) * (1 - Math.exp(-real * 24));
-    if (active && f.strikes > 0 && stroke < 0.48)
+    if (active && f.run.duel && !f.fox && !clash && stroke < 0.83)
+      this.hero.group.rotation.y = turn(
+        previousYaw,
+        h.face,
+        Math.min(1, real / Math.max(0.001, real, (0.83 - stroke) * f.dash!.length)),
+      );
+    else if (active && f.strikes > 0 && stroke < 0.48)
       this.hero.group.rotation.y = turn(f.impactHeading, h.face, stroke / 0.48);
     if (active && this.previousCut !== f.lastCut) {
       this.trail.history = [];
@@ -556,6 +581,15 @@ export class View {
       queued: f.buffered,
       clash: contact,
       vault: !!f.dash?.vault,
+      flyingCut: f.storm
+        ? active && f.dash!.id === f.storm.head.id
+          ? stroke
+          : f.dash?.vault
+            ? 0.46 * (1 - clamp(stroke / 0.31, 0, 1))
+            : !f.storm.head.hp
+              ? (0.46 * h.cut) / 0.24
+              : 0
+        : 0,
       time: clock,
       draw: Math.min(1, this.opening * 1.44),
       run: this.walk,
@@ -588,6 +622,7 @@ export class View {
         else {
           this.actors.delete(id);
           if (a.trail) a.trail.mesh.visible = false;
+          for (const trail of a.blades) trail.mesh.visible = false;
           this.falling.push({ actor: a, age: 0, dx: Math.sin(h.face), dz: Math.cos(h.face) });
         }
       }
@@ -608,10 +643,13 @@ export class View {
     if (f.storm) {
       if (!this.dragon) {
         this.dragon = new Dragon();
+        this.lightning = new Discharge();
+        this.dragon.root.add(this.lightning.mesh);
         this.roof.scene.add(this.dragon.root);
       }
       this.dragon.root.visible = !finish && this.opening >= 0.49;
       this.dragon.update(f.storm, f.bounds, reduce, clock - f.time);
+      this.lightning!.update(f.storm, this.dragon.muzzle, reduce);
     }
     for (const u of f.units) {
       if (u.kind === "coil" || u.kind === "node") continue;
@@ -622,6 +660,7 @@ export class View {
         this.actors.set(u.id, a);
         this.roof.scene.add(a.group);
         if (a.trail) this.roof.scene.add(a.trail.mesh);
+        for (const trail of a.blades) this.roof.scene.add(trail.mesh);
       }
       const { group, rig, light } = a;
       group.visible =
@@ -629,18 +668,21 @@ export class View {
       const bound = clash?.id === u.id;
       group.position.set(u.x, f.fox?.height ?? 0, u.z);
       if (bound && clash.time < 0.052) {
-        const weight = (1 - contact) ** 2;
+        const weight =
+          u.kind === "god" ? 1 - contact * contact * (3 - 2 * contact) : (1 - contact) ** 2;
         group.position.x += (clash.from.x - u.x) * weight;
         group.position.z += (clash.from.z - u.z) * weight;
       }
       group.rotation.y =
-        f.fox && !bound && real && u.age > 0 ? pivot(group.rotation.y, u.face, real) : u.face;
+        (f.fox || u.kind === "god") && (!bound || u.kind === "god") && real && u.age > 0
+          ? pivot(group.rotation.y, u.face, u.kind === "god" ? real * 0.46 : real)
+          : u.face;
       group.scale.setScalar(scale(u));
       // Land at full size. The same fracture front used for a defeated
       // fighter runs in reverse as the next opponent materialises.
       const appear = reduce || u.id <= this.startCount ? 0 : Math.max(0, 1 - u.age * 4);
       a.surface.burn.value = appear;
-      a.surface.damage.value = clamp(u.hit / 0.32, 0, 1);
+      a.surface.damage.value = clamp(u.hit / 0.32, 0, 1) * (u.kind === "god" ? 0.47 : 1);
       a.surface.edge.value.copy(this.roof.rim.color);
       rig.root.position.y = 0.87 * appear * appear;
       light.material.opacity = u.wind ? 0.94 : 0.15;
@@ -658,7 +700,14 @@ export class View {
         time: clock,
         run: a.walk,
         stunned: Math.min(1, u.stun * 5),
-        direction: u.kind === "duelist" && (u.flurry + Number(u.wind > 0)) % 2 ? -1 : 1,
+        reduced: reduce,
+        judgement: u.kind === "god" ? f.judgement?.progress : undefined,
+        direction:
+          u.kind === "god"
+            ? f.judgement?.direction
+            : u.kind === "duelist" && (u.flurry + Number(u.wind > 0)) % 2
+              ? -1
+              : 1,
         blocking: u.kind === "duelist" && !u.stun && !u.wind && !u.swing ? 0.67 : 0,
         wind: u.breach !== undefined ? clamp(1 - u.breach, 0, 1) : u.wind ? 1 - u.wind * 0.87 : 0,
         attack: u.swing > 0.147 ? Math.max(0.001, 1 - (u.swing - 0.147) / 0.163) : 0,
@@ -675,6 +724,14 @@ export class View {
           (u.swing > 0.091 || (f.fox?.leap?.progress ?? 0) > 0.42 || (bound && contact < 0.95)) &&
             !u.stun,
         );
+      if (a.blades.length && !reduce) {
+        const cut = f.judgement;
+        const strike = cut ? cut.progress > 0.56 && cut.progress < 0.88 : u.swing > 0.13;
+        for (const [i, trail] of a.blades.entries()) {
+          trail.color.setHex(cut?.red ? 0xff0923 : i % 3 === 1 ? 0xffac2b : 0xff5719);
+          trail.update(rig, dt, strike || (bound && clash.time < 0.063), rig.arms[i].hand);
+        }
+      }
       if (group.visible && appear < 0.32) this.shadows.cast(rig, scale(u));
     }
     this.roof.render(

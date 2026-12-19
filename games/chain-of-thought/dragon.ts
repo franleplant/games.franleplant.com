@@ -1,7 +1,9 @@
 import * as T from "three";
 import type { Bounds, Unit } from "./combat.ts";
 import { Parts, glow } from "./models.ts";
+import { Shadows } from "./lighting.ts";
 import type { Storm } from "./storm.ts";
+import { Gale, Aura, WardingVeil } from "./wyrm.ts";
 
 const { sin, cos, PI } = Math,
   tau = PI * 2,
@@ -61,9 +63,9 @@ function weatheredMetal() {
     side: T.DoubleSide,
     map,
     bumpMap: map,
-    bumpScale: 0.023,
-    specular: 0x7f705b,
-    shininess: 32,
+    bumpScale: 0.013,
+    specular: 0x8d8975,
+    shininess: 55,
   });
 }
 
@@ -79,7 +81,8 @@ function joint(parent: T.Object3D, x = 0, y = 0, z = 0) {
 type Knot = [number, number, number, number, number?];
 function stroke(p: Parts, color: number, knots: Knot[], side = 1, facets = 7) {
   const path = new T.CatmullRomCurve3(knots.map(([x, y, z]) => xyz(x * side, y, z)));
-  const steps = (knots.length - 1) * 3;
+  const span = knots.length >= 5 ? 5 : 3;
+  const steps = (knots.length - 1) * span;
   const positions: number[] = [],
     indices: number[] = [],
     uv: number[] = [];
@@ -95,10 +98,10 @@ function stroke(p: Parts, color: number, knots: Knot[], side = 1, facets = 7) {
     if (right.lengthSq() < 0.0001) right.set(1, 0, 0);
     right.normalize();
     normal.crossVectors(dir, right);
-    const k = Math.min(knots.length - 2, Math.floor(i / 3)),
+    const k = Math.min(knots.length - 2, Math.floor(i / span)),
       a = knots[k],
       b = knots[k + 1],
-      w = i / 3 - k;
+      w = i / span - k;
     const width = a[3] * (1 - w) + b[3] * w,
       height = (a[4] ?? a[3]) * (1 - w) + (b[4] ?? b[3]) * w;
     for (let j = 0; j < facets; j++) {
@@ -117,6 +120,13 @@ function stroke(p: Parts, color: number, knots: Knot[], side = 1, facets = 7) {
       indices.push(a - facets, b - facets, a, b - facets, b, a);
     }
   }
+  // Closed surface at the ends of cast and gilded pieces. Several points
+  // face the lens directly in the entrance and in the bite.
+  for (let j = 1; j < facets - 1; j++) {
+    if (knots[0][3]) indices.push(0, j + 1, j);
+    const last = steps * facets;
+    if (knots.at(-1)![3]) indices.push(last, last + j, last + j + 1);
+  }
   const g = new T.BufferGeometry();
   g.setIndex(indices);
   g.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
@@ -125,7 +135,14 @@ function stroke(p: Parts, color: number, knots: Knot[], side = 1, facets = 7) {
   p.add(g, color, 0, 0, 0);
 }
 
-function corona(parent: T.Object3D, x: number, y: number, z: number, color: number, size: number) {
+function corona(
+  parent: T.Object3D,
+  x: number,
+  y: number,
+  z: number,
+  color: number,
+  size: number,
+) {
   const sprite = glow(color, size);
   sprite.position.set(x, y, z);
   parent.add(sprite);
@@ -190,29 +207,22 @@ function mask(skull: T.Group) {
       ],
       s,
     );
+    // The red channel identifies these corneas in the light material.
+    // A bulge catches the moonlight over the irides and slit pupils.
     stroke(
       lit,
-      0x00fccf,
+      0xff0000,
       [
-        [0.22, 0.08, 0.97, 0.015],
-        [0.58, 0.17, 1.01, 0.112, 0.151],
-        [0.89, 0.32, 0.8, 0.096, 0.12],
-        [1.13, 0.46, 0.6, 0],
+        [0.21, 0.066, 1.014, 0.015],
+        [0.4, 0.108, 1.08, 0.076, 0.084],
+        [0.604, 0.173, 1.075, 0.129, 0.164],
+        [0.84, 0.274, 0.922, 0.133, 0.148],
+        [1.046, 0.39, 0.736, 0.083, 0.066],
+        [1.21, 0.516, 0.472, 0],
       ],
       s,
+      14,
     );
-    stroke(
-      lit,
-      0xedffff,
-      [
-        [0.3, 0.085, 1.032, 0],
-        [0.56, 0.17, 1.104, 0.065, 0.086],
-        [0.84, 0.3, 0.913, 0.062, 0.061],
-        [1.05, 0.415, 0.698, 0],
-      ],
-      s,
-    );
-    p.orb(ink, s * 0.632, 0.19, 1.13, 0.017, 0.081, 0.037);
     stroke(
       p,
       ivory,
@@ -335,6 +345,34 @@ function mask(skull: T.Group) {
       ],
       s,
     );
+    // Sculpted sideburns and brow filigree. Each piece returns into
+    // the socket instead of terminating in a hard edge.
+    for (let i = 0; i < 3; i++) {
+      const h = i * 0.081;
+      stroke(
+        p,
+        i === 0 ? ivory : i === 1 ? gold : scale,
+        [
+          [0.31, -0.11 - h, 1.09, 0],
+          [0.56, -0.045 - h, 0.994, 0.042],
+          [0.954, 0.089 - h, 0.753, 0.067],
+          [1.19, 0.287 - h, 0.505, 0.055],
+          [1.43, 0.635 - h * 2, 0.19, 0],
+        ],
+        s,
+      );
+      stroke(
+        p,
+        i === 1 ? bronze : brass,
+        [
+          [0.235 + i * 0.103, 0.225 + h, 1.113 - i * 0.04, 0],
+          [0.36 + i * 0.212, 0.41 + i * 0.134, 1.075 - i * 0.18, 0.034],
+          [0.965 + i * 0.202, 0.69 + i * 0.138, 0.66 - i * 0.265, 0.021],
+          [1.62, 0.982, -0.072, 0],
+        ],
+        s,
+      );
+    }
     // Tusk, fangs and cheek barbs.
     stroke(
       p,
@@ -346,32 +384,45 @@ function mask(skull: T.Group) {
       ],
       s,
     );
-    for (let i = 0; i < 2; i++)
-      p.drum(
-        brass,
-        s * (0.088 + i * 0.154),
-        -0.4,
-        1.636 - i * 0.054,
-        0.073,
-        0.001,
-        0.31 - i * 0.08,
-        7,
-        0.19,
-      );
-    for (let i = 0; i < 4; i++)
-      p.drum(
+    for (let i = 0; i < 3; i++) {
+      const x = 0.062 + i * 0.107,
+        z = 1.688 - i * 0.033;
+      stroke(
+        p,
         ivory,
-        s * (0.36 + i * 0.106),
-        -0.393,
-        1.45 - i * 0.267,
-        0.083,
-        0.004,
-        0.29,
-        6,
-        0.05,
-        0,
-        -s * 0.137,
+        [
+          [x, -0.262, z, 0.063],
+          [x, -0.423, z - 0.018, 0.043],
+          [x - 0.025, -0.568 - 0.07 * (i % 2), z - 0.086, 0],
+        ],
+        s,
       );
+    }
+    stroke(
+      p,
+      0x451f2d,
+      [
+        [0.318, -0.257, 1.618, 0.117],
+        [0.446, -0.263, 1.226, 0.128],
+        [0.569, -0.237, 0.766, 0.119],
+        [0.743, -0.321, 0.369, 0.144],
+      ],
+      s,
+    );
+    for (let i = 0; i < 5; i++) {
+      const x = 0.355 + i * 0.072,
+        z = 1.497 - i * 0.191;
+      stroke(
+        p,
+        ivory,
+        [
+          [x, -0.226, z, 0.082],
+          [x - 0.019, -0.434, z - 0.008, 0.073],
+          [x - 0.019, -0.584 - 0.08 * (i % 2), z - 0.096, 0],
+        ],
+        s,
+      );
+    }
   }
   // Central crown and the third eye are readable from the top-down phone camera.
   stroke(p, petrol, [
@@ -400,6 +451,14 @@ function mask(skull: T.Group) {
     [0, -0.11, 1.735, 0.4, 0.137],
   ]);
   p.orb(bronze, 0, -0.092, 1.545, 0.615, 0.19, 0.244);
+  p.orb(ink, 0, -0.019, 1.714, 0.418, 0.18, 0.193);
+  p.orb(ink, 0, -0.247, 1.557, 0.531, 0.148, 0.213);
+  stroke(p, 0x32182a, [
+    [0, -0.221, 0.367, 0.38, 0.28],
+    [0, -0.22, 0.812, 0.458, 0.17],
+    [0, -0.26, 1.388, 0.473, 0.123],
+    [0, -0.305, 1.682, 0.379, 0.081],
+  ]);
   stroke(p, ivory, [
     [0, 0.338, 0.665, 0.134, 0.077],
     [0, 0.339, 1.015, 0.281, 0.063],
@@ -411,8 +470,8 @@ function mask(skull: T.Group) {
       p,
       ivory,
       [
-        [0.03, -0.12, 1.87, 0.054],
-        [0.189, 0.076, 1.78, 0.11],
+        [0, -0.104, 1.891, 0.062],
+        [0.189, 0.109, 1.809, 0.123],
         [0.45, 0.098, 1.53, 0.126],
         [0.57, 0.16, 1.245, 0],
       ],
@@ -422,8 +481,8 @@ function mask(skull: T.Group) {
       p,
       ink,
       [
-        [0.084, -0.084, 1.88, 0.021],
-        [0.245, 0.053, 1.838, 0.073, 0.065],
+        [0.084, -0.067, 1.92, 0],
+        [0.245, 0.089, 1.868, 0.065, 0.059],
         [0.408, 0.139, 1.642, 0.03],
       ],
       s,
@@ -432,9 +491,10 @@ function mask(skull: T.Group) {
       p,
       brass,
       [
-        [0.58, -0.223, 1.274, 0.065],
-        [0.47, -0.234, 1.653, 0.084],
-        [0.055, -0.24, 1.8, 0.054],
+        [0.64, -0.223, 1.029, 0],
+        [0.5, -0.213, 1.596, 0.114],
+        [0.288, -0.204, 1.808, 0.092],
+        [0, -0.257, 1.83, 0.068],
       ],
       s,
     );
@@ -449,6 +509,50 @@ function mask(skull: T.Group) {
     [0, -0.02, 1.29, 0.358, 0.067],
   ]);
   jaw.add(lit.mesh(true));
+  p.orb(0x291531, 0, 0.092, 0.531, 0.458, 0.178, 0.639);
+  stroke(
+    p,
+    0x822241,
+    [
+      [0, 0.14, 0.107, 0.25, 0.09],
+      [0, 0.173, 0.374, 0.38, 0.15],
+      [0, 0.125, 0.798, 0.339, 0.132],
+      [0, 0.073, 1.206, 0.206, 0.115],
+      [0, 0.068, 1.32, 0.076, 0.024],
+    ],
+    1,
+    12,
+  );
+  stroke(p, 0x3f0b22, [
+    [0, 0.312, 0.272, 0.013],
+    [0, 0.268, 0.714, 0.019],
+    [0, 0.198, 1.121, 0.016],
+    [0, 0.089, 1.322, 0],
+  ]);
+  for (const s of sides) {
+    stroke(
+      p,
+      0x4d2030,
+      [
+        [0.543, 0.166, 0.246, 0.1],
+        [0.397, 0.139, 0.847, 0.103],
+        [0.236, 0.079, 1.212, 0.092],
+        [0, 0.026, 1.38, 0.093],
+      ],
+      s,
+    );
+    stroke(
+      p,
+      0xa23350,
+      [
+        [0.037, 0.314, 0.363, 0.019],
+        [0.094, 0.259, 0.818, 0.029],
+        [0.053, 0.183, 1.193, 0.017],
+        [0.018, 0.074, 1.31, 0],
+      ],
+      s,
+    );
+  }
   stroke(p, ink, [
     [0, -0.12, -0.48, 0.49, 0.33],
     [0, -0.148, 0.22, 0.845, 0.27],
@@ -468,7 +572,8 @@ function mask(skull: T.Group) {
       [
         [0.71, -0.185, 0.02, 0.104],
         [0.5, -0.261, 1.037, 0.09],
-        [0.11, -0.18, 1.43, 0.06],
+        [0.11, -0.18, 1.43, 0.077],
+        [0, -0.194, 1.422, 0.083],
       ],
       s,
     );
@@ -492,17 +597,79 @@ function mask(skull: T.Group) {
       ],
       s,
     );
-    for (let i = 0; i < 4; i++)
-      p.drum(ivory, s * (0.27 + i * 0.098), 0.083, 1.236 - i * 0.293, 0.001, 0.076, 0.24, 6);
+    for (let i = 0; i < 5; i++) {
+      const x = 0.086 + i * 0.095,
+        z = 1.382 - i * 0.187;
+      const h = 0.031 * i;
+      stroke(
+        p,
+        ivory,
+        [
+          [x, 0.031 + h, z, 0.076],
+          [x, 0.149 + h, z, 0.061],
+          [x, 0.256 + h, z - 0.048, 0],
+        ],
+        s,
+      );
+    }
   }
-  stroke(p, ivory, [
-    [0, -0.178, 1.36, 0.311, 0.102],
-    [0, -0.48, 1.21, 0.185, 0.062],
-    [0, -0.845, 1.05, 0.126, 0.049],
-    [0, -1.135, 1.144, 0],
-  ]);
   jaw.add(p.mesh());
-  return jaw;
+  const beard = joint(jaw, 0, -0.203, 1.342);
+  // A layered beard following the chin's downward sweep.
+  for (const s of sides) {
+    stroke(
+      p,
+      petrol,
+      [
+        [0.026, -0.19, 1.258, 0.151],
+        [0.15, -0.408, 1.151, 0.19],
+        [0.263, -0.85, 0.969, 0.143],
+        [0.37, -1.069, 0.61, 0],
+      ],
+      s,
+    );
+    for (let i = 0; i < 3; i++) {
+      const a = i * 0.058;
+      stroke(
+        p,
+        i === 1 ? gold : brass,
+        [
+          [0.216 + a, -0.187, 1.424 - 0.7 * a, 0.047],
+          [0.137 + a, -0.367, 1.354 - a, 0.058],
+          [0.072 + 1.29 * a, -0.71, 1.197 - 1.5 * a, 0.05],
+          [0.022 + 1.12 * a, -1.02 + 1.1 * a, 1.266 - 2 * a, 0.024],
+          [0.041 + 1.21 * a, -1.21 + 1.62 * a, 1.143 - 2.5 * a, 0],
+        ],
+        s,
+      );
+    }
+    stroke(
+      p,
+      jade,
+      [
+        [0.38, -0.18, 1.36, 0.074],
+        [0.459, -0.39, 1.144, 0.131],
+        [0.668, -0.68, 0.71, 0.124],
+        [0.74, -0.96, 0.29, 0],
+      ],
+      s,
+    );
+    stroke(
+      p,
+      brass,
+      [
+        [0.401, -0.22, 1.37, 0.021],
+        [0.514, -0.41, 1.177, 0.056],
+        [0.721, -0.69, 0.76, 0.043],
+        [0.74, -0.96, 0.29, 0],
+      ],
+      s,
+    );
+  }
+  const locks = p.mesh();
+  locks.position.copy(beard.position).multiplyScalar(-1);
+  beard.add(locks);
+  return { jaw, beard };
 }
 
 function ruff(skull: T.Group, s: number) {
@@ -635,7 +802,7 @@ const count = 48;
 function spine(root: T.Group) {
   const p = new Parts(),
     l = new Parts();
-  p.orb(ink, 0, 0, 0, 0.87, 0.84, 0.98);
+  p.orb(petrol, 0, 0, 0, 0.94, 0.928, 1.02);
   p.pieces.push(scales());
   for (const s of sides)
     stroke(
@@ -671,6 +838,42 @@ function spine(root: T.Group) {
   return [make(p.mesh()), make(l.mesh(true))];
 }
 
+// Long swept vanes at the tip follow the direction of the last few
+// vertebrae. Each section has a gold spine and translucent-looking keel.
+function tailFin(parent: T.Group) {
+  const fin = joint(parent),
+    p = new Parts(),
+    lit = new Parts();
+  for (let k = -3; k <= 3; k++) {
+    const a = k * 0.32,
+      x = sin(a) * 0.47,
+      y = sin(a) * 0.914;
+    const l = 2.81 - 0.24 * Math.abs(k) + 0.38 * cos(k * 3);
+    stroke(p, k % 2 ? scale : petrol, [
+      [0, 0, 0, 0.091],
+      [x * 0.41, y * 0.41, 0.49, 0.139, 0.166],
+      [x, y, l * 0.61, 0.177, 0.145],
+      [x * 1.21, y * 1.21 + 0.14, l * 0.83, 0.119, 0.087],
+      [x * 1.34, y * 1.37 + 0.39, l, 0],
+    ]);
+    stroke(p, k % 2 ? patina : gold, [
+      [-0.04, 0, 0.225, 0.028],
+      [x * 0.5 - 0.129, y * 0.53, 0.598, 0.052],
+      [x - 0.166, y, l * 0.61, 0.039],
+      [x * 1.23 - 0.079, y * 1.27 + 0.21, l * 0.89, 0.017],
+      [x * 1.34, y * 1.37 + 0.39, l, 0],
+    ]);
+    stroke(lit, ice, [
+      [0.063, 0, 0.185, 0.017],
+      [x * 0.59 + 0.153, y * 0.59, 0.749, 0.037],
+      [x + 0.167, y, l * 0.61, 0.029],
+      [x * 1.31, y * 1.32 + 0.24, l * 0.94, 0],
+    ]);
+  }
+  fin.add(p.mesh(), lit.mesh(true));
+  return fin;
+}
+
 function paw(parent: T.Group, s: number) {
   const shoulder = joint(parent, s * 0.72, -0.13, -0.28),
     p = new Parts();
@@ -695,23 +898,75 @@ function paw(parent: T.Group, s: number) {
     [0.34 * s, -0.49, 1.053, 0.197],
   ]);
   p.drum(gold, s * 0.314, -0.433, 0.904, 0.261, 0.301, 0.19, 10, PI / 2 + 0.47);
-  p.orb(petrol, s * 0.32, -0.56, 1.268, 0.429, 0.203, 0.414);
+  elbow.add(p.mesh());
+  const wrist = joint(elbow, 0.32 * s, -0.56, 1.08);
+  p.orb(petrol, 0, 0, 0.22, 0.41, 0.21, 0.439);
   for (const i of [-1, 0, 1]) {
-    const x = (0.34 + i * 0.26) * s,
-      z = 1.344 - 0.126 * Math.abs(i);
+    const x = i * 0.253 * s,
+      dx = i * 0.121 * s,
+      z = 0.313 - 0.113 * Math.abs(i);
+    stroke(p, jade, [
+      [x * 0.47, 0.15, -0.026, 0.126],
+      [x, 0.122, z, 0.155],
+      [x + dx, 0.045, z + 0.38, 0.14],
+      [x + 1.39 * dx, -0.05, z + 0.53, 0.093],
+    ]);
     stroke(p, gold, [
-      [x, -0.565, z, 0.144],
-      [x + i * s * 0.07, -0.543, z + 0.31, 0.123],
-      [x + i * s * 0.095, -0.668, z + 0.488, 0.106],
+      [x * 0.47, 0.16, -0.076, 0.044],
+      [x, 0.259, z, 0.068],
+      [x + dx, 0.164, z + 0.385, 0.07],
+      [x + 1.39 * dx, 0.014, z + 0.558, 0.031],
     ]);
     stroke(p, ivory, [
-      [x + i * s * 0.092, -0.617, z + 0.465, 0.119],
-      [x + i * s * 0.128, -0.773, z + 0.599, 0.077],
-      [x + i * s * 0.13, -1.092, z + 0.55, 0],
+      [x + dx, 0.037, z + 0.34, 0.119],
+      [x + dx * 1.4, -0.081, z + 0.59, 0.115],
+      [x + dx * 1.6, -0.29, z + 0.69, 0.063],
+      [x + dx * 1.38, -0.54, z + 0.59, 0],
     ]);
   }
-  elbow.add(p.mesh());
-  return { s, shoulder, elbow };
+  stroke(p, bronze, [
+    [-s * 0.25, 0.01, 0.01, 0.148],
+    [-s * 0.47, -0.06, 0.22, 0.119],
+    [-s * 0.56, -0.21, 0.32, 0.11],
+  ]);
+  stroke(p, ivory, [
+    [-s * 0.54, -0.16, 0.29, 0.112],
+    [-s * 0.54, -0.31, 0.42, 0.073],
+    [-s * 0.45, -0.43, 0.47, 0],
+  ]);
+  wrist.add(p.mesh());
+  shoulder.rotation.order = "ZXY";
+  const tip = xyz(),
+    contacts = [
+      xyz(0, -0.21, 0),
+      xyz(-s * 0.45, -0.43, 0.47),
+      xyz(0, -0.54, 0.903),
+      xyz(0.42, -0.54, 0.79),
+      xyz(-0.42, -0.54, 0.79),
+    ];
+  // Swing the arm open just enough for the lowest talon to plant.
+  // Solve in the plane of the shoulder, with the animated elbow and
+  // wrist already posed. No iterative IK or frame history needed.
+  function plant(height: number) {
+    const floor = 0.046 - height - shoulder.position.y;
+    let correction = 0;
+    for (const point of contacts) {
+      tip
+        .copy(point)
+        .applyQuaternion(wrist.quaternion)
+        .add(wrist.position)
+        .applyQuaternion(elbow.quaternion)
+        .add(elbow.position)
+        .multiply(shoulder.scale)
+        .applyQuaternion(shoulder.quaternion);
+      if (tip.y >= floor) continue;
+      const reach = Math.hypot(tip.y, tip.x);
+      const target = Math.asin(Math.min(1, floor / reach));
+      correction = Math.max(correction, target - Math.atan2(tip.y, s * tip.x));
+    }
+    shoulder.rotation.z += s * Math.min(1.07, correction);
+  }
+  return { s, shoulder, elbow, wrist, plant };
 }
 
 function conductor(root: T.Group) {
@@ -784,7 +1039,7 @@ function staticArcs(skull: T.Group) {
     indices: number[] = [];
   for (let k = 0; k < 4; k++) {
     for (let i = 0; i <= steps; i++) {
-      colors.push(0, 0, 0, 0.73, 1.1, 1.17, 0.73, 1.1, 1.17, 0, 0, 0);
+      colors.push(0, 1, 1, 0);
       if (!i) continue;
       for (let j = 0; j < 3; j++) {
         const off = (k * (steps + 1) + i) * 4 + j;
@@ -795,25 +1050,43 @@ function staticArcs(skull: T.Group) {
   const geo = new T.BufferGeometry();
   const position = new T.BufferAttribute(points, 3).setUsage(T.DynamicDrawUsage);
   geo.setAttribute("position", position);
-  geo.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+  geo.setAttribute("core", new T.Float32BufferAttribute(colors, 1));
   geo.setIndex(indices);
-  const m = new T.MeshBasicMaterial({
-    vertexColors: true,
+  const m = new T.ShaderMaterial({
+    forceSinglePass: true,
     side: T.DoubleSide,
     transparent: true,
     blending: T.AdditiveBlending,
     depthWrite: false,
+    uniforms: { power: { value: 0 } },
+    vertexShader: `
+      attribute float core;
+      varying float spark;
+      void main(){
+        spark=core;
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      }
+    `,
+    fragmentShader: `
+      uniform float power;
+      varying float spark;
+      void main(){
+        float heat=smoothstep(.8,1.,spark);
+        vec3 hue=mix(vec3(.006,.51,1.),vec3(.88,1.,1.),heat);
+        gl_FragColor=vec4(hue,power*(heat+.67*spark*spark));
+      }
+    `,
   });
   const current = new T.Mesh(geo, m);
   current.frustumCulled = false;
   skull.add(current);
   const point = xyz(),
     tangent = xyz();
-  const widths = [-0.108, -0.013, 0.013, 0.108];
+  const widths = [-0.154, -0.007, 0.007, 0.154];
   return (t: number, energy: number, reduce: boolean) => {
     current.visible = energy > 0.03;
     if (!current.visible) return;
-    m.opacity = sat(energy * 1.38);
+    m.uniforms.power.value = sat(energy * 1.38);
     const phase = reduce ? 0 : Math.floor(t * 16);
     let at = 0;
     for (let k = 0; k < 4; k++) {
@@ -836,7 +1109,7 @@ function staticArcs(skull: T.Group) {
           .set(-((b.y - a.y) * u + (c.y - b.y) * v), s * ((b.x - a.x) * u + (c.x - b.x) * v), 0)
           .normalize();
         for (const w of widths) {
-          const r = w * size * (0.77 + 0.23 * cos(n));
+          const r = w * size * (0.64 + 0.36 * cos(n)) * (k < 2 ? ease(u / 0.35) : 1);
           points[at++] = point.x + tangent.x * r;
           points[at++] = point.y + tangent.y * r;
           points[at++] = point.z;
@@ -851,11 +1124,13 @@ export class Dragon {
   root = new T.Group();
   private neck = joint(this.root);
   private skull = joint(this.neck);
-  private jaw = mask(this.skull);
+  private face = mask(this.skull);
+  private jaw = this.face.jaw;
   private mane = sides.map((s) => ruff(this.skull, s));
   private limbs = sides.map((s) => paw(this.neck, s));
   private nodes = sides.map(() => conductor(this.root));
   private body = spine(this.root);
+  private fin = tailFin(this.root);
   private lightning = staticArcs(this.skull);
   private pulse = new T.Color();
   private path = new T.CatmullRomCurve3(Array.from({ length: 9 }, () => xyz()));
@@ -867,77 +1142,229 @@ export class Dragon {
     new T.SphereGeometry(0.42, 14, 10),
     new T.MeshBasicMaterial({ color: 0xd9ffff }),
   );
+  readonly muzzle = xyz();
+  private aura = new Aura();
+  private wind = new Gale(this.aura);
+  private shield = new WardingVeil(this.aura);
+  private shadows = new Shadows();
+  private handPoint = xyz();
+  private lastAge = -1;
+  private windup = 0;
+  private daze = 0;
   constructor() {
-    this.skull.add(this.heart);
+    this.root.add(this.shadows.mesh);
+    this.skull.add(this.heart, this.wind.mesh, this.shield.mesh);
     this.heart.position.set(0, -0.54, 1.34);
     const lacquer = weatheredMetal();
-    this.root.traverse((o) => {
-      if (o instanceof T.Mesh && o.material instanceof T.MeshPhongMaterial) o.material = lacquer;
+    const flexible = lacquer.clone();
+    const light = new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide });
+    const filament = light.clone();
+    this.aura.coat(lacquer);
+    this.aura.coat(flexible, true);
+    this.aura.coat(light);
+    this.aura.coat(filament, true);
+    this.body[0].material = lacquer;
+    this.body[1].material = light;
+    this.fin.children.forEach((o, i) => {
+      if (o instanceof T.Mesh) o.material = i ? filament : flexible;
+    });
+    this.neck.traverse((o) => {
+      if (!(o instanceof T.Mesh) || !o.material.vertexColors || o.material.transparent) return;
+      const moving = this.mane.some(
+        ({ whisker, fan }) => o.parent === whisker || o.parent === fan,
+      );
+      if (o.material instanceof T.MeshPhongMaterial) o.material = moving ? flexible : lacquer;
+      if (o.material instanceof T.MeshBasicMaterial) o.material = moving ? filament : light;
     });
   }
 
   update(storm: Storm, bounds: Bounds, reduce: boolean, introTime = 0) {
     const { head: h, charge, beam, collapse, exposed } = storm;
     const t = storm.age + introTime;
-    const dead = ease(collapse / 1.03),
-      rage = Number(storm.rage);
-    const stun = ease(exposed / 0.32),
-      hit = h.hit / 0.35;
-    const flash = beam?.fired ? 1 - ease((beam.time - beam.delay) / 0.32) : 0;
-    const power = charge ** 2 + flash,
+    const dead = ease((collapse - 0.23) / 0.68),
+      rage = storm.rage ? ease((1 - storm.surge) / 0.69) : 0;
+    // Hold the last pose during hit stop. The simulation may clear an
+    // attack instantly on a successful parry or an exposed countercut.
+    const dt = storm.age < this.lastAge ? 1 : storm.age - this.lastAge;
+    this.lastAge = storm.age;
+    const stun = (this.daze = Math.max(
+      this.daze - dt * 6.8,
+      ease(exposed / 0.32) * ease((1.55 - exposed) / 0.29),
+    ));
+    const hitTime = 1 - sat(h.hit / 0.35);
+    const hit = ease(hitTime / 0.34) * (1 - ease((hitTime - 0.34) / 0.66));
+    const post = beam?.fired ? sat((beam.time - beam.delay) / 0.32) : 0;
+    const coil = (this.windup = Math.max(
+      this.windup - dt * 6.8,
+      beam?.fired ? 1 - ease(post / 0.51) : charge,
+    ));
+    const flash = sin(PI * post ** 0.69);
+    const power = sat(coil ** 2 + flash),
       amp = reduce ? 0.23 : 1;
     const surge = sin(PI * storm.surge);
     const phone = ease((7 - bounds.x) / 3);
-    const x = h.x + 0.38 * sin(t * 1.87) * amp,
-      y = 2.08 + 0.137 * sin(t * 2.7) * amp - 0.54 * stun;
-    const z = h.z + (0.25 * cos(t * 1.63) - 0.31 * charge - 0.38 * hit + 0.47 * flash) * amp;
-    this.neck.position.set(x, y - dead * 4, z);
-    this.neck.scale.setScalar(1 - 0.97 * ease((collapse - 0.44) / 0.58));
-    const yaw = Math.atan2(sin(h.face), Math.max(0.14, cos(h.face)));
+    const bite = storm.bite?.progress ?? 0;
+    // Bunch the torso, throw both claws behind the head, then snap and brake.
+    const rear = ease(bite / 0.46) * (1 - ease((bite - 0.55) / 0.2));
+    const snap = ease((bite - 0.55) / 0.2) * (1 - ease((bite - 0.78) / 0.22));
+    this.shield.update(storm.shielded && !collapse, dt, t * amp, snap);
+    const gape = ease((bite - 0.19) / 0.35) * (1 - ease((bite - 0.68) / 0.08));
+    const recoil = ease((bite - 0.76) / 0.07) * (1 - ease((bite - 0.85) / 0.15));
+    const roar = ease(-introTime / 0.47) * (1 - ease((-introTime - 0.67) / 0.37));
+    const cry = ease(collapse / 0.22) * (1 - ease((collapse - 0.23) / 0.36));
+    const still = (1 - snap) * (1 - stun) * (1 - coil * 0.85) * (1 - dead);
+    const sway = amp * still;
+    const x = h.x + 0.44 * sin(t * 1.87) * sway + 0.68 * hit + 0.33 * rear - 0.81 * dead,
+      y =
+        2.12 +
+        0.175 * sin(t * 2.7) * sway -
+        0.322 * stun +
+        0.44 * hit +
+        0.53 * coil -
+        0.28 * flash +
+        1.24 * rear -
+        0.193 * snap +
+        0.69 * surge +
+        0.86 * cry -
+        1.64 * dead;
+    const z =
+      h.z +
+      0.25 * cos(t * 1.63) * sway -
+      0.59 * coil -
+      0.54 * hit +
+      0.41 * flash -
+      0.84 * rear +
+      0.32 * stun +
+      0.27 * dead;
+    this.neck.position.set(x, y, z);
+    this.neck.visible = collapse < 1.06;
+    const facing = Math.atan2(sin(h.face), Math.max(0.15, cos(h.face)));
+    const yaw =
+      facing * 0.71 * (1 - snap) +
+      Math.atan2(sin(h.face), cos(h.face)) * snap +
+      0.19 * sin(t * 1.43 + 0.5) * sway -
+      0.34 * rear +
+      0.51 * hit -
+      0.45 * stun -
+      0.31 * roar -
+      0.62 * dead;
+    const pitch =
+      -0.43 -
+      0.22 * phone * (1 - roar) +
+      0.26 * coil +
+      0.33 * flash -
+      0.32 * hit +
+      0.36 * stun -
+      0.38 * surge -
+      0.4 * rear -
+      0.44 * cry +
+      1.03 * dead;
     this.skull.scale.setScalar(1.265 - 0.107 * phone);
     this.skull.rotation.set(
-      -0.493 -
-        0.246 * phone +
-        0.12 * charge -
-        0.174 * flash -
-        0.24 * hit +
-        0.47 * stun -
-        0.319 * surge +
-        dead * 1.08,
-      yaw * 0.68,
-      0.11 * sin(t * 2) * amp + 0.41 * dead,
+      pitch + (0.1 - pitch) * snap + 0.054 * sin(t * 2.73) * sway - 0.18 * recoil,
+      yaw,
+      0.147 * sin(t * 2) * sway +
+        0.31 * rear -
+        0.24 * recoil +
+        0.28 * stun -
+        0.38 * hit +
+        0.94 * dead,
       "YXZ",
     );
     this.jaw.rotation.x =
-      0.31 +
-      0.085 * sin(t * 4) +
-      0.43 * charge +
-      0.61 * flash +
-      0.3 * hit +
-      0.45 * surge +
-      0.15 * stun;
-    this.heart.scale.setScalar(0.075 + power * 0.99 + 0.5 * surge);
-    this.breath.material.opacity = 0.055 + power * 1.82 + 0.81 * surge;
-    this.lightning(t, (power + surge + rage * 0.24) * (1 - stun) * (1 - dead), reduce);
-    for (const eye of this.eyes) eye.material.opacity = (1 - stun) * (0.86 + rage * 0.55 + charge);
+      0.045 +
+      (1 - snap) *
+        (0.19 +
+          0.115 * sin(t * 4) * still +
+          0.51 * coil +
+          0.48 * flash +
+          0.49 * hit +
+          0.61 * surge -
+          0.07 * stun +
+          0.48 * roar +
+          0.74 * cry) +
+      0.92 * gape +
+      0.32 * recoil;
+    this.face.beard.rotation.x =
+      0.069 * cos(t * 3.1) * sway +
+      0.86 * stun +
+      1.31 * snap +
+      0.29 * flash +
+      0.31 * hit +
+      0.94 * dead;
+    this.aura.age.value = t * amp;
+    this.aura.charge.value = sat(power + 0.37 * gape + 0.6 * surge);
+    this.aura.impact.value = hit;
+    this.aura.blink.value = sat(0.68 * stun + 0.52 * hit + 0.9 * dead);
+    this.aura.gaze.value = sin(facing - yaw);
+    this.aura.surge.value = rage;
+    this.aura.death.value = ease((collapse - 0.19) / 0.86);
+    this.wind.kick.value = snap + flash + hit * 0.76;
+    this.heart.scale.setScalar((power * 1.04 + 0.53 * surge) * (1 - dead));
+    this.heart.visible = this.heart.scale.x > 0.08;
+    this.breath.material.opacity =
+      (0.046 + power * 1.72 + 0.81 * surge + 0.34 * gape) * (1 - dead);
+    this.lightning(
+      t,
+      (power + surge + rage * 0.24 + gape * 0.42 + cry) * (1 - stun) * (1 - dead),
+      reduce,
+    );
+    for (const eye of this.eyes)
+      eye.material.opacity = (1 - stun) * (1 - dead) * (0.63 + rage * 0.32 + coil);
     for (const { s, fan, whisker } of this.mane) {
       fan.rotation.set(
-        0.14 * cos(t * 3 + s) * amp,
-        -s * (0.26 + rage * 0.18 + power * 0.114 + surge * 0.21),
-        s * 0.107 * sin(t * 4),
+        0.21 * cos(t * 3 + s) * sway + 0.28 * hit,
+        -s * (0.18 + rage * 0.21 + power * 0.114 + surge * 0.21 + 0.32 * snap),
+        s * (0.16 * sin(t * 4) * sway + 0.21 * rear),
       );
       whisker.rotation.set(
-        0.41 * sin(t * 2.9 + s) * amp,
-        0.24 * cos(t * 1.73) * amp,
-        s * (0.123 * sin(t * 3.1 + s) * amp + 0.17 * charge - 0.12 * hit),
+        0.32 * sin(t * 2.9 + s) * amp + 0.34 * hit - 0.26 * coil,
+        0.19 * cos(t * 1.73) * amp + s * (0.4 * snap + 0.19 * flash),
+        s * (0.123 * sin(t * 3.1 + s) * amp + 0.17 * coil - 0.22 * hit - 0.31 * stun),
       );
     }
-    for (const { s, shoulder, elbow } of this.limbs) {
+    this.shadows.start();
+    const shade = 1 - ease((collapse - 0.36) / 0.36);
+    this.shadows.mesh.visible = shade > 0;
+    if (shade) this.shadows.stamp(x, z + 0.31, 4.46 * shade, 3.21 * shade);
+    for (const { s, shoulder, elbow, wrist, plant } of this.limbs) {
+      const paddle = sin(t * 2.17 + s * 1.92) * sway;
       shoulder.rotation.z =
-        s * (0.154 * sin(t * 2.51 + s) * amp + 0.31 * charge - 0.146 * flash - 0.25 * stun);
-      elbow.rotation.x = 0.13 * sin(t * 2.53 + s) * amp - 0.34 * charge + 0.45 * flash;
-      elbow.rotation.y = s * (0.21 * sin(t * 2.01) * amp - 0.16 * flash);
+        s *
+          (0.23 * paddle +
+            0.36 * coil -
+            0.23 * flash -
+            0.24 * stun +
+            0.38 * rear +
+            0.35 * surge +
+            0.31 * cry) +
+        0.16 * hit;
+      shoulder.rotation.y =
+        s * (0.13 * cos(t * 2.17 + s) * sway + 0.32 * rear + 0.46 * snap - 0.32 * flash);
+      elbow.rotation.x =
+        0.24 * paddle -
+        0.41 * coil +
+        0.36 * flash +
+        0.59 * snap -
+        0.33 * rear +
+        0.11 * stun +
+        0.45 * hit;
+      elbow.rotation.y =
+        s * (0.26 * sin(t * 2.01) * sway - 0.22 * flash + 0.39 * snap - 0.17 * surge);
+      wrist.rotation.x =
+        0.32 * sin(t * 2.17 + s * 1.92 - 0.8) * sway +
+        0.25 * coil -
+        0.28 * flash -
+        0.36 * rear +
+        0.42 * recoil +
+        0.39 * stun;
+      wrist.rotation.z = s * (0.29 + 0.29 * paddle + 0.42 * rear + 0.37 * coil - 0.49 * snap);
+      plant(y);
+      wrist.localToWorld(this.handPoint.set(0, 0, 0.55));
+      const extent = shade * (1.24 + 0.29 * this.handPoint.y);
+      if (shade) this.shadows.stamp(this.handPoint.x, this.handPoint.z, extent, extent * 1.24);
     }
+    this.skull.localToWorld(this.muzzle.set(0, -0.51, 1.73));
     for (let i = 0; i < 2; i++) {
       const u = storm.nodes[i];
       const locked = storm.guarded === u.id;
@@ -949,43 +1376,75 @@ export class Dragon {
         !locked && storm.lastNode === u.id ? storm.linkTime : 0,
       );
     }
-    const w = Math.min(10.5, bounds.x * 0.87),
-      b = bounds.z,
-      a = sin(t * 1.63) * amp;
+    // The high loop to the left carries most of his weight. Running the
+    // wave through to the tail lets it keep turning even as he settles.
+    const w = Math.min(10.5, bounds.x * 0.88),
+      b = bounds.z;
+    const drift = amp * sin(t * 1.39),
+      turn = amp * cos(t * 1.39);
+    const lift = coil * 0.83 + surge * 0.71 + rear * 1.13 + cry - 0.49 * stun;
     const p = this.path.points;
-    p[0].set(x, y - 0.73, z - 1.18);
-    p[1].set(-w * 0.44, 1.15 + a * 0.38, -b * 0.65);
-    p[2].set(-w * 0.84, 1.17 - a * 0.2, -b * 0.48);
-    p[3].set(-w, 1.27 + a * 0.45, -b * 0.9);
-    p[4].set(-w * 0.49, 1.82 + a * 0.69, -b * 1.19);
-    p[5].set(w * 0.08, -0.49 - a * 0.61, -b * 1.15);
-    p[6].set(w * 0.81, 2.14 + a * 0.6, -b * 0.98);
-    p[7].set(w, 1.05 - a * 0.38, -b * 0.48);
-    p[8].set(w * (0.57 + 0.157 * a), 1.42 + a * 0.66, -b * (0.455 + 0.116 * a));
+    p[0].set(x - 0.62 * sin(yaw), y - 0.41, z - 0.91);
+    p[1].set(
+      -w * (0.39 + 0.07 * turn) + x * 0.38,
+      1.04 + 0.21 * turn + lift * 0.42,
+      -b * 0.71 + snap * 0.68,
+    );
+    p[2].set(
+      -w * (0.81 + 0.094 * drift),
+      1.38 + 0.43 * turn + lift * 0.58,
+      -b * (0.39 + 0.124 * turn),
+    );
+    p[3].set(-w * (0.96 - 0.054 * turn), 2.14 + 0.52 * drift + lift, -b * (0.94 + 0.14 * drift));
+    p[4].set(-w * (0.53 - 0.133 * drift), 2.57 + 0.62 * turn + lift, -b * 1.31);
+    p[5].set(w * 0.11, 0.49 + 0.26 * drift, -b * 1.27);
+    p[6].set(
+      w * (0.79 + 0.1 * turn),
+      1.14 - 0.39 * turn + lift * 0.51,
+      -b * (1.14 - 0.13 * turn),
+    );
+    p[7].set(
+      w * (0.93 + 0.081 * drift),
+      1.19 + 0.36 * drift + lift * 0.81,
+      -b * (0.51 + 0.15 * drift),
+    );
+    p[8].set(w * (0.57 + 0.144 * turn), 2.11 - 0.74 * turn + lift, -b * (0.597 - 0.135 * drift));
     this.path.updateArcLengths();
     for (let i = 0; i <= count; i++) {
       const q = i / count,
         point = this.path.getPointAt(q, this.centers[i]);
-      const fall = ease((collapse - q * 0.4) / 0.645);
-      point.y += (0.24 * sin(t * 3 - q * 11) + 0.14 * sin(t * 6 - q * 16)) * amp - 5 * fall;
-      point.z += q * 0.46 * cos(t * 2 - q * 14) * amp;
+      const fall = ease((collapse - 0.14 - q * 0.59) / 0.54);
+      const wave = amp * ease(q / 0.135);
+      point.y += (0.24 * sin(t * 3 - q * 11) + 0.138 * sin(t * 6 - q * 16)) * wave - 2.41 * fall;
+      point.z += (0.43 * cos(t * 2 - q * 14) + q * 0.42 * sin(t * 3 - q * 16)) * wave;
     }
     const bone = this.bone;
+    const fin = this.fin;
+    fin.position.copy(this.centers[count - 3]);
+    fin.lookAt(this.centers[count]);
+    fin.rotateZ(0.47 * sin(t * 2) * amp);
+    fin.rotateY(0.28 * cos(t * 3.46) * amp);
+    fin.rotateX(0.17 * sin(t * 2.15) * amp - 0.21);
+    fin.scale.setScalar(1 - 0.26 * phone);
+    fin.visible = collapse < 1.06;
     for (let i = 0; i < count; i++) {
       const q = i / count,
         from = this.centers[i],
         to = this.centers[i + 1];
       bone.position.copy(from);
       bone.lookAt(to);
-      bone.rotateZ(0.18 * sin(q * 21 - t * 2.66));
-      const fall = ease((collapse - q * 0.4) / 0.645);
+      bone.rotateZ(0.36 * sin(q * 21 - t * 2.66) * amp + 0.27 * turn);
+      const fall = ease((collapse - 0.14 - q * 0.59) / 0.54);
       const radius =
         (0.957 - 0.17 * q - 0.21 * phone) *
         (1 - 0.967 * ease((q - 0.72) / 0.3)) *
-        (1 + 0.09 * sin(t * 4 - q * 15)) *
-        (1 - 0.98 * fall);
+        (1 + 0.07 * sin(t * 4 - q * 15) * amp + 0.119 * coil + 0.073 * rage);
       const length = from.distanceTo(to);
-      bone.scale.set(radius, radius, length * 1.31);
+      if (i % 3 === 0 && shade > 0) {
+        const footprint = radius * shade;
+        this.shadows.stamp(from.x, from.z, 3.28 * footprint, 3.07 * footprint);
+      }
+      bone.scale.set(radius, radius, length * 1.42);
       bone.updateMatrix();
       for (const mesh of this.body) mesh.setMatrixAt(i, bone.matrix);
       const crest = sat(1 - Math.abs(q + charge - 1) * 6) * charge;

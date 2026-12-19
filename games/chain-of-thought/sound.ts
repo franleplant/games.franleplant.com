@@ -176,6 +176,14 @@ export function sound(e: Effect) {
       m.play("drum", 0.33, 1.25, p, 0.009);
       m.play("shards", 0.18, 1.1, -p, 0.02);
       break;
+    case "draw":
+      // The hands draw in three pairs before the thrust. Leave the last
+      // quarter-second clear for the single high parry cue.
+      for (let i = 0; i < 3; i++) {
+        m.play("draw", 0.17, 0.69 + 0.17 * i, i % 2 ? -0.32 : 0.32, 0.1 * i);
+      }
+      m.play("gong", 0.105, 0.82, p, 0.18);
+      break;
     case "guard":
       m.play("draw", 0.19, v, p);
       m.play("click", 0.12, 0.68, p);
@@ -344,7 +352,8 @@ export function music(slow: boolean, boss: boolean, stage: number, phase: boolea
         if (s === 8 && bar % 2 === 1)
           m.play("harp", 0.092, pitch(n + 7), -0.19, t + beat * 0.49, true);
       }
-      if (!s && region === 5) m.play("chime", 0.079, pitch(phrase[bar] - 7), -0.14, t + 0.09, true);
+      if (!s && region === 5)
+        m.play("chime", 0.079, pitch(phrase[bar] - 7), -0.14, t + 0.09, true);
     }
     m.next += beat;
   }

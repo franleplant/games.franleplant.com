@@ -24,9 +24,12 @@ export type Motion = {
   age?: number;
   defeat?: number;
   vault?: boolean;
+  flyingCut?: number;
   combo?: number;
   queued?: boolean;
   elapsed?: number;
+  judgement?: number;
+  reduced?: boolean;
 };
 
 export const saturate = (n: number) => Math.max(0, Math.min(1, n));
@@ -64,7 +67,10 @@ export class Arm {
     previous.copy(this.hinge).addScaledVector(aim, -this.hinge.dot(aim));
     if (dt && previous.lengthSq() > 0.001) {
       previous.normalize();
-      const rotation = Math.atan2(cross.crossVectors(previous, side).dot(aim), previous.dot(side));
+      const rotation = Math.atan2(
+        cross.crossVectors(previous, side).dot(aim),
+        previous.dot(side),
+      );
       const limit = dt * 12;
       if (Math.abs(rotation) > limit)
         side.copy(previous).applyAxisAngle(aim, Math.sign(rotation) * limit);
@@ -111,9 +117,15 @@ class Flow {
   }: Motion) {
     const interval = time - this.time;
     const reset =
-      !Number.isFinite(interval) || interval < 0 || interval > 0.38 || age < this.age || this.dead;
+      !Number.isFinite(interval) ||
+      interval < 0 ||
+      interval > 0.38 ||
+      age < this.age ||
+      this.dead;
     this.dt =
-      reset && !defeat ? 0 : Math.min(0.081, Math.max(0, elapsed ?? (defeat ? 1 / 60 : interval)));
+      reset && !defeat
+        ? 0
+        : Math.min(0.081, Math.max(0, elapsed ?? (defeat ? 1 / 60 : interval)));
     this.age = age;
     this.time = time;
     this.dead = defeat > 0;

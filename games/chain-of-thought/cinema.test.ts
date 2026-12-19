@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PerspectiveCamera, Vector3 } from "three";
-import { entrance, FinalCut } from "./cinema.ts";
+import { BossCamera, entrance, FinalCut } from "./cinema.ts";
 import { dist, Fight, start } from "./combat.ts";
 
 const roof = { x: 9, z: 5.6 };
@@ -60,4 +60,45 @@ test("the Architect's opening formation leaves room for the six blades", () => {
     assert.ok(minions.every((u) => dist(u, boss) > 3));
     assert.ok(minions.some((u) => u.x < 0) && minions.some((u) => u.x > 0));
   }
+});
+
+test("the portrait camera separates an aligned duel and holds still for marking", () => {
+  const f = new Fight({ ...start(), stage: 4, duel: true }, { x: 3.9, z: 7.4 });
+  const boss = f.boss!;
+  const lens = new BossCamera();
+  const camera = new PerspectiveCamera(49, 390 / 844);
+  const aim = new Vector3();
+  const frame = () => {
+    lens.frame(camera, aim, f, 1 / 60, 0, 0);
+    camera.lookAt(aim);
+    camera.updateMatrixWorld();
+  };
+  frame();
+  for (const u of f.units) {
+    const target = new Vector3(u.x, 1.16, u.z).project(camera);
+    assert.ok(Math.abs(target.x) < 0.95 && Math.abs(target.y) < 0.7);
+  }
+  f.units = [boss];
+  f.hero.x = boss.x;
+  f.hero.z = boss.z + 2.6;
+  for (let i = 0; i < 30; i++) frame();
+  const hero = new Vector3(f.hero.x, 2, f.hero.z).project(camera);
+  const mask = new Vector3(boss.x, 4.3, boss.z).project(camera);
+  assert.ok(Math.abs(hero.x - mask.x) > 0.15);
+  // Both flank targets must already be reachable when the summon lands.
+  for (let i = 40; i >= 0; i--) {
+    f.bossTimer = i / 60;
+    frame();
+  }
+  for (const side of [-1, 1]) {
+    const flank = new Vector3(0.87 * f.bounds.x * side, 1.16, -0.45 * side);
+    assert.ok(Math.abs(flank.project(camera).x) < 0.94);
+  }
+  const locked = camera.position.clone();
+  const center = aim.clone();
+  f.begin();
+  f.hero.x += 2;
+  frame();
+  assert.deepEqual(camera.position, locked);
+  assert.deepEqual(aim, center);
 });

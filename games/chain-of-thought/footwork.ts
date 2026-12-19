@@ -34,47 +34,60 @@ class Plant {
   yaw = 0;
   pitch = 0;
   lift = 0;
-  private airborne = false;
+  private running = false;
+  private gather = 0;
 
-  solve(foot: Sole, roll: number, follow: number, dt: number, stepping: boolean) {
+  solve(foot: Sole, roll: number, follow: number, dt: number, stepping: boolean, running: boolean) {
     const dx = foot.x - this.x,
       dz = foot.z - this.z;
     const distance = Math.hypot(dx, dz);
     const lift = max(0, foot.y - 0.118);
-    const free = !dt || lift > 0.01 || follow > 0.015;
     const angle = Math.atan2(sin(foot.yaw - this.yaw), cos(foot.yaw - this.yaw));
     // A turn beyond the ankle's range lifts the heel before replanting.
     const pivot = smoothstep(Math.abs(angle), 0.28, 1.07);
-    const released = free || pivot > 0 || distance > 0.29 || this.airborne;
-    // Never teleport when locomotion blends into a locked stance.
+    const pitch = foot.pitch + roll + pivot * 0.31;
+    this.pitch += (pitch - this.pitch) * (!dt ? 1 : 1 - Math.exp(-dt * 47));
+    const tip = this.pitch > 0 ? 0.25 : -0.122;
+    const sole = 0.118 * cos(this.pitch) + tip * sin(this.pitch);
+    const free = !dt || follow > 0.015 || (running ? lift + 0.118 - sole > 0.026 : lift > 0.01);
+    // A foot stranded across the centre line when movement is cancelled
+    // takes a short adjustment step back into guard.
+    if (free || running) this.gather = 0;
+    else if (this.running && distance > 0.29) this.gather = 1;
+    this.running = running;
+    this.gather = max(0, this.gather - dt * 10);
+    // During the first stride the planted boot is still in the wide
+    // fighting stance. Ignore the narrower running track until toe-off.
+    const limit = running ? 0.68 : 0.34;
+    const turning = pivot > (running ? 0.8 : 0.16);
+    const released = free || this.gather > 0 || turning;
+    // As the supporting leg reaches its limit, concede just the excess.
+    // Recentring the entire leg here jerks the toe during a short thrust.
     const k = !dt
       ? 1
       : Math.min(
-          1,
+          released ? 1 : max(0, distance - limit) / max(0.001, distance),
           (dt * (stepping ? 12 : 8)) / max(0.001, distance),
           1 - Math.exp(-dt * (stepping ? 68 : 22 + 16 * follow)),
         );
-    if (released) {
+    if (k) {
       this.x += dx * k;
       this.z += dz * k;
       this.yaw += angle * k;
     }
-    this.airborne = free;
-    const pitch = foot.pitch + roll + pivot * 0.31;
-    this.pitch += (pitch - this.pitch) * (!dt ? 1 : 1 - Math.exp(-dt * 47));
     this.lift += (lift - this.lift) * (!dt || stepping ? 1 : 1 - Math.exp(-dt * 52));
     foot.pitch = this.pitch;
     foot.yaw = this.yaw;
-    const tip = this.pitch > 0 ? 0.25 : -0.122;
     const shift = tip * (1 - cos(this.pitch)) + 0.118 * sin(this.pitch);
     foot.x = this.x + sin(foot.yaw) * shift;
     foot.z = this.z + cos(foot.yaw) * shift;
-    foot.y = Math.max(0.118 + this.lift, 0.118 * cos(this.pitch) + tip * sin(this.pitch));
+    foot.y = max(0.118 + this.lift, sole) + 0.088 * sin(Math.PI * this.gather);
   }
 }
 
 export class Footwork {
   crest = [new Follow(), new Follow(), new Follow()];
+  clavicles = [new Follow(), new Follow()];
   center = new Follow();
   trunk = new Follow();
   waist = new Follow();
@@ -82,7 +95,12 @@ export class Footwork {
   private root = new Vector3();
   private heading = 0;
   private ready = false;
+  private running = false;
+  private offset = 0;
+  private speed = 0;
+  private launch = 0;
   turn = 0;
+  swivel = 0;
   moving = false;
   dt = 0;
   prepare(m: Model, dt: number, suspended: boolean) {
@@ -91,7 +109,11 @@ export class Footwork {
     this.ready = true;
     this.turn = 0;
     this.moving = false;
-    if (!parent) return;
+    this.speed = 0;
+    if (!parent) {
+      this.swivel = 0;
+      return;
+    }
     const heading = parent.rotation.y;
     const x = parent.position.x - this.root.x,
       z = parent.position.z - this.root.z;
@@ -100,9 +122,15 @@ export class Footwork {
     const dx = (x * c - z * s) / parent.scale.x;
     const dz = (x * s + z * c) / parent.scale.x;
     const yaw = Math.atan2(sin(heading - this.heading), cos(heading - this.heading));
-    this.moving = Math.hypot(dx, dz) > 0.205 || suspended;
+    this.turn = this.dt ? yaw : 0;
+    // The fastest target changes need a hop turn. Unweight the feet,
+    // carry the legs behind the waist and let the outside boot land first.
+    const angular = this.dt ? smoothstep(Math.abs(yaw) / this.dt, 6, 19) : 0;
+    const rate = angular > this.swivel ? 78 : 21;
+    this.swivel = this.dt ? angular + (this.swivel - angular) * Math.exp(-rate * dt) : 0;
+    this.speed = this.dt ? Math.hypot(dx, dz) / this.dt : 0;
+    this.moving = this.speed > 10 || suspended;
     if (this.dt && !this.moving) {
-      this.turn = yaw;
       for (const p of this.plants) {
         const x = p.x * cos(yaw) - p.z * sin(yaw) - dx;
         p.z = p.x * sin(yaw) + p.z * cos(yaw) - dz;
@@ -112,5 +140,24 @@ export class Footwork {
     }
     this.root.copy(parent.position);
     this.heading = heading;
+  }
+
+  // Start on the foot already in front. Keep the same support through
+  // acceleration, then let the rear leg overtake it on the next stride.
+  phase(step: number, stride: number) {
+    if (!this.dt || stride < 0.04) this.running = false;
+    if (!this.running && stride > 0.08) {
+      this.offset = (this.plants[1].z > this.plants[0].z ? 0.56 : 0.06) - step;
+      this.running = true;
+    }
+    return this.running ? step + this.offset : step;
+  }
+
+  // Local velocity distinguishes a travelling cut from one made in
+  // place. Keep the push-off through deceleration until the lead foot lands.
+  flight(phase: number) {
+    if (!phase || phase >= 1 || !this.dt) this.launch = 0;
+    else this.launch = max(this.launch, smoothstep(this.speed, 7.5, 17));
+    return this.launch * Math.pow(max(0, sin(Math.PI * phase)), 0.76);
   }
 }

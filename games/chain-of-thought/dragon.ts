@@ -1,3 +1,4 @@
+import { cheeks, mandible, stormCrest, vibrissa } from "./stormcrest.ts";
 import * as T from "three";
 import type { Bounds, Unit } from "./combat.ts";
 import { Parts, glow } from "./models.ts";
@@ -9,8 +10,7 @@ import { Gale, Aura, WardingVeil } from "./wyrm.ts";
 const { sin, cos, PI } = Math,
   tau = PI * 2,
   sides = [-1, 1];
-const ink = 0x09101e,
-  petrol = 0x103246,
+const petrol = 0x103246,
   scale = 0x11484a,
   jade = 0x16796d,
   patina = 0x77d2ba,
@@ -64,9 +64,9 @@ function weatheredMetal() {
     side: T.DoubleSide,
     map,
     bumpMap: map,
-    bumpScale: 0.013,
-    specular: 0x8d8975,
-    shininess: 55,
+    bumpScale: 0.027,
+    specular: 0x656b62,
+    shininess: 44,
   });
 }
 
@@ -153,407 +153,17 @@ function corona(
   return sprite;
 }
 
+function curlLip(v: T.Vector3) {
+  const k = ease((v.z - 1.32) / 0.32);
+  v.set(0.076 * v.x * k, (0.018 + 0.113 * Math.abs(v.x)) * k, 0.028 * k);
+}
+
 function mask(skull: T.Group) {
   const p = new Parts(),
     lit = new Parts();
   const brow = new Parts(),
     muzzle = new Parts();
-  // Lacquered skull and inset, swept cheek plates around the exposed sockets.
-  p.orb(ink, 0, 0, -0.14, 1.02, 0.86, 1.04);
-  stroke(p, petrol, [
-    [0, 0.04, -1.31, 0.37],
-    [0, 0.15, -0.61, 1.07, 0.8],
-    [0, 0.22, 0.04, 0.99, 0.68],
-    [0, 0.1, 0.84, 0.5, 0.22],
-  ]);
-  for (const s of sides) {
-    p.orb(ink, 0.56 * s, 0.08, 0.48, 0.58, 0.43, 0.45);
-    stroke(
-      p,
-      jade,
-      [
-        [0.45, 0.05, 0.69, 0.24, 0.16],
-        [0.85, 0.25, 0.3, 0.38, 0.29],
-        [1.02, 0.52, -0.37, 0.3, 0.28],
-        [1.44, 0.96, -1.14, 0],
-      ],
-      s,
-    );
-    stroke(
-      p,
-      ivory,
-      [
-        [0.37, -0.23, 1.06, 0.12],
-        [0.77, -0.26, 0.56, 0.27, 0.18],
-        [1.06, -0.13, 0.17, 0.25, 0.22],
-        [1.56, 0.19, -0.36, 0],
-      ],
-      s,
-    );
-    stroke(
-      p,
-      gold,
-      [
-        [0.51, -0.38, 0.87, 0.039],
-        [0.95, -0.31, 0.48, 0.085],
-        [1.16, -0.2, 0.13, 0.064],
-        [1.55, 0.18, -0.35, 0],
-      ],
-      s,
-    );
-    // Black liner, glacial irises and glint beneath a hooked ivory brow.
-    stroke(
-      p,
-      ink,
-      [
-        [0.21, 0.05, 0.91, 0.03],
-        [0.56, 0.18, 0.89, 0.21, 0.23],
-        [0.91, 0.32, 0.66, 0.18, 0.22],
-        [1.23, 0.48, 0.41, 0],
-      ],
-      s,
-    );
-    // The red channel identifies these corneas in the light material.
-    // A bulge catches the moonlight over the irides and slit pupils.
-    stroke(
-      lit,
-      0xff0000,
-      [
-        [0.21, 0.066, 1.014, 0.015],
-        [0.4, 0.108, 1.08, 0.076, 0.084],
-        [0.604, 0.173, 1.075, 0.129, 0.164],
-        [0.84, 0.274, 0.922, 0.133, 0.148],
-        [1.046, 0.39, 0.736, 0.083, 0.066],
-        [1.21, 0.516, 0.472, 0],
-      ],
-      s,
-      14,
-    );
-    stroke(
-      brow,
-      ivory,
-      [
-        [0.17, 0.135, 1.16, 0.056],
-        [0.48, 0.34, 0.96, 0.235, 0.164],
-        [0.95, 0.59, 0.53, 0.27, 0.17],
-        [1.38, 0.79, 0.03, 0.16, 0.12],
-        [1.87, 1.21, -0.65, 0],
-      ],
-      s,
-    );
-    stroke(
-      brow,
-      gold,
-      [
-        [0.14, 0.22, 1.07, 0],
-        [0.59, 0.323, 0.973, 0.073],
-        [0.98, 0.5, 0.65, 0.079],
-        [1.34, 0.73, 0.14, 0.049],
-        [1.69, 1.06, -0.38, 0],
-      ],
-      s,
-    );
-    for (let i = 0; i < 4; i++) {
-      const y = -0.48 + i * 0.131;
-      stroke(
-        lit,
-        ice,
-        [
-          [0.88, y, 0.32, 0.014],
-          [1.065, y + 0.016, 0.04, 0.034],
-          [1.17, y + 0.073, -0.31, 0.015],
-        ],
-        s,
-      );
-      stroke(
-        p,
-        scale,
-        [
-          [0.78, y - 0.084, 0.44, 0.051],
-          [1.042, y - 0.066, 0.03, 0.086],
-          [1.45, y + 0.031, -0.73, 0],
-        ],
-        s,
-      );
-    }
-    stroke(
-      p,
-      bronze,
-      [
-        [0.42, 0.096, 0.85, 0.027],
-        [0.69, 0.037, 1.042, 0.044],
-        [1.061, 0.193, 0.742, 0.06],
-        [1.38, 0.337, 0.218, 0],
-      ],
-      s,
-    );
-    // Crown branches sweep back, then turn up like forked lightning.
-    p.drum(bronze, s * 0.685, 0.75, -0.4, 0.26, 0.313, 0.34, 10, -0.45, 0, -s * 0.44);
-    stroke(
-      p,
-      gold,
-      [
-        [0.62, 0.65, -0.26, 0.245],
-        [0.973, 1.39, -0.69, 0.191],
-        [1.42, 1.901, -1.089, 0.142],
-        [1.83, 2.25, -1.8, 0.089],
-        [2.32, 2.68, -2.03, 0],
-      ],
-      s,
-    );
-    stroke(
-      p,
-      brass,
-      [
-        [1.117, 1.547, -0.828, 0.137],
-        [1.147, 2.089, -1.013, 0.098],
-        [0.968, 2.464, -1.366, 0],
-      ],
-      s,
-    );
-    stroke(
-      p,
-      ivory,
-      [
-        [1.64, 2.103, -1.49, 0.08],
-        [2.16, 2.09, -1.63, 0.061],
-        [2.63, 2.42, -1.61, 0],
-      ],
-      s,
-    );
-    stroke(
-      p,
-      bronze,
-      [
-        [0.89, 1.04, -0.72, 0.12],
-        [1.46, 1.29, -1, 0.082],
-        [1.96, 1.69, -0.98, 0],
-      ],
-      s,
-    );
-    stroke(
-      lit,
-      ice,
-      [
-        [0.72, 0.87, -0.35, 0.03],
-        [1.058, 1.4, -0.551, 0.048],
-        [1.51, 1.946, -1.012, 0.033],
-        [1.84, 2.24, -1.74, 0],
-      ],
-      s,
-    );
-    stroke(
-      p,
-      ivory,
-      [
-        [0.57, 0.49, 0.81, 0.108],
-        [0.82, 0.86, 0.44, 0.131],
-        [1.15, 1.34, 0.05, 0],
-      ],
-      s,
-    );
-    stroke(
-      p,
-      brass,
-      [
-        [0.61, 0.57, 0.68, 0.035],
-        [0.73, 0.926, 0.36, 0.055],
-        [0.74, 1.26, -0.01, 0],
-      ],
-      s,
-    );
-    // Sculpted sideburns and brow filigree. Each piece returns into
-    // the socket instead of terminating in a hard edge.
-    for (let i = 0; i < 3; i++) {
-      const h = i * 0.081;
-      stroke(
-        p,
-        i === 0 ? ivory : i === 1 ? gold : scale,
-        [
-          [0.31, -0.11 - h, 1.09, 0],
-          [0.56, -0.045 - h, 0.994, 0.042],
-          [0.954, 0.089 - h, 0.753, 0.067],
-          [1.19, 0.287 - h, 0.505, 0.055],
-          [1.43, 0.635 - h * 2, 0.19, 0],
-        ],
-        s,
-      );
-      stroke(
-        brow,
-        i === 1 ? bronze : brass,
-        [
-          [0.235 + i * 0.103, 0.225 + h, 1.113 - i * 0.04, 0],
-          [0.36 + i * 0.212, 0.41 + i * 0.134, 1.075 - i * 0.18, 0.034],
-          [0.965 + i * 0.202, 0.69 + i * 0.138, 0.66 - i * 0.265, 0.021],
-          [1.62, 0.982, -0.072, 0],
-        ],
-        s,
-      );
-    }
-    // Tusk, fangs and cheek barbs.
-    stroke(
-      p,
-      brass,
-      [
-        [0.436, -0.196, 1.467, 0.132],
-        [0.471, -0.353, 1.563, 0.147],
-        [0.481, -0.55, 1.591, 0.109],
-        [0.455, -0.817, 1.557, 0.063],
-        [0.368, -1.083, 1.404, 0],
-      ],
-      s,
-      12,
-    );
-    stroke(
-      p,
-      gold,
-      [
-        [0.414, -0.208, 1.508, 0.129],
-        [0.469, -0.315, 1.552, 0.162],
-        [0.477, -0.405, 1.566, 0.134],
-      ],
-      s,
-      12,
-    );
-    stroke(
-      p,
-      ivory,
-      [
-        [0.509, -0.369, 1.691, 0.021],
-        [0.511, -0.558, 1.686, 0.026],
-        [0.482, -0.809, 1.611, 0.012],
-        [0.368, -1.083, 1.404, 0],
-      ],
-      s,
-    );
-    stroke(
-      p,
-      0x501b26,
-      [
-        [0, -0.279, 1.659, 0.089],
-        [0.191, -0.293, 1.662, 0.107],
-        [0.375, -0.259, 1.583, 0.128],
-        [0.508, -0.251, 1.269, 0.111],
-      ],
-      s,
-      10,
-    );
-    for (let i = 0; i < 3; i++) {
-      const x = 0.062 + i * 0.107,
-        z = 1.688 - i * 0.033;
-      stroke(
-        p,
-        ivory,
-        [
-          [x, -0.292, z, 0.062],
-          [x, -0.359, z + 0.011, 0.055],
-          [x, -0.451, z - 0.011, 0.042],
-          [x - 0.025, -0.568 - 0.07 * (i % 2), z - 0.086, 0],
-        ],
-        s,
-      );
-    }
-    stroke(
-      p,
-      0x451f2d,
-      [
-        [0.318, -0.257, 1.618, 0.117],
-        [0.446, -0.263, 1.226, 0.128],
-        [0.569, -0.237, 0.766, 0.119],
-        [0.743, -0.321, 0.369, 0.144],
-      ],
-      s,
-    );
-    for (let i = 0; i < 5; i++) {
-      const x = 0.355 + i * 0.072,
-        z = 1.497 - i * 0.191;
-      stroke(
-        p,
-        ivory,
-        [
-          [x, -0.226, z, 0.082],
-          [x - 0.019, -0.434, z - 0.008, 0.073],
-          [x - 0.019, -0.584 - 0.08 * (i % 2), z - 0.096, 0],
-        ],
-        s,
-      );
-    }
-  }
-  // Central crown and the third eye are readable from the top-down phone camera.
-  stroke(p, petrol, [
-    [0, 0.26, 0.86, 0.143, 0.09],
-    [0, 0.68, 0.56, 0.41, 0.16],
-    [0, 0.97, -0.11, 0.54, 0.24],
-    [0, 1.24, -0.86, 0.35, 0.11],
-    [0, 1.59, -1.78, 0],
-  ]);
-  stroke(p, bronze, [
-    [0, 0.39, 0.88, 0.008],
-    [0, 0.83, 0.49, 0.213, 0.105],
-    [0, 1.18, -0.13, 0.31, 0.105],
-    [0, 1.51, -1.36, 0],
-  ]);
-  stroke(lit, ice, [
-    [0, 0.446, 0.87, 0],
-    [0, 0.875, 0.493, 0.115, 0.114],
-    [0, 1.223, -0.087, 0.139, 0.122],
-    [0, 1.46, -0.94, 0],
-  ]);
-  stroke(p, scale, [
-    [0, 0.04, 0.35, 0.58, 0.42],
-    [0, 0.045, 1.04, 0.447, 0.374],
-    [0, -0.04, 1.49, 0.61, 0.283],
-    [0, -0.11, 1.735, 0.4, 0.137],
-  ]);
-  muzzle.orb(bronze, 0, -0.092, 1.545, 0.615, 0.19, 0.244);
-  muzzle.orb(ink, 0, -0.019, 1.714, 0.418, 0.18, 0.193);
-  p.orb(ink, 0, -0.247, 1.557, 0.531, 0.148, 0.213);
-  stroke(p, 0x32182a, [
-    [0, -0.221, 0.367, 0.38, 0.28],
-    [0, -0.22, 0.812, 0.458, 0.17],
-    [0, -0.26, 1.388, 0.473, 0.123],
-    [0, -0.305, 1.682, 0.379, 0.081],
-  ]);
-  stroke(p, ivory, [
-    [0, 0.338, 0.665, 0.134, 0.077],
-    [0, 0.339, 1.015, 0.281, 0.063],
-    [0, 0.202, 1.48, 0.336, 0.094],
-    [0, 0.027, 1.826, 0.104, 0.037],
-  ]);
-  for (const s of sides) {
-    stroke(
-      muzzle,
-      ivory,
-      [
-        [0, -0.104, 1.891, 0.062],
-        [0.189, 0.109, 1.809, 0.123],
-        [0.45, 0.098, 1.53, 0.126],
-        [0.57, 0.16, 1.245, 0],
-      ],
-      s,
-    );
-    stroke(
-      muzzle,
-      ink,
-      [
-        [0.084, -0.067, 1.92, 0],
-        [0.245, 0.089, 1.868, 0.065, 0.059],
-        [0.408, 0.139, 1.642, 0.03],
-      ],
-      s,
-    );
-    stroke(
-      muzzle,
-      brass,
-      [
-        [0.64, -0.223, 1.029, 0],
-        [0.5, -0.213, 1.596, 0.114],
-        [0.288, -0.204, 1.808, 0.092],
-        [0, -0.257, 1.83, 0.068],
-      ],
-      s,
-    );
-  }
+  stormCrest(p, lit, brow, muzzle);
   const browPlate = brow.mesh(),
     lip = muzzle.mesh();
   skull.add(p.mesh(), lit.mesh(true), browPlate, lip);
@@ -577,153 +187,14 @@ function mask(skull: T.Group) {
     };
   }
   const scowl = muscle(browPlate, (v) => {
-    const k = ease((v.z + 0.3) / 1.37);
+    const k = ease((v.z + 0.3) / 1.37) * (0.62 + 0.38 * ease((0.82 - v.y) / 0.48));
     v.set(-0.038 * Math.sign(v.x) * k, -0.133 * k, 0.066 * k);
   });
-  const snarl = muscle(lip, (v) => {
-    const k = ease((v.z - 1.32) / 0.32);
-    v.set(0.119 * v.x * k, (0.032 + 0.18 * Math.abs(v.x)) * k, 0.035 * k);
-  });
+  const snarl = muscle(lip, curlLip);
   const jaw = joint(skull, 0, -0.39, 0.26);
-  // Keep the throat in shadow under the blue rim light until the fire builds.
-  stroke(lit, ink, [
-    [0, 0.05, -0.257, 0.378, 0.26],
-    [0, 0.109, 0.262, 0.611, 0.279],
-    [0, 0.066, 0.893, 0.456, 0.157],
-    [0, -0.02, 1.29, 0.358, 0.067],
-  ]);
-  jaw.add(lit.mesh(true));
-  p.orb(0x291531, 0, 0.092, 0.531, 0.458, 0.178, 0.639);
-  stroke(
-    p,
-    0x822241,
-    [
-      [0, 0.14, 0.107, 0.25, 0.09],
-      [0, 0.173, 0.374, 0.38, 0.15],
-      [0, 0.125, 0.798, 0.339, 0.132],
-      [0, 0.073, 1.206, 0.206, 0.115],
-      [0, 0.068, 1.32, 0.076, 0.024],
-    ],
-    1,
-    12,
-  );
-  stroke(p, 0x3f0b22, [
-    [0, 0.312, 0.272, 0.013],
-    [0, 0.268, 0.714, 0.019],
-    [0, 0.198, 1.121, 0.016],
-    [0, 0.089, 1.322, 0],
-  ]);
-  for (const s of sides) {
-    stroke(
-      p,
-      0x4d2030,
-      [
-        [0.543, 0.166, 0.246, 0.1],
-        [0.397, 0.139, 0.847, 0.103],
-        [0.236, 0.079, 1.212, 0.092],
-        [0, 0.026, 1.38, 0.093],
-      ],
-      s,
-    );
-    stroke(
-      p,
-      0xa23350,
-      [
-        [0.037, 0.314, 0.363, 0.019],
-        [0.094, 0.259, 0.818, 0.029],
-        [0.053, 0.183, 1.193, 0.017],
-        [0.018, 0.074, 1.31, 0],
-      ],
-      s,
-    );
-  }
-  stroke(p, ink, [
-    [0, -0.12, -0.48, 0.49, 0.33],
-    [0, -0.148, 0.22, 0.845, 0.27],
-    [0, -0.11, 1.074, 0.583, 0.17],
-    [0, -0.087, 1.43, 0.397, 0.125],
-  ]);
-  stroke(p, jade, [
-    [0, -0.26, -0.31, 0.36, 0.15],
-    [0, -0.3, 0.4, 0.713, 0.243],
-    [0, -0.242, 1.126, 0.581, 0.147],
-    [0, -0.149, 1.444, 0.4, 0.1],
-  ]);
-  for (const s of sides) {
-    stroke(
-      p,
-      gold,
-      [
-        [0.71, -0.185, 0.02, 0.104],
-        [0.5, -0.261, 1.037, 0.09],
-        [0.11, -0.18, 1.43, 0.077],
-        [0, -0.194, 1.422, 0.083],
-      ],
-      s,
-    );
-    stroke(
-      p,
-      ivory,
-      [
-        [0.555, -0.13, 1.13, 0.112],
-        [0.634, 0.04, 1.22, 0.083],
-        [0.72, 0.33, 1.137, 0],
-      ],
-      s,
-    );
-    stroke(
-      p,
-      scale,
-      [
-        [0.26, -0.211, 1.17, 0.174],
-        [0.35, -0.55, 0.77, 0.164],
-        [0.54, -0.89, 0.6, 0],
-      ],
-      s,
-    );
-    for (let i = 0; i < 5; i++) {
-      const x = 0.086 + i * 0.095,
-        z = 1.382 - i * 0.187;
-      const h = 0.031 * i;
-      stroke(
-        p,
-        ivory,
-        [
-          [x, 0.031 + h, z, 0.076],
-          [x, 0.149 + h, z, 0.061],
-          [x, 0.256 + h, z - 0.048, 0],
-        ],
-        s,
-      );
-    }
-  }
-  // The lower jaw terminates in a continuous lip under the lower fangs.
-  stroke(
-    p,
-    jade,
-    [
-      [-0.55, -0.166, 1.115, 0.062],
-      [-0.36, -0.112, 1.383, 0.097],
-      [0, -0.109, 1.483, 0.115],
-      [0.36, -0.112, 1.383, 0.097],
-      [0.55, -0.166, 1.115, 0.062],
-    ],
-    1,
-    10,
-  );
-  stroke(
-    p,
-    gold,
-    [
-      [-0.475, -0.133, 1.312, 0.034],
-      [-0.31, -0.164, 1.446, 0.045],
-      [0, -0.187, 1.555, 0.053],
-      [0.31, -0.164, 1.446, 0.045],
-      [0.475, -0.133, 1.312, 0.034],
-    ],
-    1,
-    10,
-  );
+  const { web, stretch } = cheeks(p, jaw.position);
+  skull.add(web);
+  mandible(p);
   jaw.add(p.mesh());
   const beard = joint(jaw, 0, -0.203, 1.342);
   // A layered beard following the chin's downward sweep.
@@ -800,7 +271,7 @@ function mask(skull: T.Group) {
     const d = 0.07 - minimum;
     return d <= 0 ? 0 : d < 0.1 ? 5 * d * d : d - 0.05;
   }
-  return { jaw, beard, scowl, snarl, clearance };
+  return { jaw, beard, scowl, snarl, stretch, clearance };
 }
 
 function ruff(skull: T.Group, s: number) {
@@ -877,46 +348,15 @@ function ruff(skull: T.Group, s: number) {
   }
   fan.scale.set(1.31, 1.14, 0.8);
   fan.add(p.mesh(), l.mesh(true));
-  const whisker = joint(skull, 0.51 * s, -0.146, 1.551);
-  stroke(
-    p,
-    gold,
-    [
-      [0, 0, 0, 0.09],
-      [0.58, -0.065, 0.31, 0.073],
-      [1.4, 0.46, 0.05, 0.048],
-      [2.12, 0.52, -0.34, 0.041],
-      [2.58, 0.13, -0.24, 0.028],
-      [2.81, -0.19, 0.21, 0],
-    ],
-    s,
-  );
-  stroke(
-    l,
-    ice,
-    [
-      [0, 0.06, 0.03, 0.047],
-      [0.58, -0.028, 0.35, 0.039],
-      [1.4, 0.5, 0.085, 0.034],
-      [2.12, 0.551, -0.31, 0.032],
-      [2.58, 0.155, -0.21, 0.027],
-      [2.81, -0.19, 0.21, 0],
-    ],
-    s,
-  );
-  stroke(
-    p,
-    petrol,
-    [
-      [0, 0, 0, 0.06],
-      [0.91, -0.297, 0.01, 0.06],
-      [1.67, -0.23, -0.264, 0.04],
-      [2.34, 0.137, -0.94, 0],
-    ],
-    s,
-  );
+  // Bind the root to the same facial muscle as the gold lip. Shaft
+  // and filament keep their shared centerline through every expression.
+  const root = xyz(0.433 * s, -0.184, 1.739);
+  const flare = root.clone();
+  curlLip(flare);
+  const whisker = joint(skull);
+  vibrissa(p, l, s);
   whisker.add(p.mesh(), l.mesh(true));
-  return { fan, whisker, s };
+  return { fan, whisker, root, flare, s };
 }
 
 // Overlapping, gilt-edged rows of scales. The pale undersides are exposed when
@@ -958,7 +398,7 @@ function scales(compact: boolean) {
   g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
   g.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
   g.computeVertexNormals();
-  return g.toNonIndexed();
+  return g;
 }
 
 const count = 48;
@@ -1197,8 +637,8 @@ function paw(parent: T.Group, s: number) {
     let heel = tip.copy(thumb).applyQuaternion(wrist.quaternion).y;
     for (const { pivot, i, tip: point } of digits) {
       pivot.rotation.set(
-        (0.4 + 0.14 * sin(t * 5 + i)) * air - 0.48 * reach,
-        -s * i * (0.12 * air + 0.12 * reach),
+        (0.435 + 0.156 * sin(t * 5 + i)) * air - 0.48 * reach,
+        -s * i * (0.12 * air + 0.12 * reach - 0.096 * load),
         0,
       );
       tip
@@ -1208,9 +648,11 @@ function paw(parent: T.Group, s: number) {
         .applyQuaternion(wrist.quaternion);
       heel = Math.min(heel, tip.y);
     }
+    // Brace behind the head as the neck extends. The forearms stay
+    // inside the swept-back mane and leave the flanks clear for a dodge.
     wrist.position
       .set(
-        s * (2.62 - phone * 0.58 + step * 0.23 + raise * 0.35 + reach * 0.26) +
+        s * (2.62 - phone * 0.58 + step * 0.23 + raise * 0.35 - reach * 0.67) +
           center.x * sat(raise + reach),
         0.043 - heel * wrist.scale.y + raise * 2.08 + step * 0.45 + reach * 0.57,
         home +
@@ -1218,11 +660,11 @@ function paw(parent: T.Group, s: number) {
           step * 0.38 -
           raise * 0.89 +
           (center.z - home) * sat(raise + reach) -
-          reach * 1.33,
+          reach * 2.48,
       )
       .sub(center);
     shoulder.position.set(
-      s * (0.49 + 0.14 * load),
+      s * (0.49 + 0.18 * load + 0.074 * sin(t * 2.94)),
       -0.29 - 0.18 * load + 0.17 * raise + 0.42 * dead,
       -0.77 + 0.19 * load - 0.14 * reach,
     );
@@ -1241,7 +683,7 @@ function paw(parent: T.Group, s: number) {
     const along =
       (length * length + humerus * humerus - forearm * forearm) / (2 * Math.max(0.1, length));
     const bend = Math.sqrt(Math.max(0.025, humerus * humerus - along * along));
-    pole.set(s * 1.24, 0.18 - 0.3 * stun + 0.21 * hit, -0.9 + 0.21 * reach);
+    pole.set(s * 1.24, 0.18 - 0.3 * stun + 0.21 * hit, -0.9 - 0.72 * reach);
     pole.addScaledVector(axis, -axis.dot(pole)).normalize();
     elbow.position
       .copy(shoulder.position)
@@ -1315,8 +757,8 @@ function conductor(root: T.Group) {
 // as the beam charges. Thin bright cores and a broad cyan fringe share a draw.
 function staticArcs(skull: T.Group) {
   const paths = [
-    [xyz(2.31, 2.66, -2.04), xyz(3.66, 1.13, -0.91), xyz(3.13, 0.19, 1.32)],
-    [xyz(2.07, 1.99, -1.53), xyz(1.86, -0.29, 1.54), xyz(0, -0.61, 1.6)],
+    [xyz(2.24, 2.69, -1.95), xyz(3.66, 1.13, -0.91), xyz(3.13, 0.19, 1.32)],
+    [xyz(1.98, 2.038, -1.23), xyz(1.86, -0.29, 1.54), xyz(0, -0.61, 1.6)],
   ];
   const steps = 22,
     points = new Float32Array(4 * (steps + 1) * 4 * 3),
@@ -1405,6 +847,28 @@ function staticArcs(skull: T.Group) {
   };
 }
 
+// A damped rotation downstream of a driven bone. Analytic integration
+// keeps the return through neutral consistent under slow frames and hit stop.
+class FollowThrough {
+  private offset = 0;
+  private speed = 0;
+
+  sample(target: number, dt: number, frequency: number, drag: number) {
+    if (dt > 0.2) {
+      this.speed = 0;
+      return (this.offset = target);
+    }
+    if (dt <= 0) return this.offset;
+    const x = this.offset - target,
+      fall = Math.exp(-drag * dt);
+    const c = cos(frequency * dt),
+      k = sin(frequency * dt) / frequency;
+    this.offset = target + fall * (x * c + (this.speed + drag * x) * k);
+    this.speed = fall * (this.speed * (c - drag * k) - x * (frequency ** 2 + drag ** 2) * k);
+    return this.offset;
+  }
+}
+
 export class Dragon {
   root = new T.Group();
   private neck = joint(this.root);
@@ -1426,7 +890,7 @@ export class Dragon {
   private centers = Array.from({ length: count + 1 }, () => xyz());
   private bone = new T.Object3D();
   private breath = corona(this.skull, 0, -0.53, 1.63, arc, 4.6);
-  private eyes = sides.map((s) => corona(this.skull, s * 0.628, 0.19, 1.116, arc, 1.13));
+  private eyes = sides.map((s) => corona(this.skull, s * 0.73, 0.231, 1.159, arc, 0.88));
   private heart = new T.Mesh(
     new T.SphereGeometry(0.42, 14, 10),
     new T.MeshBasicMaterial({ color: 0xd9ffff }),
@@ -1439,6 +903,10 @@ export class Dragon {
   private handPoint = xyz();
   private lastAge = -1;
   private windup = 0;
+  private cervical = new FollowThrough();
+  private masseter = new FollowThrough();
+  private tassels = new FollowThrough();
+  private scapula = new FollowThrough();
   private shock = 0;
   private follow = new Float32Array(9);
   private heading = 0;
@@ -1480,7 +948,7 @@ export class Dragon {
     const dt = storm.age < this.lastAge ? 1 : storm.age - this.lastAge;
     this.lastAge = storm.age;
     const stun = (this.daze = Math.max(
-      this.daze - dt * 6.8,
+      this.daze - dt * 5.44,
       ease(exposed / 0.32) * ease((1.55 - exposed) / 0.29),
     ));
     const hitTime = 1 - sat(h.hit / 0.35);
@@ -1488,7 +956,7 @@ export class Dragon {
     // Bleed that impulse into the next one instead of resetting the pose.
     const hit = (this.shock = Math.max(
       this.shock - 6.1 * dt,
-      ease(hitTime / 0.37) * (1 - ease((hitTime - 0.37) / 0.63)),
+      ease(hitTime / 0.421) * (1 - ease((hitTime - 0.421) / 0.579)),
     ));
     const post = beam?.fired ? sat((beam.time - beam.delay) / 0.32) : 0;
     const coil = (this.windup = Math.max(
@@ -1503,8 +971,8 @@ export class Dragon {
     this.body.body.geometry = phone > 0.53 ? this.body.portrait : this.body.detail;
     const bite = storm.bite?.progress ?? 0;
     // Bunch the torso, throw both claws behind the head, then snap and brake.
-    const rear = ease(bite / 0.46) * (1 - ease((bite - 0.55) / 0.2));
-    const snap = ease((bite - 0.55) / 0.2) * (1 - ease((bite - 0.78) / 0.22));
+    const rear = ease(bite / 0.426) * (1 - ease((bite - 0.441) / 0.309));
+    const snap = ease((bite - 0.441) / 0.309) * (1 - ease((bite - 0.78) / 0.22));
     this.shield.update(storm.shielded && !collapse, dt, t * amp, snap);
     const gape = ease((bite - 0.19) / 0.35) * (1 - ease((bite - 0.68) / 0.08));
     const recoil = ease((bite - 0.76) / 0.07) * (1 - ease((bite - 0.85) / 0.15));
@@ -1512,12 +980,24 @@ export class Dragon {
     const cry = ease(collapse / 0.22) * (1 - ease((collapse - 0.23) / 0.36));
     const still = (1 - snap) * (1 - stun) * (1 - coil * 0.85) * (1 - dead);
     const sway = amp * still;
-    const x = h.x + 0.44 * sin(t * 1.87) * sway + 0.68 * hit + 0.33 * rear - 0.81 * dead,
+    // The trunk expands before the skull rises. During a cast the chest
+    // fills, holds, then contracts through the beam and its recoil.
+    const air = 2.94 * t;
+    const intake = sin(air) * sway;
+    const exhale = sin(air - 1.17) * sway;
+    const gather = sin(coil * PI) * (1 - flash) * (1 - stun);
+    const brace = coil + 0.76 * rear - 0.88 * snap - 0.73 * flash - 0.43 * stun + 0.62 * hit;
+    const lag = (this.cervical.sample(brace, dt, 15, 12) - brace) * amp;
+    const crest = (this.tassels.sample(brace, dt, 11, 8) - brace) * amp;
+    const shoulders = (this.scapula.sample(brace, dt, 17, 12) - brace) * amp;
+    const x = h.x + 0.44 * sin(t * 1.87) * sway + 0.45 * hit + 0.33 * rear - 0.81 * dead,
       y =
         2.12 +
-        0.175 * sin(t * 2.7) * sway -
+        0.162 * exhale +
+        0.16 * lag -
+        0.243 * gather -
         0.322 * stun +
-        0.44 * hit +
+        0.312 * hit +
         0.53 * coil -
         0.28 * flash +
         1.24 * rear -
@@ -1527,9 +1007,11 @@ export class Dragon {
         1.64 * dead;
     const z =
       h.z +
-      0.25 * cos(t * 1.63) * sway -
+      0.23 * cos(t * 1.63) * sway -
+      0.126 * intake -
+      0.12 * lag -
       0.59 * coil -
-      0.54 * hit +
+      0.372 * hit +
       0.41 * flash -
       0.84 * rear +
       0.32 * stun +
@@ -1544,16 +1026,16 @@ export class Dragon {
       Math.atan2(sin(h.face), cos(h.face)) * snap +
       0.19 * sin(t * 1.43 + 0.5) * sway -
       0.34 * rear +
-      0.51 * hit -
+      0.278 * hit -
       0.45 * stun -
       0.31 * roar -
       0.62 * dead;
     const pitch =
-      -0.43 -
+      -0.35 -
       0.22 * phone * (1 - roar) +
-      0.26 * coil +
-      0.33 * flash -
-      0.32 * hit +
+      0.24 * coil +
+      0.26 * flash -
+      0.183 * hit +
       0.36 * stun -
       0.38 * surge -
       0.4 * rear -
@@ -1561,21 +1043,27 @@ export class Dragon {
       1.03 * dead;
     this.skull.scale.setScalar(1.265 - 0.107 * phone);
     this.skull.rotation.set(
-      pitch + (0.1 - pitch) * snap + 0.054 * sin(t * 2.73) * sway - 0.18 * recoil,
+      pitch +
+        (0.1 - pitch) * snap +
+        0.069 * exhale -
+        0.18 * recoil +
+        0.156 * lag +
+        0.107 * gather,
       yaw,
       0.147 * sin(t * 2) * sway +
         0.31 * rear -
         0.24 * recoil +
         0.28 * stun -
-        0.38 * hit +
+        0.323 * hit +
         0.94 * dead,
       "YXZ",
     );
-    this.jaw.rotation.x =
+    const gapeTarget =
       0.045 +
       (1 - snap) *
         (0.19 +
-          0.115 * sin(t * 4) * still +
+          0.105 * exhale -
+          0.12 * gather +
           0.51 * coil +
           0.48 * flash +
           0.49 * hit +
@@ -1585,8 +1073,18 @@ export class Dragon {
           0.74 * cry) +
       0.92 * gape +
       0.32 * recoil;
+    // A hard tooth stop at contact, then a yielding rebound through the
+    // returning jaw. Keep the teeth aligned to the authored bite frame.
+    const jawLag = this.masseter.sample(gapeTarget, dt, 26, 15) - gapeTarget;
+    this.jaw.rotation.x = Math.max(
+      0.038,
+      Math.min(1.28, gapeTarget + amp * (1 - snap) * 0.61 * jawLag),
+    );
+    this.face.stretch(this.jaw.rotation.x);
     this.face.beard.rotation.x =
       0.069 * cos(t * 3.1) * sway +
+      0.31 * crest +
+      0.413 * jawLag * amp +
       0.86 * stun +
       1.31 * snap +
       0.29 * flash +
@@ -1607,9 +1105,8 @@ export class Dragon {
         0.41 * flash -
         0.24 * roar,
     );
-    this.face.snarl(
-      0.26 + 0.29 * sin(t * 3.71) * sway + 0.81 * gape + 0.87 * power + 0.57 * hit + 0.52 * cry,
-    );
+    const snarl = 0.24 + 0.22 * intake + 0.81 * gape + 0.67 * power + 0.57 * hit + 0.52 * cry;
+    this.face.snarl(snarl);
     this.aura.gaze.value = sin(facing - yaw);
     this.aura.surge.value = rage;
     this.aura.death.value = ease((collapse - 0.19) / 0.86);
@@ -1625,29 +1122,40 @@ export class Dragon {
     );
     for (const eye of this.eyes)
       eye.material.opacity = (1 - stun) * (1 - dead) * (1 - blink) * (0.63 + rage * 0.32 + coil);
-    for (const { s, fan, whisker } of this.mane) {
+    for (const { s, fan, whisker, root, flare } of this.mane) {
       fan.rotation.set(
-        0.21 * cos(t * 3 + s) * sway + 0.28 * hit,
-        -s * (0.18 + rage * 0.21 + power * 0.114 + surge * 0.21 + 0.32 * snap),
-        s * (0.16 * sin(t * 4) * sway + 0.21 * rear),
+        0.21 * cos(t * 3 + s) * sway + 0.28 * hit - 0.29 * crest,
+        -s * (0.18 + rage * 0.21 + power * 0.114 + surge * 0.21 - 0.957 * snap),
+        s * (0.142 * exhale + 0.21 * rear + 0.157 * crest),
       );
+      whisker.position.copy(root).addScaledVector(flare, snarl);
       whisker.rotation.set(
-        0.32 * sin(t * 2.9 + s) * amp + 0.34 * hit - 0.26 * coil,
-        0.19 * cos(t * 1.73) * amp + s * (0.4 * snap + 0.19 * flash),
-        s * (0.123 * sin(t * 3.1 + s) * amp + 0.17 * coil - 0.22 * hit - 0.31 * stun),
+        0.14 * sin(t * 2.9 + s) * amp + 0.13 * hit - 0.16 * coil + 0.207 * crest,
+        0.102 * cos(t * 1.73) * amp + s * (0.63 * snap + 0.19 * flash),
+        s * (0.09 * sin(t * 3.1 + s) * amp + 0.044 * coil - 0.117 * hit - 0.184 * stun),
       );
     }
     this.shadows.start();
     const shade = 1 - ease((collapse - 0.36) / 0.36);
     this.shadows.mesh.visible = shade > 0;
     if (shade) this.shadows.stamp(x, z + 0.31, 4.46 * shade, 3.21 * shade);
-    const transfer = sin(t * 2.17);
+    const transfer = sin(t * 2.17 + 0.17 * intake);
     for (const { s, wrist, plant } of this.limbs) {
       const step =
         ease((s * transfer - 0.17) / 0.83) * sway * (1 - rear) * (1 - surge) * (1 - hit);
-      const raise = rear * 0.99 + coil * (0.59 + s * 0.16) + surge * 0.76 + cry * 0.58;
+      const raise = Math.max(
+        0,
+        rear * 0.99 +
+          coil * (0.59 + s * 0.16) +
+          surge * 0.76 +
+          cry * 0.58 +
+          (0.26 + s * 0.075) * shoulders -
+          0.173 * gather,
+      );
       const load = sat(
         stun +
+          0.28 * gather +
+          0.114 * intake +
           0.42 * recoil +
           0.41 * flash +
           0.53 * hit +
@@ -1679,7 +1187,7 @@ export class Dragon {
     const lift = coil * 0.83 + surge * 0.71 + rear * 1.13 + cry - 0.49 * stun;
     const p = this.path.points;
     const follow = this.follow;
-    follow[0] = lift + 0.54 * hit - 0.64 * flash - 0.78 * snap;
+    follow[0] = lift + 0.29 * intake + 0.35 * lag + 0.54 * hit - 0.64 * flash - 0.78 * snap;
     // A traveling compression wave. Each joint integrates the preceding
     // joint's load with the distal tail taking longer to settle.
     for (let i = 8; i > 0; i--)
@@ -1687,8 +1195,14 @@ export class Dragon {
         dt > 0.2
           ? follow[0]
           : follow[i] + (follow[i - 1] - follow[i]) * (1 - Math.exp(-dt * (21 - i)));
-    this.nape.set(0, -0.18, -0.32).applyQuaternion(this.skull.quaternion);
-    this.sternum.set(-0.26 * sin(yaw), -0.32 - 0.21 * stun + 0.072 * transfer * sway, -1.1);
+    this.nape
+      .set(0, -0.128 - 0.113 * this.jaw.rotation.x, -0.53)
+      .applyQuaternion(this.skull.quaternion);
+    this.sternum.set(
+      -0.26 * sin(yaw),
+      -0.32 - 0.21 * stun + 0.072 * transfer * sway + 0.124 * intake + 0.22 * shoulders,
+      -1.18 - 0.134 * lag,
+    );
     this.throatEnd.set(
       -0.46 * sin(yaw) - 0.48,
       -0.64 - 0.31 * rear - 0.23 * snap,
@@ -1698,8 +1212,8 @@ export class Dragon {
       this.nape,
       this.sternum,
       this.throatEnd,
-      t * 5 * amp,
-      0.28 * amp * sin(t * 2.93) + 0.81 * coil + 0.59 * cry + 0.59 * gape + 0.26 * hit,
+      air * amp + coil * 3.5,
+      0.371 * intake + 0.81 * coil + 0.59 * cry + 0.59 * gape + 0.26 * hit + 0.34 * lag,
     );
     p[0].copy(this.throatEnd).add(this.neck.position);
     p[1].set(
@@ -1757,12 +1271,20 @@ export class Dragon {
         to = this.centers[i + 1];
       bone.position.copy(from);
       bone.lookAt(to);
-      bone.rotateZ(0.36 * sin(q * 21 - t * 2.66) * amp + 0.27 * turn);
+      bone.rotateZ(
+        0.36 * sin(q * 21 - t * 2.66) * amp +
+          0.27 * turn +
+          0.21 * follow[Math.floor(8 * q)] * amp,
+      );
       const fall = ease((collapse - 0.14 - q * 0.59) / 0.54);
       const radius =
         (0.957 - 0.17 * q - 0.21 * phone) *
         (1 - 0.967 * ease((q - 0.72) / 0.3)) *
-        (1 + 0.07 * sin(t * 4 - q * 15) * amp + 0.119 * coil + 0.073 * rage);
+        (1 +
+          0.067 * sin(air - q * 15) * amp +
+          0.093 * coil +
+          0.073 * rage +
+          0.048 * follow[Math.floor(8 * q)] * amp);
       const length = from.distanceTo(to);
       if (i % 3 === 0 && shade > 0) {
         const footprint = radius * shade;
@@ -1771,8 +1293,8 @@ export class Dragon {
       bone.scale.set(radius, radius, length * 1.42);
       bone.updateMatrix();
       for (const mesh of this.body.meshes) mesh.setMatrixAt(i, bone.matrix);
-      const crest = sat(1 - Math.abs(q + charge - 1) * 6) * charge;
-      const energy = (0.36 + rage * 0.33 + crest * 2 + flash + surge) * (1 - fall);
+      const spark = sat(1 - Math.abs(q + charge - 1) * 6) * charge;
+      const energy = (0.36 + rage * 0.33 + spark * 2 + flash + surge) * (1 - fall);
       this.body.lit.setColorAt(i, this.pulse.setScalar(energy));
     }
     for (const mesh of this.body.meshes) mesh.instanceMatrix.needsUpdate = true;

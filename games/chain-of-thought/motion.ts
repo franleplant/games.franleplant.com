@@ -4,7 +4,7 @@ import { bladeHand } from "./poses.ts";
 import { twinSlash } from "./flow.ts";
 
 const links = 26;
-const folds = 6;
+const folds = 10;
 const { sin, cos, min, max } = Math;
 const anchor = new T.Vector3(),
   root = new T.Vector3(),
@@ -24,7 +24,8 @@ function silk(short: boolean) {
   for (let i = 0; i < links; i++) {
     for (let j = 0; j <= folds; j++) {
       const edge = j === 0 || j === folds;
-      const sheen = (edge ? 0.5 : j % 2 === 0 ? 0.86 : 1.17) * (1 - (0.21 * i) / links);
+      const sheen =
+        (edge ? 0.51 : 0.95 + 0.12 * cos(1.81 * j - 0.19 * i)) * (0.92 + 0.1 * sin(i * 0.34));
       colors.push(sheen, sheen, sheen);
     }
   }
@@ -36,8 +37,8 @@ function silk(short: boolean) {
       color: short ? 0xb21519 : 0xee2017,
       side: T.DoubleSide,
       vertexColors: true,
-      shininess: 32,
-      specular: 0xa6453a,
+      shininess: 18,
+      specular: 0x8e5044,
       emissive: 0x300000,
     }),
   );
@@ -49,11 +50,31 @@ function silk(short: boolean) {
       "#include <color_fragment>",
       `
       #include <color_fragment>
-      float seam = min(vUv.x, 1. - vUv.x);
-      float thread = 1. - smoothstep(.011,.011 + max(.008,fwidth(seam)),abs(seam-.064));
-      float glint = .53 + .32*sin(23.*vUv.y) + .15*sin(79.*vUv.y);
-      diffuseColor.rgb += (.26*diffuseColor.rgb + vec3(.19,.112,.059))*thread*glint;
-      diffuseColor.rgb *= .86+.14*smoothstep(.08,.22,seam);
+      // Satin warp and a gold-edged flight feather stitched into the ends.
+      // Keep the geometric silhouette legible as it falls below a pixel.
+      float x = vUv.x - .5;
+      float seam = .5 - abs(x);
+      float width = max(fwidth(seam),.004);
+      float thread = 1. - smoothstep(.009,.009 + width,abs(seam-.065));
+      float light = .63 + .23*cos(23.*vUv.y) + .14*sin(79.*vUv.y);
+      float detail = 1. - smoothstep(.04,.22,width);
+      float arc = vUv.y - seam * .135;
+      float line = abs(arc-.227);
+      float band = 1. - smoothstep(.002,.009+fwidth(arc),line);
+      float lining = 1. - smoothstep(.193,.207+fwidth(arc),arc);
+      vec3 foil = vec3(.94,.59,.25)*light;
+      float along = clamp((vUv.y-.041)*4.4,0.,1.);
+      float vane = abs(x-.038*sin(7.*along));
+      float radius = .318*pow(max(0.,sin(along*3.14159)),.86);
+      float blade = 1.-smoothstep(radius-.014,radius+.006+width,vane);
+      float barbs = .74+.26*cos((along-.23*vane)*56.);
+      float shaft = 1.-smoothstep(.012,.012+width,vane);
+      diffuseColor.rgb *= .83+.17*smoothstep(.04,.19,seam);
+      diffuseColor.rgb = mix(diffuseColor.rgb, .04*diffuseColor.rgb+vec3(.019,.012,.03),lining*.91);
+      diffuseColor.rgb = mix(diffuseColor.rgb, foil, max(.91*thread,band));
+      diffuseColor.rgb = mix(diffuseColor.rgb, foil*barbs+shaft*.33,blade*lining*(.63+.32*detail));
+      diffuseColor.rgb *= 1.+detail*.045*sin(vUv.x*231.);
+
     `,
     );
   };
@@ -102,7 +123,7 @@ export class Scarf {
     const steps = Math.floor(this.lag / h);
     this.lag -= steps * h;
     for (const [k, { mesh, nodes, previous }] of this.tails.entries()) {
-      const spacing = k ? 0.094 : 0.136;
+      const spacing = k ? 0.096 : 0.131;
       if (!nodes.length) {
         for (let i = 0; i < links; i++) {
           const p = anchor.clone().addScaledVector(wind, i * spacing);
@@ -143,7 +164,7 @@ export class Scarf {
           }
           airflow.set(
             wind.x,
-            0.35 * sin(phase) - 0.137 * k + 0.133 * cos(phase * 1.48) - 0.116 * (1 - q),
+            0.42 * sin(phase) - 0.24 * k + 0.15 * cos(phase * 1.48) - 0.162 * (1 - q),
             wind.z + 0.28 * sin(phase + 0.74) - k * 0.38 - 0.082,
           );
           p.sub(a).normalize();
@@ -187,20 +208,26 @@ export class Scarf {
         if (Math.abs(tangent.dot(across)) > 0.998) across.set(0, 0, 1);
         across.addScaledVector(tangent, -across.dot(tangent)).normalize();
         normal.crossVectors(tangent, across);
-        const roll = sin(phase * 0.73) * 0.7 + cos(phase * 1.37) * 0.22 + k * 0.32;
-        const width = (k ? 0.093 : 0.16) * (1 - 0.32 * q) * (i === links - 1 ? 0.76 : 1);
+        const roll = sin(phase * 0.73) * 0.81 + cos(phase * 1.37) * 0.29 + k * 0.46;
+        const lateral = cos(roll),
+          vertical = sin(roll);
+        // Gather tightly at the knot and fan out again near the swallowtail.
+        const width =
+          (k ? 0.102 : 0.163) * (0.74 + 0.25 * sin(3.9 * q) + 0.38 * q ** 6) * (i ? 1 : 0.65);
         for (let j = 0; j <= folds; j++) {
           const x = (2 * j) / folds - 1;
           const pleat =
-            (1 - x * x) * (0.28 * sin(phase + x * 4.6) + 0.16 * cos(phase * 1.46 + x * 2.7));
+            (1 - x * x) * (0.285 * sin(phase + x * 4.6) + 0.158 * cos(phase * 1.46 + x * 2.7)) +
+            0.069 * sin(x * 10.7 - phase * 0.7) +
+            0.15 * x * x * cos(phase * 1.19);
           next
             .copy(center)
-            .addScaledVector(across, width * (x * cos(roll) - pleat * sin(roll)))
-            .addScaledVector(normal, width * (x * sin(roll) + pleat * cos(roll)));
+            .addScaledVector(across, width * (x * lateral - pleat * vertical))
+            .addScaledVector(normal, width * (x * vertical + pleat * lateral));
           if (i === links - 1)
             next.addScaledVector(
               tangent,
-              width * (0.98 * Math.abs(x) + (k ? -x : x) * 0.51 - 0.25),
+              width * (1.27 * Math.abs(x) + (k ? -x : x) * 0.37 - 0.36),
             );
           attr.setXYZ(i * (folds + 1) + j, next.x, next.y, next.z);
         }
@@ -352,6 +379,7 @@ export class SwordTrail {
     mesh.visible = n >= 2;
     if (n < 2) return;
     const { position, uv } = mesh.geometry.attributes;
+    const fan = rig.kind === "god";
     for (let i = 0; i < samples; i++) {
       const index = ((n - 1) * i) / (samples - 1),
         k = min(n - 2, Math.floor(index)),
@@ -365,10 +393,14 @@ export class SwordTrail {
       sample(edge, a.b, b.b, c.b, d.b, t);
       const length = b.b.distanceTo(b.a);
       shape.subVectors(edge, handle).setLength(length);
-      socket.copy(handle).addScaledVector(shape, 0.1 + 0.81 * age);
+      // Six coincident ribbons blow out the bind. Leave the wrists exposed
+      // and let the hot edge develop a little way behind each solid blade.
+      const start = fan ? 0.49 : 0.1;
+      const light = (1 - age) * (fan ? 0.91 - 0.72 * max(0, 1 - age * 3) ** 2 : 1);
+      socket.copy(handle).addScaledVector(shape, start + (0.91 - start) * age);
       edge.copy(handle).addScaledVector(shape, 1.07);
-      uv.setY(2 * i, 1 - age);
-      uv.setY(2 * i + 1, 1 - age);
+      uv.setY(2 * i, light);
+      uv.setY(2 * i + 1, light);
       position.setXYZ(2 * i, socket.x, socket.y, socket.z);
       position.setXYZ(2 * i + 1, edge.x, edge.y, edge.z);
     }

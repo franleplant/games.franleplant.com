@@ -636,6 +636,10 @@ export class View {
       step: h.step,
       elapsed: real,
       combo: f.combo,
+      reduced: reduce,
+      incoming: h.hurt
+        ? (f.judgement?.direction ?? ((f.rival?.flurry ?? f.lastCut) % 2 ? 1 : -1))
+        : undefined,
       queued: f.buffered,
       clash: contact,
       vault: !!f.dash?.vault,
@@ -657,7 +661,9 @@ export class View {
       recovery: active ? 0 : h.cut / 0.24,
       direction:
         (f.lastCut + Number(active || (f.focus && !hold && h.cut <= 0))) % 2 === 0 ? -1 : 1,
-      dodge: active ? 0 : stroke,
+      // A queued dash can be paused at time zero by the previous impact.
+      // Its first nonzero sample belongs to the next cut, never a dodge.
+      dodge: active || hold ? 0 : stroke,
       victory: finish,
       hit: h.hurt / 0.36,
       blocking: Math.min(1, this.ink.block * 7),

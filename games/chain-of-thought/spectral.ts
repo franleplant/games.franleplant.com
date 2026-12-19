@@ -150,12 +150,16 @@ export class Phantom {
   style = 0;
   material = new T.ShaderMaterial({
     vertexShader: `varying vec3 n; varying float h;
+    #include <morphtarget_pars_vertex>
     #include <skinning_pars_vertex>
     void main(){
       #include <beginnormal_vertex>
+      #include <morphinstance_vertex>
+      #include <morphnormal_vertex>
       #include <skinbase_vertex>
       #include <skinnormal_vertex>
       #include <begin_vertex>
+      #include <morphtarget_vertex>
       #include <skinning_vertex>
       vec4 p=modelMatrix*vec4(transformed,1.);
       h=p.y;n=normalMatrix*objectNormal;

@@ -12,9 +12,8 @@ const ink = 0x0c0a13,
 
 export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
   const { fox, trim, god, mirror, shell } = c;
-  const hero = c.hero && !fox,
-    foxfire = c.hero && fox;
-  const base = foxfire ? 0x280f21 : fox ? ivory : god ? gold : hero ? 0x19171d : 0x282737;
+  const foxfire = c.hero && fox;
+  const base = foxfire ? 0x280f21 : fox ? ivory : god ? gold : 0x282737;
   const edge = foxfire ? gold : fox ? red : gold;
   const width = fox ? 0.204 : 0.173;
   form(
@@ -199,7 +198,7 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
       p.drum(red, 0.205 * s, -0.176, 0.074, 0.011, 0.022, 0.119, 7);
     } else {
       // Chased-gold spiral at each temple and two swept ivory tusks.
-      if (hero || god) {
+      if (god) {
         line(
           p,
           bronze,
@@ -295,7 +294,7 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
         s,
       );
     }
-    if (hero || fox) {
+    if (fox) {
       for (let j = 0; j < 5; j++) {
         const q = j / 4;
         line(
@@ -310,32 +309,6 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
           ],
           s,
           5,
-        );
-      }
-      if (hero) {
-        line(
-          locks,
-          ink,
-          [
-            [0.064, 0.204, 0.047, 0.024],
-            [0.112, 0.131, 0.139, 0.041],
-            [0.155, 0.042, 0.158, 0.017],
-            [0.173, -0.063, 0.181, 0.009],
-            [0.13, -0.162, 0.211, 0],
-          ],
-          s,
-        );
-        line(
-          locks,
-          hair,
-          [
-            [0.078, 0.213, 0.046, 0.023],
-            [0.149, 0.11, 0.114, 0.038],
-            [0.193, 0.042, 0.123, 0.019],
-            [0.209, -0.064, 0.117, 0.01],
-            [0.193, -0.256, 0.168, 0],
-          ],
-          s,
         );
       }
     }
@@ -375,39 +348,7 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
       [0, -0.069, 0.266, 0.006],
       [0, -0.081, 0.258, 0],
     ]);
-    if (hero) {
-      form(
-        locks,
-        hair,
-        [
-          [0.093, 0.18, 0.167],
-          [0.165, 0.158, 0.152],
-          [0.24, 0.117, 0.102],
-          [0.336, 0.087, 0.084],
-        ],
-        15,
-        0.06,
-      );
-      // Uneven fringe beneath the low brim. The free ends break the mask outline.
-      for (let i = -5; i <= 5; i++) {
-        const x = i * 0.031,
-          flank = Math.abs(i) / 5;
-        const z = 0.197 - 0.058 * flank * flank,
-          tip = 0.044 + 0.059 * flank + 0.019 * sin(7 * i);
-        line(
-          locks,
-          i % 3 ? hair : ink,
-          [
-            [x * 0.35, 0.246, 0.067, 0.024],
-            [x * 0.73, 0.16, z - 0.043, 0.036],
-            [x - 0.027, 0.092 + 0.046 * flank, z, 0.021, 0.01],
-            [x - 0.057 + 0.016 * cos(i * 10), tip, z + 0.016, 0],
-          ],
-          1,
-          5,
-        );
-      }
-    } else {
+    {
       // Flared kabuto neck guard and sweeping forged horns.
       form(
         p,
@@ -462,6 +403,7 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
 // Layered hat with a low, slightly uneven brim. Each radial spoke passes beneath
 // the rim so the silhouette breaks into frayed reeds at the edge.
 export function kasa(p: Parts, l: Parts, style: number, c: Suit) {
+  if (style === 0) return sunrise(p, l, c);
   const { trim, shell } = c;
   const cone = (u: number, v: number, off = 0): P3 => {
     const a = u * tau,
@@ -510,67 +452,6 @@ export function kasa(p: Parts, l: Parts, style: number, c: Suit) {
       );
     }
     if (i % 4 === 0) stud(p, gold, x * 0.97, y + 0.017, z * 0.97, 0.008, 0.006, 0.009);
-  }
-  if (style === 0) {
-    // Red lacquer under a braided rush rim. The raised bands follow the
-    // actual conic surface all the way around, including the rear silhouette.
-    surface(p, red, 80, 3, (u, v) => cone(u, 0.84 + v * 0.13, 0.01));
-    for (const band of [0.835, 0.931, 0.969])
-      surface(p, gold, 80, 1, (u, v) => cone(u, band + v * 0.013, 0.012));
-    for (let j = 0; j < 24; j++) {
-      const t = j / 24;
-      surface(p, ink, 2, 6, (u, v) =>
-        cone(t + 0.006 * u + 0.006 * sin(v * PI), 0.84 + v * 0.13, 0.014),
-      );
-      const [x, y, z] = cone(t + 0.023, 0.884, 0.016);
-      stud(p, ivory, x, y, z, 0.01, 0.006, 0.01);
-    }
-    for (const s of sides) {
-      for (let i = 0; i < 3; i++) {
-        // Three brass feathers sweep back from the red glass brow jewel.
-        const feather = (u: number, v: number): P3 => {
-          const r = 0.366 + 0.104 * i + 0.14 * v;
-          const a = 0.02 + (0.57 - 0.065 * i) * v;
-          const w = (u - 0.5) * sin(PI * v) * 0.091;
-          return [
-            s * (sin(a) * r + w * 0.32),
-            0.241 - 0.038 * i + 0.122 * v * v + 0.014 * sin(u * PI) + w,
-            cos(a) * r + 0.008 * sin(u * PI),
-          ];
-        };
-        surface(p, i === 1 ? bronze : gold, 5, 9, feather);
-        surface(p, ivory, 1, 9, (u, v) => feather(0.44 + u * 0.05, v));
-      }
-      line(
-        p,
-        gold,
-        [
-          [0, 0.134, 0.598, 0.013],
-          [0.046, 0.199, 0.524, 0.015],
-          [0.036, 0.272, 0.414, 0.012],
-          [0.017, 0.338, 0.26, 0.003],
-        ],
-        s,
-        7,
-      );
-    }
-    stud(p, gold, 0, 0.207, 0.536, 0.049, 0.064, 0.022);
-    stud(l, trim, 0, 0.212, 0.552, 0.021, 0.042, 0.018);
-    for (let i = 0; i < 5; i++) {
-      const a = i * 1.27;
-      line(
-        p,
-        hair,
-        [
-          [0, 0.419, -0.027, 0.04],
-          [0.067 * cos(a), 0.469 + 0.016 * sin(a), -0.057, 0.036],
-          [0.039 * cos(a), 0.489 + 0.026 * sin(a), -0.114, 0.027],
-          [0.052 * cos(a), 0.414 + 0.023 * sin(a), -0.182, 0.004],
-        ],
-        1,
-        7,
-      );
-    }
   }
   p.orb(hair, 0, 0.409, -0.012, 0.104, 0.064, 0.091);
   for (let i = 0; i < 3; i++)
@@ -925,4 +806,144 @@ export function torch(p: Parts, l: Parts, s: number) {
     );
   }
   loop(p, gold, s * 0.095, 0.129, -0.169, 0.13, 0.015, 0.43, s * -0.26);
+}
+
+// The brim climbs over the sword arm and dips toward the scabbard. Both
+// the wire inlay and the crane are projected onto this same shaped shell.
+function sunrise(p: Parts, l: Parts, c: Suit) {
+  const cap = (u: number, v: number, h = 0): P3 => {
+    const a = tau * u,
+      r = 0.054 + 0.582 * v;
+    const edge = 0.023 * cos(2 * a) + 0.052 * sin(-a + 0.48) + 0.022 * sin(a * 3 + 0.54);
+    return [
+      r * sin(a),
+      0.401 - 0.374 * v + 0.094 * v * v + edge * v ** 2 + 0.036 * v ** 6 + h,
+      r * cos(a),
+    ];
+  };
+  surface(p, 0x222132, 64, 9, (u, v) => cap(u, v), "straw");
+  surface(p, 0x2a1720, 56, 4, (u, v) => cap(u, v, -0.019));
+  surface(p, gold, 64, 1, (u, v) => cap(u, 1, v * 0.032 - 0.019));
+  for (const t of [0.25, 0.59, 0.87]) {
+    surface(p, bronze, 56, 1, (u, v) => cap(u, t + v * 0.012, -0.026));
+  }
+  for (let j = 0; j < 24; j++) {
+    const t = j / 24;
+    surface(p, 0x4e3540, 1, 6, (u, v) => cap(t + 0.0028 * u, v, -0.024));
+    surface(p, 0x403038, 1, 8, (u, v) => cap(t + 0.002 * u, v, 0.004));
+  }
+  surface(p, red, 64, 2, (u, v) => cap(u, 0.866 + 0.129 * v, 0.008));
+  surface(p, ink, 64, 2, (u, v) => cap(u, 0.933 + 0.056 * v, 0.011));
+  surface(l, c.trim, 64, 1, (u, v) => cap(u, 1.001, 0.013 * v - 0.011));
+  for (const t of [0.121, 0.823, 0.861, 0.93, 0.985])
+    surface(p, gold, 64, 1, (u, v) => cap(u, t + v * 0.013, 0.014));
+  for (let j = 0; j < 24; j++) {
+    const at = j / 24;
+    surface(p, bronze, 2, 3, (u, v) => cap(at + 0.006 * u + 0.011 * v, 0.862 + 0.142 * v, 0.017));
+    const [x, y, z] = cap(at + 0.024, 0.902, 0.017);
+    stud(p, ivory, x, y, z, 0.009, 0.006, 0.009);
+  }
+  const paint = (x: number, z: number, d: number): P3 =>
+    cap(Math.atan2(x, z) / tau, (Math.hypot(x, z) - 0.054) / 0.582, d);
+  // Disc and gilded border behind the raised silver wings.
+  surface(p, c.silk, 28, 5, (u, v) =>
+    paint(0.14 * v * sin(tau * u), -0.328 + 0.14 * v * cos(tau * u), 0.011),
+  );
+  surface(p, gold, 28, 1, (u, v) =>
+    paint((0.14 + 0.009 * v) * sin(tau * u), -0.328 + (0.14 + 0.009 * v) * cos(tau * u), 0.014),
+  );
+  for (const s of sides) {
+    const wing = (u: number, v: number, d = 0): P3 => {
+      const x = 0.019 + 0.449 * v;
+      const z =
+        -0.33 + 0.224 * v + 0.055 * sin(tau * v) - u * 0.118 * sin(PI * (0.11 + 0.84 * v)) ** 0.6;
+      return paint(s * x, z, 0.021 + 0.006 * sin(PI * u) + d);
+    };
+    for (let j = 0; j < 7; j++) {
+      const feather = (u: number, v: number, d = 0): P3 => {
+        const q = 0.14 + 0.046 * j,
+          f = 0.185 + 0.051 * j;
+        const x = q + (f - q) * v + 0.021 * sin(PI * v);
+        const z = -0.224 + 0.009 * j - (0.243 - 0.019 * j) * v + 0.067 * v * v;
+        const width = (u - 0.5) * 0.057 * sin(PI * v) ** 0.65;
+        return paint(s * (x + width), z + width * 0.39, 0.013 + 0.006 * sin(PI * u) + d);
+      };
+      surface(p, j < 3 ? 0xbba27a : gold, 4, 6, (u, v) => feather(u, v));
+      surface(p, 0x62402c, 1, 6, (u, v) => feather(0.52 + 0.079 * u, v, 0.002));
+    }
+    surface(p, ivory, 4, 13, (u, v) => wing(u, v));
+    surface(p, gold, 1, 13, (u, v) => wing(0.06 * u, v, 0.003));
+    surface(p, ivory, 4, 8, (u, v) =>
+      paint(s * (0.013 + 0.092 * v + 0.059 * (u - 0.5) * sin(PI * v)), -0.342 - 0.155 * v, 0.024),
+    );
+    // Crest vanes roll over one another at the front of the visor.
+    for (let j = 0; j < 3; j++) {
+      const feather = (u: number, v: number, d = 0): P3 => {
+        const angle = s * (0.051 + (0.781 + 0.152 * j) * v);
+        const w = sin(PI * v) ** 0.65 * (u - 0.5);
+        const r = 0.531 - 0.041 * j - 0.055 * v + 0.091 * w;
+        const [x, y, z] = cap(angle / tau, (r - 0.054) / 0.582);
+        return [x, y + 0.024 + 0.027 * w + 0.151 * v ** 3 + 0.012 * sin(PI * u) + d, z];
+      };
+      surface(p, j === 2 ? ivory : j === 1 ? c.silk : gold, 5, 10, (u, v) => feather(u, v));
+      surface(p, j === 1 ? gold : bronze, 1, 10, (u, v) => feather(0.45 + 0.091 * u, v, 0.002));
+    }
+    line(
+      p,
+      gold,
+      [
+        [0, 0.214, 0.599, 0.006],
+        [0.036, 0.252, 0.521, 0.014],
+        [0.057, 0.248, 0.409, 0.013],
+        [0.026, 0.327, 0.253, 0.009],
+        [0.008, 0.404, 0.103, 0.003],
+      ],
+      s,
+      6,
+    );
+  }
+  surface(p, ivory, 5, 12, (u, v) =>
+    paint(
+      -0.045 * sin(tau * v) + (u - 0.5) * (0.024 + 0.104 * (1 - v) ** 3),
+      -0.438 + 0.216 * v,
+      0.032 + 0.005 * sin(PI * u),
+    ),
+  );
+  surface(p, gold, 2, 3, (u, v) =>
+    paint(0.019 + 0.094 * v, -0.222 - 0.047 * v + (u - 0.5) * 0.024 * (1 - v), 0.036),
+  );
+  const [x, y, z] = paint(0.011, -0.225, 0.037);
+  stud(p, ivory, x, y, z, 0.031, 0.013, 0.023);
+  stud(p, c.silk, x, y + 0.009, z, 0.018, 0.008, 0.011);
+  stud(p, gold, 0, 0.267, 0.481, 0.065, 0.071, 0.039);
+  stud(p, ink, 0, 0.269, 0.501, 0.044, 0.056, 0.034);
+  stud(l, c.trim, 0, 0.271, 0.525, 0.025, 0.041, 0.019);
+  // A bound topknot remains large enough to read in silhouette.
+  p.orb(hair, 0, 0.433, -0.026, 0.092, 0.081, 0.091);
+  for (let j = 0; j < 6; j++) {
+    const a = (j * tau) / 6;
+    line(
+      p,
+      j % 2 ? 0x282536 : hair,
+      [
+        [0, 0.407, -0.026, 0.029],
+        [0.068 * cos(a), 0.462 + 0.034 * sin(a), -0.041, 0.029],
+        [0.057 * cos(a), 0.494 + 0.027 * sin(a), -0.105, 0.022],
+        [0.039 * cos(a), 0.436 + 0.011 * sin(a), -0.182, 0.003],
+      ],
+      1,
+      6,
+    );
+  }
+  for (let i = 0; i < 3; i++)
+    loop(
+      p,
+      i === 1 ? c.silk : gold,
+      0,
+      0.388 + 0.014 * i,
+      -0.004,
+      0.09 - 0.007 * i,
+      0.009,
+      PI / 2,
+    );
 }

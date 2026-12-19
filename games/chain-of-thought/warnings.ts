@@ -1,9 +1,11 @@
+import { Vector3 } from "three";
 import { origin, radius } from "./memory.ts";
 
 import type { View } from "./view.ts";
 import { type Fight, type Point, clamp } from "./combat.ts";
 
 const tau = Math.PI * 2;
+const head = new Vector3();
 export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   const { width: w, height: h, ctx: c } = v;
   c.clearRect(0, 0, w, h);
@@ -38,6 +40,8 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   const quickAim = aiming && f.run.duel && f.marks.length <= 1 && f.focus < 0.14;
   const hero = v.screen(v.hero.group.position, 1);
   const px = v.pixels(f.hero);
+  v.hero.rig.head.getWorldPosition(head);
+  const hat = v.screen(head, head.y);
   if (aiming && !quickAim) {
     c.fillStyle = "#000e205c";
     c.fillRect(0, 0, w, h);
@@ -493,7 +497,39 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     }
     marks.forEach((u, i) => {
       const p = v.center(u);
-      const r = Math.max(20, v.pixels(u) * (u.kind === "god" ? 1.57 : 1));
+      const large = u.kind === "god" || u.kind === "coil";
+      const r = Math.max(20, v.pixels(u) * (large ? 1.67 : 1));
+      if (large || u.kind === "duelist" || (f.run.duel && f.boss)) {
+        // Dock the route number on a side bracket. A ring above the
+        // target crosses the mask as the boss raises its head to attack.
+        const held = !quickAim && !!f.focus;
+        const full =
+          i === marks.length - 1 && marks.length === Math.min(f.capacity, f.units.length);
+        const span = held ? 0.92 : clamp(19 / r, 0.28, 0.7);
+        const tint = held ? (full ? "#ffb441" : "#ff4927") : "#ffde99";
+        for (const a of [0, Math.PI]) {
+          c.beginPath();
+          c.arc(p.x, p.z, r, a - span, a + span);
+          c.strokeStyle = "#201017";
+          c.lineWidth = 5;
+          c.stroke();
+          c.strokeStyle = tint;
+          c.lineWidth = 2.5;
+          c.stroke();
+        }
+        const guardLeft = hat.x < p.x && Math.abs(hat.z - p.z) < r;
+        const side = p.x < r + 19 || (p.x + r + 19 < w && guardLeft) ? 1 : -1;
+        const badge = { x: clamp(p.x + side * r, 14, w - 14), z: p.z };
+        c.beginPath();
+        c.arc(badge.x, badge.z, held ? 12 : 10, 0, tau);
+        c.fillStyle = held ? "#bf2215" : "#24131a";
+        c.fill();
+        c.strokeStyle = tint;
+        c.lineWidth = 1.6;
+        c.stroke();
+        label(String(i + 1 + (f.dash ? f.strikes : 0)), badge, "#fff6dd", held ? 15 : 14);
+        return;
+      }
       if (quickAim || (f.dash && !f.focus)) {
         for (const s of [-1, 1]) {
           const x = p.x + s * r;
@@ -505,7 +541,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
           line(points, "#2f1011c9", 5);
           line(points, "#ffde99", 2);
         }
-        const q = v.screen(u, u.kind === "god" ? 4.95 : u.kind === "duelist" ? 3.31 : 2.52);
+        const q = v.screen(u, 2.52);
         label(
           String(i + 1 + (f.dash ? f.strikes : 0)),
           { x: q.x, z: Math.max(56, q.z) },
@@ -541,7 +577,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   }
   c.globalCompositeOperation = "source-over";
   if ((!parry || f.dash) && (f.boss || f.bolts.length || w < h || (f.storm && f.dash))) {
-    const p = v.screen(v.hero.group.position, f.dash ? 3.21 : 2.91);
+    const p = { x: hat.x, z: hat.z - Math.max(17, px * 0.82) };
     const marker = [{ x: p.x - 7, z: p.z - 6 }, p, { x: p.x + 7, z: p.z - 6 }];
     line(marker, "#230e12", 6);
     line(marker, "#fff4cb", 2.9);

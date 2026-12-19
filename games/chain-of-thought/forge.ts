@@ -8,7 +8,28 @@ const { sin, cos, PI } = Math;
 export const tau = PI * 2;
 export const sides = [-1, 1];
 
-// Bake every panel into the same joint mesh. Only the temporary grid has indices.
+// Retain separate UVs either side of a wrapped contour, with one normal.
+// Open panels can meet at a tip, so test the entire edge before smoothing.
+function joinSeam(g: T.BufferGeometry, width: number) {
+  const { position: p, normal: n } = g.attributes;
+  const a = new T.Vector3(),
+    b = new T.Vector3();
+  for (let i = 0; i < p.count; i += width + 1) {
+    a.fromBufferAttribute(p, i);
+    b.fromBufferAttribute(p, i + width);
+    if (a.distanceToSquared(b) > 1e-12) return;
+  }
+  for (let i = 0; i < p.count; i += width + 1) {
+    a.fromBufferAttribute(n, i);
+    b.fromBufferAttribute(n, i + width);
+    if (a.dot(b) <= 0) continue;
+    a.add(b).normalize();
+    n.setXYZ(i, a.x, a.y, a.z);
+    n.setXYZ(i + width, a.x, a.y, a.z);
+  }
+}
+
+// Bake every indexed panel into the same joint mesh.
 export function surface(
   p: Parts,
   color: number,
@@ -37,6 +58,7 @@ export function surface(
   g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
   g.setIndex(index);
   g.computeVertexNormals();
+  joinSeam(g, uCount);
   p.add(g, color, 0, 0, 0);
   if (detail) p.pieces.at(-1)!.userData.detail = detail;
 }
@@ -192,6 +214,73 @@ function brocade() {
   return finish;
 }
 
+// Approximate ambient occlusion in the joint's rest space. Splat the local
+// relief into three paired depth maps and test both directions along each
+// axis. A two-sided sheet is only enclosed where *both* sides are covered.
+// This is done once per prefab, so shading stays attached to the moving
+// geometry without sampling the depth buffer during combat or in reflections.
+const cells = 72,
+  near = new Float32Array(cells * cells),
+  far = new Float32Array(cells * cells);
+function recesses(g: T.BufferGeometry) {
+  const { position, normal } = g.attributes;
+  const n = position.count,
+    v = position.array,
+    dirs = normal.array;
+  const coverage = new Float32Array(n);
+  const tile = new Uint16Array(n);
+  const bounds = new T.Box3().setFromBufferAttribute(position as T.BufferAttribute);
+  const min = bounds.min.toArray();
+  const scale = Math.min(
+    64,
+    (cells - 2) / Math.max(...bounds.getSize(new T.Vector3()).toArray()),
+  );
+  for (let d = 0; d < 3; d++) {
+    const u = (d + 1) % 3,
+      w = (d + 2) % 3;
+    near.fill(Infinity);
+    far.fill(-Infinity);
+    for (let i = 0; i < v.length; i += 3) {
+      const s = Math.floor((v[i + u] - min[u]) * scale + 0.5),
+        t = Math.floor((v[i + w] - min[w]) * scale + 0.5),
+        k = s + cells * t,
+        z = v[i + d];
+      tile[i / 3] = k;
+      near[k] = Math.min(near[k], z);
+      far[k] = Math.max(far[k], z);
+    }
+    for (let i = 0; i < v.length; i += 3) {
+      const k = tile[i / 3],
+        z = v[i + d];
+      const depth = Math.min(z - near[k], far[k] - z);
+      coverage[i / 3] +=
+        (0.17 + 0.49 * dirs[i + d] ** 2) * T.MathUtils.smoothstep(depth * scale, 0.08, 1.26);
+    }
+  }
+  // A one-ring filter removes grid stipple, particularly on porcelain.
+  // Index adjacency keeps the filter off nearby, disconnected ornament.
+  const indices = g.index!.array;
+  const sum = new Float32Array(n);
+  const weight = new Uint16Array(n);
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i],
+      b = indices[i + 1],
+      c = indices[i + 2];
+    sum[a] += coverage[b] + coverage[c];
+    sum[b] += coverage[a] + coverage[c];
+    sum[c] += coverage[a] + coverage[b];
+    weight[a] += 2;
+    weight[b] += 2;
+    weight[c] += 2;
+  }
+  const ao = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const shade = (sum[i] + 2 * coverage[i]) / (weight[i] + 2);
+    ao[i] = Math.round(255 * Math.min(1, shade));
+  }
+  g.setAttribute("recess", new T.BufferAttribute(ao, 1, true));
+}
+
 let maskFinish: T.MeshPhongMaterial | undefined;
 let wicker: T.MeshPhongMaterial | undefined;
 export function lacquered(p: Parts, mask = false) {
@@ -203,6 +292,7 @@ export function lacquered(p: Parts, mask = false) {
     for (let i = 0; i < uv.count; i++) uv.setY(i, offset + scale * uv.getY(i));
   }
   const m = p.mesh();
+  recesses(m.geometry);
   m.material = brocade();
   if (mask) {
     if (!maskFinish) {

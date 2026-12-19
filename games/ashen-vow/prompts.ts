@@ -29,22 +29,12 @@ type Combat = Pick<
   | "combo"
   | "level"
   | "ranks"
+  | "charge"
+  | "fury"
+  | "storm"
+  | "frost"
 >;
-export const moves = [
-  "",
-  "Slash",
-  "Pounce",
-  "Slam",
-  "Spirit orb",
-  "Fire wave",
-  "Rush",
-  "Volley",
-  "Skyfall",
-  "Feint",
-  "Pack leap",
-  "Shield wall",
-  "Lantern barrage",
-];
+export { moveNames as moves } from "./sim.ts";
 export function chainStopped(chain: number, effects: Effect[], dash = 0) {
   return effects.some((e) => {
     if (Math.abs(e.target) !== 6) return false;
@@ -74,12 +64,10 @@ function counter(
   slot: number,
   message: string,
   action: string,
+  window = slot === 0 ? dashTicks : Infinity,
 ): Cue | undefined {
   if ((slot === 1 || slot === 2) && !canTarget(lead, slot)) return;
-  const delay = Math.max(
-    s.cooldown[slot],
-    slot === 0 ? lead.tell - dashTicks : 0,
-  );
+  const delay = Math.max(s.cooldown[slot], lead.tell - window);
   if (delay > 0) {
     if (delay + 5 <= lead.tell)
       return waitFor(["Dash", "Tide", "Bolt", "Bloom"][slot], delay);
@@ -88,24 +76,41 @@ function counter(
   if (canCast(s, slot)) return { message, action, slot };
 }
 function formationCue(s: Combat, lead: Enemy): Cue {
-  const blocks = s.shield > lead.tell,
-    dodges = s.dash > lead.tell;
+  const impact = lead.tell + Math.max(0, s.frost - 1);
+  const blocks = s.shield > impact,
+    dodges = s.dash > impact;
   let best: Cue | undefined;
   if (lead.move === move.howl) {
     if (dodges) return { message: "Dodging" };
     best = counter(s, lead, 0, "Dash now", "Dodge");
   } else if (lead.move === move.wall) {
     best = counter(s, lead, 1, "Break with Tide", "Break");
+  } else if (lead.move === move.crossfire) {
+    best = counter(s, lead, 2, "Bolt now", "Scatter", 24);
+  } else if (lead.move === move.ritual) {
+    if (lead.soaked > 1) {
+      // Ritual checks the soak on cast. Unlike a leap, Dash can finish it early.
+      best = counter(s, lead, 0, "Dash now", "Scatter", Infinity);
+    } else if (impact >= 2 && s.cooldown[0] <= Math.max(1, impact - 5)) {
+      best = counter(s, lead, 1, "Tide then Dash", "Soak");
+    }
+    if ((!best || best.wait) && canCast(s, 4))
+      return {
+        message: "Any signature",
+        action: "Scatter",
+        slot: s.hp < s.maxHp * 0.75 ? 4 : 6,
+      };
   } else if (lead.move === move.barrage) {
     if (blocks) return { message: "Reflecting" };
-    if (lead.soaked && canCast(s, 2))
+    if (lead.soaked > 1 && canCast(s, 2))
       best = counter(s, lead, 2, "Bolt now", "Combo");
     if (!best && canCast(s, 3))
       best = counter(s, lead, 3, "Bloom to reflect", "Reflect");
-    if (!best && lead.soaked) best = counter(s, lead, 2, "Bolt now", "Combo");
+    if (!best && lead.soaked > 1)
+      best = counter(s, lead, 2, "Bolt now", "Combo");
     if (
       !best &&
-      !lead.soaked &&
+      lead.soaked <= 1 &&
       lead.tell >= 2 &&
       s.cooldown[2] <= Math.max(1, lead.tell - 5) &&
       canTarget(lead, 2)
@@ -114,6 +119,8 @@ function formationCue(s: Combat, lead: Enemy): Cue {
     }
     best ??= counter(s, lead, 3, "Bloom to reflect", "Reflect");
   }
+  if (s.frost > 1 && (!best || best.wait || (best.slot === 3 && impact > 60)))
+    return { message: "Time locked" };
   if (best) return best;
   if (blocks || dodges) return { message: blocks ? "Shielded" : "Dodging" };
   return (
@@ -124,11 +131,17 @@ function formationCue(s: Combat, lead: Enemy): Cue {
 function bossWindup(s: Combat, boss: Enemy): Cue {
   const blocks = s.shield > boss.tell,
     dodges = s.dash > boss.tell;
-  const shot =
-    boss.move === move.wave ||
-    boss.move === move.orb ||
-    boss.move === move.volley ||
-    boss.move === move.rain;
+  const shot = [
+    move.wave,
+    move.orb,
+    move.volley,
+    move.rain,
+    move.roots,
+    move.toll,
+    move.blizzard,
+    move.mirror,
+    move.eclipse,
+  ].some((m) => m === boss.move);
   let best: Cue | undefined;
   if (boss.chain === 2)
     best = counter(s, boss, 1, "Tide stops both", "Parry ×2");
@@ -141,6 +154,9 @@ function bossWindup(s: Combat, boss: Enemy): Cue {
     best = counter(s, boss, 0, "Dash now", "Dodge ×2");
   }
   if (best) return best;
+  if (canCast(s, 5) && (boss.chain || !(blocks || dodges))) {
+    return { message: "Use Winter Seal", slot: 5, action: "Freeze" };
+  }
   if (blocks || dodges)
     return {
       message: boss.chain
@@ -168,8 +184,20 @@ function bossWindup(s: Combat, boss: Enemy): Cue {
         : "Bloom to guard",
     shot ? "Reflect" : "Block",
   );
-  if (!boss.chain && boss.move === move.feint && dash) return dash;
-  if (!boss.chain && boss.move === move.rain && bloom) return bloom;
+  if (
+    !boss.chain &&
+    (boss.move === move.feint || boss.move === move.blink) &&
+    dash
+  )
+    return dash;
+  if (
+    !boss.chain &&
+    (boss.move === move.rain ||
+      boss.move === move.toll ||
+      boss.move === move.eclipse) &&
+    bloom
+  )
+    return bloom;
   // A fallback on a two-hit attack stops only the first blow.
   const options = shot ? [tide, bloom, dash] : [tide, dash, bloom];
   return (
@@ -190,7 +218,7 @@ function boltPrimary(enemies: Enemy[]) {
 // before the player can react. A Tide parry delays that swing for 17 ticks.
 function imminentBreak(s: Combat, boss: Enemy) {
   const ticks = Math.max(1, s.swing, s.dash);
-  if (ticks > 8 || ticks >= boss.open) return false;
+  if (ticks > 8 || ticks >= boss.open + Math.max(0, s.frost - 1)) return false;
   const power = 29 + 3 * (s.level - 1);
   const base = Math.floor((power * (100 + 28 * s.ranks[0])) / 100);
   const cut =
@@ -204,7 +232,10 @@ export function promptFor(s: Combat, boss?: Enemy): Cue {
   if (boss?.leader && boss.tell) return formationCue(s, boss);
   if (boss?.tell) return bossWindup(s, boss);
   if (boss?.open) {
-    if (boss.open < 6 || imminentBreak(s, boss)) return { message: "Riposte" };
+    if (boss.open + Math.max(0, s.frost - 1) < 6 || imminentBreak(s, boss))
+      return { message: "Riposte" };
+    if (s.frost > 1 && canCast(s, 1) && canTarget(boss, 1))
+      return { message: "Tide to shatter", slot: 1, action: "Shatter" };
     const wet = boss.soaked > 1;
     if (
       canCast(s, 2) &&
@@ -230,5 +261,16 @@ export function promptFor(s: Combat, boss?: Enemy): Cue {
     s.enemies.some((e) => e.soaked > 1 && canTarget(e, 2))
   )
     return { message, action: "Combo", slot: 2 };
+  // Save charge for a keeper unless there's a pack to sustain Blood Moon
+  // or enough targets to benefit from Starfall's repeated strikes.
+  if (!boss && canCast(s, 4)) {
+    const pack = s.enemies.filter(
+      (e) => !e.leader && e.kind !== 6 && canTarget(e, 2),
+    );
+    if (pack.length >= 2 && s.hp < s.maxHp * 0.75)
+      return { message: "Blood Moon", action: "Drain", slot: 4 };
+    if (pack.length >= 4 || pack.filter((e) => e.soaked > 1).length >= 2)
+      return { message: "Starfall", action: "Storm", slot: 6 };
+  }
   return { message };
 }

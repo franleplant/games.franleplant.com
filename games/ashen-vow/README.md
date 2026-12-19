@@ -1,66 +1,124 @@
 # Ashen Vow
 
-[Play Ashen Vow](https://games.franleplant.com/ashen-vow/) as a fox-masked swordsman on an endless mountain road. You run and swing automatically. Every third cut reaches farther, and critical hits deal double damage. Watch the red warnings to time your counters.
+[Play Ashen Vow](https://games.franleplant.com/ashen-vow/) as a fox-masked swordsman on an endless mountain road. You run and swing automatically. Every third cut reaches farther and critical hits deal double damage. Watch the attack countdown and the highlighted skill. At a gate, counter the keeper and strike during the opening to break a seal.
 
-## Four skills
+## Controls
 
-Tap a skill or press its number. **P** or **Escape** pauses the run. **M** toggles sound.
+Tap or click a skill, or press its number. **P** or **Escape** pauses and resumes. **M** toggles sound. Open **Upgrade** with a tap or **U**, then tap a perk or press **1–3**. Pause also shows your current upgrades, road rules and **How to play**.
 
 | Key | Skill | Base cooldown | When to use it |
 | --- | --- | --- | --- |
-| 1 | Dash | 5s | Cut through the pack in the last half-second before impact. A perfect dodge counters the attack, restores 8% of maximum health and halves the cooldown. |
-| 2 | Tide | 8s | Stun ordinary foes and soak enemies for four seconds. Each attack you interrupt takes two seconds off Bolt’s remaining cooldown. |
+| 1 | Dash | 5s | Cut through a pack. Dodge in the last half-second before a hit to heal 8% of maximum health and refund half the cooldown. |
+| 2 | Tide | 8s | Stun ordinary foes and soak enemies for four seconds. Each parry takes two seconds off Bolt’s remaining cooldown. |
 | 3 | Bolt | 9s | Strike the foe with the most health in range and every soaked target. A soaked primary target takes double damage. |
 | 4 | Bloom | 13s | Restore 40% of maximum health, block hits and reflect projectiles for two seconds. |
 
-## Scatter a formation
+## Spend one charge on a signature
 
-A captain and three allies share one countdown. Time the right counter to scatter all four and earn **4 bonus run XP** on top of the kills. Other attacks can chip away at their health. If you miss the counter, the group strikes once, then leaves all four enemies open to your automatic riposte.
+All three signatures share a meter. At **100%**, tap one of the three signature buttons or press **5**, **6** or **7**. Core skills stay available while the power is active. Charge starts building again when it ends.
 
-| Warning | How to scatter the group |
-| --- | --- |
-| Pack leap | Wait for **Dash now**. Cut through the four wolves as they leap. |
-| Shield wall | Cast **Tide** during the windup to knock the ogre back through its followers. |
-| Lantern barrage | Have **Bloom** active when the shots land, or soak the group with **Tide** and cast **Bolt** before impact. |
-
-## Break the three seals
-
-A gatekeeper’s guard reduces damage and protects the last point of each seal. Break one seal at a time while the boss is exposed. Try **Tide** during the Red Oni’s first slam, then tap **Bolt** within 0.6 seconds to land the lightning before your automatic counterstrike. Each cleared gate restores 25% of maximum health.
-
-When **×2** appears, match the first hit with the right skill to cancel both. If that skill is recharging, defend the first hit with another skill and watch for the second warning.
-
-| Gatekeeper | Region | Attack cycle on the first visit | Counter for ×2 |
+| Key | Signature | Duration | Effect |
 | --- | --- | --- | --- |
-| Red Oni | Maple Pass | Slam, Fire wave, Rush | Interrupt the windup with **Tide**. |
-| River Spirit | Lantern Ford | Spirit orb, Volley, Skyfall | Reflect the first shot with **Bloom**. Skyfall strikes from overhead. |
-| Ashen Lord | Snow Keep | Rush, Feint, Fire wave | **Dash** just before impact. During Feint, wait for the retreat and dodge the final lunge. |
+| 5 | Blood Moon | 5s | Swing twice as fast across the road and heal up to 1% of maximum health per swing. Use it against a crowd when health is low. |
+| 6 | Winter Seal | 3s | Freeze enemies in range and interrupt a keeper’s windup, holding the opening. Soaked foes shatter and lose their soak. Cast Tide during the freeze to shatter them again. |
+| 7 | Starfall | 4s | Strike the strongest target and soaked enemies every half-second. Each second, soak up to two nearby targets before the strike. Follow with Bolt. |
 
-On the second circuit, the pass catches a sunshower, fireflies light the ford and an aurora rises over the keep. The two sets of landscapes alternate as the fights get faster. Returning bosses call in reinforcements, change their opening move and chain attacks more often.
+A sword swing adds 1 charge and a kill adds 2. A perfect dodge, a Tide parry against an individual attacker or a reflected shot adds 5. Scattering a formation or breaking either of a keeper’s first two seals adds 10.
+
+**Blood Moon** favors a blade build. Honed steel makes each sweep hit harder and Quickdraw gives you more chances to heal. If you’ve invested in Spirit arts, try **Winter Seal** to interrupt a double attack or **Starfall** to clear a soaked crowd. Spending the meter on a wave means you may reach the next gate without a freeze.
+
+## Read the road
+
+Imps slash up close. Wolves and bats pounce from farther out. Ogres leap into a heavy slam and monks fire spirit orbs. Three more enemies join the road packs as you advance.
+
+| From road | Foe | Warning and response |
+| --- | --- | --- |
+| 4 | Archer | **Snipe** draws a sight line. Dodge, interrupt or reflect the arrow to prevent a follow-up Volley. |
+| 5 | Knight | **Brace** cuts incoming damage to a quarter during the windup. Soak the knight with Tide to strip that protection. |
+| 6 | Witch | **Hex** adds up to a third of a second to each running core cooldown if it hurts you. Reflect the gem with Bloom. |
+
+### Scatter a formation
+
+A captain and three allies share a countdown. The right counter scatters all four for **4 bonus run XP** plus the kills. Other attacks can chip away at their health. If the formation attacks, the whole group becomes exposed to automatic ripostes.
+
+| Warning | When to counter |
+| --- | --- |
+| Pack leap | Wait for **Dash now** and cut through the leaping pack. |
+| Shield wall | Use **Tide** during the windup to knock the ogre through its followers. |
+| Lantern barrage | Have **Bloom** active at impact, or soak the group with **Tide** and cast **Bolt** before impact. |
+| Crossfire | From road 5, wait for the archers to fire. Cast **Bolt** in the last 0.8 seconds. |
+| Dark ritual | From road 7, use **Tide** then **Dash** while the captain is soaked, or cast **any signature** during the warning. An uninterrupted ritual summons a witch and a wolf even if you block the hit. |
+
+The first road teaches Pack leap, Shield wall and Lantern barrage in order. Later roads shuffle the formations. From road 9, familiar captains can bring different allies.
+
+## Break three seals at each gate
+
+Guarded keepers take reduced damage and keep the last point of each seal. Break one seal per opening. Try **Tide** during the Red Oni’s first slam, then tap **Bolt** within 0.6 seconds to strike before your automatic counter. Each cleared gate restores 25% of maximum health.
+
+When **×2** appears, counter the first hit with the highlighted skill to cancel both. A different defense can stop the first hit and leave a second warning. **Winter Seal** can interrupt the entire sequence during the windup.
+
+| First gate | Keeper | What to watch for |
+| --- | --- | --- |
+| 1 | Red Oni | Slam, Fire wave and Rush. Use **Tide** for the first visit’s ×2. |
+| 2 | River Spirit | Spirit orb summons bats. Volley fires quickly and Skyfall drops from overhead. Use **Bloom** for ×2. |
+| 3 | Ashen Lord | Rush, Feint and Fire wave. Wait out the false approach during Feint, then **Dash** on the final lunge. Dash cancels ×2 here. |
+| 4 | Thorn Matron | **Briar snare** calls a wolf. Taking damage delays Dash by up to 1.2 seconds. Interrupt with **Tide** before the follow-up Slam. |
+| 5 | Dusk Ronin | **Blink strike** starts with a retreat into the air. **Dash** as the keeper dives back in or face a Feint. |
+| 6 | Bell Keeper | **Death knell** sends out rings. Reflect with **Bloom** to stop the follow-up Skyfall. Taking damage calls a monk and a bat. |
+| 7 | Frost Wyrm | **Blizzard** rains ice and adds up to 0.8 seconds to running core cooldowns on a damaging hit. Use **Tide** to prevent the follow-up orb. |
+| 8 | Twin Mask | **Mirror dance** responds to your last core skill and calls an ally. After Dash, counter with **Dash**. After Tide, use **Tide**. After Bolt or Bloom, use **Bloom**. |
+| 9 | Sun Eater | **Eclipse** drains 20 charge on a damaging hit. Reflect it with **Bloom** to stop the follow-up Blink strike. |
+
+Twin Mask also chooses an attack from your last core skill. Dash leads to Rush, Tide to Fire wave, Bolt to Volley and Bloom to Skyfall.
+
+## After gate nine
+
+Maple Pass, Lantern Ford and Snow Keep cycle every three roads. From gate **10**, each set of nine gates shuffles all nine keepers. Openers rotate and the right counter depends on the move. Follow the ×2 prompt even when you recognize the keeper.
+
+One rule applies from gate **10** and two apply from **37**. Pause to check the current rules.
+
+| Rule | Effect |
+| --- | --- |
+| Revenants | Every sixth kill calls a wolf while you are still on the road, before the final approach. |
+| Blood Price | Bloom heals half as much and kills give double charge. |
+| Downpour | Rain soaks enemies every six seconds. Enemies approach faster. |
+| Wild Hunt | Shorter windups. A perfect dodge fully recharges Dash. |
+| Iron Guard | During individual windups, enemies take half damage until soaked. A knight’s stronger guard still applies. |
+
+From gate **19**, keepers can borrow another keeper’s opening attack on their second seal. From **28**, broken seals and unguarded formation hits bring reinforcements. From **46**, the final seal can answer your last core skill with Blink strike, Briar snare, Death knell or Eclipse in key order. From **55**, another guard joins the last seal and large packs arrive closer together. From **64**, wolves and archers cover the rear of elite packs.
+
+From road **73**, enemies gain health faster and some packs bring a witch behind the first escort. By **82**, every pack has a witch or knight covering the rear, and an archer or wolf joins the keeper’s final seal. Save Tide for the second wave. Over roads **73–122**, Blood Moon’s healing tapers from 1% to 0.5% per swing and Starfall’s damage bonus against soaked foes rises to 50%.
 
 ## Build your swordsman
 
-**Run levels** raise health and damage immediately. Open **Upgrade** with a tap or **U**. Select a perk by tapping it or pressing **1–3**. Save a choice for later or turn on **Auto-select upgrades** in How to play, Pause or the upgrade menu to take the first option. Try Quickdraw with Wind cut for more frequent sweeping strikes, or pair Flow with Spirit arts to cast more often and deal more damage. Run upgrades reset when the run ends.
+**Run levels** immediately raise health and damage. Bank a choice for later or enable **Auto-select upgrades** in How to play, Pause or Upgrade to take the first perk. Try Quickdraw with Wind cut for more sweeping strikes, or pair Flow with Spirit arts for stronger, more frequent spells. Run perks reset when the run ends.
 
-**Mastery XP** carries over even if you end a run early. Earn 1 XP per kill and 30 per cleared gate. You start with one skill point and reach eight at 6,000 XP. Open **Skill tree** to strengthen one of the four skills and unlock its two talents. Try learning Bloom and then Renew. Each cast of Bloom will take two seconds off your other cooldowns. Refunds are free. Refunding a skill also returns its talent points. Changes take effect at the start of your next run.
+Honed steel, Spirit arts and Foxfire each reach rank 100. Once fewer than three perks remain, Upgrade shows only those you can still improve. You keep earning XP and health after the last perk. Base attack power stops rising at run level 512.
 
-## Local saves
+**Mastery** carries over even if you end a run early. Earn 1 XP per kill and 30 per cleared gate. You start with one skill point and reach eight at 6,000 XP. In **Skill tree**, strengthen a core skill to unlock its two talents. For example, learn Bloom and then Renew to take two seconds off the other cooldowns with each cast. Refunds are free. Refunding a skill returns its talent points too. Changes apply to your next run.
 
-Reload in the same browser to resume from a paused checkpoint. The new road encounters use **journal version 4**. Runs saved in version 3 or earlier cannot resume because the same inputs now lead to different fights. Your **Mastery, talent choices and best distance** carry over in separate saves. Clearing site data removes local progress.
+## Graphics and saves
+
+WebGL 2 renders the hero, enemies and keepers as live 3D models over the painted scenery. Browsers without WebGL 2 use the 2D sprite renderer with the same combat rules.
+
+Reload in the same browser to resume at a paused checkpoint. **Journal version 5** adds the three signature inputs and changes how upgrade choices are recorded. Runs saved in version 4 or earlier cannot resume. Mastery, talent choices and best distance carry over in separate saves. Clearing site data removes local progress.
+
+Checkpoint replay supports up to 24 hours of active game time in one run. Time spent paused doesn’t count.
 
 ## Development
 
-Use Node.js 24 LTS from the repository root. The regular build uses the checked-in `engine.wasm`. After changing `engine.rs`, install the target once with `rustup target add wasm32-unknown-unknown` and rebuild the module with `node games/ashen-vow/compile.ts` before testing.
+Use Node.js 24 LTS from the repository root. Tests and the regular build use the checked-in `engine.wasm`. After editing `engine.rs`, install the target once with `rustup target add wasm32-unknown-unknown`, then rebuild with `node games/ashen-vow/compile.ts` before testing.
 
 ```sh
 node --test games/ashen-vow/*.test.ts
-node games/ashen-vow/balance.ts 24
+node games/ashen-vow/balance.ts 24 60
 npm test
 npm run build
 npm run serve
 ```
 
-The balance simulation compares ten play styles across the requested number of seeds, with a 30-minute limit per run. Use `idle`, `auto` and `casual` to check low-input play. Compare `spam`, `timed` and `trained` to see how timing and talents affect survival. Compare `optimized` with `pair` to test a Dash and Bloom build using all four skills or just those two. The `patient` and `counters` styles respond to formation and gatekeeper warnings with different builds.
+The balance command accepts a seed count and a time limit in minutes, defaulting to 24 and 60. It compares 12 play styles. Use `idle`, `auto` and `casual` for low-input play. Compare `spam`, `timed` and `trained` to isolate timing and talents. Compare `optimized` and `pair` to test all four skills against Dash and Bloom alone. The `patient` and `counters` policies read enemy warnings. The `signature` and `expert` policies spend shared charge on top of the counters and optimized strategies.
 
-Rust advances combat at 30 ticks per second. TypeScript handles input, rendering, audio and saves. The renderer calculates when each strike reaches its target and shares those timings with the audio engine. Checkpoints replay the seed, starting talents and input journal up to the saved tick. Bump the journal version in `sim.ts` when rules change enough to invalidate replays.
+Rust advances combat at 30 ticks per second. TypeScript handles controls, rendering, audio and saves. The renderer shares target contact times with Web Audio. Checkpoints replay the seed, starting talents and input journal up to the saved tick. Bump the journal version in `sim.ts` whenever rule changes invalidate replays.
 
-[Local game](http://127.0.0.1:4173/ashen-vow/) · [Characters and combat art](ART.md) · [Hero motion](MOTION_ART.md) · [Enemy animation](FOES_ART.md) · [Interface art](HUD_ART.md) · [Alternate landscapes](SEASONS.md)
+[Local game](http://127.0.0.1:4173/ashen-vow/) · [Characters and combat art](ART.md) · [Hero motion](MOTION_ART.md) · [Enemy animation](FOES_ART.md) · [Keepers and signatures](SIGNATURE_ART.md) · [Interface art](HUD_ART.md) · [Shrine causeway](LANDSCAPE_ART.md) · [Alternate landscapes](SEASONS.md)

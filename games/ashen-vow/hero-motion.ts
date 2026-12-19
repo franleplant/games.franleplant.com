@@ -87,6 +87,12 @@ export function dashPose(cast: Cast, age: number, reduced: boolean): Step {
 }
 
 export function spellPose(kind: number, age: number) {
+  if (kind === fx.fury && age < 0.55)
+    return age < 0.174 ? 4 : age < 0.354 ? 3 : 5;
+  if (kind === fx.frost && age < 0.55)
+    return age < 0.153 ? 0 : age < 0.376 ? 2 : 1;
+  if (kind === fx.storm && age < 0.55)
+    return age < 0.114 ? 4 : age < 0.384 ? 3 : 1;
   if (kind === fx.bolt && age < 0.293)
     return age < 0.115 ? 3 : age < 0.245 ? 2 : 0;
   if (kind === fx.bloom && age < 0.34) return age < 0.2 ? 4 : 5;

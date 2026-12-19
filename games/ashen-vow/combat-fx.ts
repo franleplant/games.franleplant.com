@@ -32,11 +32,20 @@ export const colors = [
   gold,
   aqua,
   jade,
+  gold,
+  gold,
+  gold,
+  "#fa183e",
+  "#44dcff",
+  "#e7a0ff",
+  "#44dcff",
+  "#e7a0ff",
 ];
 
 // Combat art uses a stage coordinate system with the hero's feet at the
 // origin. One unit is the height of the standing swordsman on this device.
 export type Pose = {
+  depth?: number;
   sprite: number;
   frame: number;
   anchor: number;
@@ -46,6 +55,7 @@ export type Pose = {
   angle: number;
 };
 export type Mark = Effect & {
+  keeper?: number;
   start: number;
   y: number;
   scroll: number;
@@ -155,15 +165,17 @@ export function canvasArt(c: Gfx, reduced: boolean) {
   function defeat(
     m: Mark,
     t: number,
-    foes: Sprite[][],
-    flashes: Sprite[][],
+    foes: Sprite[][] | undefined,
+    flashes: Sprite[][] | undefined,
     unit: number,
     soul: Sprite,
     cinders: Sprite[],
+    skeletal = false,
   ) {
     const p = m.pose!;
     const boss = m.target === -6;
     if (t < m.start) {
+      if (skeletal) return;
       // Carry the previous recoil forward while the sword travels through
       // the pack. A diving bat springs back up into the counterattack.
       const lead = m.before ?? p;
@@ -171,7 +183,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       c.save();
       c.translate(mix(lead.x, p.x, progress), mix(lead.y, p.y, progress));
       c.rotate(mix(lead.angle, p.angle, progress));
-      draw(foes[p.sprite][p.frame], 0, 0, p.size, p.anchor);
+      draw(foes![p.sprite][p.frame], 0, 0, p.size, p.anchor);
       c.restore();
       return;
     }
@@ -190,8 +202,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const anchor = fallen
       ? [0.5, 0.46, 0.5, 0.55, 0.47, 0.47][sprite]
       : p.anchor;
-    const img = foes[sprite][frame],
-      mask = flashes[sprite][frame];
+
     // Pin the defeated body for a beat, then carry its momentum into a
     // knockback arc or collapse before the silhouette scatters into cinders.
     const swept = !boss && cause === fx.tide;
@@ -253,10 +264,14 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       if (!reduced) c.rotate(mix(p.angle, fall, swept ? impact : recoil));
       const a = 1 - shatter;
       c.globalAlpha = a;
-      if (!shatter || reduced) {
-        draw(img, 0, 0.5, 1, anchor);
+      if (skeletal) {
+        c.globalAlpha = sin(shatter * PI);
+        if (shatter && !reduced)
+          draw(cinders[4], 0.09, 0.47, 1 + shatter * 0.92);
+      } else if (!shatter || reduced) {
+        draw(foes![sprite][frame], 0, 0.5, 1, anchor);
         c.globalAlpha = a * (0.045 + 0.87 * clamp(1 - f * 13));
-        draw(mask, 0, 0.5, 1, anchor);
+        draw(flashes![sprite][frame], 0, 0.5, 1, anchor);
       } else {
         for (const shard of fragments) {
           const drift = shatter * (0.715 + sin(m.id + shard.x * 73) * 0.32);
@@ -268,7 +283,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
           c.rotate(shard.y * shatter * 1.93);
           c.scale(a, a);
           c.clip(shard.path);
-          draw(img, 0, 0.5, 1, anchor);
+          draw(foes![sprite][frame], 0, 0.5, 1, anchor);
           // Ember edges trace the moving fracture before it burns away.
           c.strokeStyle = color;
           c.lineWidth = 0.009;
@@ -423,7 +438,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     }
     const r = boss ? 0.165 : e.leader ? 0.151 : 0.121;
     const x = p.x,
-      y = p.y - p.size - r * (e.chain ? 1.83 : 1.43);
+      y = p.y - p.size - r * (e.chain ? 1.83 : 1.43) - (boss ? 0.28 : 0);
     if (boss && e.chain) {
       const link = e.chain === 1 ? orange : e.chain === 2 ? aqua : jade;
       ring(x, y, r * 1.41, link, 0.03, -t * 3, PI * 0.79);

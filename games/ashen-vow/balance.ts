@@ -1,4 +1,4 @@
-// Node 24: node games/ashen-vow/balance.ts [seed count]. The policies read
+// Node 24: node games/ashen-vow/balance.ts [seed count] [minutes]. The policies read
 // only HUD/visible combat information. No simulation state is overwritten.
 // Idle banks all upgrades, auto selects the first and casual also taps every
 // six seconds. Spam, timed and trained share upgrade priorities. Spam takes
@@ -9,7 +9,9 @@
 // Bloom. Counters reads formation and keeper telegraphs with that build.
 // Patient uses the same cues without talents and saves skills for danger.
 import { readFileSync } from "node:fs";
-import { battle, fps, fx, gate, type State } from "./sim.ts";
+// Signature uses the counters build and spends charge selectively. Expert
+// tests the same powers with the more aggressive optimized input policy.
+import { battle, canCast, fps, fx, gate, move, type State } from "./sim.ts";
 
 const bytes = readFileSync(new URL("engine.wasm", import.meta.url));
 export const strategies = [
@@ -23,11 +25,18 @@ export const strategies = [
   "pair",
   "patient",
   "counters",
+  "signature",
+  "expert",
 ] as const;
 type Strategy = (typeof strategies)[number];
 
+function focused(policy: Strategy) {
+  return ["optimized", "pair", "counters", "signature", "expert"].includes(
+    policy,
+  );
+}
 function pick(s: State, policy: Strategy) {
-  if (policy === "optimized" || policy === "pair" || policy === "counters") {
+  if (focused(policy)) {
     const order = [7, 5, 0, 3, 1, 2, 6, 4, 8];
     return s.choices.indexOf(order.find((n) => s.choices.includes(n))!);
   }
@@ -41,9 +50,38 @@ function pick(s: State, policy: Strategy) {
 function cast(s: State, policy: Strategy) {
   if (policy === "idle" || policy === "auto") return -1;
   const [dash, tide, bolt, bloom] = s.cooldown;
-  if (policy === "counters" || policy === "patient") {
+  if ((policy === "signature" || policy === "expert") && canCast(s, 4)) {
+    const nearby = s.enemies.filter((e) => e.x <= 665);
+    const keeper = nearby.find((e) => e.kind === 6);
+    const ritual = nearby.some((e) => e.move === move.ritual && e.tell > 0);
+    if (keeper?.tell && keeper.windup - keeper.tell >= 8 && keeper.tell > 4)
+      return 5;
+    if (ritual || (!keeper && nearby.length >= 3)) {
+      if (s.hp < s.maxHp * 0.78 || (!ritual && dash > 45 && tide > 40))
+        return 4;
+      if (
+        !s.shield &&
+        !s.dash &&
+        nearby.some((e) => e.tell > 0 && e.tell <= 10)
+      )
+        return 5;
+      return 6;
+    }
+  }
+  if (
+    policy === "counters" ||
+    policy === "patient" ||
+    policy === "signature" ||
+    policy === "expert"
+  ) {
     const captain = s.enemies.find((e) => e.leader === e.id && e.tell);
     if (captain && captain.windup - captain.tell >= 8) {
+      if (captain.move === move.crossfire && captain.tell <= 24 && !bolt)
+        return 2;
+      if (captain.move === move.ritual) {
+        if (captain.soaked && !dash) return 0;
+        if (!tide && !dash && captain.tell > 15) return 1;
+      }
       if (captain.kind === 2 && captain.tell <= 14 && !dash) return 0;
       if (captain.kind === 4 && !tide) return 1;
       if (captain.kind === 5) {
@@ -52,6 +90,7 @@ function cast(s: State, policy: Strategy) {
         if (!bloom && s.shield <= captain.tell) return 3;
       }
     }
+    if (policy === "expert") return cast(s, "optimized");
     const keeper = s.enemies.find((e) => e.kind === 6);
     if (keeper?.tell && keeper.windup - keeper.tell >= 8) {
       const { chain, tell } = keeper;
@@ -142,7 +181,7 @@ export function simulate(seed: number, policy: Strategy, seconds = 1800) {
     seed,
     policy === "trained"
       ? [1, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0]
-      : policy === "optimized" || policy === "pair" || policy === "counters"
+      : focused(policy)
         ? [1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1]
         : [],
   );
@@ -155,28 +194,44 @@ export function simulate(seed: number, policy: Strategy, seconds = 1800) {
     bossDamage = 0,
     earlyHits = 0,
     formationCount = 0,
+    lastCaptain = 0,
     routs = 0,
     road = 0,
     empty = 0,
     peak = 0;
+  const signatures = [0, 0, 0];
   const recent = new Int32Array(16);
   const stages: {
     damage: number;
     stage: number;
+    bossId: number;
+    rule: number;
+    secondRule: number;
     cleared: boolean;
     seconds: number;
     hits: number;
   }[] = [];
   let hits = 0;
+  let route = { bossId: 0, rule: 0, secondRule: 0 };
   for (;;) {
     const s = game.read();
+    for (const e of s.effects)
+      if (e.kind >= fx.fury && e.kind <= fx.storm)
+        signatures[e.kind - fx.fury]++;
     if (s.travel < gate) {
       road++;
       if (!s.enemies.some((e) => e.x <= 665)) empty++;
     }
-    if (s.enemies.some((e) => e.leader === e.id && e.tell === e.windup - 1))
+    // Winter Seal can hold the first frame of a windup for three seconds.
+    // Count that captain once, including an instant rout on its first tick.
+    const rout = s.effects.find((e) => e.kind === fx.rout && e.target > 0);
+    const captain =
+      rout?.id ?? s.enemies.find((e) => e.leader === e.id && e.tell)?.id;
+    if (captain && captain !== lastCaptain) {
+      lastCaptain = captain;
       formationCount++;
-    if (s.effects.some((e) => e.kind === fx.rout && e.target > 0)) routs++;
+    }
+    if (rout) routs++;
     recent[s.tick % 16] = 0;
     for (const e of s.effects)
       if (e.kind === fx.hit && e.damage) {
@@ -194,17 +249,20 @@ export function simulate(seed: number, policy: Strategy, seconds = 1800) {
     if (cleared || s.hp === 0 || s.tick >= seconds * fps) {
       stages.push({
         stage: gates + 1,
+        ...route,
         damage,
         hits,
         cleared,
         seconds: Math.round(s.tick / fps),
       });
+      route = { bossId: s.bossId, rule: s.rule, secondRule: s.secondRule };
       damage = hits = 0;
       if (cleared) gates++;
     }
     if (!s.hp || s.tick >= seconds * fps)
       return {
         stages,
+        signatures,
         bossHits,
         bossDamage,
         earlyHits,
@@ -247,6 +305,9 @@ export function simulate(seed: number, policy: Strategy, seconds = 1800) {
 
 if (import.meta.main) {
   const count = Number(process.argv[2] ?? 24);
+  const minutes = Number(process.argv[3] ?? 60);
+  if (!Number.isInteger(minutes) || minutes < 1)
+    throw Error("Expected positive duration in minutes");
   if (!Number.isInteger(count) || count < 1)
     throw Error("Expected positive seed count");
   const average = (values: number[]) =>
@@ -255,7 +316,7 @@ if (import.meta.main) {
     checkpoints = [];
   for (const policy of strategies) {
     const runs = Array.from({ length: count }, (_, i) =>
-      simulate(i + 1, policy),
+      simulate(i + 1, policy, minutes * 60),
     );
     const seconds = runs.map((r) => r.seconds).sort((a, b) => a - b);
     rows.push({
@@ -284,16 +345,21 @@ if (import.meta.main) {
       peakPct: Math.round(100 * Math.max(...runs.map((r) => r.peak))),
       firstLevelSec: average(runs.map((r) => r.first)),
       tapsPerMin: average(runs.map((r) => (r.taps * 60) / r.seconds)),
-      aliveAt30min: runs.filter((r) => r.alive).length,
+      powers: average(runs.map((r) => r.signatures.reduce((a, b) => a + b))),
+      [`aliveAt${minutes}min`]: runs.filter((r) => r.alive).length,
     });
     if (
       policy === "timed" ||
       policy === "trained" ||
       policy === "spam" ||
       policy === "optimized" ||
-      policy === "counters"
+      policy === "counters" ||
+      policy === "signature" ||
+      policy === "expert"
     ) {
-      for (const stage of [1, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30]) {
+      for (const stage of [
+        1, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 37, 46, 55, 64, 73, 82, 91,
+      ]) {
         const samples = runs.flatMap((r) =>
           r.stages.filter((x) => x.stage === stage),
         );

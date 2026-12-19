@@ -6,7 +6,7 @@
 
 ## Ashen Vow
 
-[Play Ashen Vow](https://games.franleplant.com/ashen-vow/) as a fox-masked swordsman. Dash through leaping wolves, break shield walls with Tide and turn a lantern barrage back on its casters. At the gates, reflect the River Spirit’s Skyfall and wait out the Ashen Lord’s Feint. Carry Mastery XP into your next run. [Skills, counters and development notes](games/ashen-vow/README.md).
+[Play Ashen Vow](https://games.franleplant.com/ashen-vow/) as a fox-masked swordsman on an endless mountain road. Face nine gatekeepers and spend a shared charge on Blood Moon, Winter Seal or Starfall. After the ninth gate, keepers shuffle and new rules change each road. Mastery carries into your next run. WebGL 2 animates the fighters in 3D, with a 2D fallback. [Skills, keeper counters and development notes](games/ashen-vow/README.md).
 
 ## Stormline
 
@@ -64,7 +64,7 @@ Redline Meridian’s conversations and radio calls and The Velvet Hour’s heist
 
 | Game | Touch and pointer | Keyboard |
 | --- | --- | --- |
-| Ashen Vow | Tap a skill to cast it or Upgrade to choose a perk. Spend Mastery points in the Skill tree. | 1–4 cast skills, U opens upgrades, 1–3 select a perk, P or Escape pauses and M toggles sound. |
+| Ashen Vow | Tap a skill or, at full charge, one signature. Tap Upgrade to choose a perk. Spend Mastery points in the Skill tree. | 1–4 cast core skills and 5–7 spend shared charge on a signature. U opens upgrades, 1–3 select a perk, P or Escape pauses and M toggles sound. |
 | Riftwing | Drag to steer. Tap Roll to dodge or Pulse to counter. Tap a refit to install it. | WASD or arrows steer, Shift rolls, Space triggers Pulse, 1–3 pick a refit, P pauses and M toggles sound. |
 | Chain of Thought | Tap Parry on gold, then tap the enemy three times for a finisher. Swipe across enemies and release to chain cuts. Tap Dash or empty ground to evade. Tap Burst or right-click to clear fire and violet replays. Dash on white to reverse red replays. | Move with WASD or arrows. Press F to parry. Tap Space to combo or hold to mark targets and release to cut. Shift dashes, E triggers Burst, P or Escape pauses and M toggles sound. |
 | Tiger Dojang | Tocá tu cinturón para ver todos los grados. En Parejas, elegí una palabra y su significado. | Flechas para elegir cinturón o ficha, 1–3 y Enter para el simulacro. Escape vuelve al menú. |

@@ -16,6 +16,17 @@ const FEINT: i32 = 9;
 const HOWL: i32 = 10;
 const WALL: i32 = 11;
 const BARRAGE: i32 = 12;
+const SNIPE: i32 = 13;
+const BRACE: i32 = 14;
+const HEX: i32 = 15;
+const ROOTS: i32 = 16;
+const BLINK: i32 = 17;
+const TOLL: i32 = 18;
+const BLIZZARD: i32 = 19;
+const MIRROR: i32 = 20;
+const ECLIPSE: i32 = 21;
+const CROSSFIRE: i32 = 22;
+const RITUAL: i32 = 23;
 const COOLDOWNS: [i32; 4] = [150, 240, 270, 390];
 const IMP: i32 = 1;
 const WOLF: i32 = 2;
@@ -23,6 +34,16 @@ const BAT: i32 = 3;
 const OGRE: i32 = 4;
 const MONK: i32 = 5;
 const LORD: i32 = 6;
+
+const ARCHER: i32 = 7;
+const KNIGHT: i32 = 8;
+const WITCH: i32 = 9;
+
+const REVENANTS: i32 = 1;
+const BLOOD: i32 = 2;
+const DOWNPOUR: i32 = 3;
+const HUNT: i32 = 4;
+const IRON: i32 = 5;
 
 const EDGE: usize = 0;
 const HASTE: usize = 1;
@@ -33,6 +54,9 @@ const VIGOR: usize = 5;
 const ELEMENTS: usize = 6;
 const FOCUS: usize = 7;
 const EMBER: usize = 8;
+// Keep the largest possible spell (critical, soaked, boosted Bolt) and
+// every intermediate damage calculation within signed 32-bit arithmetic.
+const RANK_LIMITS: [i32; 9] = [100, 5, 6, 4, 3, 3, 100, 3, 100];
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
@@ -78,6 +102,11 @@ enum Effect {
     Break,
     Banish,
     Rout,
+    Fury,
+    Frost,
+    Storm,
+    Shatter,
+    Star,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -112,6 +141,13 @@ struct Run {
     duration: [i32; 4],
     choices: [i32; 3],
     ranks: [i32; 9],
+    boss_id: i32,
+    rule: i32,
+    second_rule: i32,
+    charge: i32,
+    fury: i32,
+    frost: i32,
+    storm: i32,
     foes: [Foe; PACK],
     count: i32,
     events: [Spark; 128],
@@ -130,6 +166,10 @@ struct Run {
     next_formation: usize,
     previous_formation: i32,
     wounds: [i32; 16],
+    deck: [i32; 9],
+    twist_rng: u32,
+    borrowed: i32,
+    last_skill: usize,
 }
 
 impl Run {
@@ -154,6 +194,13 @@ impl Run {
             duration: COOLDOWNS,
             choices: [-1; 3],
             ranks: [0; 9],
+            boss_id: 0,
+            rule: 0,
+            second_rule: 0,
+            charge: 0,
+            fury: 0,
+            frost: 0,
+            storm: 0,
             foes: [Foe::default(); PACK],
             count: 0,
             events: [Spark::default(); 128],
@@ -171,6 +218,10 @@ impl Run {
             next_formation: 0,
             previous_formation: 0,
             wounds: [0; 16],
+            deck: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+            twist_rng: (seed ^ 0x7ae0_fae5).max(1),
+            borrowed: 0,
+            last_skill: 0,
             talents,
         };
         g.update_durations();
@@ -189,6 +240,9 @@ impl Run {
         Self::roll(&mut self.rng, n)
     }
     fn emit(&mut self, kind: Effect, foe: Foe, damage: i32) {
+        if self.count as usize >= self.events.len() {
+            return;
+        }
         self.events[self.count as usize] = Spark {
             kind,
             x: foe.x,
@@ -206,17 +260,54 @@ impl Run {
         ((self.stage - 1) % 3) as usize
     }
 
+    fn rule(&self, rule: i32) -> bool {
+        self.rule == rule || self.second_rule == rule
+    }
+
+    // Each nine-gate act draws every keeper once. Reading from an independent
+    // stream keeps the route fixed for a seed even if a player changes builds.
+    fn route(&mut self) {
+        let slot = ((self.stage - 1) % 9) as usize;
+        if self.stage > 9 {
+            if slot == 0 {
+                for n in (1..self.deck.len()).rev() {
+                    let i = Self::roll(&mut self.twist_rng, n as i32 + 1) as usize;
+                    self.deck.swap(i, n);
+                }
+                if self.deck[0] == self.boss_id {
+                    self.deck.swap(0, 1);
+                }
+            }
+            let mut next = 1 + Self::roll(&mut self.twist_rng, 4);
+            if next >= self.rule && self.rule != 0 {
+                next += 1;
+            }
+            if self.rule == 0 {
+                next = 1 + Self::roll(&mut self.twist_rng, 5);
+            }
+            self.rule = next;
+            if self.stage >= 37 {
+                self.second_rule = 1 + (next + Self::roll(&mut self.twist_rng, 4)) % 5;
+            }
+        }
+        self.boss_id = self.deck[slot];
+        self.borrowed = (self.boss_id + 1 + Self::roll(&mut self.twist_rng, 8)) % 9;
+    }
+
     fn add(&mut self, kind: i32, x: i32) -> usize {
         let Some(i) = self.foes.iter().position(|e| e.hp <= 0) else {
             return PACK;
         };
         self.serial += 1;
-        let n = self.stage - 1;
+        // After eight complete acts, elite enemies outpace the linear
+        // growth in blade and spell ranks. Keep their windups readable.
+        let n = (self.stage - 1).min(500);
+        let n = n + (n - 72).max(0) * 3 / 4;
         let hp = if kind == LORD {
             // Divisible by three: the health meter has three visible seals.
             3 * (120 + 22 * n + 3 * n * n)
         } else {
-            [0, 30, 42, 26, 93, 59][kind as usize] * (100 + 16 * n + 6 * n * n) / 100
+            [0, 30, 42, 26, 93, 59, 0, 44, 74, 52][kind as usize] * (100 + 16 * n + 6 * n * n) / 100
         };
         self.foes[i] = Foe {
             id: self.serial,
@@ -242,6 +333,10 @@ impl Run {
             choice = (choice + 1) % 8;
         }
         self.last_pack = deck[choice];
+        // Introduce one new threat per road, then draw from the mixed deck.
+        if self.stage >= 4 && self.rand(10) < (self.stage - 1).min(5) {
+            self.last_pack = 12 + self.rand(((self.stage - 3) * 2).min(8)) as usize;
+        }
         let group: &[i32] = match self.last_pack {
             0 => &[IMP, WOLF, IMP, BAT],
             1 => &[WOLF, BAT, WOLF],
@@ -254,13 +349,21 @@ impl Run {
             8 => &[WOLF, BAT, OGRE, BAT, IMP],
             9 => &[WOLF, IMP, WOLF, IMP],
             10 => &[BAT, MONK, IMP, BAT, WOLF],
-            _ => &[IMP, BAT, IMP, IMP],
+            11 => &[IMP, BAT, IMP, IMP],
+            12 => &[ARCHER, BAT, WOLF, IMP],
+            13 => &[BAT, ARCHER, BAT, ARCHER],
+            14 => &[KNIGHT, IMP, MONK],
+            15 => &[WOLF, KNIGHT, BAT, ARCHER],
+            16 => &[WITCH, WOLF, WOLF, BAT],
+            17 => &[IMP, WITCH, OGRE, BAT],
+            18 => &[KNIGHT, WITCH, ARCHER],
+            _ => &[WITCH, MONK, IMP, ARCHER, WOLF],
         };
         let mut x = 683;
         for &kind in group {
             self.add(kind, x);
             x += match kind {
-                OGRE => 175 + self.rand(60),
+                OGRE | KNIGHT => 175 + self.rand(60),
                 BAT => 48 + self.rand(56),
                 _ => 82 + self.rand(83),
             };
@@ -274,7 +377,32 @@ impl Run {
         if self.rand(12) < (self.stage - 2).min(8) {
             self.add(if self.region() == 1 { MONK } else { OGRE }, x);
         }
+        if self.stage >= 64 {
+            // Elite packs cover their advance with a second lane. Alternating
+            // a fast wolf and a delayed sniper offsets their impact windows.
+            self.add(if self.serial % 2 == 0 { WOLF } else { ARCHER }, x + 151);
+            // A second escort arrives behind the first. Alternate the
+            // delayed hex and a charging knight instead of stacking shots.
+            if self.stage >= 73 && (self.stage >= 82 || self.last_pack % 2 == 0) {
+                self.add(
+                    if self.last_pack % 2 == 0 {
+                        WITCH
+                    } else {
+                        KNIGHT
+                    },
+                    x + 342,
+                );
+            }
+        } else if self.stage >= 37 && self.last_pack % 3 == 0 {
+            let rear = if self.stage >= 55 { WITCH } else { ARCHER };
+            self.add(rear, x + 158);
+        }
         self.spawn = 53 - self.stage.min(30) + self.rand(22) + (group.len() as i32 - 3) * 8;
+        if self.stage >= 55 && group.len() >= 4 {
+            // Compress the long gaps after large waves, preserving the
+            // separate breathing room before each captain and gate entrance.
+            self.spawn -= ((self.stage - 54) / 3).min(14);
+        }
     }
 
     // Keep the tutorial order on the first road. On subsequent roads use
@@ -285,11 +413,22 @@ impl Run {
         loop {
             let first = Self::roll(&mut self.order_rng, 3);
             let step = 1 + Self::roll(&mut self.order_rng, 2);
-            let order = [
+            let mut order = [
                 HOWL + first,
                 HOWL + (first + step) % 3,
                 HOWL + (first + 2 * step) % 3,
             ];
+            // Later roads introduce two linked spell formations. Sample
+            // three different encounters without repeating at a boundary.
+            if self.stage >= 5 {
+                let mut pool = [HOWL, WALL, BARRAGE, CROSSFIRE, RITUAL];
+                let n = if self.stage < 7 { 4 } else { 5 };
+                for (i, slot) in order.iter_mut().enumerate() {
+                    let at = i + Self::roll(&mut self.order_rng, n - i as i32) as usize;
+                    pool.swap(i, at);
+                    *slot = pool[i];
+                }
+            }
             if order[0] != self.previous_formation && order != previous {
                 self.formations = order;
                 self.next_formation = 0;
@@ -305,6 +444,11 @@ impl Run {
         self.previous_formation = attack;
         self.next_formation = (self.next_formation + 1) % self.formations.len();
         let kinds = match attack {
+            CROSSFIRE => [ARCHER, BAT, ARCHER, BAT],
+            RITUAL => [WITCH, KNIGHT, WITCH, KNIGHT],
+            HOWL if self.stage >= 9 => [WOLF, WOLF, BAT, WOLF],
+            WALL if self.stage >= 9 => [OGRE, KNIGHT, WITCH, ARCHER],
+            BARRAGE if self.stage >= 9 => [MONK, ARCHER, MONK, WITCH],
             HOWL => [WOLF, WOLF, WOLF, WOLF],
             WALL => [OGRE, IMP, BAT, IMP],
             _ => [MONK, IMP, MONK, IMP],
@@ -355,6 +499,8 @@ impl Run {
                     e.leap = 4 * (15 - e.tell) * (e.tell - 1) * 34 / 196;
                 }
             }
+            CROSSFIRE if e.tell <= 24 => e.shot = e.x * (e.tell - 1) / 24,
+            RITUAL if e.tell <= 17 => e.shot = e.x * (e.tell - 1) / 17,
             BARRAGE if e.tell <= 22 => e.shot = e.x * (e.tell - 1) / 22,
             _ => {}
         }
@@ -364,6 +510,7 @@ impl Run {
         self.emit(source, captain, 0);
         self.emit(Effect::Rout, captain, 0);
         self.xp += 4;
+        self.charge(10);
         for e in &mut self.foes {
             if e.hp <= 0 || e.leader != captain.id {
                 continue;
@@ -408,6 +555,22 @@ impl Run {
             _ => 14,
         };
         self.take_hit(lead, base);
+        if self.stage >= 28 && self.dash == 0 && self.shield == 0 {
+            // A missed late ambush signals the rear guard. Countering the
+            // captain or avoiding impact denies this reinforcement.
+            let rear = match lead.attack {
+                HOWL => ARCHER,
+                WALL => KNIGHT,
+                BARRAGE => WITCH,
+                CROSSFIRE => WOLF,
+                _ => MONK,
+            };
+            self.add(rear, 687);
+        }
+        if lead.attack == RITUAL {
+            self.add(WITCH, 704);
+            self.add(WOLF, 824);
+        }
         if self.dash > 0 {
             self.reward_dodge(lead);
         }
@@ -438,6 +601,7 @@ impl Run {
             self.ko -= 1;
             if self.ko == 0 {
                 self.stage += 1;
+                self.route();
                 self.shuffle_formations();
                 self.travel = 0;
                 self.boss = false;
@@ -471,14 +635,22 @@ impl Run {
                 self.pack();
             }
         }
+        let rain = self.rule(DOWNPOUR);
         for i in 0..PACK {
             let f = self.foes[i];
             if f.hp <= 0 {
                 continue;
             }
             let e = &mut self.foes[i];
-            e.soaked = (e.soaked - 1).max(0);
+            e.soaked = if rain && self.tick % 180 == 0 {
+                e.soaked.max(105)
+            } else {
+                (e.soaked - 1).max(0)
+            };
             e.flash = (e.flash - 1).max(0);
+            if self.frost > 0 && e.x <= 665 && (e.leader == 0 || e.sequence == 0) {
+                continue;
+            }
             if e.stun > 0 {
                 e.stun -= 1;
             }
@@ -518,9 +690,11 @@ impl Run {
                 continue;
             }
 
-            let air = matches!(f.kind, BAT | MONK);
-            let pace = [0, 3, 8, 5, 2, 3, 9][f.kind as usize] + (self.stage / 4).min(3);
-            let near = [0, 162, 297, 243, 350, 409, 478][f.kind as usize];
+            let air = matches!(f.kind, BAT | MONK | WITCH);
+            let pace = [0, 3, 8, 5, 2, 3, 9, 4, 3, 6][f.kind as usize]
+                + if rain { 4 } else { 0 }
+                + (self.stage / 4).min(3);
+            let near = [0, 162, 297, 243, 350, 409, 478, 508, 316, 440][f.kind as usize];
             let advance = if f.soaked > 0 {
                 (pace + speed) / 2
             } else {
@@ -532,7 +706,7 @@ impl Run {
                     if other.hp <= 0 || (other.x, other.id) >= (f.x, f.id) || other.kind == LORD {
                         continue;
                     }
-                    if matches!(other.kind, BAT | MONK) == air {
+                    if matches!(other.kind, BAT | MONK | WITCH) == air {
                         let gap = if other.kind >= OGRE { 154 } else { 109 };
                         x = x.max((other.x + gap).min(f.x));
                     }
@@ -545,73 +719,145 @@ impl Run {
         }
     }
 
+    // Keepers own three stances. After act one, their opener rotates and
+    // changes with the seal. Later a rival lends its signature to seal two.
+    fn keeper_move(&mut self, f: Foe) -> (i32, i32, i32) {
+        const MOVES: [[i32; 3]; 9] = [
+            [SLAM, WAVE, RUSH],
+            [ORB, VOLLEY, RAIN],
+            [RUSH, FEINT, WAVE],
+            [ROOTS, SLAM, ROOTS],
+            [BLINK, FEINT, BLINK],
+            [TOLL, ORB, TOLL],
+            [BLIZZARD, RAIN, BLIZZARD],
+            [MIRROR, FEINT, MIRROR],
+            [ECLIPSE, RUSH, ECLIPSE],
+        ];
+        let seal = 2 - (f.hp - 1) / (f.max_hp / 3);
+        let act = (self.stage - 1) / 9;
+        let phase = (f.sequence + act + if act > 0 { self.rule } else { 0 }) % 3;
+        let id = self.boss_id as usize;
+        let mut attack = MOVES[id][phase as usize];
+        if id >= 3 && phase == 2 && f.attack == attack {
+            attack = MOVES[id][1];
+        }
+        if self.boss_id == 7 && attack != MIRROR {
+            attack = [RUSH, WAVE, VOLLEY, RAIN][self.last_skill];
+        }
+        if act >= 2 && seal == 1 && f.sequence % 2 == 1 {
+            attack = MOVES[self.borrowed as usize][0];
+        }
+        if act >= 5 && seal == 2 && f.sequence % 2 == 0 {
+            // The final seal mirrors the most recent core spell. Each
+            // response is still telegraphed and can be dodged or parried.
+            attack = [BLINK, ROOTS, TOLL, ECLIPSE][self.last_skill];
+        }
+        if attack == ORB && id == 1 {
+            self.add(BAT, 709);
+            self.add(BAT, 869);
+        }
+        if act >= 6 && seal == 2 {
+            // A final lantern guard advances behind the boss. Its telegraph
+            // gives the runner another chance to parry and refund Bolt.
+            self.add(if self.last_skill == 3 { KNIGHT } else { WITCH }, 711);
+            if act >= 9 {
+                self.add(if id % 2 == 0 { ARCHER } else { WOLF }, 1050);
+            }
+        }
+        if attack == ROOTS {
+            self.add(WOLF, 690);
+        }
+        if attack == MIRROR {
+            self.add([WOLF, KNIGHT, ARCHER, WITCH][self.last_skill], 700);
+        }
+        if (self.stage > 1 && f.sequence % 3 == 1) || (act > 0 && f.sequence % 3 == 2) {
+            self.add(
+                [WOLF, BAT, MONK, IMP, ARCHER, KNIGHT, WITCH, WOLF, MONK][id],
+                740,
+            );
+            if act > 0 {
+                self.add([BAT, IMP, WOLF][self.region()], 876);
+            }
+        }
+        // A matched defense still cancels the entire double, including
+        // any special consequence of the second attack.
+        let (frames, ideal) = match attack {
+            SLAM => (57, 2),
+            ORB => (54, 4),
+            RAIN => (48, 4),
+            RUSH => (43, 1),
+            FEINT => (46, 1),
+            VOLLEY => (35, 4),
+            WAVE => (48, 4),
+            ROOTS => (53, 2),
+            BLINK => (41, 1),
+            TOLL => (51, 4),
+            BLIZZARD => (54, 2),
+            MIRROR => (48, [1, 2, 4, 4][self.last_skill]),
+            _ => (50, 4),
+        };
+        let chain = if self.stage <= 3 {
+            if f.sequence % 3 >= 2 - self.stage / 2 {
+                [2, 4, 1][id]
+            } else {
+                0
+            }
+        } else {
+            ideal
+        };
+        (attack, frames, chain)
+    }
+
     fn prepare(&mut self, i: usize) {
         let f = self.foes[i];
-        let lap = (self.stage - 1) / 3;
-        let phase = if f.kind == LORD {
-            // Returning gatekeepers begin on a new move each circuit. Later
-            // waves arrive while the keeper winds up, offering parry targets.
-            if (self.stage > 1 && f.sequence % 3 == 1) || (lap >= 4 && f.sequence % 3 == 2) {
-                self.add([WOLF, BAT, MONK][self.region()], 710);
-                if lap >= 3 {
-                    self.add([BAT, IMP, WOLF][self.region()], 872);
-                }
-            }
-            f.sequence + lap
-        } else {
-            f.sequence
+        let (attack, frames, chain) = match f.kind {
+            IMP => (SLASH, 17, 0),
+            WOLF => (POUNCE, 24, 0),
+            BAT => (POUNCE, 19, 0),
+            OGRE => (SLAM, 33, 0),
+            MONK => (ORB, 35, 0),
+            ARCHER => (SNIPE, 39, 0),
+            KNIGHT => (BRACE, 35, 0),
+            WITCH => (HEX, 42, 0),
+            _ => self.keeper_move(f),
         };
-        let (attack, frames) = match f.kind {
-            IMP => (SLASH, 17),
-            WOLF => (POUNCE, 24),
-            BAT => (POUNCE, 19),
-            OGRE => (SLAM, 33),
-            MONK => (ORB, 35),
-            _ => match self.region() {
-                0 => match phase % 3 {
-                    0 => (SLAM, 57),
-                    1 => (WAVE, 48),
-                    _ => (RUSH, 40),
-                },
-                1 => match phase % 3 {
-                    0 => {
-                        self.add(BAT, 709);
-                        self.add(BAT, 869);
-                        (ORB, 54)
-                    }
-                    1 => (VOLLEY, 35),
-                    _ => (RAIN, 48),
-                },
-                _ => match phase % 3 {
-                    0 => (RUSH, 43),
-                    1 => (FEINT, 46),
-                    _ => (WAVE, 50),
-                },
-            },
-        };
-        let region = self.region();
-        let e = &mut self.foes[i];
-        // Each circuit introduces extra two-hit combinations. The first
-        // blow has an ideal counter that cancels both attacks.
-        if e.kind == LORD && (f.sequence % 3 >= 2 - self.stage / 2 || lap > 0) {
-            e.chain = [2, 4, 1][region];
-        }
-        e.attack = attack;
-        let haste = if e.kind == LORD {
+        let haste = if f.kind == LORD {
             (self.stage / 2).min(7)
         } else {
             ((self.stage - 1) / 3).min(6)
-        };
-        e.windup = frames - haste;
+        } + if self.rule(HUNT) { 4 } else { 0 };
+        let e = &mut self.foes[i];
+        e.chain = chain;
+        e.attack = attack;
+        e.windup = (frames - haste).max(if e.kind == LORD { 27 } else { 13 });
         e.tell = e.windup;
     }
 
     fn trajectory(e: &mut Foe) {
         // Skyfall targets the road over the runner. Feint closes, checks
         // short of sword range, then lunges on the true warning.
-        if e.attack == RAIN {
+        if matches!(e.attack, RAIN | BLIZZARD | ECLIPSE) {
             if e.tell <= 21 {
                 e.shot = 0;
+            }
+            return;
+        }
+        if e.attack == MIRROR && e.tell > 20 {
+            let midpoint = (e.windup + 20) / 2;
+            if e.tell > midpoint {
+                e.x += (312 - e.x) / (e.tell - midpoint);
+            } else {
+                e.x += (484 - e.x) / (e.tell - 20);
+            }
+            return;
+        }
+        if e.attack == BLINK {
+            if e.tell > 9 {
+                e.x += (603 - e.x) / (e.tell - 9);
+                e.leap = (e.leap + 5).min(82);
+            } else {
+                e.x += (260 - e.x) / e.tell;
+                e.leap -= e.leap / e.tell;
             }
             return;
         }
@@ -629,6 +875,11 @@ impl Run {
             SLAM => (17, if e.kind == LORD { 263 } else { 188 }),
             RUSH => (11, 260),
             POUNCE => (10, 164),
+            BRACE => (13, 175),
+            SNIPE => (13, 0),
+            HEX | TOLL => (23, 0),
+            ROOTS => (27, 0),
+            MIRROR => (20, 0),
             ORB => (22, 0),
             WAVE => (21, 0),
             VOLLEY => (16, 0),
@@ -655,16 +906,30 @@ impl Run {
     // always telegraphed and can be stopped by any ready defense.
     fn defend(&mut self, i: usize, counter: i32) {
         let e = &mut self.foes[i];
+        if e.kind == ARCHER && e.attack == SNIPE && counter == 0 {
+            e.attack = VOLLEY;
+            e.shot = -1;
+            e.windup = 23;
+            e.tell = 23;
+            return;
+        }
         let chain = e.chain;
         e.chain = 0;
         if chain != 0 && counter != chain {
             e.attack = match e.attack {
                 ORB | RAIN => VOLLEY,
                 VOLLEY => RAIN,
+                BLINK => FEINT,
+                ROOTS => SLAM,
+                TOLL => RAIN,
+                BLIZZARD => ORB,
+                MIRROR => [RUSH, WAVE, VOLLEY, RAIN][self.last_skill],
+                ECLIPSE => BLINK,
                 SLAM | RUSH | FEINT => WAVE,
                 _ => RUSH,
             };
             e.shot = -1;
+            e.leap = 0;
             e.windup = 32 - ((self.stage - 4) / 3).min(6);
             e.tell = e.windup;
             return;
@@ -676,10 +941,11 @@ impl Run {
         let e = &mut self.foes[i];
         e.shot = -1;
         e.tell = 0;
+        e.chain = 0;
         e.open = if e.kind == LORD {
             if countered {
                 50
-            } else if matches!(e.attack, RUSH | VOLLEY) {
+            } else if matches!(e.attack, RUSH | VOLLEY | BLINK) {
                 17
             } else {
                 32
@@ -695,10 +961,28 @@ impl Run {
     fn heal(&mut self, n: i32) {
         self.hp = (self.hp + n).min(self.max_hp)
     }
+    fn charge(&mut self, n: i32) {
+        // Spending charge starts a fresh cycle after the power expires.
+        // Signature damage cannot immediately refill the same meter.
+        if self.fury + self.frost + self.storm == 0 {
+            self.charge = (self.charge + n).min(100);
+        }
+    }
     fn hit(&mut self, i: usize, source: Effect, power: i32) {
         let crit = self.rand(100) < 17 + 10 * self.ranks[CRIT];
         let mut damage = power * (95 + self.rand(11)) / 100 * if crit { 2 } else { 1 };
+        let iron = self.rule(IRON);
         let e = &mut self.foes[i];
+        if e.hp <= 0 {
+            return;
+        }
+        if e.tell > 0 && e.soaked == 0 && e.leader == 0 {
+            if e.kind == KNIGHT {
+                damage /= 4;
+            } else if iron {
+                damage /= 2;
+            }
+        }
         // The guard breaks during recovery. Interrupting early rewards a
         // follow-up, while indiscriminately spending skills chips at armor.
         let mut broken = false;
@@ -736,7 +1020,11 @@ impl Run {
         let mut foe = *e;
         if foe.hp <= 0 {
             self.kills += 1;
-            self.xp += [0, 1, 1, 1, 3, 2, 10][foe.kind as usize];
+            self.xp += [0, 1, 1, 1, 3, 2, 10, 2, 2, 2][foe.kind as usize];
+            self.charge(if self.rule(BLOOD) { 4 } else { 2 });
+            if self.rule(REVENANTS) && self.kills % 6 == 0 && self.travel < GATE - 705 {
+                self.add(WOLF, 700);
+            }
             self.heal(self.ranks[SIPHON]);
             if foe.kind == LORD {
                 self.ko = 30;
@@ -746,6 +1034,14 @@ impl Run {
         }
         self.emit(source, foe, if crit { -damage } else { damage });
         if broken {
+            self.charge(10);
+            if self.stage >= 28 {
+                self.add(
+                    [WITCH, KNIGHT, ARCHER]
+                        [(self.boss_id + foe.hp / (foe.max_hp / 3)) as usize % 3],
+                    754,
+                );
+            }
             self.emit(Effect::Break, foe, 0);
         }
     }
@@ -757,14 +1053,22 @@ impl Run {
         if !self
             .foes
             .iter()
-            .any(|e| e.hp > 0 && (e.x <= 215 || e.open > 0))
+            .any(|e| e.hp > 0 && (e.x <= 215 || e.open > 0 || (self.fury > 0 && e.x <= 665)))
         {
             return;
         }
+        self.charge(1);
         self.combo = self.combo % 3 + 1;
         self.swing = 14 - self.ranks[HASTE];
         let finisher = self.combo == 3;
-        let reach = if finisher {
+        let reach = if self.fury > 0 {
+            self.swing /= 2;
+            // Late acts taper the sustain of rapid full-lane sword swings
+            // from 1% to 0.5% per cut, retaining their full attack power.
+            let recovery = 100 - (self.stage - 72).clamp(0, 50);
+            self.heal((self.max_hp * recovery / 10_000).max(1));
+            665
+        } else if finisher {
             336 + 65 * self.ranks[ECHO]
         } else {
             215
@@ -812,13 +1116,106 @@ impl Run {
                 || (skill == 1 && e.tell > 0)
                 || skill == 0)
     }
+    fn signature(&mut self, skill: usize) {
+        if self.charge < 100 || self.fury + self.frost + self.storm > 0 {
+            return;
+        }
+        self.charge = 0;
+        let fx = match skill {
+            4 => {
+                self.fury = 150;
+                self.swing = 0;
+                Effect::Fury
+            }
+            5 => {
+                self.frost = 90;
+                Effect::Frost
+            }
+            _ => {
+                self.storm = 120;
+                Effect::Storm
+            }
+        };
+        self.emit(fx, Foe::default(), 0);
+        for i in 0..PACK {
+            let f = self.foes[i];
+            if f.hp <= 0 || f.tell == 0 {
+                continue;
+            }
+            if f.id == f.leader && f.attack == RITUAL {
+                self.rout(f, Effect::Parry);
+            }
+            if skill == 5 && f.kind == LORD {
+                self.emit(Effect::Parry, f, 0);
+                self.expose(i, true);
+            }
+        }
+    }
+
+    fn pulse(&mut self, power: i32) {
+        if self.frost > 0 {
+            // A shatter spends the existing soak, so the player can create a
+            // second one with Tide. Frozen dry foes keep their original tell.
+            for i in 0..PACK {
+                let e = self.foes[i];
+                if e.soaked > 0 && e.leader == 0 && Self::targetable(&e, 2) {
+                    self.hit(i, Effect::Shatter, power * 8);
+                    self.foes[i].soaked = 0;
+                }
+            }
+        }
+        if self.storm > 0 && self.storm % 15 == 0 {
+            // Every other pulse wets two nearby targets before the strike.
+            if self.storm % 30 == 0 {
+                for _ in 0..2 {
+                    if let Some(e) = self
+                        .foes
+                        .iter_mut()
+                        .filter(|e| Self::targetable(e, 2) && e.soaked == 0)
+                        .min_by_key(|e| e.x)
+                    {
+                        e.soaked = 68;
+                    }
+                }
+            }
+            let primary = self
+                .foes
+                .iter()
+                .filter(|e| Self::targetable(e, 2))
+                .max_by_key(|e| e.hp)
+                .map(|e| e.id);
+            for i in 0..PACK {
+                let e = self.foes[i];
+                if Self::targetable(&e, 2) && (Some(e.id) == primary || e.soaked > 0) {
+                    let strike = power * if Some(e.id) == primary { 3 } else { 2 };
+                    // Soaking an advancing line lets lightning keep pace
+                    // with the stronger escorts beyond the eighth act.
+                    let bonus = if e.soaked > 0 {
+                        (self.stage - 72).clamp(0, 50)
+                    } else {
+                        0
+                    };
+                    self.hit(i, Effect::Star, strike * (100 + bonus) / 100);
+                }
+            }
+        }
+    }
+
     fn cast(&mut self, skill: usize, power: i32) {
+        if (4..=6).contains(&skill) {
+            self.signature(skill);
+            return;
+        }
         if skill >= 4 || self.cooldown[skill] > 0 {
             return;
         }
         if skill == 3 {
             let prev = self.hp;
-            self.heal(self.max_hp * (40 + 15 * self.talent(10)) / 100);
+            self.last_skill = 3;
+            self.heal(
+                self.max_hp * (40 + 15 * self.talent(10))
+                    / if self.rule(BLOOD) { 200 } else { 100 },
+            );
             self.shield = 60 + 30 * self.talent(3);
             for i in 0..3 {
                 self.recharge(i, 60 * self.talent(11));
@@ -843,6 +1240,7 @@ impl Run {
             } else if first.is_none() {
                 return;
             }
+            self.last_skill = skill;
             self.cooldown[skill] = self.duration[skill];
             if skill == 1 {
                 self.recharge(2, 30 * self.talent(7));
@@ -854,6 +1252,13 @@ impl Run {
                 .find(|f| f.hp > 0 && f.id == f.leader && f.tell > 0)
             {
                 match (lead.attack, skill) {
+                    (CROSSFIRE, 2) if lead.tell <= 24 => {
+                        self.rout(lead, Effect::Bolt);
+                    }
+                    (RITUAL, 0) if lead.soaked > 0 => {
+                        self.reward_dodge(lead);
+                        self.rout(lead, Effect::Dash);
+                    }
                     (HOWL, 0) if lead.tell <= self.dash => {
                         self.reward_dodge(lead);
                         self.heal(12 * self.talent(5));
@@ -893,6 +1298,7 @@ impl Run {
                             continue;
                         }
                         if f.tell > 0 {
+                            self.charge(5);
                             self.emit(Effect::Parry, f, 0);
                             self.recharge(2, 60);
                             self.defend(i, 2);
@@ -934,7 +1340,15 @@ impl Run {
         if self.dodge_reward {
             self.dodge_reward = false;
             self.emit(Effect::Evade, f, 0);
-            self.recharge(0, self.duration[0] / 2);
+            self.charge(5);
+            self.recharge(
+                0,
+                if self.rule(HUNT) {
+                    self.duration[0]
+                } else {
+                    self.duration[0] / 2
+                },
+            );
             self.heal(self.max_hp * 8 / 100);
         }
     }
@@ -946,13 +1360,26 @@ impl Run {
             }
             return;
         }
-        let n = self.stage - 1;
+        let n = (self.stage - 1).min(250);
         let raw = base * (100 + 18 * n + 8 * n * n) / 100;
+        // Endgame keeps the cost of a missed tell proportional to its
+        // commitment. A stray bat remains a poke even after many circuits.
         let cap = self.max_hp
-            * if f.kind == LORD || f.leader > 0 {
-                44
+            * if f.leader > 0 {
+                34
             } else {
-                39
+                match f.kind {
+                    BAT => 10,
+                    IMP => 13,
+                    WOLF | ARCHER => 17,
+                    MONK | WITCH => 20,
+                    KNIGHT | OGRE => 27,
+                    _ => match f.attack {
+                        VOLLEY | ORB => 26,
+                        RUSH | WAVE | BLINK | MIRROR => 34,
+                        _ => 42,
+                    },
+                }
             }
             / 100;
         // Sum the last half second, including simultaneous hits. Even a
@@ -963,10 +1390,32 @@ impl Run {
         self.hp = (self.hp - damage).max(0);
         if damage > 0 {
             self.emit(Effect::Hit, f, damage);
+            match f.attack {
+                ROOTS => self.delay(0, 36),
+                TOLL => {
+                    self.add(MONK, 700);
+                    self.add(BAT, 848);
+                }
+                HEX | BLIZZARD => {
+                    for slot in 0..4 {
+                        if self.cooldown[slot] > 0 {
+                            self.delay(slot, if f.attack == HEX { 10 } else { 24 });
+                        }
+                    }
+                }
+                ECLIPSE => self.charge = (self.charge - 20).max(0),
+                _ => {}
+            }
         }
     }
 
+    fn delay(&mut self, slot: usize, ticks: i32) {
+        self.cooldown[slot] = (self.cooldown[slot] + ticks).min(self.duration[slot]);
+    }
     fn assault(&mut self, power: i32) {
+        if self.frost > 0 {
+            return;
+        }
         for i in 0..PACK {
             let f = self.foes[i];
             if f.hp <= 0 || f.tell <= 0 {
@@ -993,7 +1442,7 @@ impl Run {
                     _ => 19,
                 }
             } else {
-                [0, 5, 6, 4, 9, 7][f.kind as usize]
+                [0, 5, 6, 4, 9, 7, 0, 6, 9, 5][f.kind as usize]
             };
             self.take_hit(f, base);
             let counter = if self.dash > 0 {
@@ -1008,20 +1457,35 @@ impl Run {
                 self.reward_dodge(f);
                 self.hit(i, Effect::Riposte, power * 3);
             } else if self.shield > 0 && f.shot >= 0 {
+                self.charge(5);
                 self.hit(i, Effect::Reflect, power * 3);
             }
         }
     }
     fn offer(&mut self) {
+        self.choices = [-1; 3];
         if self.bank == 0 {
-            self.choices = [-1; 3];
             return;
         }
-        let limits = [999, 5, 6, 4, 3, 3, 999, 3, 999];
+        let mut eligible = 0;
+        for (i, limit) in RANK_LIMITS.iter().enumerate() {
+            if self.ranks[i] < *limit {
+                if eligible < 3 {
+                    self.choices[eligible] = i as i32;
+                }
+                eligible += 1;
+            }
+        }
+        if eligible < 3 {
+            return;
+        }
+        // Preserve the seeded draw order while a full hand is possible.
         for j in 0..3 {
             loop {
                 let n = self.rand(9);
-                if !self.choices[..j].contains(&n) && self.ranks[n as usize] < limits[n as usize] {
+                if !self.choices[..j].contains(&n)
+                    && self.ranks[n as usize] < RANK_LIMITS[n as usize]
+                {
                     self.choices[j] = n;
                     break;
                 }
@@ -1041,7 +1505,7 @@ impl Run {
         }
     }
     fn grant(&mut self, slot: usize) {
-        if self.bank == 0 || self.hp <= 0 || slot >= 3 {
+        if self.bank == 0 || self.hp <= 0 || slot >= 3 || self.choices[slot] < 0 {
             return;
         }
         let rank = self.choices[slot] as usize;
@@ -1065,12 +1529,17 @@ impl Run {
         self.wounds[self.tick as usize % 16] = 0;
         self.shield = (self.shield - 1).max(0);
         self.dash = (self.dash - 1).max(0);
+        self.fury = (self.fury - 1).max(0);
+        self.frost = (self.frost - 1).max(0);
+        self.storm = (self.storm - 1).max(0);
         for cd in &mut self.cooldown {
             *cd = (*cd - 1).max(0)
         }
         self.march();
-        let power = 29 + 3 * (self.level - 1);
-        self.cast(skill, power * (100 + 40 * self.ranks[ELEMENTS]) / 100);
+        let power = 29 + 3 * (self.level.min(512) - 1);
+        let spell = power * (100 + 40 * self.ranks[ELEMENTS]) / 100;
+        self.cast(skill, spell);
+        self.pulse(spell);
         self.sword(power);
         self.ember = (self.ember - 1).max(0);
         if self.ranks[EMBER] > 0 && self.ember == 0 {
@@ -1097,11 +1566,16 @@ impl Run {
             self.xp -= self.goal;
             self.level += 1;
             self.goal = (29 + self.level * 4).min(148);
-            self.bank += 1;
             self.max_hp += 12;
             self.heal(30);
-            if self.bank == 1 {
-                self.offer()
+            // Levels still award health and power after every upgrade is
+            // learned. Bank only points that can actually be spent.
+            let remaining = RANK_LIMITS.iter().sum::<i32>() - self.ranks.iter().sum::<i32>();
+            if self.bank < remaining {
+                self.bank += 1;
+                if self.bank == 1 {
+                    self.offer()
+                }
             }
         }
     }

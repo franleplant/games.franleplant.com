@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Engine } from "./engine.ts";
-import { advance, makeCode, protocol, type RoomStatus } from "./match.ts";
+import { advance, makeCode, newScore, protocol, tally, type RoomStatus } from "./match.ts";
 import { BOMB, RIGHT } from "./types.ts";
 
 const live = process.argv.includes("--live");
@@ -28,16 +28,23 @@ function connect(host = false) {
   ws.binaryType = "arraybuffer";
   const messages: RoomStatus[] = [];
   const engine = new Engine(module);
+  let score = newScore();
   const client = { ws, engine, messages, packets: 0, receivedMask: 0 };
   ws.addEventListener("message", ({ data }) => {
     if (typeof data === "string") {
       const m: RoomStatus = JSON.parse(data);
       messages.push(m);
       if (m.phase === "round") {
+        if (m.round === 1) score = newScore();
+        score.round = m.round;
         engine.reset(m.seed, m.bots, 1);
         client.packets = 0;
       }
-      if (m.phase === "break") assert.equal(engine.read().winner, m.winner);
+      if (m.phase === "break") {
+        assert.equal(engine.read().winner, m.winner);
+        score = tally(engine, score);
+        assert.deepEqual(score, m.score);
+      }
     } else {
       assert.equal(data.byteLength, 9);
       const bytes = new Uint8Array(data);

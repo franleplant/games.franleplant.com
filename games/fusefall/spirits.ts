@@ -1,11 +1,28 @@
 import * as T from "three";
 import { Sculpt } from "./spirit-sculpt.ts";
+import bytes from "./motion.wasm";
+
+const motion = new WebAssembly.Module(bytes);
+const actions = { idle: 0, plant: 1, dash: 2, ko: 3, win: 4 };
+export type MotionExports = {
+  memory: WebAssembly.Memory;
+  pose(): number;
+  animate(
+    id: number,
+    time: number,
+    dt: number,
+    moving: number,
+    action: number,
+    elapsed: number,
+    yaw: number,
+  ): void;
+};
 
 export type SpiritPose = {
   time: number;
   dt: number;
   moving: boolean;
-  action: "idle" | "plant" | "dash" | "ko" | "win";
+  action: keyof typeof actions;
   elapsed: number;
 };
 
@@ -370,65 +387,26 @@ export function createSpirit(id: number) {
   torso.add(head, ...arms, ...legs, scarf, train);
   head.add(...ears, gaze);
   // Fit the sculpt to one tile. Keep the outside transform free for arena effects.
-  const size = 0.0089;
-  const earAngle = [0.58, 0.76, 0.31, 0.84][id];
-  let stride = 0,
-    run = 0,
-    tilt = 0,
-    speed = 0;
+  const solver = new WebAssembly.Instance(motion).exports as MotionExports;
+  const pose = new Float64Array(solver.memory.buffer, solver.pose(), 30);
   function update({ time, dt, moving, action, elapsed }: SpiritPose) {
-    const t = time + id * 0.83;
-    const out = action === "ko" ? Math.min(1, elapsed / 0.65) : 0;
-    const win = action === "win" ? 1 : 0;
-    const drop = action === "plant" ? Math.sin(Math.PI * Math.min(1, elapsed / 0.28)) : 0;
-    const dash = action === "dash" ? 1 : 0;
-    dt = Math.min(0.05, dt);
-    run += ((moving && !win && !out ? 1 : 0) - run) * (1 - Math.exp(-17 * dt));
-    stride += dt * run * (16 + dash * 9);
-    const step = Math.sin(stride) * run;
-    const lift = Math.abs(step);
-    const cheer = win * Math.max(0, Math.sin(9 * elapsed));
-    const bounce = 4 * lift + cheer * 23 + Math.sin(Math.PI * out) * 35;
-    const breath = Math.sin(t * 3.7);
-    const squash = 1 + 0.017 * breath - 0.15 * drop + 0.07 * cheer - 0.12 * dash;
-    const scale = size * (1 - T.MathUtils.smoothstep(out, 0.32, 1));
-    torso.visible = scale > 0;
-    torso.scale.set(scale / Math.sqrt(squash), scale * squash, scale / Math.sqrt(squash));
-    torso.position.y = size * bounce;
-    torso.rotation.set(0, out * 10, -0.08 * step + win * 0.16 * Math.sin(t * 8) + out * 2);
-    const pitch = 0.62 + 0.21 * Math.cos(root.rotation.y);
-    head.position.set(0, 74 + breath * 0.7 - 0.9 * lift, -4 + run * 2 + dash * 4);
-    head.rotation.set(
-      -pitch + 0.13 * run + 0.23 * drop + 0.25 * dash - 0.18 * cheer,
-      0.09 * step,
-      0.045 * breath + 0.08 * step,
-    );
-    const blink = (t + 1.8) % 3.6;
-    gaze.scale.y =
-      out > 0.1 ? 0.09 : (1 - 0.94 * Math.max(0, 1 - 13 * Math.abs(blink - 0.09))) * (1 - 0.32 * dash);
-    // A damped spring keeps soft ears moving after the feet stop.
-    speed += dt * (145 * (0.23 * run + 0.35 * dash - 0.26 * drop - 0.19 * lift - tilt) - 13 * speed);
-    tilt += speed * dt;
+    solver.animate(id, time, dt, Number(moving), actions[action], elapsed, root.rotation.y);
+    torso.visible = pose[0] > 0;
+    torso.scale.set(pose[0], pose[1], pose[0]);
+    torso.position.y = pose[2];
+    torso.rotation.set(0, pose[3], pose[4]);
+    head.position.set(0, pose[5], pose[6]);
+    head.rotation.set(pose[7], pose[8], pose[9]);
+    gaze.scale.y = pose[10];
+    gaze.position.x = pose[11];
     for (let i = 0; i < 2; i++) {
-      const s = pair[i];
-      ears[i].rotation.set(
-        -0.05 - tilt + 0.09 * Math.sin(t * 3 + i),
-        s * 0.22,
-        -s * (earAngle + 0.07 * breath + 0.05 * step + out * 0.6),
-      );
-      legs[i].rotation.x = -s * step * 0.93 + s * 0.7 * cheer;
-      arms[i].rotation.set(
-        s * step * 0.96 + dash * 0.9 - drop * 1.1,
-        0,
-        s * (0.54 + 0.11 * breath + 1.9 * win + 0.5 * out),
-      );
+      const j = 12 + 6 * i;
+      ears[i].rotation.set(pose[j], pose[j + 1], pose[j + 2]);
+      legs[i].rotation.x = pose[j + 3];
+      arms[i].rotation.set(pose[j + 4], 0, pose[j + 5]);
     }
-    train.rotation.set(0.12 + 0.18 * breath + 0.3 * run, 0.18 * Math.cos(t * 4) + step * 0.36, 0);
-    scarf.rotation.set(
-      -0.18 + 0.18 * breath + 0.18 * step + tilt,
-      -0.22 + run * 0.62 + 0.1 * Math.sin(t * 5),
-      -0.25 + 0.17 * Math.sin(t * 5.5) + 0.32 * run,
-    );
+    train.rotation.set(pose[24], pose[25], pose[26]);
+    scarf.rotation.set(pose[27], pose[28], pose[29]);
   }
   update({ time: 0, dt: 0, moving: false, action: "idle", elapsed: 0 });
   return { root, update };

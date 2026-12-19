@@ -87,6 +87,7 @@ export function labels() {
   el("subtitle").textContent = t("Sky garden arena", "Arena celestial");
   el("solo").innerHTML = icon("play") + t("Play solo", "Jugar solo");
   el("online").innerHTML = icon("group") + t("Play online", "Jugar en línea");
+  el("rush").innerHTML = icon("star") + t("Star Rush", "Carrera estelar");
   el("help").innerHTML = icon("book") + t("How to play", "Cómo jugar");
   el("records").innerHTML = icon("cup") + t("Records", "Récords");
   el("marker").textContent = t("You", "Vos");
@@ -244,6 +245,11 @@ export function help() {
       ) +
       '</p><p class="fine">' +
       gamepadHint() +
+      '</p><p class="fine">' +
+      t(
+        "Star Rush · Collect five stars in any order. Race your best ghost and press R to retry.",
+        "Carrera estelar · Juntá cinco estrellas en cualquier orden. Competí con tu fantasma y apretá R para reintentar.",
+      ) +
       "</p>" +
       button("close", t("Got it", "Entendido")),
   );
@@ -395,7 +401,7 @@ export function lobby(code: string, seat: number, present: number, ready: number
     false,
   );
 }
-export function pause(live: boolean) {
+export function pause(live: boolean, hint?: string) {
   show(
     live ? t("Live match", "Partida en vivo") : t("Paused", "En pausa"),
     "<p>" +
@@ -404,12 +410,23 @@ export function pause(live: boolean) {
             "The arena keeps moving. A bot will take your place if you leave.",
             "La partida sigue. Si salís, te reemplaza un bot.",
           )
-        : objective()) +
+        : (hint ?? objective())) +
       "</p>" +
       button("close", icon("play") + t("Resume", "Continuar")) +
       '<button data-id="mute" id="soundText" class="secondary"></button>' +
-      (!live ? button("restart", t("Restart match", "Reiniciar partida"), "plain") : "") +
-      button("home", t("Leave match", "Salir de la partida"), "plain"),
+      (!live
+        ? button(
+            "restart",
+            hint ? t("Retry course", "Reintentar") : t("Restart match", "Reiniciar partida"),
+            "plain",
+          )
+        : "") +
+      (hint ? button("rush", t("Choose course", "Elegir circuito"), "plain") : "") +
+      button(
+        "home",
+        hint ? t("Main menu", "Menú principal") : t("Leave match", "Salir de la partida"),
+        "plain",
+      ),
   );
   soundLabel();
 }

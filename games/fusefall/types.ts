@@ -15,7 +15,8 @@ export const FLOOR = 0,
 export const RANGE = 1,
   STOCK = 2,
   SPEED = 3,
-  SHIELD = 4;
+  SHIELD = 4,
+  STAR = 5;
 export type Player = {
   x: number;
   z: number;
@@ -33,6 +34,9 @@ export type Player = {
 };
 export type Bomb = { cell: number; fuse: number; owner: number; range: number };
 export type Frame = {
+  rush: number;
+  stars: number;
+  forecast: { eta: Uint8Array; direction: Int8Array };
   tick: number;
   winner: number; // -2 playing, -1 tie, 0..3 winner
   tiles: Uint8Array;

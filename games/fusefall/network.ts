@@ -56,6 +56,7 @@ export function connect(
 // and dashes, without predicting a knockout, item or round result.
 export class Prediction {
   private copy: Engine;
+  private replay: Uint8Array;
   private pending: { seq: number; keys: number; at: number }[] = [];
   private held = [0, 0, 0, 0];
   private previous = 0;
@@ -65,6 +66,8 @@ export class Prediction {
   private delay = 100;
   constructor(module: WebAssembly.Module) {
     this.copy = new Engine(module);
+    const { wasm } = this.copy;
+    this.replay = new Uint8Array(wasm.memory.buffer, wasm.replay_inputs(), 12);
   }
   // Render samples can arrive before the server has acknowledged the dash.
   // Retain the turn until acknowledgment or the prediction timeout.
@@ -93,7 +96,8 @@ export class Prediction {
       this.pending.splice(0, ack + 1);
     }
     this.received = now;
-    return advance(engine, packet);
+    advance(engine, packet);
+    return engine.read();
   }
   render(engine: Engine, frame: Frame, seat: number, now: number) {
     if (!frame.players[seat].alive || frame.winner !== -2 || now - this.received > 500)
@@ -102,17 +106,18 @@ export class Prediction {
     const steps = Math.ceil(horizon * 0.03);
     if (!steps) return frame;
     this.copy.restore(engine.snapshot());
-    const keys = this.held.slice();
+    // Four acknowledged headings followed by up to eight local inputs. Keep
+    // transport timing here and run the whole replay on the Wasm copy.
+    this.replay.set(this.held);
     let j = 0;
-    for (let t = 1; t <= steps; t++) {
-      const at = now - horizon + (t * 1000) / 30;
+    for (let t = 0; t < steps; t++) {
+      const at = now - horizon + ((t + 1) * 1000) / 30;
       let tap = 0;
       while (this.pending[j]?.at <= at) tap = combine(tap, this.pending[j++].keys);
-      if (j) keys[seat] = tap || this.pending[j - 1].keys & 15;
-      this.copy.step(keys);
-      keys[seat] &= 15;
+      this.replay[4 + t] = j ? tap || this.pending[j - 1].keys & 15 : this.held[seat];
     }
-    const predicted = this.copy.read().players[seat];
+    this.copy.wasm.replay(seat, steps);
+    const predicted = this.copy.player(seat);
     const players = frame.players.slice();
     if (predicted.alive) {
       const { x, z, dir, moving, dashing } = predicted;

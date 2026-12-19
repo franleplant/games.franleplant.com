@@ -164,6 +164,7 @@ export function controls(playing: () => boolean, action: (id: string) => void) {
         action("pause");
       }
       if (e.code === "KeyM") action("mute");
+      if (e.code === "KeyR") action("retry-rush");
       if (e.code === "KeyF") action("full");
       if (
         e.code === "Enter" &&

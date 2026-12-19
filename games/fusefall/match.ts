@@ -1,5 +1,5 @@
 import type { Engine } from "./engine.ts";
-import { BOMB, DASH, type Frame } from "./types.ts";
+import { BOMB, DASH } from "./types.ts";
 
 export const names = ["Kiri", "Pip", "Sol", "Vesper"];
 export const goal = 2;
@@ -16,14 +16,21 @@ export type Score = { round: number; wins: number[]; kos: number[]; seconds: num
 export function newScore(): Score {
   return { round: 1, wins: [0, 0, 0, 0], kos: [0, 0, 0, 0], seconds: 0 };
 }
-export function tally(score: Score, frame: Frame): Score {
-  if (frame.winner === -2) throw new Error("Round is still running");
+export function tally({ wasm }: Engine, score: Score): Score {
+  const totals = new Uint32Array(wasm.memory.buffer, wasm.score(), 9);
+  totals.set(score.wins);
+  totals.set(score.kos, 4);
+  totals[8] = score.seconds;
+  if (!wasm.tally()) throw new Error("Round is still running");
   return {
     round: score.round,
-    wins: score.wins.map((n, i) => n + Number(i === frame.winner)),
-    kos: score.kos.map((n, i) => n + frame.players[i].kills),
-    seconds: score.seconds + Math.round(frame.tick / 30),
+    wins: Array.from(totals.subarray(0, 4)),
+    kos: Array.from(totals.subarray(4, 8)),
+    seconds: totals[8],
   };
+}
+export function champion({ wasm }: Engine, { wins }: Score) {
+  return wasm.champion(wins[0], wins[1], wins[2], wins[3]);
 }
 export type RoomStatus =
   | { phase: "lobby" | "results"; seat: number; present: number; ready: number; score: Score }
@@ -32,16 +39,10 @@ export type RoomStatus =
   | { phase: "error"; reason: string };
 
 // Ordered WebSockets guarantee no missing turns. Each server packet carries
-// the bot mask, the four accepted inputs and their sequence numbers. After
-// all human players fall, run the remaining bot duel at 5x.
-export function advance(engine: Engine, packet: Uint8Array) {
-  const keys = Array.from(packet.subarray(1, 5));
-  engine.setBots(packet[0] & 15);
-  engine.step(keys);
-  const held = keys.map((k) => k & 15);
-  const steps = packet[0] & 128 ? 10 : 2;
-  for (let i = 1; i < steps; i++) engine.step(held);
-  return engine.read();
+// the bot mask, the four accepted inputs and their sequence numbers. The
+// worker only needs the result. Client code reads a frame after advancement.
+export function advance({ wasm }: Engine, packet: Uint8Array) {
+  return wasm.advance(packet[0], packet[1], packet[2], packet[3], packet[4]);
 }
 // Preserve a brief direction tap or the direction at dash press even if the
 // key has already been released when we package the next pair of ticks.

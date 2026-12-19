@@ -4,8 +4,8 @@ import {
   Controls,
   advance,
   ceremony,
+  champion,
   countdown,
-  goal,
   newScore,
   protocol,
   randomSeed,
@@ -191,20 +191,21 @@ export class Garden {
     });
     if (!this.engine) return;
     const packet = this.actions.packet(now, 15 ^ this.present, this.fast);
-    const frame = advance(this.engine, packet);
+    const winner = advance(this.engine, packet);
     for (const ws of this.sockets) if (ws?.readyState === 1) ws.send(packet);
-    if (frame.winner === -2) {
-      this.fast = !frame.players.some((p, i) => p.alive && this.sockets[i]);
+    if (winner === -2) {
+      this.fast = !(this.engine.wasm.alive() & this.present);
       this.schedule();
     } else {
-      this.score = tally(this.score, frame);
-      this.broadcast({ phase: "break", winner: frame.winner, score: this.score });
+      this.score = tally(this.engine, this.score);
+      const finished = champion(this.engine, this.score) >= 0;
+      this.broadcast({ phase: "break", winner, score: this.score });
       this.engine = undefined;
-      this.timer = setTimeout(() => this.finishRound(), ceremony);
+      this.timer = setTimeout(() => this.finishRound(finished), ceremony);
     }
   }
-  private async finishRound() {
-    if (this.score.wins.includes(goal)) {
+  private async finishRound(finished: boolean) {
+    if (finished) {
       this.phase = "results";
       this.expires = Date.now() + 180000;
       this.publish();

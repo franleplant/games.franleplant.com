@@ -3,9 +3,11 @@ import { Engine, DASH_TICKS, FALL_TICK, WARNING_TICKS } from "./engine.ts";
 import { View } from "./view.ts";
 import { AudioDirector } from "./audio.ts";
 import { controls } from "./controls.ts";
+import { Trials } from "./rush-menu.ts";
 import { connect, Prediction } from "./network.ts";
 import {
   ceremony,
+  champion,
   countdown,
   goal,
   makeCode,
@@ -44,6 +46,7 @@ import {
 
 const module = new WebAssembly.Module(wasm);
 const engine = new Engine(module);
+const trials = new Trials();
 const music = new AudioDirector();
 const field = el("field") as HTMLCanvasElement;
 const game = el("game");
@@ -154,19 +157,20 @@ function play() {
   seat = record.hero;
   start(randomSeed(), 15 ^ (1 << seat));
 }
-function start(seed: number, botMask: number) {
+function start(seed: number, botMask: number, course?: number) {
   dialog.close();
   el("home").hidden = true;
   game.hidden = false;
   bots = botMask;
   prediction = room ? new Prediction(module) : undefined;
-  engine.reset(seed, bots, room ? 1 : record.level);
+  if (course !== undefined) trials.start(engine, course);
+  else engine.reset(seed, bots, room ? 1 : record.level);
   frame = engine.read();
   displayed = frame.players.map((p) => ({ x: p.x, z: p.z }));
   phase = "countdown";
   lastCount = -1;
   lastStats = "";
-  remaining = countdown;
+  remaining = frame.rush ? 1500 : countdown;
   debt = elapsed = toastUntil = 0;
   speeding = paused = false;
   skip.hidden = notice.hidden = true;
@@ -183,15 +187,21 @@ function start(seed: number, botMask: number) {
   render(0);
 }
 function count() {
-  const n = Math.max(0, Math.ceil(remaining / 800));
+  const n = Math.max(0, Math.ceil(remaining / (frame.rush ? 500 : 800)));
   if (lastCount === n) return;
   lastCount = n;
-  callout.innerHTML = n
-    ? "<small>" + t("Round ", "Ronda ") + score.round + " · " + names[seat] + "</small>" + n
-    : t("GO!", "¡YA!");
+  const title = frame.rush
+    ? trials.name(frame)
+    : t("Round ", "Ronda ") + score.round + " · " + names[seat];
+  callout.innerHTML = n ? "<small>" + title + "</small>" + n : t("GO!", "¡YA!");
   music.cue(n ? "count" : "go");
 }
 function setBoard() {
+  if (frame.rush) {
+    trials.board(engine, frame);
+    hud();
+    return;
+  }
   const badge = (i: number) =>
     '<div id="player' +
     i +
@@ -221,12 +231,15 @@ function time(total: number) {
 }
 function hud() {
   const me = frame.players[seat];
-  const seconds = Math.ceil((FALL_TICK - frame.tick) / HZ);
-  const clock = el("clock"),
-    label = seconds > 0 ? time(seconds) : t("FALL", "¡OJO!");
-  if (clock.textContent !== label) clock.textContent = label;
-  clock.parentElement!.classList.toggle("warn", seconds <= 10);
-  frame.players.forEach((p, i) => el("player" + i).classList.toggle("out", !p.alive));
+  if (frame.rush) trials.hud(engine, frame);
+  else {
+    const seconds = Math.ceil((FALL_TICK - frame.tick) / HZ);
+    const clock = el("clock"),
+      label = seconds > 0 ? time(seconds) : t("FALL", "¡OJO!");
+    if (clock.textContent !== label) clock.textContent = label;
+    clock.parentElement!.classList.toggle("warn", seconds <= 10);
+    frame.players.forEach((p, i) => el("player" + i).classList.toggle("out", !p.alive));
+  }
   const free = me.stock - frame.bombs.filter((b) => b.owner === seat).length;
   const data = [me.range, free + "/" + me.stock, me.speed + 1, me.shield ? 1 : 0];
   if (lastStats !== data.join()) {
@@ -242,7 +255,7 @@ function hud() {
   dash.style.setProperty("--charge", 100 * (1 - me.dash / DASH_TICKS) + "%");
   const hide = !me.alive || phase === "break";
   el("skills").hidden = el("stick").hidden = hide;
-  skip.hidden = hide ? !!room || phase !== "play" || speeding : true;
+  skip.hidden = !hide || !!room || !!frame.rush || phase !== "play" || speeding;
 }
 function toast(message: string, length = 1500) {
   notice.textContent = message;
@@ -262,7 +275,14 @@ function update(next: Frame) {
   if (next.tiles.some((v, i) => v === VOID && v !== prev.tiles[i])) music.cue("fall");
   if (me.dashing && !old.dashing) music.cue("dash");
   if (me.invulnerable > old.invulnerable) music.cue("shield");
-  if (next.tick >= FALL_TICK - WARNING_TICKS && prev.tick < FALL_TICK - WARNING_TICKS) {
+  if (next.rush) {
+    if (next.stars > prev.stars) {
+      music.cue("pickup");
+      toast(trials.split(engine, next), 930);
+    }
+    const urgent = engine.rushLimit(next.rush - 1) - HZ * 5;
+    if (next.tick >= urgent && prev.tick < urgent) music.scene("danger");
+  } else if (next.tick >= FALL_TICK - WARNING_TICKS && prev.tick < FALL_TICK - WARNING_TICKS) {
     music.scene("danger");
     toast(t("The edge is falling!", "¡Se cae el borde!"), 2500);
   }
@@ -278,7 +298,7 @@ function update(next: Frame) {
   }
   if (next.players.some((p, i) => !p.alive && prev.players[i].alive)) music.cue("ko");
   if (me.kills > old.kills && me.alive) toast(names[seat] + " · " + me.kills + " KO", 1200);
-  if (old.alive && !me.alive) {
+  if (!frame.rush && old.alive && !me.alive) {
     keys.reset();
     if (room) toast(t("Knocked out · Spectating", "Eliminado · Espectador"), 2800);
     else {
@@ -294,17 +314,36 @@ function endRound(result: Score, winner: number) {
   phase = "break";
   score = result;
   remaining = ceremony;
+  if (frame.rush) {
+    trials.finish(engine, frame);
+    remaining = winner === 0 ? 2550 : 880;
+  }
   elapsed = 0;
   marker.hidden = notice.hidden = skip.hidden = true;
   callout.hidden = true;
   keys.reset();
   music.scene("silent");
-  music.cue(winner < 0 ? "draw" : winner === seat ? "win" : "loss");
+  music.cue(
+    frame.rush
+      ? winner === 0
+        ? "crown"
+        : "loss"
+      : winner < 0
+        ? "draw"
+        : winner === seat
+          ? "win"
+          : "loss",
+  );
   setBoard();
 }
 function banner() {
+  if (frame.rush && frame.winner < 0) return;
   game.classList.toggle("celebration", frame.winner >= 0);
   callout.hidden = false;
+  if (frame.rush) {
+    callout.innerHTML = "<small>" + trials.name(frame) + "</small>" + t("All five!", "¡Las cinco!");
+    return;
+  }
   callout.innerHTML =
     "<small>" +
     t("Round ", "Ronda ") +
@@ -326,7 +365,11 @@ function podium(present = 1) {
   results(score, seat, !!room, votes, present);
 }
 function nextRound() {
-  if (score.wins.includes(goal)) podium();
+  if (frame.rush) {
+    phase = "results";
+    music.scene("menu");
+    trials.results(engine, frame);
+  } else if (champion(engine, score) >= 0) podium();
   else {
     score.round++;
     start(randomSeed(), bots);
@@ -400,7 +443,8 @@ async function copy() {
 function resume() {
   dialog.close();
   paused = false;
-  music.scene(frame.tick >= FALL_TICK - WARNING_TICKS ? "danger" : "play");
+  const urgent = frame.rush ? engine.rushLimit(frame.rush - 1) - HZ * 5 : FALL_TICK - WARNING_TICKS;
+  music.scene(frame.tick >= urgent ? "danger" : "play");
   last = keyframe();
 }
 function action(id: string) {
@@ -437,6 +481,13 @@ function action(id: string) {
     else home();
     return;
   }
+  if (/^course[0-2]$/.test(id)) {
+    if (!graphics()) return;
+    score = newScore();
+    seat = 0;
+    start(0, 0, Number(id.at(-1)));
+    return;
+  }
   if (id.startsWith("hero") || id.startsWith("level")) {
     if (id.startsWith("hero")) record.hero = Number(id.at(-1));
     else record.level = Number(id.at(-1));
@@ -468,6 +519,16 @@ function action(id: string) {
     case "solo":
       setup();
       break;
+    case "rush":
+      home();
+      trials.choose(engine);
+      break;
+    case "ghost":
+      trials.toggle(engine);
+      break;
+    case "retry-rush":
+      if (!room && !game.hidden && frame.rush) action("restart");
+      break;
     case "online":
       online();
       break;
@@ -485,7 +546,8 @@ function action(id: string) {
       break;
     case "start":
     case "restart":
-      play();
+      if (id === "restart" && frame.rush) action("course" + (frame.rush - 1));
+      else play();
       break;
     case "pause":
       if (!active()) return;
@@ -494,7 +556,7 @@ function action(id: string) {
         paused = true;
         music.scene("silent");
       }
-      pause(!!room);
+      pause(!!room, frame.rush ? trials.hint(frame) : undefined);
       break;
     case "skip":
       speeding = true;
@@ -512,7 +574,13 @@ function render(dt: number) {
     pos.z += (p.z - pos.z) * alpha;
     return { ...p, ...pos };
   });
-  view!.draw({ ...rendered, players }, seat, dt, score.round);
+  view!.draw(
+    { ...rendered, players },
+    seat,
+    dt,
+    score.round,
+    frame.rush ? trials.ghost(engine) : undefined,
+  );
   const me = players[seat];
   marker.hidden = !me.alive || !active();
   if (!marker.hidden) {
@@ -525,6 +593,7 @@ function render(dt: number) {
 }
 function animate(now: number) {
   const dt = Math.max(0, Math.min(200, now - last));
+  let playTime = dt;
   last = now;
   if (paused || phase === "menu" || phase === "results") return;
   elapsed += dt;
@@ -533,8 +602,10 @@ function animate(now: number) {
     remaining -= dt;
     count();
     if (remaining <= 0 && !room) {
+      // Only the part of this frame after GO belongs to the race clock.
+      playTime = -remaining;
       phase = "play";
-      elapsed = 0;
+      elapsed = playTime;
     }
   }
   if (phase === "play") {
@@ -544,7 +615,7 @@ function animate(now: number) {
       const packet = prediction!.change(keys.read(locked), now);
       if (packet) room.send(packet);
     } else {
-      debt += dt * HZ * (speeding ? 18 : 1);
+      debt += playTime * HZ * (speeding ? 18 : 1);
       const inputs = [0, 0, 0, 0];
       if (debt >= 1000) {
         inputs[seat] = keys.read(frame.players[seat].dashing);
@@ -554,7 +625,7 @@ function animate(now: number) {
           debt -= 1000;
         }
         update(engine.read());
-        if (frame.winner !== -2) endRound(tally(score, frame), frame.winner);
+        if (frame.winner !== -2) endRound(frame.rush ? score : tally(engine, score), frame.winner);
       }
     }
   } else if (phase === "break") {
@@ -608,7 +679,11 @@ field.addEventListener("webglcontextlost", (e) => {
 });
 const url = new URL(location.href);
 const invite = url.searchParams.get("room");
-if (url.searchParams.has("watch")) {
+if (url.searchParams.has("rush")) {
+  url.searchParams.delete("rush");
+  history.replaceState(null, "", url);
+  if (!invite) action("rush");
+} else if (url.searchParams.has("watch")) {
   url.searchParams.delete("watch");
   history.replaceState(null, "", url);
   if (!invite) {

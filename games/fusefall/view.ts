@@ -1,9 +1,9 @@
-import { blastForecast } from "./blast.ts";
 import * as T from "three";
-import { W, H, ROCK, CRATE, VOID, RIGHT, LEFT, UP, type Frame } from "./types.ts";
+import { W, H, ROCK, CRATE, VOID, RIGHT, LEFT, UP, STAR, type Player, type Frame } from "./types.ts";
 import { FIRE_TICKS, FUSE_TICKS, WARNING_TICKS } from "./engine.ts";
-import { Batch, stone, tau } from "./world-mesh.ts";
+import { Batch, bright, stone, tau } from "./world-mesh.ts";
 import { blastMark, bomb, charm, crate, floor, haze, pillar, weathered, flame } from "./world-props.ts";
+import { replaySpirit, star } from "./world-rush.ts";
 import { garden } from "./world-garden.ts";
 import { victory } from "./world-victory.ts";
 import { createSpirit, type SpiritPose } from "./spirits.ts";
@@ -21,11 +21,15 @@ const inlay = Array.from({ length: count }, (_, i) => {
   tint.multiplyScalar(1 + Math.sin(i * 342.51) * 0.063 - 0.12 * ((x - 6) ** 2 / 36 + (z - 5) ** 2 / 25));
   return tint.getHex();
 });
+function heading(dir: number) {
+  return dir === UP ? tau / 2 : dir === LEFT ? -tau / 4 : dir === RIGHT ? tau / 4 : 0;
+}
+
 type Burst = {
   x: number;
   z: number;
   time: number;
-  kind: "wood" | "pickup" | "fall" | "ko" | "smoke" | "boom";
+  kind: "wood" | "pickup" | "fall" | "ko" | "smoke" | "boom" | "star";
   color: number;
   icon?: number;
 };
@@ -53,6 +57,9 @@ export class View {
     16,
     true,
   );
+  private hazards = new Batch(this.scene, bomb(0xb31939), this.bombs.material as T.Material, 12, true);
+  private stars = new Batch(this.scene, star(), bright, count);
+  private replay?: ReturnType<typeof replaySpirit>;
   private heldBombs = new Batch(this.scene, this.bombs.geometry, this.bombs.material as T.Material, 12);
   private fuses = new Batch(
     this.scene,
@@ -141,7 +148,7 @@ export class View {
     sun.position.set(-1, 12, 1);
     sun.castShadow = true;
     sun.shadow.mapSize.setScalar(this.mobile ? 1024 : 1536);
-    this.movingShadows.push(this.bombs, this.tiles);
+    this.movingShadows.push(this.bombs, this.hazards, this.tiles);
     this.spirits.forEach((s) =>
       s.root.traverse((o) => {
         if (o.castShadow) this.movingShadows.push(o);
@@ -211,7 +218,12 @@ export class View {
 
   private changes(frame: Frame) {
     const prev = this.last;
-    if (!prev || prev.tick > frame.tick || (prev.winner !== -2 && frame.winner === -2)) {
+    if (
+      !prev ||
+      prev.rush !== frame.rush ||
+      prev.tick > frame.tick ||
+      (prev.winner !== -2 && frame.winner === -2)
+    ) {
       this.bursts.length = 0;
       this.impact.intensity = this.shake = 0;
       this.spirits.forEach((s) => {
@@ -229,12 +241,14 @@ export class View {
         z = Math.floor(i / W);
       if (frame.tiles[i] === VOID && prev.tiles[i] !== VOID) add(x, z, "fall", i % 2 ? 0xade1b6 : 0xf3edbf);
       else if (prev.tiles[i] === CRATE && frame.tiles[i] !== CRATE) add(x, z, "wood");
+      else if (prev.items[i] === STAR && !frame.items[i]) add(x, z, "star", 0xffce1e);
       else if (prev.items[i] && !frame.items[i])
         add(x, z, "pickup", sparkColors[prev.items[i] - 1], prev.items[i] - 1);
       if (prev.fire[i] && !frame.fire[i]) add(x, z, "smoke");
     }
     for (const b of frame.bombs) {
-      if (!prev.bombs.some((old) => old.cell === b.cell)) this.spirits[b.owner].plant = this.time;
+      const spirit = this.spirits[b.owner];
+      if (spirit && !prev.bombs.some((old) => old.cell === b.cell)) spirit.plant = this.time;
     }
     for (const b of prev.bombs) {
       if (!frame.fire[b.cell]) continue;
@@ -252,7 +266,7 @@ export class View {
 
   private board(f: Frame) {
     const t = this.time;
-    const { eta, direction } = blastForecast(f);
+    const { eta, direction } = f.forecast;
     for (let i = 0; i < count; i++) {
       const x = i % W,
         z = Math.floor(i / W),
@@ -300,6 +314,7 @@ export class View {
         );
       }
       if (f.fire[i]) this.fire(f, i, x, z);
+      else if (f.items[i] === STAR) this.collectible(x, z, i);
       else if (f.items[i]) {
         const index = f.items[i] - 1;
         const y = 0.4 + 0.112 * Math.sin(t * 4.6 + i);
@@ -324,13 +339,14 @@ export class View {
     for (const b of f.bombs) {
       const x = b.cell % W,
         z = Math.floor(b.cell / W);
+      const ownerColor = colors[b.owner] ?? 0xff485e;
       const fuse = eta[b.cell] || b.fuse;
       const r = 1 - fuse / FUSE_TICKS;
       const hot = fuse <= 24 && !!eta[b.cell];
       const age = FUSE_TICKS - b.fuse;
       if (age < 9 && !this.reduced) {
         const radius = 1 + 0.67 * Math.sin(((age / 9) * tau) / 4);
-        this.rim.put(x, 0.031, z, radius, 1, radius, colors[b.owner]);
+        this.rim.put(x, 0.031, z, radius, 1, radius, ownerColor);
       }
       const pulse = 0.5 + 0.5 * Math.cos((fuse * tau) / (hot ? 10 : 20));
       // Project a covered bomb toward the camera so its silhouette and fuse
@@ -344,21 +360,19 @@ export class View {
         by = 1.02 * cover,
         bz = z + 0.88 * cover;
       this.shade.put(x, 0.018, z, 1.19, 1, 1, 0x312132);
-      (cover ? this.heldBombs : this.bombs).put(bx, by, bz, s, s, s);
+      (colors[b.owner] === undefined ? this.hazards : cover ? this.heldBombs : this.bombs).put(
+        bx,
+        by,
+        bz,
+        s,
+        s,
+        s,
+      );
       const radius = 1 + 0.14 * cover;
       this.rim.put(x, 0.024, z, 0.92 * radius, 1, 0.92 * radius, hot ? 0xff391a : 0x412938);
       const remaining = Math.ceil((24 * fuse) / FUSE_TICKS);
       for (let j = 0; j < remaining; j++)
-        this.fuses.put(
-          x,
-          0.052,
-          z,
-          radius,
-          1,
-          radius,
-          hot ? 0xffdf41 : colors[b.owner],
-          tau * (0.625 + j / 24),
-        );
+        this.fuses.put(x, 0.052, z, radius, 1, radius, hot ? 0xffdf41 : ownerColor, tau * (0.625 + j / 24));
       if (hot) {
         const size = s * (0.6 + pulse * 0.36);
         this.glow.put(bx, by + 0.5 * s, bz + 0.22 * s, size, size, size, 0xff2715);
@@ -383,6 +397,21 @@ export class View {
           j,
         );
       }
+    }
+  }
+
+  private collectible(x: number, z: number, cell: number) {
+    const phase = this.reduced ? 0 : this.time * 3.7 + cell * 2.4;
+    const y = 0.49 + 0.073 * Math.sin(phase);
+    this.shade.put(x, 0.01, z, 0.84, 1, 0.61, 0x642321);
+    this.glow.put(x, y - 0.08, z - 0.12, 1.58, 1.58, 1, 0xffb519);
+    this.stars.put(x, y, z, 1, 1, 1, 0xffffff, 0.41 * Math.sin(phase), -tau / 6, 0.11 * Math.cos(phase));
+    for (const side of [-1, 1]) {
+      const size = 0.034 + 0.025 * Math.sin(phase * 2) * side;
+      const sx = x + 0.32 * side,
+        sz = z + 0.27 * side;
+      this.sparks.put(sx, y, sz, size * 0.75, size * 2.5, size, 0xfff8af, 0, -tau / 6);
+      this.sparks.put(sx, y, sz, size * 2, size * 0.66, size, 0xffffff, 0, -tau / 6);
     }
   }
 
@@ -443,6 +472,10 @@ export class View {
     const t = this.time;
     f.players.forEach((p, i) => {
       const s = this.spirits[i];
+      if (f.rush && i !== 0) {
+        s.root.visible = false;
+        return;
+      }
       const action = !p.alive
         ? "ko"
         : f.winner === i
@@ -459,16 +492,7 @@ export class View {
       const elapsed = this.reduced && action === "win" ? 0 : t - s.start;
       s.root.visible = p.alive || elapsed < 0.65;
       if (!s.root.visible) return;
-      const yaw =
-        action === "win" || !f.tick
-          ? 0
-          : p.dir === UP
-            ? tau / 2
-            : p.dir === LEFT
-              ? -tau / 4
-              : p.dir === RIGHT
-                ? tau / 4
-                : 0;
+      const yaw = action === "win" || !f.tick ? 0 : heading(p.dir);
       const angle = yaw - s.root.rotation.y;
       s.root.rotation.y += Math.atan2(Math.sin(angle), Math.cos(angle)) * (1 - Math.exp(-dt * 21));
       s.root.position.set(p.x, 0.035, p.z);
@@ -500,6 +524,33 @@ export class View {
     });
   }
 
+  private ghost(frame: Frame, dt: number, player?: Player) {
+    const live = frame.players[0];
+    const alpha =
+      frame.rush && frame.winner === -2 && live.alive && player?.alive
+        ? T.MathUtils.smoothstep(Math.hypot(player.x - live.x, player.z - live.z), 0.62, 1.45)
+        : 0;
+    if (!player || !alpha) {
+      if (this.replay) this.replay.root.visible = false;
+      return;
+    }
+    const { root, tint, update } = (this.replay ??= replaySpirit(this.scene));
+    const yaw = heading(player.dir);
+    const angle = yaw - root.rotation.y;
+    root.rotation.y +=
+      Math.atan2(Math.sin(angle), Math.cos(angle)) * (root.visible ? 1 - Math.exp(-dt * 21) : 1);
+    root.visible = true;
+    root.position.set(player.x, 0.055, player.z);
+    tint.opacity = 0.49 * alpha;
+    update({
+      time: this.time,
+      dt,
+      moving: player.moving,
+      action: player.dashing ? "dash" : "idle",
+      elapsed: 0,
+    });
+  }
+
   private effects() {
     this.bursts = this.bursts.filter(({ x, z, kind, color, icon, time }) => {
       const u = (this.time - time) / (kind === "fall" ? 0.84 : kind === "smoke" ? 0.34 : 0.62),
@@ -508,6 +559,20 @@ export class View {
       if (kind === "fall") {
         this.tiles.put(x, -u * u * 12, z, k, 1, k, color, 0, u * 2, u * 0.33);
         return true;
+      }
+      if (kind === "star" && !this.reduced) {
+        const rise = 1 - k * k;
+        // Scatter a star from each point, staying clear of the upper HUD.
+        const s = Math.min(1, k * 2) * 0.34;
+        for (let i = 0; i < 5; i++) {
+          const a = (i * tau) / 5 + 0.77 * rise;
+          const r = 0.39 + 0.74 * rise;
+          const sx = x + r * Math.sin(a);
+          const sz = z - r * Math.cos(a) * 0.85 + (z === 0 ? 0.44 * rise : 0);
+          this.stars.put(sx, 0.64 + u * 0.5, sz, s, s, s, 0xffffff, 0, -tau / 6, a);
+        }
+        this.glow.put(x, 0.64, z, 2 * k, 2 * k, 1, color);
+        this.rim.put(x, 0.06, z, 1.68 * rise, 1, 1.68 * rise, 0xffec68);
       }
       if (icon !== undefined && !this.reduced) {
         const size = Math.min(1, k * 3) * 0.64;
@@ -573,7 +638,7 @@ export class View {
     this.palette = phase;
   }
 
-  draw(frame: Frame, localSeat: number, dt: number, round = 1) {
+  draw(frame: Frame, localSeat: number, dt: number, round = 1, ghost?: Player) {
     this.adapt(dt);
     this.time += dt;
     for (const batch of this.batches) batch.count = 0;
@@ -583,7 +648,7 @@ export class View {
     this.celebrationTime =
       frame.winner >= 0 && frame.winner === this.last?.winner ? this.celebrationTime + dt : 0;
     if (!this.reduced) this.camera.position.x = 6 + this.shake * Math.sin(this.time * 87);
-    const phase = Math.max(0, round - 1) % 3;
+    const phase = Math.max(0, (frame.rush || round) - 1) % 3;
     if (!this.renderer.shadowMap.autoUpdate) {
       this.renderer.shadowMap.needsUpdate ||=
         phase !== this.palette || frame.tiles.some((tile, i) => tile !== this.last?.tiles[i]);
@@ -592,6 +657,7 @@ export class View {
     this.garden(this.time, phase, this.width / this.height);
     this.board(frame);
     this.players(frame, localSeat, dt);
+    this.ghost(frame, dt, ghost);
     this.effects();
     const winner = this.spirits[frame.winner]?.root;
     const camera = this.celebrate(

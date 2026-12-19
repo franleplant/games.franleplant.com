@@ -2,6 +2,11 @@
 // lives in Arena. Positions are in 1/256 tiles, with (0,0) at the NW center.
 #![no_std]
 
+mod forecast;
+mod ghost;
+mod round;
+mod rush;
+
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     core::arch::wasm32::unreachable()
@@ -61,6 +66,7 @@ struct Bomb {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Arena {
     rng: u32,
     tick: u16,
@@ -68,7 +74,7 @@ pub struct Arena {
     bots: u8,
     level: u8,
     version: u8,
-    reserved: [u8; 2],
+    reserved: [u8; 2], // Star Rush course (1..3) and stars, both zero in arena matches
     players: [Player; 4],
     bombs: [Bomb; 12],
     tiles: [u8; N],
@@ -126,6 +132,7 @@ impl Player {
 
 #[no_mangle]
 pub extern "C" fn reset(seed: u32, bots: u8, level: u8) {
+    ghost::clear();
     let a = unsafe { &mut *state() };
     *a = unsafe { core::mem::zeroed() };
     a.version = 1;
@@ -268,6 +275,9 @@ impl Arena {
         for c in 0..N {
             if self.tiles[c] == CRATE && self.fire[c] > 0 {
                 self.tiles[c] = 0;
+                if self.reserved[0] != 0 {
+                    continue;
+                }
                 self.items[c] = match random(&mut self.rng) % 100 {
                     0..=14 => 1,
                     15..=27 => 2,
@@ -291,7 +301,7 @@ impl Arena {
             } else {
                 p.alive = 0;
                 let owner = self.owner[c] as usize;
-                if owner != i {
+                if owner != i && owner < self.players.len() {
                     self.players[owner].kills += 1;
                 }
             }
@@ -416,6 +426,7 @@ impl Arena {
                 2 => p.stock = (p.stock + 1).min(3),
                 3 => p.speed = (p.speed + 1).min(3),
                 4 => p.shield = 1,
+                5 => self.reserved[1] += 1,
                 _ => return,
             }
             self.items[c] = 0;
@@ -608,15 +619,31 @@ impl Arena {
 }
 
 #[no_mangle]
+pub extern "C" fn rush_start(course: u8) {
+    reset(1, 0, 1);
+    rush::start(unsafe { &mut *state() }, course);
+}
+
+#[no_mangle]
 pub extern "C" fn step(one: u8, two: u8, three: u8, four: u8) {
     let a = unsafe { &mut *state() };
+    if a.reserved[0] != 0 && a.winner == -2 {
+        ghost::record(a.tick, one);
+    }
+    simulate(a, [one, two, three, four]);
+}
+
+fn simulate(a: &mut Arena, inputs: [u8; 4]) {
     if a.winner != -2 {
         return;
     }
     a.tick += 1;
-    a.collapse();
+    if a.reserved[0] != 0 {
+        rush::before(a);
+    } else {
+        a.collapse();
+    }
     a.explode();
-    let inputs = [one, two, three, four];
     for offset in 0..4 {
         let i = (a.tick as usize + offset) % 4;
         let p = &mut a.players[i];
@@ -633,6 +660,9 @@ pub extern "C" fn step(one: u8, two: u8, three: u8, four: u8) {
         let bot = a.bots & (1 << i) != 0;
         let input = if bot { a.think(i) } else { inputs[i] };
         a.act(i, input, bot);
+    }
+    if a.reserved[0] != 0 {
+        return rush::finish(a);
     }
     let mut survivors = a.players.iter().enumerate().filter(|(_, p)| p.alive != 0);
     a.winner = match (survivors.next(), survivors.next()) {

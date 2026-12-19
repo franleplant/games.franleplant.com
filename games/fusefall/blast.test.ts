@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blastForecast } from "./blast.ts";
+import { readFileSync } from "node:fs";
+import { Engine } from "./engine.ts";
 import { CRATE, H, ROCK, VOID, W } from "./types.ts";
+
+const module = new WebAssembly.Module(readFileSync(new URL("engine.wasm", import.meta.url)));
 
 function arena(...pairs: [number, number][]) {
   return {
@@ -9,6 +12,24 @@ function arena(...pairs: [number, number][]) {
     tiles: new Uint8Array(W * H),
     warning: new Uint8Array(W * H),
   };
+}
+
+// Stage the test board directly in a detached copy of the Rust Arena.
+function blastForecast({ bombs, tiles, warning }: ReturnType<typeof arena>) {
+  const engine = new Engine(module);
+  engine.reset(1, 0, 1);
+  const before = engine.snapshot();
+  const bombsAt = 12 + 4 * 20,
+    tilesAt = bombsAt + 12 * 4;
+  bombs.forEach(({ cell, fuse, owner, range }, i) => {
+    before.set([cell, fuse, owner, range], bombsAt + 4 * i);
+  });
+  before.set(tiles, tilesAt);
+  before.set(warning, tilesAt + 3 * W * H);
+  engine.restore(before);
+  const { forecast } = engine.read();
+  assert.deepEqual(engine.snapshot(), before);
+  return forecast;
 }
 
 test("multi-hop chains turn corners immediately, without mutating the rendered frame", () => {

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { InputBuffer } from "./controls.ts";
 import { Engine } from "./engine.ts";
-import { advance, Controls, newScore, tally } from "./match.ts";
+import { advance, champion, Controls, goal, newScore, tally } from "./match.ts";
 import { Prediction } from "./network.ts";
 import { BOMB, DASH, DOWN, LEFT, RIGHT, UP } from "./types.ts";
 
@@ -21,7 +21,8 @@ test("a released dash keeps its original direction for one packet", () => {
   controls.receive(0, new Uint8Array([0, 2]).buffer, 35);
   const packet = controls.packet(66, 0, false);
   assert.deepEqual([...packet], [0, RIGHT | DASH, 0, 0, 0, 2, 0, 0, 0]);
-  const p = advance(game, packet).players[0];
+  assert.equal(advance(game, packet), -2);
+  const p = game.read().players[0];
   assert.ok(p.dashing && p.x > 0);
   assert.equal(p.z, 0);
   assert.equal(controls.packet(133, 0, false)[1], 0);
@@ -136,6 +137,27 @@ test("prediction replays pending taps after an acknowledgment without changing a
   assert.equal(prediction.render(game, frame, seat, 601), frame);
 });
 
+test("eight-tick prediction replays each seat's turns without repeating action buttons", () => {
+  const held = [RIGHT, LEFT, LEFT, RIGHT];
+  for (let seat = 0; seat < 4; seat++) {
+    const copy = arena(),
+      reference = arena();
+    const { wasm } = copy;
+    const replay = new Uint8Array(wasm.memory.buffer, wasm.replay_inputs(), 12);
+    const turn = seat === 0 || seat === 2 ? DOWN : UP;
+    const taps = [held[seat] | DASH | BOMB, 0, 0, turn, turn, turn, turn, turn];
+    replay.set(held);
+    replay.set(taps, 4);
+    wasm.replay(seat, taps.length);
+    for (const local of taps) {
+      const keys = held.slice();
+      keys[seat] = local;
+      reference.step(keys);
+    }
+    assert.deepEqual(copy.snapshot(), reference.snapshot());
+  }
+});
+
 test("bot handoff and accelerated packets reproduce a tick-by-tick match through the last knockout", () => {
   const game = arena(),
     reference = arena(),
@@ -156,6 +178,8 @@ test("bot handoff and accelerated packets reproduce a tick-by-tick match through
     }
     const frame = prediction.commit(game, 0, packet, now);
     assert.deepEqual(game.snapshot(), reference.snapshot());
+    const alive = frame.players.reduce((mask, p, i) => mask | (Number(p.alive) << i), 0);
+    assert.equal(game.wasm.alive(), alive);
     if (frame.winner !== -2) {
       assert.ok(fast);
       return;
@@ -164,14 +188,44 @@ test("bot handoff and accelerated packets reproduce a tick-by-tick match through
   assert.fail("Round did not finish");
 });
 
-test("scoring rejects unfinished rounds and carries wins and knockouts across draws", () => {
-  const score = newScore(),
-    frame = arena().read();
-  assert.throws(() => tally(score, frame), /still running/);
-  frame.players[1].kills = 2;
-  const won = tally(score, { ...frame, winner: 1, tick: 90 });
-  const draw = tally(won, { ...arena().read(), winner: -1, tick: 60 });
+test("the worker sees the same winner as the simulation and counts only complete rounds", () => {
+  const game = arena(),
+    score = newScore();
+  assert.throws(() => tally(game, score), /still running/);
+  for (let round = 1; round <= goal; round++) {
+    game.reset(42, 0, 1);
+    const packet = new Uint8Array([0, BOMB, 0, BOMB, BOMB, 1, 1, 1, 1]);
+    let winner = advance(game, packet);
+    packet.fill(0, 1, 5);
+    for (let i = 0; i < 40 && winner === -2; i++) winner = advance(game, packet);
+    assert.equal(winner, 1);
+    assert.equal(winner, game.read().winner);
+    const result = tally(game, score);
+    assert.equal(result.wins[1], round);
+    assert.equal(result.seconds, round * 2);
+    assert.equal(champion(game, result), round === goal ? 1 : -1);
+    Object.assign(score, result);
+  }
+});
+
+test("Wasm scoring carries KOs and rounded time across draws without mutating earlier scores", () => {
+  const game = arena(),
+    score = newScore(),
+    snapshot = game.snapshot();
+  // Supply final Arena snapshots with a known KO count and tick boundaries.
+  snapshot[6] = 1;
+  snapshot[4] = 74;
+  snapshot[12 + 20 + 14] = 2;
+  game.restore(snapshot);
+  const won = tally(game, score);
+  snapshot[6] = 255;
+  snapshot[4] = 75;
+  snapshot[12 + 20 + 14] = 0;
+  game.restore(snapshot);
+  const draw = tally(game, won);
   assert.deepEqual(draw, { round: 1, wins: [0, 1, 0, 0], kos: [0, 2, 0, 0], seconds: 5 });
   assert.deepEqual(score, newScore());
-  assert.equal(won.seconds, 3);
+  assert.equal(won.seconds, 2);
+  assert.equal(champion(game, draw), -1);
+  assert.deepEqual(game.snapshot(), snapshot);
 });

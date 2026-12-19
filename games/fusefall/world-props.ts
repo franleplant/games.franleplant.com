@@ -65,9 +65,9 @@ export function crate() {
   return m.geometry();
 }
 
-export function bomb() {
+export function bomb(shell = 0x24203c) {
   const m = new Model();
-  m.add(new T.SphereGeometry(0.366, 16, 11), [0, 0.37, 0], [1, 1, 1], 0x24203c);
+  m.add(new T.SphereGeometry(0.366, 16, 11), [0, 0.37, 0], [1, 1, 1], shell);
   m.rod([0.098, 0.65, 0], [0.128, 0.775, -0.03], 0.14, 0xf8991d, 0.113, 16);
   m.rod([0.125, 0.773, -0.03], [0.132, 0.805, -0.037], 0.076, 0x702d27, 0.07, 16);
   const curve = new T.CatmullRomCurve3([

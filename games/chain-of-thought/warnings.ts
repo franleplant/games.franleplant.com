@@ -170,7 +170,9 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   c.globalAlpha = 1;
   const threat = f.threat;
   const cue =
-    threat ?? f.echoes.find((e) => !e.harmless && !e.fired && !e.counter && f.inPath(e, f.hero));
+    f.echoes.find((e) => f.canReverse(e)) ??
+    threat ??
+    f.echoes.find((e) => !e.harmless && !e.fired && !e.counter && f.inPath(e, f.hero));
   for (const echo of f.echoes) {
     if (f.boss?.stun && !echo.fired && echo.delay - echo.time > 0.46) continue;
     const t = clamp(echo.time / echo.delay, 0, 1);
@@ -208,10 +210,14 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         now ? "#fff7ce" : echo.sealed ? "#ff3a50" : "#df91ff",
         now ? 6 : 3,
       );
-      if (cue === echo && ((!f.focus && !f.dash) || now))
+      if (
+        cue === echo &&
+        (now ? !f.danger && !f.canParry && !chargeVisible(f) : !f.focus && !f.dash)
+      ) {
+        c.globalAlpha = 1;
         label(
           now
-            ? "DASH NOW"
+            ? "REVERSE NOW"
             : echo.crossing
               ? f.inPath(echo, f.hero)
                 ? "WAIT FOR WHITE"
@@ -224,6 +230,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
           now ? "#fff6a6" : echo.sealed ? "#ff8899" : "#f5baff",
           14,
         );
+      }
     }
     c.globalAlpha = 1;
   }

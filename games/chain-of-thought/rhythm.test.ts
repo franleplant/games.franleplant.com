@@ -40,6 +40,33 @@ test("a premature parry gets feedback only after its protection expires", () => 
   assert.match(duelHint(f, true)!, /Wait for the gold flash/);
 });
 
+test("a timed reversal outranks the Architect combo until a draw or gold cue takes over", () => {
+  const f = new Fight({ ...start(false, false, 4221), stage: 4, duel: true }, { x: 4, z: 7 });
+  f.boss!.stun = 1;
+  const echo = {
+    path: [{ x: -1, z: f.hero.z }, { x: 1, z: f.hero.z }],
+    time: 0.5,
+    delay: 1,
+    fired: false,
+    counter: false,
+  };
+  f.echoes.push(echo);
+  assert.match(duelHint(f, true)!, /combo/);
+  echo.time = 0.8;
+  assert.match(duelHint(f, true)!, /Tap Reverse/);
+  f.begin();
+  f.mark(f.boss!.id);
+  assert.match(duelHint(f, false)!, /Shift.*Reverse/);
+  f.drawTime = f.drawStart;
+  assert.match(duelHint(f, true)!, /Lift now/);
+  f.cancelInput();
+  f.bolts.push({ x: f.hero.x, z: f.hero.z, vx: 1, vz: 0, life: 1 });
+  assert.match(duelHint(f, false)!, /Parry now/);
+  f.bolts = [];
+  echo.counter = true;
+  assert.match(duelHint(f, false)!, /combo/);
+});
+
 test("A tap stays quiet and the call to lift matches the live input window on both difficulties", () => {
   for (const assist of [false, true]) {
     const f = duel(assist);

@@ -28,6 +28,9 @@ export function duelHint(f: Fight, touch: boolean): string | undefined {
       ? "Slide to steer  ·  Lift on the chime"
       : "Steer with WASD  ·  Release on the chime";
   }
+  // A timed reversal expires before the opening to punish a broken guard.
+  if (f.echoes.some((echo) => f.canReverse(echo)))
+    return touch ? "Tap Reverse now!" : "Shift  ·  Reverse now!";
   if (f.crosscut) return "";
   if (f.messageTime && f.message === "Too late  ·  Recover!")
     return touch

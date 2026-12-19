@@ -1754,3 +1754,79 @@ h2 {
     margin: 10px 0;
   }
 }
+
+/* Free camera */
+body[data-mode="photo"] :is(#fx, #rain, #sound, #fullscreen) {
+  display: none;
+}
+#photo {
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+  cursor: grab;
+  background: linear-gradient(transparent 82%, #090917ad);
+}
+#photo:active {
+  cursor: grabbing;
+}
+#photo nav {
+  top: auto;
+  right: auto;
+  position: absolute;
+  left: 50%;
+  bottom: var(--bottom);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 94vw;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#photo button:before {
+  display: none;
+}
+#photo button {
+  width: auto;
+  border-radius: 3px;
+  white-space: nowrap;
+  background: #0c0a12e8;
+  margin: 0;
+  border: 0;
+  min-height: 42px;
+  padding: 0 clamp(9px, 1.9vw, 28px);
+  font-size: clamp(11px, 1.18vw, 17px);
+  letter-spacing: 0.06em;
+}
+#photo :is(#near, #far) {
+  min-width: 40px;
+  font-size: 22px;
+}
+#photo #subject {
+  color: var(--gold);
+}
+#photo #subject::after {
+  content: " ↻";
+}
+#photo #leavePhoto {
+  background: #b82917;
+}
+#photo button:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 0;
+}
+#photo button:hover,
+#photo #subject:hover,
+#photo #leavePhoto:hover {
+  color: #171617;
+  background: var(--cream);
+}
+#photo span {
+  flex-basis: 100%;
+  text-align: center;
+  text-shadow: 0 1px 6px black;
+  font-size: 12px;
+  margin-bottom: 6px;
+  color: #fff3d7;
+}

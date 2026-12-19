@@ -66,6 +66,7 @@ export function bladeHand(m: Model) {
 
 export function pose(m: Model, frame: Motion) {
   const flow = motionFlow(m, frame);
+  if (m.kind === "god") return judgement(m, frame, flow);
   let {
     step,
     time,
@@ -77,6 +78,7 @@ export function pose(m: Model, frame: Motion) {
     dodge = 0,
     victory = 0,
     vault = false,
+    flyingCut = 0,
     clash = 0,
     leap = 0,
     retreat = 0,
@@ -90,8 +92,7 @@ export function pose(m: Model, frame: Motion) {
     finisher = false,
   } = frame;
   const hero = m.kind === "hero",
-    fox = m.kind === "duelist",
-    god = m.kind === "god";
+    fox = m.kind === "duelist";
   const twin = fox || m.kind === "mirror";
   const overlap = fox && wind > 0 && recovery > 0 && !attack;
   if (overlap) direction = -direction;
@@ -124,6 +125,9 @@ export function pose(m: Model, frame: Motion) {
   const airborne = ease(leap / 0.27) * (1 - ease((leap - 0.72) / 0.17));
   const spring = sin(PI * ease(retreat));
   const chop = ease((leap - 0.53) / 0.4);
+  // A rising strike leads with the forward knee. Keep the rear boot
+  // extended through contact, then fold it in to clear the jaw on recoil.
+  const leapCut = ease(flyingCut / 0.46);
   const tuck = vault ? sin(PI * dodge) ** 2 : 0;
   const fall = ease(defeat / 0.78);
   const impact = sin(PI * ease(defeat / 0.58));
@@ -316,6 +320,7 @@ export function pose(m: Model, frame: Motion) {
     const walk = span * (phase < contact ? 0.5 - phase / contact : ease(swing) - 0.5);
     const forward = lead * s;
     const lifted =
+      leapCut * (forward > 0 ? 0.39 : 0.078) +
       0.22 * rise * Number(forward < 0) +
       slide * (forward > 0 ? 0.117 : 0.255) +
       tuck * (forward > 0 ? 0.36 : 0.235) +
@@ -336,27 +341,20 @@ export function pose(m: Model, frame: Motion) {
       walk,
       stride,
     );
-    p.pitch = stride * lift * (1.05 - 1.36 * swing) + lifted * 1.33;
+    p.z -= leapCut * (forward > 0 ? 0.18 : 0.23);
+    p.pitch = 0.32 * leapCut + stride * lift * (1.05 - 1.36 * swing) + lifted * 1.33;
     const sole = 0.118 * cos(p.pitch) + max(0.25 * sin(p.pitch), -0.122 * sin(p.pitch));
     p.y = max(sole, 0.118 + stride * (0.16 * lift + 0.18 * heel) + lifted);
     p.yaw = s * mix(forward > 0 ? 0.09 : 0.43, 0.041, stride);
-    if (!god) {
-      joint.copy(thigh.position).applyQuaternion(m.hips.quaternion);
-      const length = -knee.position.y - foot.position.y - 0.008;
-      const vertical = Math.sqrt(
-        max(0.0001, length ** 2 - (p.x - x - joint.x) ** 2 - (p.z - z - joint.z) ** 2),
-      );
-      pelvis = min(pelvis, p.y + vertical);
-    }
+    joint.copy(thigh.position).applyQuaternion(m.hips.quaternion);
+    const length = -knee.position.y - foot.position.y - 0.008;
+    const vertical = Math.sqrt(
+      max(0.0001, length ** 2 - (p.x - x - joint.x) ** 2 - (p.z - z - joint.z) ** 2),
+    );
+    pelvis = min(pelvis, p.y + vertical);
   }
-  m.hips.position.set(x, god ? 1.51 + 0.091 * breath + 0.12 * prepare : pelvis, z);
+  m.hips.position.set(x, pelvis, z);
   for (const [i, { s, thigh, knee, foot }] of m.legs.entries()) {
-    if (god) {
-      thigh.rotation.set(-0.32 + 0.17 * s - 0.2 * wind, s * 0.19, s * 0.18);
-      knee.rotation.x = 0.68 + s * 0.13 + 0.09 * breath;
-      foot.rotation.x = 0.17;
-      continue;
-    }
     const p = feet[i];
     target.set(p.x - x, p.y - pelvis, p.z - z);
     pole.set(s * (0.23 + 0.3 * (1 - stride)), 0, 1);
@@ -365,26 +363,8 @@ export function pose(m: Model, frame: Motion) {
   }
 
   pivot.multiplyQuaternions(m.hips.quaternion, m.body.quaternion);
-  for (const [i, { s, k, arm, elbow, hand }] of m.arms.entries()) {
+  for (const [i, { s, arm, elbow, hand }] of m.arms.entries()) {
     const wrist = flow.arms[i];
-    if (god) {
-      // Three opposed pairs of blades fan open from the crown down.
-      const tier = 1 - k;
-      const ripple = sin(time * 1.63 + k * 0.81);
-      const cast = ease(wind * 1.46 - k * 0.16);
-      const release = strike * ease(chest + 0.32 - k * 0.14);
-      target.set(
-        s * (0.96 - 0.21 * Math.abs(tier) - 0.203 * cast + 0.116 * release),
-        0.49 + 0.407 * tier + 0.055 * ripple + 0.144 * tier * cast,
-        0.29 + 0.24 * cast + 0.171 * release - 0.151 * recoil,
-      );
-      pole.set(s * 0.71, -0.76, -0.74);
-      const pitch = tier * (0.749 + 0.28 * cast - 0.273 * release) + 0.085 * ripple;
-      const spread = s * (1.18 - 0.51 * cast - 0.74 * release);
-      facing.setFromEuler(angles.set(-pitch, spread, -s * 0.53, "YXZ"));
-      limb(pivot, arm, elbow, hand, -1, wrist, flow.dt);
-      continue;
-    }
     const blade = s < 0 || twin;
     const right = s < 0;
     let support = 0;
@@ -423,7 +403,11 @@ export function pose(m: Model, frame: Motion) {
       if (!fox || windSide === s) {
         const start = finish ? 1 : 0.5 + 0.5 * direction * reverse;
         target.lerp(
-          point.set(windSide * (finish ? 0.19 : 0.789), 0.25 + 0.4 * start, finish ? 0.797 : 0.34),
+          point.set(
+            windSide * (finish ? 0.19 : 0.789),
+            0.25 + 0.4 * start,
+            finish ? 0.797 : 0.34,
+          ),
           prepare,
         );
         yaw = mix(yaw, windSide * (finish ? 0.28 : 1.87), prepare);
@@ -581,5 +565,306 @@ export function pose(m: Model, frame: Motion) {
       m.shield.position.set(0, 0, 0.22).applyQuaternion(m.shield.quaternion).add(hand.position);
     }
   }
+  if (defeat) collapse(m, defeat);
+}
+
+// Keep the ritual wheel's angular position continuous as combat speeds up.
+const vertical = new T.Vector3(0, 1, 0);
+const apparitions = new WeakMap<
+  Model,
+  {
+    phase: number;
+    spin: number;
+    age: number;
+    lock: number;
+    clash: number;
+    rebound: number;
+    releasing: boolean;
+  }
+>();
+function judgement(m: Model, frame: Motion, flow: ReturnType<typeof motionFlow>) {
+  const {
+    time,
+    run,
+    wind,
+    judgement: progress = 0,
+    age = 0,
+    charged = false,
+    attack = 0,
+    recovery = 0,
+    direction = 1,
+    defeat = 0,
+    hit = 0,
+    clash = 0,
+    reduced = false,
+  } = frame;
+  const { dt } = flow;
+  let halo = apparitions.get(m);
+  if (!halo || (age < halo.age && !defeat)) {
+    halo = {
+      phase: Number(charged),
+      spin: 0,
+      age,
+      lock: progress,
+      clash: 0,
+      rebound: 1,
+      releasing: false,
+    };
+    apparitions.set(m, halo);
+  }
+  if (!defeat) {
+    halo.age = age;
+    halo.phase = charged ? min(1, halo.phase + dt * 1.51) : 0;
+  }
+  const phase = ease(halo.phase);
+  const motion = reduced ? 0.33 : 1;
+  const bloom = sin(PI * halo.phase) * motion;
+  // An early parry intercepts the wind-up. Carry the wrists from that
+  // exact point to the crossing, hold the bind, then throw them apart.
+  if (clash < halo.clash && !halo.releasing) {
+    halo.releasing = true;
+    halo.rebound = 0;
+    halo.lock = 0.8;
+  }
+  if (!clash) {
+    halo.lock = progress;
+    halo.releasing = false;
+  }
+  halo.rebound = min(1, halo.rebound + dt / 0.376);
+  halo.clash = clash;
+  const kick = sin(PI * halo.rebound ** 0.61) ** 2 * motion;
+  const t = clash ? mix(halo.lock, 0.8, ease(clash)) : progress;
+  const grip = halo.releasing ? ease(clash) : 1;
+  const sweep = direction < 0 && t > 0;
+  const flinch =
+    0.897 * kick + (1 - ease((1 - hit) / 0.49)) * ease((1 - hit) / 0.117) * (1 - clash);
+  const fall = ease(defeat),
+    stagger = ease(flow.stagger) * (1 - clash);
+  const special = t || clash;
+  const cut = special ? 0 : attack ? 1 : ease(recovery * 1.45);
+  const cast = special ? grip * ease(t / 0.42) * (1 - ease((t - 0.864) / 0.136)) : 0;
+  const force = max(cut, cast);
+  const load = special ? cast : max(cut, ease((wind - 0.28) / 0.72));
+  const beat = special ? ease((t - 0.607) / 0.173) : ease(((attack || 1) - 0.032) / 0.697);
+  const advance = force * beat;
+  const coil = load - advance;
+  // The third eye opens a beat before release and dims when the guard breaks.
+  const pupil = (0.27 + 0.131 * phase + 0.41 * coil + 0.089 * bloom) * (1 - 0.77 * stagger);
+  m.thirdEye?.scale.set(pupil * (1 + 0.491 * coil), pupil, 1);
+  const calm = (1 - max(load, stagger, fall)) * motion;
+  const breath = sin(time * 2.45) * motion;
+  const sway = sin(time * 1.83) * calm;
+  const yaw = direction * (0.64 * coil - 0.41 * advance) + 0.12 * sway;
+  const drop = stagger * 0.432 + fall * 0.905;
+  // The pelvis commits first. The high hovering silhouette compresses
+  // down and over the swords just as their points meet.
+  m.hips.position.set(
+    0.088 * sway + 0.092 * yaw,
+    1.54 +
+      0.082 * breath +
+      phase * 0.105 +
+      0.213 * bloom +
+      0.313 * coil -
+      0.347 * advance +
+      0.134 * kick -
+      drop,
+    0.119 * cos(time * 1.82) * calm -
+      0.233 * coil +
+      0.247 * advance -
+      0.126 * flinch -
+      0.167 * kick -
+      0.412 * fall,
+  );
+  m.hips.rotation.set(
+    0.045 + 0.093 * advance - 0.055 * coil - 0.174 * fall,
+    0.469 * yaw,
+    -0.072 * sway + 0.083 * yaw + 0.137 * flinch + 0.31 * fall,
+    "YXZ",
+  );
+  m.body.rotation.set(
+    0.05 +
+      0.052 * run +
+      0.044 * breath -
+      0.284 * coil +
+      0.457 * advance -
+      0.295 * flinch +
+      0.545 * stagger -
+      0.634 * kick -
+      0.348 * fall -
+      0.201 * bloom,
+    0.531 * yaw,
+    -0.137 * yaw + 0.08 * sway - 0.15 * flinch - 0.339 * fall,
+    "YXZ",
+  );
+  m.head.rotation.set(
+    0.099 -
+      0.071 * breath +
+      0.337 * coil -
+      0.366 * advance +
+      0.243 * stagger -
+      0.372 * kick -
+      0.221 * flinch -
+      0.429 * bloom -
+      0.542 * fall,
+    -0.845 * yaw + 0.058 * cos(1.6 * time) * calm + 0.211 * flinch,
+    0.086 * sin(2.79 * time) * calm + 0.203 * yaw,
+    "YXZ",
+  );
+
+  halo.spin += dt * motion * (0.354 + 0.635 * phase + coil * 1.95 + advance * 5.9 + 3.8 * fall);
+  m.halo.position.y = 0.903;
+  m.halo.rotation.z = halo.spin;
+  m.halo.scale.setScalar(1 + phase * 0.133 - 0.668 * fall);
+  m.orbit.rotation.z = -halo.spin * 0.616;
+  m.orbit.rotation.y = 0.116 * sin(time * 1.7) * motion;
+  m.orbit.scale.setScalar(
+    1 +
+      0.044 * breath +
+      0.159 * phase +
+      0.084 * bloom +
+      0.199 * coil +
+      0.16 * kick -
+      0.183 * advance +
+      fall * 0.49,
+  );
+  for (const { s, mask, cloth, folds } of m.regalia) {
+    const wave = sin(3.42 * time + s) * motion;
+    const ripple = motion * (0.62 + 0.29 * run + 0.52 * advance + 0.68 * kick + 0.41 * phase);
+    folds[0] = ripple * cos(time * 5.84 + 0.951 * s);
+    folds[1] = -ripple * sin(time * 5.84 + 0.951 * s);
+    const unfold = ease((halo.phase - 0.12) / 0.81);
+    mask.visible = unfold > 0.035;
+    mask.scale.setScalar(unfold * 0.744);
+    mask.position.set(
+      s * (0.393 * unfold + 0.026 * wave + 0.161 * coil + 0.116 * kick + 0.75 * fall),
+      0.038 + 0.049 * wave + 0.091 * coil + 0.321 * fall,
+      -0.144 + 0.083 * unfold,
+    );
+    mask.rotation.set(
+      -0.088 + 0.081 * wave,
+      0.773 * s - 0.409 * s * advance + 0.194 * wave,
+      -s * (0.161 + 0.077 * wave),
+    );
+    cloth.rotation.set(
+      0.088 + 0.102 * wave + 0.181 * coil + 0.311 * advance + 0.09 * run,
+      -s * (0.121 + 0.184 * wave + 0.104 * phase) - 0.294 * yaw,
+      s * (0.094 + 0.089 * wave + 0.099 * phase + 0.143 * coil + 0.358 * advance),
+    );
+  }
+  for (const { s, thigh, knee, foot } of m.legs) {
+    const lift = s < 0 ? 1 : 0,
+      cycle = 0.121 * sin(time * 2.45 + 0.88 * s) * motion;
+    thigh.rotation.set(
+      -0.131 - lift * 0.638 + cycle - 0.284 * coil + 0.447 * advance - 0.54 * stagger,
+      -s * 0.115,
+      s * (0.171 + 0.109 * lift + 0.126 * coil),
+    );
+    knee.rotation.x =
+      0.676 + lift * 0.38 - cycle + 0.239 * advance + 0.521 * stagger + 0.352 * fall;
+    foot.rotation.x = 0.521 - 0.381 * lift + cycle;
+  }
+
+  pivot.multiplyQuaternions(m.hips.quaternion, m.body.quaternion);
+  for (const [i, { s, k, arm, elbow, hand }] of m.arms.entries()) {
+    const wrist = flow.arms[i];
+    const tier = 1 - k;
+    const wave = sin(time * 2.43 + 0.88 * k + 0.84 * s) * motion;
+    const side = s * direction;
+    const lead = side > 0;
+    const ready = special
+      ? grip * ease((t - 0.041 * k) / 0.511) * (1 - ease((t - 0.864) / 0.136))
+      : max(cut, ease((wind - 0.23 - 0.075 * k) / (0.77 - 0.075 * k)));
+    const release = special
+      ? ease((t - 0.641 - 0.011 * k) / (0.159 - 0.011 * k))
+      : ease(((attack || 1) - 0.054 - k * 0.071 - (lead ? 0 : 0.126)) / 0.684);
+    const strike = release * force;
+
+    // Idle alternates a high guard, a wide pair and a reversed pair.
+    const high = k === 0,
+      mid = k === 1;
+    let x = (mid ? 1.003 : high ? 0.716 : 0.627) + 0.061 * wave + 0.091 * phase;
+    let y = 0.488 + 0.446 * tier + 0.077 * wave;
+    let z = (mid ? 0.139 : high ? 0.274 : 0.331) + 0.103 * sin(time * 2.12 - k) * motion;
+    let yaw = s * ((high ? 1.68 : mid ? 1.209 : 0.844) + 0.207 * wave + 0.112 * phase);
+    let pitch = (high ? 0.929 : mid ? 0.033 : -0.861) + 0.137 * wave - 0.095 * s;
+    let bank = -s * (0.342 + 0.186 * wave);
+    if (sweep && !reduced) {
+      // At full extension the arm stacks are staggered in depth. The
+      // second pair skims the waist and the third catches a low dodge.
+      const arc = ease((t - 0.526 - 0.033 * k) / 0.206) * cast;
+      x = mix(x, 0.528, ready) + 0.449 * arc;
+      y = mix(y, 0.326 + 0.452 * tier, ready) - 0.047 * arc;
+      z = mix(z, 0.233 + 0.173 * tier, ready) - 0.162 * arc;
+      yaw =
+        mix(yaw, s * (1.113 - 0.352 * tier), ready) +
+        arc * (s * (0.439 + 0.352 * tier) - 0.265 * tier);
+      pitch =
+        mix(pitch, s * 0.847 - 0.14 * tier, ready) - arc * (s * 0.847 + 0.42 - 0.264 * tier);
+      bank = mix(bank, 0.79 * s, ready);
+    } else if (special) {
+      // Draw back in a twisting fan, then converge on the hero's guard.
+      const dx = high ? 0.382 : mid ? 0.627 : 0.346,
+        dy = 0.161 + 0.322 * tier,
+        dz = mid ? 0.594 : 0.491;
+      const drawnX = high ? 0.447 : mid ? 0.922 : 0.732;
+      x = mix(x, drawnX, ready) + strike * (dx - drawnX);
+      y = mix(y, 0.58 + 0.589 * tier, ready) + strike * (dy - 0.58 - 0.589 * tier);
+      z = mix(z, -0.174 + 0.12 * tier, ready) + strike * (dz + 0.174 - 0.12 * tier);
+      const horizontal = -s * dx - m.hips.position.x;
+      const depth = 1.55 - dz - m.hips.position.z;
+      const height = 0.9 - m.hips.position.y - 0.066 - dy;
+      const a = s * (1.92 + 0.296 * side),
+        b = 0.81 * tier - 0.139 * side;
+      yaw = mix(yaw, a, ready) + strike * (Math.atan2(horizontal, depth) - a);
+      pitch =
+        mix(pitch, b, ready) +
+        strike * (Math.atan2(height, Math.hypot(horizontal, depth)) - 0.076 - b);
+      bank = mix(bank, -s * 0.851, ready) + strike * s * 0.778;
+    } else {
+      // One side reaches over its shoulder while the other rises from
+      // below. The return passes the opposite shoulder before unwinding.
+      const a = s * (lead ? 1.669 : 0.63),
+        b = lead ? 0.97 + 0.251 * tier : -0.29 + 0.662 * tier;
+      yaw = mix(yaw, a, ready) + strike * (-s * (0.757 - 0.253 * tier) - a);
+      pitch = mix(pitch, b, ready) + strike * (-0.435 + 0.343 * tier - b);
+      bank = mix(bank, -s * (lead ? 0.513 : 1.314), ready) + strike * s * 1.622;
+      x = mix(x, 0.67 + 0.093 * k, ready) + strike * (-0.439 - 0.027 * k);
+      y = mix(y, (lead ? 0.853 : 0.148) + 0.313 * tier, ready) + strike * (lead ? -0.792 : 0.315);
+      z = mix(z, lead ? -0.143 : 0.37, ready) + strike * ((lead ? 0.846 : 0.333) - 0.061 * k);
+    }
+    const broken = max(stagger, fall);
+    target.set(
+      s * (mix(x, 0.617 + 0.191 * fall, broken) + 0.183 * flinch),
+      mix(y, -0.172 + 0.29 * tier + 0.831 * fall + 0.616 * kick, broken),
+      z - 0.372 * flinch - 0.279 * broken,
+    );
+    pole.set(s * 0.914, high ? 0.1 : -0.641, -0.918);
+    facing.setFromEuler(
+      angles.set(
+        -mix(pitch, -0.781 + 0.373 * tier + 1.607 * fall + 1.068 * kick, broken),
+        yaw + flinch * s * 0.427 + fall * s * 1.347,
+        bank,
+        "YXZ",
+      ),
+    );
+    wrist.guide(target, facing, dt, force ? 23 : 8.1 + 7.9 * kick, strike);
+    // A low guard drags the curved tip close to the platform. Correct
+    // its pitch after damping, so a falling wrist cannot bury the blade.
+    const height = m.hips.position.y + target.y;
+    if (height < 1.7) {
+      angles.setFromQuaternion(facing, "YXZ");
+      const rise = 0.17 * cos(angles.z);
+      const floor = Math.asin(saturate(height / Math.hypot(1.62, rise))) + Math.atan2(rise, 1.62);
+      if (angles.x > floor) {
+        angles.x = floor;
+        facing.setFromEuler(angles);
+        wrist.orientation.copy(facing);
+      }
+    }
+    limb(pivot, arm, elbow, hand, -1, wrist, dt);
+  }
+  // Solve in the spinning character frame. A three-quarter turn at
+  // impact puts the right-hand blades through the centre of the ring.
+  if (sweep && !reduced) m.hips.rotateOnWorldAxis(vertical, turn * ease((t - 0.478) / 0.478));
   if (defeat) collapse(m, defeat);
 }

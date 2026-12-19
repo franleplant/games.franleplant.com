@@ -1,4 +1,10 @@
-import type { Fight, Point, Unit } from "./combat.ts";
+import { clamp, dist, type Fight, type Point, type Unit } from "./combat.ts";
+
+export const biteRadius = 2.41;
+const smooth = (n: number) => {
+  const t = clamp(n, 0, 1);
+  return t * t * (3 - 2 * t);
+};
 
 // Two live conductors feed the crown. The wyrm remembers only completed attacks.
 export type Thunder = {
@@ -24,6 +30,8 @@ export class Storm {
   surge = 0;
   exposed = 0;
   shots: Thunder[] = [];
+  bite?: { from: Point; to: Point; progress: number };
+  private bitePending = false;
   lastNode = 0;
   linkTime = 0;
   constructor(f: Fight) {
@@ -74,6 +82,7 @@ export class Storm {
   // Holding a direction deliberately selects a conductor, including the guarded one.
   // Neutral auto-targeting takes the safe two-stop route. Cross both for extra damage.
   auto(f: Fight, dir: Point) {
+    if (this.shielded) return;
     if (f.marks.includes(this.head.id)) return;
     if (!f.marks.length && this.linkTime > 0 && this.valid(this.lastNode)) {
       f.mark(this.head.id);
@@ -143,7 +152,8 @@ export class Storm {
       // Re-form the crown after each exposed hit. Keep the next beam on
       // the player's heels as the vault lands.
       this.shielded = true;
-      this.wait = Math.min(this.wait, 0.68);
+      this.bitePending = u.hp === 12;
+      this.wait = this.bitePending ? 0.53 : Math.min(this.wait, 0.68);
     } else if (over) {
       f.say("Overload  +500");
       f.run.score += 500;
@@ -154,7 +164,11 @@ export class Storm {
     f.run.charge = Math.min(8, f.run.charge + f.strikes);
     f.run.score += (before - u.hp) * 125;
     u.hit = 0.34;
-    f.effect(u.hp ? "impact" : "shatter", u, u.hp ? 1.6 : 2.8, f.hero.face);
+    const impact = {
+      x: f.hero.x + Math.sin(f.hero.face) * 1.35,
+      z: f.hero.z + Math.cos(f.hero.face) * 1.35,
+    };
+    f.effect(u.hp ? "impact" : "shatter", impact, u.hp ? 1.6 : 2.8, f.hero.face);
     if (!u.hp) {
       f.run.kills++;
       f.run.score += 2500;
@@ -166,10 +180,25 @@ export class Storm {
   }
   cast(f: Fight) {
     const h = this.head;
+    if (this.bitePending) {
+      this.bitePending = false;
+      this.shots = [];
+      this.bite = { from: point(h), to: point(f.hero), progress: 0 };
+      f.effect("roar", h);
+      return;
+    }
     // Extend precisely through the hero's sampled position. The warning and hit test
     // both consume the same endpoints, even after changing screen orientation.
     const a = Math.atan2(f.hero.x - h.x, f.hero.z - h.z);
-    const to = { x: h.x + Math.sin(a) * 34, z: h.z + Math.cos(a) * 34 };
+    const x = Math.sin(a),
+      z = Math.cos(a);
+    // Keep the far edge on the roof. Points behind the perspective camera
+    // would project to the opposite side of the screen.
+    const length = Math.min(
+      (f.bounds.x + 1 - Math.sign(x) * h.x) / Math.abs(x),
+      (f.bounds.z + 1 - Math.sign(z) * h.z) / Math.abs(z),
+    );
+    const to = { x: h.x + x * length, z: h.z + z * length };
     const delay = this.rage ? 0.78 : 1.02;
     this.shots.push({
       from: point(h),
@@ -213,7 +242,32 @@ export class Storm {
       u.hit = Math.max(0, u.hit - dt);
       u.age += dt;
     }
-    if ((this.wait -= dt) <= 0) this.cast(f);
+    if (!this.bite && (this.wait -= dt) <= 0) this.cast(f);
+    if (this.bite) {
+      const bite = this.bite;
+      const { from, to, progress: prev } = bite;
+      const p = (bite.progress = Math.min(1, prev + dt / 1.07));
+      const h = this.head;
+      const a = Math.atan2(to.x - from.x, to.z - from.z);
+      const turn = a - h.face;
+      h.face += Math.atan2(Math.sin(turn), Math.cos(turn)) * clamp(dt * 12, 0, 1);
+      // Fangs are 1.8 units in front of the skull at closure. The neck
+      // reaches, holds the impact, then pulls the head back into the coil.
+      const t = smooth((p - 0.55) / 0.21) - smooth((p - 0.79) / 0.21);
+      h.x = from.x + (to.x - from.x - Math.sin(a) * 1.8) * t;
+      h.z = from.z + (to.z - from.z - Math.cos(a) * 1.8) * t;
+      if (prev < 0.76 && p >= 0.76) {
+        f.effect("slam", to, 2.3, a);
+        if (dist(f.hero, to) < biteRadius && f.dash?.id !== 0) f.hurt(true);
+        else this.interrupt(f);
+        f.hitstop = 0.067;
+      }
+      if (p >= 1) {
+        this.bite = undefined;
+        if (this.shielded) this.wait = 0.26;
+      }
+      return;
+    }
     const gaze = this.beam?.to ?? f.hero;
     const angle = Math.atan2(gaze.x - this.head.x, gaze.z - this.head.z);
     this.head.face +=

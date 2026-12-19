@@ -1,5 +1,4 @@
-import { clamp, dist, type Effect, type Fight } from "./combat.ts";
-import { slamRadius } from "./fox.ts";
+import { clamp, type Effect, type Fight } from "./combat.ts";
 import type { View } from "./view.ts";
 
 type Context = CanvasRenderingContext2D;
@@ -30,15 +29,21 @@ function brush(c: Context, span: number, height: number, fill: string) {
 
 // Pin calls below the HUD. Keep the wide-screen dash cue out of the
 // airborne fighter's path across the center of the screen.
-function callout(v: View, text: Call, age: number, still: boolean) {
+function callout(v: View, text: Call, age: number, still: boolean, boss: boolean) {
   const { width: w, height: h, ctx: c } = v;
   const prompt = text === "PARRY" || text === "DASH";
   const size = clamp(Math.min(w * 0.069, h * 0.045), 17, 42);
-  const y = w > h ? Math.max(64, h * 0.173) : Math.min(h * 0.305, Math.max(149, h * 0.226));
+  const bottom = boss && v.screen(v.hero.group.position, 1).z < h * 0.62;
+  const y =
+    w <= h && bottom
+      ? 0.734 * h
+      : w > h
+        ? Math.max(64, h * 0.173)
+        : Math.min(h * 0.305, Math.max(149, h * 0.226));
   const hot = text === "DASH" || text === "FINISHER";
   const ink = hot ? scarlet : gold;
   c.save();
-  const flank = text === "DASH" && w > h;
+  const flank = (boss || text === "DASH") && w > h;
   c.translate(w * (flank ? 0.218 : 0.5), flank ? Math.max(83, h * 0.227) : y);
   c.rotate(-0.055);
   if (!prompt) {
@@ -106,8 +111,14 @@ export class Ink {
   hit(e: Effect) {
     if (e.kind === "guard" || e.kind === "parry" || e.kind === "clash")
       this.block = e.kind === "parry" ? 0.32 : 0.215;
-    if (e.kind === "parry" || e.kind === "finisher" || e.kind === "shatter" || e.kind === "clash") {
-      if (e.kind !== "shatter" || this.cuts.at(-1)?.age !== 0) this.cuts.push({ event: e, age: 0 });
+    if (
+      e.kind === "parry" ||
+      e.kind === "finisher" ||
+      e.kind === "shatter" ||
+      e.kind === "clash"
+    ) {
+      if (e.kind !== "shatter" || this.cuts.at(-1)?.age !== 0)
+        this.cuts.push({ event: e, age: 0 });
       if (e.kind !== "clash") this.punch = 0.36;
     }
   }
@@ -123,13 +134,12 @@ export class Ink {
     const final = this.cuts.findLast(
       ({ event }) => event.kind === "parry" || event.kind === "finisher",
     );
-    const leap = f.fox?.leap;
+    const boss = !!(f.boss || f.storm);
     // A fresh input always outranks the previous success.
-    if (leap && leap.progress < 0.89 && f.dash?.id !== 0 && dist(f.hero, leap.to) < slamRadius)
-      callout(v, "DASH", 0, still);
-    else if (f.canParry) callout(v, "PARRY", 0, still);
-    else if (final && !f.focus)
-      callout(v, final.event.kind === "parry" ? "PARRIED" : "FINISHER", final.age, still);
+    if (f.danger) callout(v, "DASH", 0, still, boss);
+    else if (f.canParry) callout(v, "PARRY", 0, still, boss);
+    else if (final && !f.focus && !f.warning)
+      callout(v, final.event.kind === "parry" ? "PARRIED" : "FINISHER", final.age, still, boss);
     if (f.combo > 0 && f.combo < 3 && !f.dash) {
       const p = v.screen(f.hero, 0.02);
       const scale = clamp(Math.abs(v.pixels(f.hero)) / 64, 1, 1.42);

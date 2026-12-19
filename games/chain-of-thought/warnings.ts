@@ -1,5 +1,5 @@
 import { origin, radius } from "./memory.ts";
-import { slamRadius } from "./fox.ts";
+
 import type { View } from "./view.ts";
 import { type Fight, type Point, clamp } from "./combat.ts";
 
@@ -68,6 +68,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   const cue =
     threat ?? f.echoes.find((e) => !e.harmless && !e.fired && !e.counter && f.inPath(e, f.hero));
   for (const echo of f.echoes) {
+    if (f.boss?.stun && !echo.fired && echo.delay - echo.time > 0.46) continue;
     const t = clamp(echo.time / echo.delay, 0, 1);
     const path = echo.path.map((p) => v.screen(p, 0.12));
     const last = path.at(-1)!;
@@ -76,6 +77,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       continue;
     }
     c.globalAlpha = echo.fired ? clamp(1 - (echo.time - echo.delay) / 0.32, 0, 1) : 1;
+    if (f.boss && (f.focus || f.dash)) c.globalAlpha *= 0.54;
     line(path, echo.counter ? "#ffb82780" : echo.sealed ? "#fc1e395a" : "#ab3eff4f", px * 1.36);
     line(
       path,
@@ -102,7 +104,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         now ? "#fff7ce" : echo.sealed ? "#ff3a50" : "#df91ff",
         now ? 6 : 3,
       );
-      if (cue === echo)
+      if (cue === echo && ((!f.focus && !f.dash) || now))
         label(
           now
             ? "DASH NOW"
@@ -124,20 +126,6 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   if (f.storm?.head.hp) {
     const dragon = f.storm;
     const crown = v.center(dragon.head);
-    if (dragon.shielded) {
-      const r = v.pixels(dragon.head) * (1.82 + 0.07 * Math.sin(dragon.age * 9));
-      c.save();
-      ring(crown, r, "#138faaa8", 9);
-      c.fillStyle = "#50edff2b";
-      c.fill();
-      c.setLineDash([r * 0.27, r * 0.06]);
-      c.lineDashOffset = dragon.age * 48;
-      ring(crown, r, "#aaffff", 2);
-      c.setLineDash([1.5, 9]);
-      c.lineDashOffset = -dragon.age * 62;
-      ring(crown, r + 6, "#70faff", 4);
-      c.restore();
-    }
     for (const ray of dragon.shots) {
       const t = Math.min(1, ray.time / ray.delay);
       const gold = !ray.bolt && f.canParry;
@@ -159,7 +147,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
           );
         });
         line(loop, tint + "6b", 7);
-        c.fillStyle = tint + "4a";
+        c.fillStyle = tint + "2a";
         c.fill();
         line(loop.slice(0, Math.ceil(49 * t)), tint, 3);
         if (ray.fired) {
@@ -187,23 +175,9 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
           );
         const ribbon = [edge(1, ray.from), edge(1, ray.to), edge(-1, ray.to), edge(-1, ray.from)];
         line(ribbon, tint + "a1", 2);
-        c.fillStyle = tint + (gold ? "77" : "36");
+        c.fillStyle = tint + (gold ? "46" : "26");
         c.fill();
-        if (ray.fired) {
-          const arc = Array.from({ length: 49 }, (_, i) => {
-            const a = i / 48,
-              b = 0.21 * Math.sin(i * 34 + f.time * 51);
-            return v.screen(
-              { x: ray.from.x + x * a + b, z: ray.from.z + z * a },
-              Math.max(0.07, 1.75 - 7 * a),
-            );
-          });
-          c.shadowBlur = 22;
-          c.shadowColor = "#18eeff";
-          line(arc, tint, radius * 1.34);
-          line(arc, "white", radius * 0.42);
-          c.shadowBlur = 0;
-        } else {
+        if (!ray.fired) {
           c.setLineDash([10, 13]);
           c.lineDashOffset = -dragon.age * 68;
           line([start, end], tint, 1 + t * 4);
@@ -258,11 +232,31 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     c.fill();
   };
   const facing = Math.atan2(v.camera.position.x - v.aim.x, v.camera.position.z - v.aim.z);
-  const leap = f.fox?.danger;
+  const leap = f.warning;
   const parry = f.canParry;
+  const cut = f.judgement;
+  if (cut && !cut.red && cut.progress < 0.8) {
+    const a = Math.atan2(cut.to.x - cut.from.x, cut.to.z - cut.from.z);
+    const edge = (p: Point, side: number) =>
+      v.screen({ x: p.x + Math.cos(a) * 1.32 * side, z: p.z - Math.sin(a) * 1.32 * side }, 0.045);
+    const tint = parry ? "#ffed89" : "#ff7e39";
+    for (const s of [-1, 1]) {
+      line([edge(cut.from, s), edge(cut.to, s)], tint + "8a", 2);
+      groundArc(cut.to, 1.32, a + (s === 1 ? 0 : Math.PI), Math.PI, tint, 0.08);
+      groundArc(
+        cut.to,
+        1.32 * (1.93 - cut.progress / 0.86),
+        a + (s === 1 ? 0 : Math.PI),
+        2.68,
+        tint + "af",
+        0.044,
+      );
+    }
+  }
   if (leap) {
+    const slamRadius = leap.radius;
     const at = leap.to;
-    const t = clamp(leap.progress / 0.89, 0, 1);
+    const t = clamp(leap.progress / leap.impact, 0, 1);
     // All rings share the actual, fixed hit radius. The ivory brush catches
     // the scarlet rim at the instant the descending blade touches down.
     const floor = (a: number, scale: number) =>
@@ -424,13 +418,12 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       groundArc(u, 1.16, facing - 1.17, 5.92 * Math.min(1, u.stun / window), "#ffd375", 0.102);
     }
     if (u.kind === "god" && f.shielded) {
-      ring(p, r * 1.28, "#ff487ec2", 3);
-      ring(p, r * 1.33, "#ff7ebd94", 1);
+      groundArc(u, 1.84, f.time, tau, "#ff629ca1", 0.097);
       for (const other of f.units)
         if (other.kind === "mirror") {
           c.setLineDash([3, 8]);
           c.lineDashOffset = -f.time * 26;
-          line([p, v.center(other)], "#ff69a9", 2);
+          line([v.screen(u, 0.07), v.screen(other, 0.07)], "#ff69a9", 2);
           c.setLineDash([]);
         }
     }
@@ -465,6 +458,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   }
   if (
     f.dash &&
+    !f.storm &&
     (f.trail.length > 1 ||
       Math.hypot(f.dash.to.x - f.dash.from.x, f.dash.to.z - f.dash.from.z) > 2.1)
   ) {
@@ -474,7 +468,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     line(path, "#fff4d5", px * 0.07);
   }
   const marks = f.marks.map((id) => f.units.find((u) => u.id === id)!).filter(Boolean);
-  if (f.focus || (marks.length && f.trail.length + marks.length > 2)) {
+  if (f.focus || (!f.storm && marks.length && f.trail.length + marks.length > 2)) {
     const path = [hero, ...marks.map((u) => v.center(u))];
     if (f.focus && pointer) path.push(pointer);
     line(path, f.memory ? "#ffba337e" : "#fc311693", 6);

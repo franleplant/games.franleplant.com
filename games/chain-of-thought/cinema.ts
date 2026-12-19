@@ -38,14 +38,15 @@ export function entrance(
     const boss = f.storm?.head ?? f.boss ?? f.rival;
     if (!boss) return;
     const k = (t - 0.49) / 0.51;
-    const pan = smooth((k - 0.21) / 0.79);
+    const pan = smooth((k - 0.35) / 0.65);
     const coil = !!f.storm;
-    const height = coil ? 2.54 : boss.kind === "god" ? 3.72 : 2.29;
-    const radius = (coil ? 8.9 : boss.kind === "god" ? 6.36 : 3.35) + (portrait ? 0.9 : 0);
+    const height = coil ? 2.36 : boss.kind === "god" ? 4.29 : 2.29;
+    const radius =
+      (coil ? 10.2 : boss.kind === "god" ? 5.74 : 3.35) + (portrait ? (coil ? 2.2 : 0.9) : 0);
     const distance = radius + k * 0.93;
-    const yaw = boss.face + (coil ? 0.1 : 0.41) * (1 - k);
+    const yaw = boss.face + (coil ? -0.12 : 0.41) * (1 - k * 1.35);
     const weight = 1 - pan;
-    aim.lerp(pos.set(boss.x + (portrait ? 0 : 0.32), height, boss.z), weight);
+    aim.lerp(pos.set(boss.x + (coil ? -0.55 : portrait ? 0 : 0.19), height, boss.z), weight);
     camera.position.lerp(
       pos.set(
         boss.x + Math.sin(yaw) * distance,
@@ -83,6 +84,9 @@ export function matte(ctx: CanvasRenderingContext2D, w: number, h: number, t: nu
 export class FinalCut {
   time = 1;
   played = false;
+  private ending = false;
+  private last = new T.Vector3();
+  private size = 0;
   center = new T.Vector3();
   yaw = 0;
   get weight() {
@@ -91,6 +95,35 @@ export class FinalCut {
   step(f: Fight, real: number) {
     const r = f.rival,
       h = f.hero;
+    // Remember the last position before a lethal cut removes the model.
+    if (f.run.duel && !f.fox) {
+      const boss = f.storm?.head ?? f.boss;
+      if (boss?.hp) {
+        this.last.set(boss.x, 0, boss.z);
+        this.ending = false;
+        this.size = f.storm ? 1 : 2;
+      } else if (f.decided && !this.ending && this.size && !f.dash && f.gap > 0.67) {
+        this.ending = true;
+        this.time = 0;
+        this.center.set(
+          (this.last.x + h.x) * 0.5,
+          this.size === 1 ? 1.83 : 2.03,
+          (this.last.z + h.z) * 0.5,
+        );
+        const side = this.last.x < h.x ? -1 : 1;
+        this.yaw = clamp(
+          Math.atan2(this.last.x - h.x, this.last.z - h.z) - side * Math.PI * 0.5,
+          -0.82,
+          0.82,
+        );
+      }
+      if (this.ending && this.time < 0.7) {
+        this.time += real;
+        return real * (0.51 + 0.49 * smooth((this.time - 0.29) / 0.29));
+      }
+      return real;
+    }
+    this.ending = false;
     if (
       (!this.played || !!f.fox) &&
       this.time >= 0.7 &&
@@ -123,12 +156,16 @@ export class FinalCut {
   frame(camera: T.PerspectiveCamera, aim: T.Vector3) {
     if (!this.weight) return;
     const yaw = this.yaw - 0.25 + this.time * 0.53;
-    const d = 5.99 + Math.max(0, 1.15 - camera.aspect) * 6.2;
+    const d =
+      (this.ending
+        ? (this.size === 1 ? 10.17 : 9.57) + Math.min(6, this.center.distanceTo(this.last) * 0.57)
+        : 5.99) +
+      Math.max(0, 1.15 - camera.aspect) * (this.ending ? 9.26 : 6.2);
     const center = this.center;
     const x = center.x + Math.sin(yaw) * d,
       z = center.z + Math.cos(yaw) * d;
     aim.lerp(center, this.weight);
-    camera.position.lerp(pos.set(x, 2.61 + this.time, z), this.weight);
+    camera.position.lerp(pos.set(x, (this.ending ? 4.08 : 2.61) + this.time, z), this.weight);
   }
 }
 
@@ -186,6 +223,70 @@ export class DuelCamera {
       aim.x + Math.sin(this.yaw) * flat,
       aim.y + Math.sin(pitch) * d,
       aim.z + Math.cos(this.yaw) * flat,
+    );
+  }
+}
+
+// Hold the floor mark fixed while aiming. During a committed attack track
+// the point of contact, leaving room for the full crown and both flanks.
+export class BossCamera {
+  private center = new T.Vector3();
+  private distance = 0;
+  private yaw = 0;
+  private pitch = 0;
+  frame(
+    camera: T.PerspectiveCamera,
+    aim: T.Vector3,
+    f: Fight,
+    dt: number,
+    lock: number,
+    hit: number,
+  ) {
+    const dragon = f.storm;
+    const h = f.hero;
+    const boss = dragon?.head ?? f.boss;
+    const width = smooth((camera.aspect - 0.53) / 1.04);
+    if (boss && boss.hp && (!f.focus || !this.distance)) {
+      const t = this.distance ? 1 - Math.exp(-dt * 6.9) : 1;
+      const pull = Math.max(Math.abs(h.x) / f.bounds.x, Math.abs(h.z) / f.bounds.z);
+      const edge = smooth((pull - 0.58) / 0.42);
+      const close = dragon
+        ? dragon.exposed > 0 || f.dash?.id === boss.id || f.dash?.vault
+          ? 0.45
+          : 0
+        : f.judgement
+          ? smooth(f.judgement.progress / 0.65) * 0.62
+          : boss.stun
+            ? 1
+            : 0;
+      const spread = !dragon && f.units.length > 1;
+      const focus = (1 - edge * 0.44) * close * width * (spread ? 0.22 : 1);
+      const framing = 0.13 + 0.72 * focus;
+      const x = (h.x + boss.x) * 0.5 * framing + h.x * edge * 0.2;
+      const z =
+        (h.z + boss.z) * 0.5 * framing +
+        h.z * edge * 0.16 +
+        Math.min(0, (h.z + boss.z) * 0.27 - 0.84) * (1 - width);
+      const distance =
+        22.65 -
+        width * (dragon ? 4.68 : 3.49) +
+        edge * 1.82 +
+        (spread ? 2.6 * width : 0) -
+        focus * (dragon ? 4.01 : 5.25);
+      this.center.lerp(pos.set(x, 1.11 + width * (dragon ? 0.62 : 1.25), z), t);
+      this.distance += (distance - this.distance) * t;
+      this.pitch += (1.04 - width * (dragon ? 0.58 : 0.48) - focus * 0.18 - this.pitch) * t;
+      const yaw = width * (dragon ? 0.11 : 0.21) * (1 - edge) + 0.31 * focus;
+      this.yaw += (yaw - this.yaw) * t;
+    }
+    if (!this.distance) return;
+    const d = this.distance - width * (lock * 0.82 + hit * 0.29);
+    const flat = d * Math.cos(this.pitch);
+    aim.copy(this.center);
+    camera.position.set(
+      aim.x + flat * Math.sin(this.yaw),
+      aim.y + d * Math.sin(this.pitch),
+      aim.z + flat * Math.cos(this.yaw),
     );
   }
 }

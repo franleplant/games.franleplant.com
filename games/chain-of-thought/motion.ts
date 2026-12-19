@@ -132,7 +132,11 @@ export class Scarf {
           p.y +=
             h *
             h *
-            ((nodes[0].y - p.y) * 43 - 11 - k * 8 + 28 * sin(phase + 0.49) + 9 * sin(phase * 2.7));
+            ((nodes[0].y - p.y) * 43 -
+              11 -
+              k * 8 +
+              28 * sin(phase + 0.49) +
+              9 * sin(phase * 2.7));
           if (i <= 4) {
             // Lead away from the neck before the crosswind catches the tip.
             p.addScaledVector(back, 0.009 * (5 - i));
@@ -217,7 +221,14 @@ const handle = new T.Vector3(),
   socket = new T.Vector3();
 const shape = new T.Vector3();
 type RecordFrame = { a: T.Vector3; b: T.Vector3; age: number };
-function sample(out: T.Vector3, a: T.Vector3, b: T.Vector3, c: T.Vector3, d: T.Vector3, t: number) {
+function sample(
+  out: T.Vector3,
+  a: T.Vector3,
+  b: T.Vector3,
+  c: T.Vector3,
+  d: T.Vector3,
+  t: number,
+) {
   const t2 = t * t,
     t3 = t2 * t;
   return out
@@ -297,8 +308,7 @@ export class SwordTrail {
   history: RecordFrame[] = [];
   private previousHand?: T.Group;
   private secondary?: { mesh: ReturnType<typeof ribbon>; history: RecordFrame[] };
-  update(rig: Model, dt: number, active: boolean) {
-    const hand = bladeHand(rig);
+  update(rig: Model, dt: number, active: boolean, hand = bladeHand(rig)) {
     if (active && hand !== this.previousHand) this.history.length = 0;
     if (active) this.previousHand = hand;
     const both = active && twinSlash(rig);

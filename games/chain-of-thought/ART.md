@@ -2,6 +2,20 @@
 
 The JPEG assets were generated with OpenAI's built-in image generation tool and converted to JPEG for the arcade bundle. The playable characters, rooftop, lighting, weather and combat effects are rendered in real time by the game.
 
+## Reviewing the boss models
+
+During a fight, press V or choose Photo mode from Pause. The scene freezes at the current pose. Cycle through the scene, the ronin and the boss. Drag to orbit, use the wheel or zoom buttons to check details and save a PNG without the interface.
+
+For repeatable motion checks, run the following commands from the repository root with Node 24, Chrome and Playwright Core. If Playwright Core is installed elsewhere, set `PLAYWRIGHT` to its absolute `index.mjs` path.
+
+```sh
+node tools/cot-review.ts tempest
+node tools/cot-review.ts architect phone
+node tools/cot-review.ts architect frames=558,609,681,684
+```
+
+The first run gives the frame numbers for each move. Repeat with `frames=` to capture anticipation, impact and recovery on either side of a cue. The temporary directory also holds a JSON trace of the projected heads, sword reach, facing, camera and combat events. Look for turns in a single frame, a head crossing the HUD and the player vanishing behind the opponent. The driver advances the simulation at 60 Hz and skips drawing between captures. Measure playback performance separately in a real browser.
+
 ## Title and arcade cover
 
 `cover.jpg`

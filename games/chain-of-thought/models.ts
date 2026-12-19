@@ -1,3 +1,13 @@
+import {
+  countenance,
+  stole,
+  vestment,
+  drape,
+  sleeve,
+  vambrace,
+  mandorla,
+  sunblade,
+} from "./architect.ts";
 import { sash, mantle, bracer, boot, glove, katana, leg, shin, shoulder } from "./lacquer.ts";
 import { line, loop, surface, tau, stud, sides, lacquered, type P3 } from "./forge.ts";
 import { face, kasa, plume, pelt, torch } from "./masks.ts";
@@ -75,7 +85,16 @@ export class Parts {
     );
     this.add(g.scale(1, 1, d / r), c, x, y, z, rx, ry, rz);
   }
-  add(g: T.BufferGeometry, color: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) {
+  add(
+    g: T.BufferGeometry,
+    color: number,
+    x: number,
+    y: number,
+    z: number,
+    rx = 0,
+    ry = 0,
+    rz = 0,
+  ) {
     const geo = g.index ? g.toNonIndexed() : g;
     if (geo !== g) g.dispose();
     geo.rotateX(rx);
@@ -169,6 +188,7 @@ function flare(parent: T.Group, x: number, y: number, z: number, c: number, size
   const light = glow(c, size);
   light.position.set(x, y, z);
   parent.add(light);
+  return light;
 }
 
 type Role = Kind | "hero";
@@ -191,7 +211,7 @@ function warrior(kind: Role, style: number) {
     : fox
       ? 0x683552
       : god
-        ? 0xeea646
+        ? 0x45263d
         : guard
           ? 0x9992a1
           : mirror
@@ -213,7 +233,7 @@ function warrior(kind: Role, style: number) {
     : fox
       ? 0xb42241
       : god
-        ? 0x681729
+        ? 0xac1d32
         : guard
           ? 0x673824
           : mirror
@@ -258,13 +278,31 @@ function warrior(kind: Role, style: number) {
   }
   sash(p, suit);
   flush(hips);
+  if (god)
+    for (const s of sides) {
+      const cloth = joint(hips, "robe" + s, 0, 0.091);
+      vestment(p, s);
+      const silk = lacquered(p);
+      drape(silk, s);
+      cloth.add(silk);
+    }
   mantle(p, l, suit);
+  if (god) stole(p, l);
   if (foxfire) pelt(p, l);
   flush(body);
   joint(body, "knot", -0.123, 0.669, -0.179);
   const head = joint(body, "head", 0, 0.92);
   const hair = hero && !foxfire ? new Parts() : p;
-  face(p, l, foxfire ? { ...suit, fox: true } : suit, hair);
+  if (god) {
+    for (const s of sides) {
+      const mask = joint(head, "witness" + s);
+      countenance(p, l, true);
+      flare(mask, 0, 0.15, 0.27, 0xff4821, 0.26);
+      flush(mask);
+    }
+    countenance(p, l);
+    flare(head, 0, 0.15, 0.28, 0xff4821, 0.29).name = "third-eye";
+  } else face(p, l, foxfire ? { ...suit, fox: true } : suit, hair);
   if (hero && !foxfire) {
     flush(head);
     p.pieces.push(...hair.pieces);
@@ -275,10 +313,10 @@ function warrior(kind: Role, style: number) {
   for (const s of sides)
     flare(
       head,
-      0.085 * s,
-      0.032,
-      0.232,
-      fox ? 0xf65225 : trim,
+      (god ? 0.106 : 0.085) * s,
+      god ? 0.022 : 0.032,
+      god ? 0.264 : 0.232,
+      god ? 0xff5722 : fox ? 0xf65225 : trim,
       fox || foxfire ? 0.193 : hero ? 0.31 : 0.396,
     );
   flush(head);
@@ -293,8 +331,13 @@ function warrior(kind: Role, style: number) {
   if (god || mirror) {
     for (let k = 0; k < 2; k++) {
       const halo = joint(body, k ? "orbit" : "halo", 0, 0.741, -0.528 - k * 0.068);
-      const r = (mirror ? 0.674 : 1.086) + 0.18 * k;
-      p.ring(god ? gold : iron, 0, 0, 0, r, 0.036);
+      if (god) {
+        mandorla(p, l, k === 1);
+        flush(halo);
+        continue;
+      }
+      const r = 0.674 + 0.18 * k;
+      p.ring(iron, 0, 0, 0, r, 0.036);
       l.ring(trim, 0, 0, 0, r + 0.047, 0.011);
       for (let i = 0; i < 16; i++) {
         const a = (i * tau) / 16,
@@ -304,7 +347,7 @@ function warrior(kind: Role, style: number) {
           const length = i % 2 ? 0.225 : 0.408;
           line(
             p,
-            god ? gold : shell,
+            shell,
             [
               [r * x, r * y, 0, 0.059],
               [(r + 0.091) * x - 0.044 * y, (r + 0.091) * y + 0.044 * x, 0.032, 0.068],
@@ -333,15 +376,24 @@ function warrior(kind: Role, style: number) {
       const id = s + "_" + k;
       const arm = joint(body, "arm" + id, s * (0.341 + 0.052 * k), 0.539 - 0.102 * k, -k * 0.129);
       shoulder(p, s, suit);
+      if (god) sleeve(p, s, k);
       flush(arm);
       const elbow = joint(arm, "elbow" + id, 0, -0.419);
       bracer(p, suit, s);
+      if (god) vambrace(p, s);
       flush(elbow);
       const hand = joint(elbow, "hand" + id, 0, -0.391);
       const sword = s < 0 || mirror || god || fox;
       glove(p, s, sword || guard);
-      if (sword) {
-        const length = fox ? 1.73 : hero ? 1.96 : god ? 1.08 : guard ? 1.46 : 1.21;
+      if (god) {
+        sunblade(p, l);
+        if (s < 0 && k === 0) {
+          joint(hand, "tip", 0, 0.17, 1.62);
+          joint(hand, "hilt", 0, 0, 0.32);
+        }
+        flare(hand, 0, 0.068, 1.312, 0xff7127, 0.491);
+      } else if (sword) {
+        const length = fox ? 1.73 : hero ? 1.96 : guard ? 1.46 : 1.21;
         katana(p, l, suit, length);
         flare(hand, 0, 0.053, length * 0.76 + 0.29, trim, 0.56);
         if (hero || (fox && s < 0)) {
@@ -405,6 +457,15 @@ export function model(kind: Role, style = 0) {
         : [],
     legs,
     arms,
+    thirdEye: kind === "god" ? root.getObjectByName("third-eye") : undefined,
+    regalia:
+      kind === "god"
+        ? sides.map((s) => {
+            const cloth = bone("robe" + s);
+            const folds = (cloth.children[0] as T.Mesh).morphTargetInfluences!;
+            return { s, cloth, mask: bone("witness" + s), folds };
+          })
+        : [],
     hips: bone("pelvis"),
     body: bone("spine"),
     head: bone("head"),

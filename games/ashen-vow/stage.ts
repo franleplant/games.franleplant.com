@@ -1,55 +1,59 @@
 import type { OverlayFrame } from "./overlays.ts";
 
-// A single bank across the lane avoids stacking a wash for every member
-// of a pack. Its upper edge cools the sky at mane height. Lower down,
-// bounce from the road lifts dark foliage behind the indigo cloth.
-function bank(warm: boolean) {
+// Bring bright sky and dark foliage toward a shared, low-chroma midtone.
+// The cool shoulder gives way to reflected road light below the waist.
+function halo(warm: boolean) {
   const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 96;
+  canvas.width = canvas.height = 96;
   const c = canvas.getContext("2d")!;
   const depth = c.createLinearGradient(0, 0, 0, canvas.height);
-  depth.addColorStop(0, "#63557800");
-  depth.addColorStop(0.29, warm ? "#68546a33" : "#42496933");
-  depth.addColorStop(0.62, warm ? "#e9ad7f40" : "#9bbbd738");
-  depth.addColorStop(0.81, warm ? "#f2bd9031" : "#aac8de29");
-  depth.addColorStop(1, "#c19d8c00");
+  depth.addColorStop(0.15, warm ? "#766978" : "#5b6781");
+  depth.addColorStop(0.65, warm ? "#c3a392" : "#a0b3c4");
   c.fillStyle = depth;
-  c.fillRect(0, 0, canvas.width, canvas.height);
-  const edges = c.createLinearGradient(0, 0, canvas.width, 0);
-  edges.addColorStop(0, "#0000");
-  edges.addColorStop(0.2, "#000");
-  edges.addColorStop(0.77, "#000");
-  edges.addColorStop(1, "#0000");
+  c.fillRect(0, 0, 96, 96);
+  const falloff = c.createRadialGradient(48, 48, 0, 48, 48, 48);
+  falloff.addColorStop(0.36, "#000");
+  falloff.addColorStop(0.65, "#0009");
+  falloff.addColorStop(0.87, "#0002");
+  falloff.addColorStop(1, "#0000");
   c.globalCompositeOperation = "destination-in";
-  c.fillStyle = edges;
-  c.fillRect(0, 0, canvas.width, canvas.height);
+  c.fillStyle = falloff;
+  c.fillRect(0, 0, 96, 96);
   return canvas;
 }
 
 export function combatAtmosphere(c: CanvasRenderingContext2D) {
-  const amber = bank(true);
-  const blue = bank(false);
+  const amber = halo(true);
+  const blue = halo(false);
+  // Composite the pack once at low resolution. Even fully overlapping
+  // silhouettes can only pull the painting 23% toward the mist color.
+  const layer = document.createElement("canvas");
+  layer.width = 320;
+  layer.height = 144;
+  const mist = layer.getContext("2d")!;
   return (frame: OverlayFrame, area: number) => {
     const warm = area === 0 || area === 3 || area === 4 || area === 8;
-    const mist = warm ? amber : blue;
-    // edge is the distance from the hero's origin to the right of the stage.
-    const width = frame.edge / 0.782;
-    c.drawImage(mist, frame.edge - width, -1.83, width, 1.73);
-    for (const { e, p } of frame.actors) {
-      if (e.kind !== 3) continue;
-      const opacity = Math.min(1, Math.max(0, -p.y - 0.64));
-      if (!opacity) continue;
-      c.save();
-      c.globalAlpha *= opacity;
-      c.drawImage(
-        mist,
-        p.x - 1.5 * p.size,
-        p.y - 1.55 * p.size,
-        3 * p.size,
-        1.92 * p.size,
-      );
-      c.restore();
+    const brush = warm ? amber : blue;
+    const view = c.getTransform();
+    const left = -view.e / view.a,
+      top = -view.f / view.d;
+    const width = c.canvas.width / view.a,
+      height = c.canvas.height / view.d;
+    const sx = layer.width / width,
+      sy = layer.height / height;
+    mist.resetTransform();
+    mist.clearRect(0, 0, layer.width, layer.height);
+    mist.setTransform(sx, 0, 0, sy, -left * sx, -top * sy);
+    function behind(x: number, y: number, size: number, bat = false) {
+      const w = size * (bat ? 1.06 : 0.68);
+      const h = size * (bat ? 0.62 : 0.83);
+      mist.drawImage(brush, x - w, y - size * 0.56 - h, 2 * w, 2 * h);
     }
+    for (const { e, p } of frame.actors) behind(p.x, p.y, p.size, e.kind === 3);
+    behind(frame.hero.x, frame.hero.y, 1);
+    c.save();
+    c.globalAlpha *= 0.23;
+    c.drawImage(layer, left, top, width, height);
+    c.restore();
   };
 }

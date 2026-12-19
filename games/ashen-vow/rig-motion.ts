@@ -5,6 +5,7 @@ import { fps, fx, move, type Enemy } from "./sim.ts";
 import {
   readyGuard,
   swordPhase,
+  cutLink,
   cutFlightTime,
   castTime,
   dashClipPhase,
@@ -151,6 +152,7 @@ function ready() {
     tilt: 0,
     counter: 0,
     guard: 0,
+    link: 0,
     impact: 0,
     pelvis: 0,
     stream: 0,
@@ -373,11 +375,13 @@ function play(p: Stance, clip: Clip, phase: number, weight = 1) {
     const sweep = pulse(phase, 0.353, 0.444, 0.48, 0.65);
     const arrest = pulse(phase, 0.43, 0.52, 0.63, 0.81);
     a.pelvis = 0.23 * chamber + 0.43 * drive - 0.27 * arrest;
-    a.twist = -0.09 * chamber - 0.39 * drive + 0.69 * sweep + 0.17 * arrest;
-    a.pitch = -0.31 * chamber + 0.13 * sweep - 0.18 * arrest;
-    a.edgeYaw = 0.91 * chamber - 0.24 * drive + 0.39 * arrest;
-    a.bank = -0.31 * chamber + 0.16 * arrest;
-    a.lag = -0.42 * chamber + 0.49 * pulse(phase, 0.325, 0.369, 0.38, 0.42);
+    a.twist = 0.17 * chamber - 0.19 * drive + 0.69 * sweep + 0.17 * arrest;
+    a.pitch = -0.14 * chamber - 0.14 * sweep - 0.04 * arrest;
+    a.edgeYaw = -0.24 * drive + 0.39 * arrest;
+    a.bank = 0.115 * chamber + 0.16 * arrest;
+    a.lag =
+      0.24 * pulse(phase, 0.325, 0.369, 0.38, 0.42) +
+      0.275 * pulse(phase, 0.39, 0.42, 0.43, 0.49);
     a.extend = 0.76 * sweep;
   } else if (clip === motion.dash) {
     const launch = pulse(phase, 0.02, 0.13, 0.16, 0.25);
@@ -559,22 +563,29 @@ function rollHeel(p: Stance, roll: number) {
   p.right += 0.091 * (1 - cos(roll)) + 0.04 * sin(roll);
 }
 
-function strike(p: Stance, f: HeroFrame, sampler: CutPitch) {
-  const phase = swordPhase(f.cut, f.fury, f.combo === 3),
-    heavy = f.combo === 3;
+function strike(p: Stance, f: HeroFrame, sampler: CutPitch, release = 0) {
+  const heavy = f.combo === 3;
+  // A linked draw already starts at the right height. Spread the
+  // turn across the remaining tell and meet the same release key.
+  const phase =
+    p.link && f.cut < 0
+      ? swordPhase(0, f.fury, heavy) * clamp(1 + f.cut / 0.125)
+      : mix(swordPhase(f.cut, f.fury, heavy), 1, release);
   const high = clamp((-f.attackY - 0.6) * 1.48);
   const leap = heavy || f.attackY < -0.93;
   if (phase === 1 && f.windup) return;
   const clip = cutClip(f.combo);
   const { positions, rotations } = sampler.sample(clip, phase);
-  const weight = smooth(phase / 0.085) * (1 - smooth((phase - 0.86) / 0.14));
+  const weight =
+    smooth(phase / 0.085) *
+    (1 - smooth((phase - (p.link ? 0.71 : 0.86)) / (p.link ? 0.24 : 0.14)));
   const a = heroCut(p, clip, phase, weight, high);
   // Blend from the ready arm. Projecting the 3D elbow back to a planar
   // angle here would wrap at the top of the turn during recovery.
   blend(
     p,
     {
-      blade: bladePitch(rotations),
+      blade: p.link ? p.blade : bladePitch(rotations),
       shift: positions[0],
       crouch: 0.53 - positions[1],
       look: high * 0.18,
@@ -584,18 +595,21 @@ function strike(p: Stance, f: HeroFrame, sampler: CutPitch) {
   );
   if (f.block || f.dash >= 0 || f.spell || f.stagger < 0.135) return;
   if (leap && f.y < 0 && f.cut > 0) {
-    // Keep the folded ankles under the travelling hips during flight.
-    // A road-space rear foot would pull the pelvis down at the apex.
+    // Split the silhouette around the moving belt. The trailing ankle
+    // stays on the leg's reach arc while the opposite knee folds high.
     const tuck = arc(cutFlightTime(f.cut) / 0.255);
     const fly = pulse(f.cut, 0, 0.034, 0.194, 0.255);
     const kick = pulse(phase, 0.33, 0.415, 0.44, 0.565);
     a.lunge = kick * fly;
-    p.heel += (0.076 - 0.033 * kick) * tuck;
-    p.toe += (0.108 + 0.058 * kick) * tuck;
-    p.right = mix(p.right, positions[0] + a.shift - 0.374 - 0.024 * kick, fly);
-    p.left = mix(p.left, positions[0] + a.shift + 0.152, fly);
-    p.rightPitch -= 0.92 * tuck;
-    p.leftPitch -= 0.68 * tuck;
+    p.heel += (0.119 - 0.046 * kick) * tuck;
+    p.toe += (0.165 + 0.046 * kick) * tuck;
+    p.right = mix(p.right, positions[0] + a.shift - 0.444, fly);
+    p.left = mix(p.left, positions[0] + a.shift + 0.185, fly);
+    p.rightPitch -= 1.14 * tuck;
+    p.leftPitch -= 0.85 * tuck;
+    p.stream = fly;
+    p.wind += 0.56 * tuck;
+    p.whip -= 0.77 * pulse(f.cut, 0.097, 0.16, 0.191, 0.254);
   } else if (!leap || (f.cut > 0 && f.cut < 0.193)) {
     // Roll the back heel around the planted toe. The front sole lands
     // at contact and clears the road again on the return to guard.
@@ -762,9 +776,9 @@ function dash(p: Stance, t: number) {
       off: -0.42 - 0.81 * fly + brace * 1.43 + 1.05 * hop,
       bend: 0.83 + recoil * 0.68,
       left: 0.164 + 0.084 * flight + 0.176 * brace - 0.086 * recoil,
-      right: -0.151 - 0.189 * flight - 0.092 * brace - 0.124 * recoil,
-      heel: flight * 0.142 + recoil * 0.085,
-      toe: flight * 0.231 + recoil * 0.267,
+      right: -0.151 - 0.214 * flight - 0.092 * brace - 0.215 * recoil,
+      heel: flight * 0.154 + recoil * 0.104,
+      toe: flight * 0.262 + recoil * 0.272,
       leftPitch: -1.16 * flight - 0.81 * recoil,
       rightPitch: -0.96 * flight - 0.74 * recoil,
       shift: -0.06 + 0.102 * drive - 0.042 * brake,
@@ -778,7 +792,8 @@ function dash(p: Stance, t: number) {
   );
   p.roll += hop * tau;
   p.brake = plant - 0.54 * recoil + 0.73 * settle;
-  p.whip = whip;
+  p.stream = flight;
+  p.whip = whip - 0.48 * recoil;
 }
 export function heroStance(
   f: HeroFrame,
@@ -819,8 +834,48 @@ export function heroStance(
       crouch: 0.023,
     });
   if (f.stopAge !== undefined) stop(p, f.stopAge);
+  // Use the outgoing blade line as the base of the next windup.
+  // Only an uninterrupted chain gets this carry through the waist.
+  const chain =
+    (f.combo === 1 || f.combo === 2) &&
+    f.cut >= 0 &&
+    f.cut < 0.485 &&
+    p.guard &&
+    !f.block &&
+    f.dash < 0;
+  const link = cutLink(f.cut, f.windup);
+  if (chain) {
+    const low = f.combo === 1;
+    const carry = link.hold;
+    p.link = (low ? -1 : 1) * carry;
+    blend(
+      p,
+      low
+        ? {
+            crouch: 0.214,
+            lean: 0.61,
+            shift: 0.083,
+            pelvis: 0.08,
+            twist: 0.66,
+            bank: 0.18,
+            blade: -0.68,
+            sweep: 0.31,
+          }
+        : {
+            crouch: 0.119,
+            lean: -0.09,
+            shift: -0.043,
+            pelvis: -0.24,
+            twist: -0.43,
+            bank: -0.17,
+            blade: 1.93,
+            sweep: -0.23,
+          },
+      carry,
+    );
+  }
   if (f.stagger >= 0.135 && f.cut >= -0.125 && f.cut < 0.35)
-    strike(p, f, cutPitch ?? defaultMotion());
+    strike(p, f, cutPitch ?? defaultMotion(), chain ? link.release : 0);
   if (f.stagger >= 0.135 && f.windup && !actions.has(p)) {
     // Play the same loaded pose on both sides of the tick that changes
     // the combo. Fading the joints for the entire windup can take the
@@ -830,7 +885,7 @@ export function heroStance(
       {
         ...f,
         combo: (f.combo % 3) + 1,
-        cut: -0.125 * (1 - f.windup),
+        cut: -0.125 * (1 - (chain ? link.load : f.windup)),
         attackY: -0.6,
       },
       cutPitch ?? defaultMotion(),
@@ -864,6 +919,7 @@ export function heroStance(
     );
     a.lunge = pulse(a.phase, 0.47, 0.575, 0.59, 0.634);
     a.pitch = 0.23 * pulse(a.phase, 0.02, 0.14, 0.46, 0.61);
+    a.lag = 0.24 * p.stream;
     a.bank -= 0.14 * pulse(a.phase, 0.47, 0.58, 0.61, 0.72);
     groundTravel.set(p, dashFootTravel(f.dash, f.x));
   }
@@ -1013,7 +1069,8 @@ function groundSlam(p: Stance, m: MonsterFrame) {
   if (oni) {
     // Hang the club off the right shoulder. Throw the belt forward
     // under it at takeoff and keep the trailing leg long in flight.
-    const drag = pulse(phase, 0.036, 0.148, 0.18, 0.293);
+    const belt = pulse(phase, 0.009, 0.097, 0.159, 0.237);
+    const drag = pulse(phase, 0.068, 0.17, 0.209, 0.312);
     const arch = pulse(phase, 0.225, 0.37, 0.445, 0.518);
     const land = pulse(phase, 0.49, 0.56, 0.68, 0.78);
     // Drop the weapon shoulder, bounce it once against the grip,
@@ -1030,16 +1087,25 @@ function groundSlam(p: Stance, m: MonsterFrame) {
       0.052 * land +
       0.028 * crush -
       0.065 * heave;
-    a.sink -= 0.013 * drag;
+    a.sink += 0.029 * belt - 0.013 * drag;
     // Let the knees compress after contact. Keep the rim planted
     // as the shoulder recoils and the legs start to extend.
     const seat = pulse(t, -0.052, 0, 0.244, 0.334);
     if (seat)
       a.seat = {
-        depth: 0.156 + 0.129 * crush - 0.039 * recoil - 0.048 * heave,
+        depth: 0.121 + 0.19 * crush - 0.046 * recoil - 0.042 * heave,
         weight: seat,
       };
-    a.twist += -0.12 * drag + 0.31 * arch - 0.32 * recoil - 0.46 * heave;
+    // The bead collar rides on the ribs. Keep it moving past the
+    // arrested belt and let the mane take the same impulse later.
+    const overrun = pulse(t, 0.024, 0.084, 0.107, 0.176);
+    a.lean += 0.18 * overrun - 0.105 * recoil;
+    a.twist +=
+      -0.27 * drag +
+      0.31 * arch +
+      0.19 * overrun -
+      0.36 * recoil -
+      0.46 * heave;
     a.pitch =
       0.26 * drag -
       0.43 * arch +
@@ -1049,18 +1115,23 @@ function groundSlam(p: Stance, m: MonsterFrame) {
       0.39 * heave;
     a.bank +=
       0.46 * drag - 0.13 * arch + 0.36 * shock - 0.23 * recoil - 0.26 * heave;
-    a.pelvis += 0.25 * drag + 0.29 * arch - 0.16 * land;
-    p.brake = 1.19 * shock - 0.77 * recoil + 0.37 * heave;
+    a.pelvis += 0.41 * belt + 0.29 * arch - 0.16 * land;
+    p.brake = 1.31 * shock + 0.56 * overrun - 0.86 * recoil + 0.43 * heave;
   }
   if (ogre) {
-    // Lift the cleaver squarely over the brow, then drop the whole
-    // shoulder. The broad edge stops before the belly settles.
+    // Let the cleaver hang through the first pull. The wrist snaps
+    // through only after the shoulder has committed to the drop.
     const raise = pulse(phase, 0.09, 0.32, 0.44, 0.54);
     a.twist += 0.63 * raise;
     a.bank -= 0.19 * raise;
     a.pitch = -0.16 * raise + 0.24 * pulse(t, -0.056, 0.04, 0.082, 0.19);
-    a.lag -= 0.54 * raise;
-    a.sink -= 0.042 * pulse(phase, 0.06, 0.14, 0.21, 0.29);
+    const drag = pulse(phase, 0.012, 0.115, 0.225, 0.364);
+    const chop = pulse(t, -0.071, -0.018, 0, 0.063);
+    a.lag += 0.82 * drag - 0.44 * raise + 0.37 * chop;
+    a.lean += 0.23 * drag + 0.21 * chop;
+    a.bank += 0.36 * drag;
+    a.extend = 0.58 * chop;
+    a.sink -= 0.042 * drag;
     p.brake = pulse(t, -0.028, 0.038, 0.081, 0.174);
   }
   if (!ogre && bossId === 2) {
@@ -1109,7 +1180,7 @@ function groundSlam(p: Stance, m: MonsterFrame) {
   const plant = m.slamChain
     ? 1 - smooth((t - oniRelease) / 0.061)
     : oni
-      ? pulse(t, -0.04, 0, 0.21, 0.344)
+      ? pulse(t, -0.04, 0, 0.244, 0.344)
       : pulse(t, -0.043, 0, 0.15, 0.3);
   const altitude = -m.p.y / (cos((14 * PI) / 180) * m.p.size);
   // The Matron remains airborne. Her hook reaches down through the
@@ -1255,18 +1326,22 @@ function execution(p: Stance, m: MonsterFrame, t: number) {
               ? 0.53 + 0.083 * ((t - 0.105) / 0.145)
               : 0.613 + 0.387 * smooth((t - 0.25) / 0.27);
   play(p, motion.odachi, phase, pulse(phase, 0, 0.18, 0.65, 0.96));
-  const push = pulse(t, -0.128, 0.073, 0.12, 0.416);
-  const drive = pulse(t, -0.142, -0.04, -0.025, 0.03);
+  // Sit over the back heel through the tell. Unload in the last three
+  // ticks, arriving at the same melee mark before the point is pinned.
+  const coil = chamber * (1 - smooth((t + 0.115) / 0.107));
+  const push = pulse(t, -0.107, 0.038, 0.117, 0.416);
+  const drive = pulse(t, -0.109, -0.043, -0.026, 0.012);
   const catchStep = pulse(t, 0, 0.104, 0.199, 0.415);
   const recover = pulse(t, 0.17, 0.32, 0.35, 0.52);
   p.shift =
-    -0.052 - 0.072 * chamber + 0.338 * push + 0.047 * feint - 0.04 * recover;
+    -0.052 - 0.122 * coil + 0.279 * push + 0.057 * feint - 0.04 * recover;
   p.crouch =
-    0.112 +
-    0.096 * chamber -
-    0.081 * drive +
+    0.137 +
+    0.125 * coil +
+    0.022 * push -
+    0.082 * drive +
     0.026 * feint +
-    0.096 * catchStep -
+    0.116 * catchStep -
     0.043 * recover;
   p.brake = catchStep - 0.56 * recover;
   p.wind = 0.14 + 1.05 * pulse(t, -0.096, 0.016, 0.055, 0.255);
@@ -1538,12 +1613,15 @@ function sickle(p: Stance, m: MonsterFrame) {
   const { e, fraction } = m;
   const t = e.tell ? (fraction - e.tell) / fps : m.incoming;
   const coil = pulse(t, -max(e.windup / fps, 0.32), -0.26, -0.145, -0.042);
-  const launch = pulse(t, -0.19, -0.015, 0.04, 0.226);
-  const hook = pulse(t, -0.082, 0, 0.034, 0.205);
+  const launch = pulse(t, -0.125, -0.012, 0.04, 0.226);
+  const hook = pulse(t, -0.059, 0, 0.034, 0.205);
   const carry = pulse(t, 0, 0.074, 0.093, 0.261);
-  p.shift += -0.089 * coil + 0.126 * launch;
-  p.crouch += 0.082 * coil - 0.062 * launch + 0.077 * carry;
-  p.lean += 0.18 * coil + 0.24 * launch - 0.28 * carry;
+  // Show a false rise, then disappear below the hook before springing.
+  const feint = pulse(t, -0.43, -0.34, -0.31, -0.206);
+  p.shift += -0.106 * coil + 0.142 * launch;
+  p.crouch += 0.135 * coil - 0.058 * feint - 0.085 * launch + 0.094 * carry;
+  p.lean += 0.32 * coil - 0.29 * feint + 0.28 * launch - 0.28 * carry;
+  p.look += 0.15 * coil;
   p.pelvis += -0.32 * coil + 0.46 * launch - 0.32 * carry;
   p.twist += -1.09 * coil - 0.37 * launch + 0.66 * carry;
   p.arm += -1.84 * coil + 0.63 * launch - 0.72 * carry;
@@ -1551,7 +1629,7 @@ function sickle(p: Stance, m: MonsterFrame) {
   p.blade += 1.73 * coil - 0.69 * hook - 0.64 * carry;
   p.sweep += -0.84 * coil + 0.84 * carry;
   p.off += 2.78 * coil - 0.29 * launch;
-  p.left += 0.148 * launch;
+  p.left += 0.201 * launch;
   p.heel += 0.14 * launch;
   p.rightPitch -= 0.86 * launch;
   p.wind += 0.81 * launch;
@@ -1660,16 +1738,27 @@ function stagger(p: Stance, m: MonsterFrame, strength: number) {
         return true;
       }
       if (m.bossId === 2) {
-        const check = beat(-0.012, 0.023, 0.042, 0.099);
-        const guard = beat(0.049, 0.101, 0.118, 0.18);
-        p.twist += -0.39 * check + 0.15 * guard;
-        p.lean -= 0.18 * check - 0.08 * guard;
-        p.crouch += 0.038 * check;
-        p.left -= 0.035 * check;
-        p.blade += 0.83 * check - 0.11 * guard;
-        p.sweep -= 0.36 * check;
-        p.arm += 0.26 * check;
-        p.brake += check - 0.41 * guard;
+        // Turn the near pauldron in first. Catch on the rear boot,
+        // brake the lead sole a beat later and press back behind the steel.
+        const check = beat(-0.014, 0.021, 0.049, 0.144);
+        const brace = beat(-0.005, 0.052, 0.116, 0.208);
+        const skid = beat(0.014, 0.086, 0.13, 0.247);
+        const reset = beat(0.118, 0.177, 0.194, 0.278);
+        p.twist += 0.62 * check - 0.19 * reset;
+        p.pelvis -= 0.22 * brace;
+        p.bank += 0.19 * check - 0.11 * reset;
+        p.lean += 0.29 * check - 0.17 * skid + 0.14 * reset;
+        p.shift += -0.064 * brace + 0.044 * reset;
+        p.crouch += 0.086 * skid - 0.021 * reset;
+        p.right -= 0.057 * brace;
+        p.left -= 0.041 * skid;
+        p.toe += 0.026 * reset;
+        p.blade += 1.54 * brace + 0.27 * reset;
+        p.sweep -= 0.33 * brace;
+        p.arm += 0.42 * brace;
+        p.elbow -= 0.25 * brace;
+        p.brake += check - 0.64 * reset;
+        p.whip += 0.55 * skid - 0.28 * reset;
         return true;
       }
     }
@@ -1719,7 +1808,8 @@ export function monsterStance(m: MonsterFrame) {
     const land = pulse(t, 0.013, 0.104, 0.128, 0.29);
     const flight = clamp((t + spring) / spring);
     const pitch =
-      0.29 * sin(tau * flight) - 0.17 * pulse(t, -0.078, 0, 0.021, 0.126);
+      0.22 * sin(tau * flight) * (1 - smooth((flight - 0.26) / 0.32)) -
+      0.11 * pulse(t, -0.078, 0, 0.021, 0.126);
     pounces.set(p, { gather, land, pitch });
     p.look = 0.17 * gather - 0.12 * land;
   } else if (walking && oni) {
@@ -2158,8 +2248,10 @@ export function wolfGait(
     land,
     pitch: flight,
   } = pounces.get(p) ?? { gather: 0, land: 0, pitch: 0 };
-  const bound = smooth(launch);
-  const extend = run * cos(beat + 0.68) + bound - 0.94 * gather;
+  // Open the back from the haunches before throwing the front paws.
+  const bound = smooth(launch / 0.69);
+  const reachOut = smooth((launch - 0.12) / 0.64);
+  const extend = run * cos(beat + 0.68) + bound - 1.27 * gather;
   const bob = run * cos(2 * beat + 1.19);
   const crouch = max(0, p.crouch - 0.08);
   let hips =
@@ -2168,14 +2260,14 @@ export function wolfGait(
     0.029 * run -
     crouch * 0.55 -
     0.14 * fall -
-    0.107 * gather -
+    0.148 * gather -
     0.088 * land;
   const rock = -0.093 * run * sin(beat + 0.42);
-  const pitch = rock - 0.181 * extend + 0.13 * land + flight;
+  const pitch = rock - 0.181 * extend + 0.148 * bound + 0.13 * land + flight;
   const chest =
     rock + 0.192 * extend - 0.24 * bound - 0.27 * land - 0.21 * p.lean + flight;
   // Translate the ribcage so its stretch cannot scale the planted toes.
-  const slide = 0.081 * extend;
+  const slide = 0.081 * extend + 0.056 * bound - 0.035 * gather;
   r.hips.rotation.set(0, 0, pitch + p.roll);
   r.torso.rotation.set(0, 0, chest - pitch);
   r.torso.position.x = slide;
@@ -2187,6 +2279,8 @@ export function wolfGait(
 
   // Solve height first. Both the pitched shoulder and the haunch must
   // be able to reach their road targets throughout double support.
+  let lowest = 0,
+    highest = Infinity;
   for (let i = 0; i < 4; i++) {
     const fore = i >= 2;
     const [upper, lower, end] = legs[i];
@@ -2210,7 +2304,10 @@ export function wolfGait(
       limb.position.x -
       (fore ? slide * cos(pitch) : 0) +
       track * cos(p.yaw) +
-      sign * (0.329 * bound - 0.103 * gather + 0.067 * fall);
+      sign *
+        ((fore ? 0.524 * reachOut : 0.379 * bound) -
+          (fore ? 0.044 : 0.14) * gather +
+          0.067 * fall);
     const clearance =
       run *
       sin(PI * swing) *
@@ -2220,7 +2317,7 @@ export function wolfGait(
       clearance +
       0.057 * hop +
       0.065 * max(0, diagonal * twist) +
-      (fore ? 0.124 : 0.166) * bound +
+      (fore ? 0.245 * reachOut : 0.23 * bound) +
       0.088 * fall -
       (fore ? slide * sin(pitch) : 0);
     // Solve in the rotated socket frame. The front elbow folds forward
@@ -2229,16 +2326,20 @@ export function wolfGait(
     const z = track * sin(p.yaw);
     const dx = x - limb.position.x * cos(a);
     const length = knee.position.length() + paw.position.length() - 0.0001;
-    hips = min(
-      hips,
-      y -
-        limb.position.x * sin(a) +
-        Math.sqrt(max(0, length * length - dx * dx - z * z)),
-    );
+    const base = y - limb.position.x * sin(a);
+    const lateral = dx * dx + z * z;
+    highest = min(highest, base + Math.sqrt(max(0, length ** 2 - lateral)));
+    // Reserve flexion at the shoulder and hock during compression.
+    if (gather || land)
+      lowest = max(
+        lowest,
+        base + Math.sqrt(max(0, (0.35 * length) ** 2 - lateral)),
+      );
     pawGoals[i].set(x, y, limb.position.z + z);
     pawPitch[i] =
       -a - (fore ? 0.87 : 0.66) * run * arc(swing / 0.65) + 0.29 * bound * sign;
   }
+  hips = min(highest, max(lowest, hips));
   r.hips.position.set(-0.102 * hop, hips + 0.112 * hop, 0.115 * hop);
   for (let i = 0; i < 4; i++) {
     const fore = i >= 2;
@@ -2580,15 +2681,16 @@ function spinningEdge(r: Rig, engine: RigEngine, a: Action, yaw: number) {
   const turn = smooth((t - 0.15) / 0.27);
   const open = smooth((t - 0.29) / 0.13);
   const cross = smooth((t - 0.42) / 0.19);
-  const weight = pulse(t, 0, 0.09, 0.79, 0.95);
+  const weight = a.weight * pulse(t, 0, 0.09, 0.79, 0.95);
   if (!weight) return;
   const returnGuard = smooth((t - 0.665) / 0.26);
   const angle =
     -2.49 * load + (tau + 2.49) * turn + 0.83 * (cross - returnGuard);
   // The hand clears the crown before the point drops. Delaying the
   // blade a fraction beyond the elbow gives the cleave a visible crest.
-  const crown = pulse(t, 0.25, 0.336, 0.359, 0.42);
-  const chop = pulse(t, 0.263, 0.333, 0.366, 0.42);
+  const crown = pulse(t, 0.223, 0.314, 0.365, 0.42);
+  const highDraw = pulse(t, 0, 0.098, 0.198, 0.3);
+  const chop = pulse(t, 0.245, 0.324, 0.374, 0.42);
   const radius = 0.225 + 0.092 * open - 0.097 * cross - 0.194 * crown;
   const lift = a.high * open;
   const basis = toChestSpace(r).multiply(
@@ -2596,7 +2698,12 @@ function spinningEdge(r: Rig, engine: RigEngine, a: Action, yaw: number) {
   );
   const wrist = new Vector3(
     radius,
-    -0.103 + 0.059 * open + 0.134 * lift - 0.06 * cross + 0.39 * crown,
+    -0.103 +
+      0.059 * open +
+      0.134 * lift -
+      0.06 * cross +
+      0.39 * crown +
+      0.277 * highDraw,
     0.102 - 0.075 * open,
   )
     .applyQuaternion(basis)
@@ -2618,8 +2725,10 @@ function spinningEdge(r: Rig, engine: RigEngine, a: Action, yaw: number) {
           0.43 * load -
           0.56 * open +
           1.88 * chop +
+          1.04 * highDraw +
           0.44 * lift +
-          0.077 * cross +
+          0.077 * cross -
+          0.16 * pulse(t, 0.445, 0.535, 0.63, 0.72) +
           0.72 * returnGuard -
           atan2(r.tip.position.y, r.tip.position.x),
       ),
@@ -2631,7 +2740,7 @@ function katanaLine(r: Rig, engine: RigEngine, a: Action, yaw: number) {
   const t = a.phase;
   if (a.clip === motion.spin) return spinningEdge(r, engine, a, yaw);
   const up = a.clip === motion.rising;
-  const weight = pulse(t, 0, 0.044, 0.434, 0.54);
+  const weight = a.weight * pulse(t, 0, 0.044, 0.434, 0.54);
   const load = smooth(t / 0.18);
   if (!weight) return;
   const reach = smooth((t - 0.26) / 0.15);
@@ -2666,7 +2775,7 @@ function katanaLine(r: Rig, engine: RigEngine, a: Action, yaw: number) {
     .multiply(
       localQ.setFromAxisAngle(
         zAxis,
-        mix(1.06, pitch, load) +
+        mix(up ? -0.29 : 1.06, pitch, load) +
           0.32 * lift -
           atan2(r.tip.position.y, r.tip.position.x),
       ),
@@ -2714,9 +2823,9 @@ function aimWeapon(
 function swingKanabo(r: Rig, engine: RigEngine, a: Action, p: Stance) {
   const t = a.phase;
   const load = smooth(t / 0.165);
-  const lift = smooth((t - 0.19) / 0.2);
+  const lift = smooth((t - 0.222) / 0.18);
   const cast = smooth((t - 0.403) / 0.132);
-  const haul = smooth((t - 0.806) / 0.164);
+  const haul = smooth((t - 0.835) / 0.137);
   const strain = pulse(t, 0.786, 0.828, 0.839, 0.905);
   // The fist pulls back outside the knee before takeoff. The iron head
   // stays out of plane until the shoulder has started the downstroke.
@@ -2731,10 +2840,10 @@ function swingKanabo(r: Rig, engine: RigEngine, a: Action, p: Stance) {
   const edge =
     2.13 +
     1.19 * load -
-    0.64 * smooth((t - 0.22) / 0.173) -
+    0.64 * smooth((t - 0.295) / 0.113) -
     0.74 * smooth((t - 0.408) / 0.071) -
     2.45 * smooth((t - 0.469) / 0.091) +
-    2.64 * smooth((t - 0.854) / 0.138);
+    2.64 * smooth((t - 0.878) / 0.114);
   const basis = toChestSpace(r).multiply(
     localQ.setFromAxisAngle(yAxis, -p.yaw),
   );
@@ -2892,10 +3001,16 @@ function freeGuard(r: Rig, p: Stance, action?: Action) {
 // Hold the katana just below the sternum. Work in rib space so breathing
 // carries both palms together. Release into the clip before the blade turns.
 function middleGuard(r: Rig, engine: RigEngine, p: Stance) {
-  // Lift the lead elbow above the pommel hand. The extra
-  // inward reach carries the hilt forward in the three-quarter view.
+  // Let the elbow hang below the hilt. Lift from the same two-handed
+  // grip when the previous cross-cut has already opened the chest.
   const near = r.arm.position;
-  const wrist = new Vector3(0.258, -0.061, -0.202).add(near);
+  const high = max(0, p.link),
+    low = max(0, -p.link);
+  const wrist = new Vector3(
+    0.266 - 0.036 * high - 0.041 * low,
+    -0.105 + 0.266 * high - 0.018 * low,
+    -0.163 + 0.041 * high,
+  ).add(near);
   tipQ
     .setFromAxisAngle(yAxis, p.sweep)
     .multiply(localQ.setFromAxisAngle(zAxis, p.blade + p.lean))
@@ -2908,7 +3023,7 @@ function middleGuard(r: Rig, engine: RigEngine, p: Stance) {
     identity,
     near,
     wrist,
-    [near.x - 0.28, near.y + 0.27, near.z + 0.51],
+    [near.x - 0.25, near.y - 0.23, near.z + 0.51],
     tipQ,
     p.guard,
   );
@@ -3076,7 +3191,7 @@ function supportOdachi(
 ) {
   const t = action?.phase ?? 0;
   const weight = action?.weight ?? 0;
-  const chamber = weight * pulse(t, 0.09, 0.19, 0.35, 0.415);
+  const chamber = pulse(t, 0.047, 0.14, 0.373, 0.416);
   const strike = weight * pulse(t, 0.35, 0.42, 0.455, 0.54);
   const drag = weight * pulse(t, 0.435, 0.54, 0.62, 0.84);
   const near = r.arm.position,
@@ -3087,27 +3202,36 @@ function supportOdachi(
     .applyQuaternion(r.arm.quaternion)
     .add(near)
     .add(delta.copy(r.hand.position).applyQuaternion(frame));
-  // Raise the hilt in front of the menpo. Draw the near wrist toward
-  // the centreline so the far gauntlet can clear the jaw as well.
-  if (chamber) {
-    // Lead the raised guard toward the opponent as the shoulders turn
-    // away. Keep the pommel clear of the crest in the side view.
-    const forward = delta
-      .copy(xAxis)
-      .applyAxisAngle(yAxis, -yaw)
-      .applyQuaternion(toChestSpace(r));
-    wrist.lerp(
-      midpoint.set(0.201, 0.482, 0.032).addScaledVector(forward, 0.39),
-      chamber,
-    );
-  }
   frame.multiply(r.hand.quaternion);
-  // Roll both gauntlets together about the hilt. The pommel hand pulls
-  // as the leading elbow opens, reversing their roles on the catch.
+  if (chamber) {
+    // Aim from the midpoint of the shoulder line in camera space.
+    // Carry the tsuba beyond the visor before lifting. Both hands
+    // stay on the same side of the crest as the belt turns underneath.
+    const raise = smooth((t - 0.095) / 0.144);
+    const view = toChestSpace(r).multiply(localQ.setFromAxisAngle(yAxis, -yaw));
+    const goal = new Vector3(0.31, -0.091 + 0.196 * raise, 0.016)
+      .applyQuaternion(view)
+      .add(midpoint.lerpVectors(near, far, 0.5));
+    wrist.lerp(goal, chamber);
+    const pitch = 0.69 + 0.85 * raise - 0.45 * smooth((t - 0.31) / 0.076);
+    frame.slerp(view.multiply(localQ.setFromAxisAngle(zAxis, pitch)), chamber);
+  }
+  // Cross the chest on contact, then drop into the low sweep. Lift
+  // the paired wrists before solving either elbow to keep the grip rigid.
+  const intercept = weight * pulse(t, 0.396, 0.42, 0.432, 0.498);
+  if (intercept)
+    wrist.addScaledVector(
+      delta.copy(yAxis).applyQuaternion(toChestSpace(r)),
+      0.108 * intercept,
+    );
+  // Turn the flaming edge out of the crest's silhouette on launch.
+  // Roll both gauntlets together as the pommel hand pulls through.
   frame.multiply(
     localQ.setFromAxisAngle(
       xAxis,
-      -0.61 * chamber + 0.54 * strike - 0.36 * drag,
+      -(0.67 + 0.67 * smooth((t - 0.305) / 0.052)) * chamber +
+        0.54 * strike -
+        0.36 * drag,
     ),
   );
   const primary = r.weapon.getObjectByName("primaryGrip");
@@ -3124,21 +3248,23 @@ function supportOdachi(
   // low guard. Move the pair as a unit before constraining their reach.
   const chest =
     1 - smooth((Math.abs(wrist.y - spacing.y - near.y) - 0.13) / 0.12);
-  wrist.x = max(wrist.x, spacing.x + chest * 0.138);
+  wrist.x = max(wrist.x, spacing.x + chest * 0.138 * (1 - chamber));
   function fit() {
     spacing.set(span, 0, 0).applyQuaternion(frame);
     center.copy(far).add(spacing);
     // Leave space for the bracer when the sword passes the far shoulder.
     wrist.sub(center).clampLength(0.11, rearReach).add(center);
-    if (wrist.distanceTo(near) > reach) {
-      wrist.sub(near).setLength(reach).add(near);
+    const radius = wrist.distanceTo(near);
+    if (radius > reach || radius < 0.11) {
+      const front = radius < 0.11 ? 0.11 : reach;
+      wrist.sub(near).setLength(front).add(near);
       const d = wrist.distanceTo(center);
       if (d > rearReach || d < 0.11) {
         const solve = engine.solveIK(
           near.toArray(),
           center.toArray(),
           wrist.toArray(),
-          reach,
+          front,
           d < 0.11 ? 0.11 : rearReach,
         );
         wrist.fromArray(solve.mid);
@@ -3232,8 +3358,8 @@ function supportOdachi(
     near,
     wrist,
     [
-      near.x - 0.29 - 0.28 * chamber,
-      near.y - 0.46 + 0.56 * chamber - 0.22 * drag,
+      near.x - 0.29 + 0.52 * chamber,
+      near.y - 0.46 + 0.33 * chamber - 0.22 * drag,
       near.z + 0.67 - 0.42 * guard + 0.26 * strike,
     ],
     frame,
@@ -3250,7 +3376,7 @@ function supportOdachi(
       // Lift the support elbow clear of the near bracer in low guard.
       // Arc forward between guards to avoid crossing the wrist axis.
       far.x - 0.37 + 0.215 * guard + 2.4 * guard * (1 - guard) - 0.18 * strike,
-      far.y - 0.68 + 0.8 * guard - 0.29 * chamber + 0.19 * drag,
+      far.y - 0.68 + 0.47 * guard + 0.19 * chamber + 0.19 * drag,
       far.z - 0.24 - 0.19 * guard - 0.1 * drag,
     ],
     frame,
@@ -3393,7 +3519,12 @@ export function applyStance(
     action?.phase ?? 0,
   );
   const weight = action?.weight ?? 0;
-  const travel = groundTravel.get(p) ?? 0;
+  // Hero travel arrives in stage units. Keeper steps are normalized
+  // by the displayed height in monsterStance.
+  const { keeper, enemy } = r.root.userData;
+  const hero = keeper === undefined && enemy === undefined;
+  const travel =
+    (groundTravel.get(p) ?? 0) / (hero ? r.root.scale.y * r.height : 1);
   const contact = groundStrike.get(p);
   const back = (contact?.retreat ?? 0) / r.root.scale.y;
   const advance = travel * cos(p.yaw);
@@ -3452,8 +3583,6 @@ export function applyStance(
   r.offElbow.rotation.set(0, 0, p.bend);
   r.offHand.rotation.set(-0.41 * p.open, 0, 0.34 * p.open);
   r.weapon.quaternion.identity();
-  const { keeper, enemy } = r.root.userData;
-  const hero = keeper === undefined && enemy === undefined;
   // Set odachi pitch in chest space so drawing the elbow inward does
   // not roll the pommel through the breastplate.
   if (keeper === 2)
@@ -3482,13 +3611,17 @@ export function applyStance(
     // The low spine otherwise stays vertical through most of a cut.
     // Carry part of the screen-plane incline into the belt, removing
     // exactly that rotation from the spine to preserve the weapon aim.
-    if (
+    const cutting =
       action &&
-      weight &&
       (executioner ||
         action.clip === motion.slam ||
-        (hero && (swordAction(action) || action.counterCut)))
-    ) {
+        (hero && (swordAction(action) || action.counterCut)));
+    // Lead with the mask in middle guard as well. Carry the pitch
+    // through the belt while the sword shoulder hangs loose.
+    const amount =
+      (cutting ? weight * (hero ? 0.45 : 0.29) : 0) +
+      (hero ? 0.62 * p.guard * (1 - weight) : 0);
+    if (amount) {
       const up = delta
         .copy(yAxis)
         .applyQuaternion(localQ)
@@ -3497,7 +3630,6 @@ export function applyStance(
         up.x * cos(p.yaw) + up.z * sin(p.yaw),
         max(0.25, up.y),
       );
-      const amount = weight * (hero ? 0.45 : 0.29);
       const axis = midpoint
         .set(-sin(p.yaw), 0, cos(p.yaw))
         .applyQuaternion(upperQ.copy(r.hips.quaternion).invert());
@@ -3671,7 +3803,8 @@ export function diveWings(r: Rig, p: Stance) {
     if (age !== undefined) {
       const t = age - 0.012 * s;
       const load = pulse(t, -0.39, -0.28, -0.19, -0.088);
-      const sweep = pulse(t, -0.216, -0.063, -0.016, 0.097);
+      const fold = pulse(t, -0.308, -0.186, -0.139, -0.049);
+      const sweep = pulse(t, -0.173, -0.063, -0.016, 0.097);
       const catchAir = pulse(t, -0.054, 0.049, 0.071, 0.208);
       const flick = pulse(t, -0.142, -0.023, 0.008, 0.132);
       const weight = pulse(age, -0.39, -0.27, 0.143, 0.27);
@@ -3684,17 +3817,17 @@ export function diveWings(r: Rig, p: Stance) {
       set(
         s > 0 ? r.arm : r.offArm,
         -0.61 * load + 0.62 * sweep - 0.35 * catchAir,
-        0.19 * load - 0.85 * sweep + 0.28 * catchAir,
+        0.19 * load - 0.82 * fold - 1.02 * sweep + 0.28 * catchAir,
       );
       set(
         s > 0 ? r.elbow : r.offElbow,
         0.32 * load - 0.45 * sweep + 0.36 * catchAir,
-        -0.49 * sweep + 0.13 * catchAir,
+        -1.14 * fold - 0.49 * sweep + 0.13 * catchAir,
       );
       set(
         s > 0 ? r.hand : r.offHand,
         0.65 * flick - 0.47 * catchAir,
-        -0.38 * flick,
+        -0.62 * fold - 0.38 * flick,
       );
     }
     if (collapse) {
@@ -3997,13 +4130,13 @@ function drape(r: Rig, handle: Handle) {
         node.rotateZ(-0.56 * stream + 0.68 * brake);
         node.rotateY(-0.52 * turn);
       } else if ((hero || oni) && strand === 2) {
-        const { brake, stream, turn } = delayed[oni ? level : 1];
+        const { brake, stream, turn } = delayed[oni ? min(3, level + 1) : 1];
         if (hero) {
           const toss = delayed[min(3, level + 1)].whip;
           node.rotateZ(-0.94 * toss + 0.21 * (delayed[0].turn - turn));
           node.rotateY(0.43 * toss);
         }
-        node.rotateZ(gain * (0.39 * brake - 0.16 * stream));
+        node.rotateZ(gain * ((oni ? 0.55 : 0.39) * brake - 0.16 * stream));
         node.rotateY(-gain * 0.29 * turn);
       }
       if (node.userData.wing)

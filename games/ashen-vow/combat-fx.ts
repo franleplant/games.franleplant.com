@@ -219,6 +219,9 @@ export function rearImpact(c: Gfx) {
     y: number,
     tip?: { x: number; y: number },
   ) => {
+    // The counter owns a single foreground edge at the wound. A second
+    // tip-following ribbon and debris fan would obscure its contact.
+    if (m.kind === fx.riposte) return;
     const { weight, slam, sweep } = impactWeight(m);
     const f = age / (0.24 + 0.18 * weight);
     if (f < 0 || f >= 1) return;
@@ -772,10 +775,71 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.restore();
   }
 
+  // Both arcs cross the contact origin. The nested profiles taper to
+  // common cusps and stay below the target's head and damage label.
+  function counterEdge(width: number) {
+    const path = new Path2D();
+    path.moveTo(-0.65, 0.14);
+    path.quadraticCurveTo(0, -0.14 - width, 0.65, 0.14);
+    path.quadraticCurveTo(0, -0.14, -0.65, 0.14);
+    return path;
+  }
+  const counterInk = counterEdge(0.106);
+  const counterGold = counterEdge(0.081);
+  const counterWhite = counterEdge(0.035);
+  function riposte(age: number, x: number, y: number) {
+    const f = age / 0.165;
+    if (f >= 1) return;
+    c.save();
+    c.translate(x, y);
+    c.rotate(strikeAngle(fx.riposte, false));
+    c.globalAlpha *= (1 - f * f) * (reduced ? 0.62 : 1);
+    c.save();
+    c.scale(reduced ? 0.65 : 0.76 + 0.24 * ease(f * 3), 1 - 0.54 * f);
+    c.fillStyle = "#361326";
+    c.fill(counterInk);
+    c.fillStyle = gold;
+    c.fill(counterGold);
+    c.fillStyle = "#ffffe9";
+    c.fill(counterWhite);
+    c.restore();
+    if (!reduced) {
+      // Give the sparks length on the contact frame, then detach them.
+      const travel = ease(f);
+      for (const angle of [-2.73, -1.29, -0.38, 0.54, 1.68, 2.5]) {
+        const dx = cos(angle),
+          dy = sin(angle);
+        const tip = (0.115 + 0.25 * travel) * (0.82 + 0.18 * dx);
+        const tail = tip * f;
+        filament(
+          dx * tail,
+          dy * tail,
+          dx * tip,
+          dy * tip,
+          0,
+          0.018 * (1 - f),
+          gold,
+        );
+        filament(
+          dx * tail,
+          dy * tail,
+          dx * tip,
+          dy * tip,
+          0,
+          0.008 * (1 - f),
+          "#fffde6",
+        );
+      }
+    }
+    star(0, 0, 0.098 * (1 - f), "#fffde6", 0.74);
+    c.restore();
+  }
+
   function burst(m: Mark, t: number, x: number, y: number) {
     const f = (t - m.start) / (m.target < 0 ? 0.49 : 0.31);
     if (f < 0 || f >= 1) return;
     const k = m.kind;
+    if (k === fx.riposte) return riposte(t - m.start, x, y);
     const counter = k === fx.parry || k === fx.dash;
     // Airborne targets shed sparks at the wound, never stone in midair.
     if (counter && grounded(m.before))

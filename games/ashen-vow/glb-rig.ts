@@ -114,6 +114,8 @@ function stageUniforms(enemy?: number, keeper?: number) {
   return {
     clock: { value: 0 },
     oni: { value: Number(keeper === 0) },
+    lord: { value: Number(keeper === 2) },
+    counter: { value: 0 },
     pixel: { value: 1 / 160 },
     scarfPull: { value: new Vector2() },
     keyDir: { value: new Vector3(-0.46, 0.72, 0.52).normalize() },
@@ -155,6 +157,9 @@ const vertexShader = `
   varying vec3 vViewPosition, vRest;
   #ifdef USE_SKINNING
     attribute vec4 region;
+    #ifdef FORM
+      attribute vec3 form;
+    #endif
   #endif
   #ifdef HULL
     attribute vec4 smoothNormal;
@@ -163,6 +168,7 @@ const vertexShader = `
     uniform vec3 bladeAxis, hairAxis, drapeAxis;
     varying vec3 vRegion;
     varying vec4 vBlade;
+    varying vec4 vForm;
   #endif
   void main() {
     #include <uv_vertex>
@@ -179,14 +185,27 @@ const vertexShader = `
     #include <skinning_vertex>
     vRest = (restFrame * vec4(position, 1.)).xyz;
     vec4 eye = modelViewMatrix * vec4(transformed, 1.);
+    float size = length(modelViewMatrix[1].xyz) * unitHeight;
+    float px = pixel * (isOrthographic ? 1. : -eye.z);
+    #ifdef FORM
+      mat3 pose = mat3(modelViewMatrix) * mat3(skinMatrix);
+      // Expand the actual cross section about its curved centerline in
+      // both passes. Preserve foreshortening along the blade and its taper.
+      if (region.z > 1.5) {
+        vec2 side = vec2(-pose[0].y,pose[0].x);
+        side /= max(length(side),.0001);
+        vec2 section = vec2(dot(side,pose[1].xy),dot(side,pose[2].xy));
+        float span = length(section * vec2(1.,.36)) * form.z;
+        float floorPx = 2.65 * smoothstep(0.,.014,form.z);
+        float expand = max(0.,floorPx*px/max(span,.00001)-1.);
+        eye.xy += side * dot(section,form.xy) * expand;
+      }
+    #endif
     #ifdef SCARF
       eye.xy += scarfPull * smoothstep(.12,.5,-vRest.x);
     #endif
     #ifdef HULL
-      float size = length(modelViewMatrix[1].xyz) * unitHeight;
-      // pixel is the stage's world units per pixel (at unit depth for perspective).
-      float px = pixel * (isOrthographic ? 1. : -eye.z);
-      float width = px * clamp(1.34 + .24 * outline * size / px, 1.34, 1.95);
+      float width = px * clamp(1.55 + .32 * outline * size / px, 1.55, 2.3);
       // BackSide reverses the normal. Expand along the screen tangent.
       vec3 outward = -normalize(transformedNormal);
       vec3 view = isOrthographic ? vec3(0.,0.,1.) : normalize(-eye.xyz);
@@ -196,19 +215,32 @@ const vertexShader = `
       float radius = smoothNormal.w * length(modelViewMatrix[1].xyz) / px;
       float detail = smoothstep(.55,3.6,radius);
       float profile = 1.-smoothstep(.18,.77,abs(dot(outward,view)));
-      vKey = smoothstep(-.16,.68,dot(outward,keyDir));
-      float pressure = mix(.11,1.,detail) * mix(.06,1.,profile);
-      pressure *= 1.13 - .48*vKey;
-      eye.xyz += tangent * width * pressure * region.w;
+      vKey = smoothstep(.24,.82,dot(outward,keyDir));
+      float pressure = mix(.09,1.,detail) * mix(.06,1.,profile);
+      pressure *= region.w * (1.08 - .49*vKey);
+      // The weapon's cutting edge has a subpixel curvature radius.
+      // Keep the ink independent of both that radius and sky exposure.
+      if (region.z > 1.5) {
+        vKey = 0.;
+        tangent /= max(length(tangent),.28);
+        pressure = .82;
+      }
+      eye.xyz += tangent * width * pressure;
       // Put the inverted hull behind nearby surfaces while retaining its
       // full projected width against the background.
       float recess = float(region.x < -.5 || region.z < -.5);
-      eye.xyz -= view * (max(2.5*width,size*.048) +
-        size*(.062*(1.-detail*region.w) + .047*recess));
+      // Recess the heaviest part of the contour furthest. Adjacent
+      // plates occlude it first, leaving the narrower turning edges.
+      float depth = .027 + .052*pressure + .068*(1.-detail*region.w) + .061*recess;
+      eye.xyz -= view * (region.z > 1.5 ? width : max(2.*width,size*depth));
     #else
       // Both swords are authored edge down. Track the bevel in bind
       // space and the grinding direction in the animated view frame.
       vBlade.w = -normalize(mat3(restFrame) * normal).y;
+      vForm = vec4(0.,0.,0.,1.-smoothstep(180.,420.,size/px));
+      #ifdef FORM
+        if (region.z < 1.5) vForm.xyz = pose * form / max(size,.0001);
+      #endif
       #ifdef USE_SKINNING
         vRegion = region.xyz;
         vec3 axis = region.x > .5 ? hairAxis : region.z < -.5 ? drapeAxis : bladeAxis;
@@ -240,10 +272,11 @@ const fragmentShader = `
   #else
     varying vec3 vRegion;
     varying vec4 vBlade;
+    varying vec4 vForm;
   #endif
   uniform vec3 diffuse, emissive, keyDir, sky, sun, paving, skinRim, embers;
   uniform vec3 lampA, lampB, lightA, lightB;
-  uniform float roughness, metalness, opacity, organic, porcelain, oni;
+  uniform float roughness, metalness, opacity, organic, porcelain, oni, lord, counter;
   #ifdef FLAME
     uniform float uTime;
     // Rest coordinates keep the current attached to a swinging odachi.
@@ -283,7 +316,7 @@ const fragmentShader = `
     #include <color_fragment>
     #include <alphatest_fragment>
     #ifdef HULL
-      vec3 ink = mix(vec3(.006,.003,.016),sun*vec3(.19,.086,.08),vKey);
+      vec3 ink = mix(vec3(.004,.002,.012),mix(vec3(.14,.035,.026),sun*.11,.35),vKey);
     #else
       #include <normal_fragment_begin>
       #include <normal_fragment_maps>
@@ -319,7 +352,11 @@ const fragmentShader = `
       float silk = cloth*float(vRegion.z < -.5 || (rough < .58 && base.r > base.b*2.));
       float cotton = cloth-silk;
 
-      vec3 n = normal;
+      // The painted face turns with the head. Never let the triangulated
+      // nose or a lamp redraw the shadow boundary across its markings.
+      vec3 formNormal = vForm.xyz / max(.001,length(vForm.xyz));
+      vec3 n = mix(normal,formNormal,mask);
+      float small = vForm.w;
       vec3 view = isOrthographic ? vec3(0.,0.,1.) : normalize(vViewPosition);
       vec3 halfDir = normalize(keyDir+view);
       float nh = dot(n,halfDir);
@@ -335,9 +372,9 @@ const fragmentShader = `
 
       // Four planes in linear light. Leave the midtone wide enough for
       // the front of a plate, with a narrow key across its turning edge.
-      float incidence = nl + .05*hair + .12*mask;
+      float incidence = nl + .05*hair;
       float terminator = .16;
-      float w = clamp(.52*fwidth(incidence),.012,.10)+.032*cotton+.072*skin+.105*mask;
+      float w = clamp(.52*fwidth(incidence),.012,.10)+.032*cotton+.072*skin;
       float fill = smoothstep(-.38-w,-.38+w,incidence);
       float mid = smoothstep(terminator-w,terminator+w,incidence);
       float lit = smoothstep(.66-w,.66+w,incidence);
@@ -377,20 +414,29 @@ const fragmentShader = `
       ash = mix(ash,vec3(1.,.96,.84),sheen*(.42+.29*mid));
       ink = mix(ink,ash,hair);
       float ivory = smoothstep(.28,.70,base.g);
-      vec3 glaze = base*mix(vec3(.42,.51,.79),vec3(1.03,.96,.87),.23*fill+.55*mid+.22*lit);
-      glaze += ivory*(.19*band(nh,.86)+.035*up);
+      float faceLight = band(dot(vForm.xyz,keyDir),.055);
+      vec3 glaze = base*mix(vec3(.53,.61,.84),vec3(1.14,1.07,.96),faceLight);
+      glaze += ivory*.105*band(nh,.91)*faceLight;
       ink = mix(ink,glaze,mask);
 
       // Broad sky and horizon reflections describe the plate curvature.
       float horizon = reflected.y+.19*keyDir.x*reflected.x;
       float trough = band(horizon,-.4)*(1.-band(horizon,.04));
-      float panel = stripe(horizon-.39,.185)*smoothstep(-.43,.47,nl);
-      float glint = band(nh,.995-.024*rough);
+      float panel = stripe(horizon-.39,.235)*smoothstep(-.43,.47,nl);
+      // One slanted sky band per posed plate group. At distance use the
+      // group field alone, so every bevel can't reflect its own horizon.
+      float slope = dot(vForm.xyz,normalize(vec3(.44*keyDir.x,1.,.22)));
+      float skyBand = stripe(slope-.19,.078+.037*small);
+      float group = lord*(1.-blade);
+      float reflection = mix(panel,skyBand,group*(.79+.21*small));
+      float resolve = 1.-small*smoothstep(.13,.66,length(fwidth(n)));
+      float glint = band(nh,.994-.014*rough)*resolve;
       float shoulder = band(nh,.92-.08*rough);
-      ink *= 1.-lacquer*.54*trough;
-      ink += lacquer*mix(cool,vec3(1.,.9,.72),.31)*.32*panel;
-      ink += gold*(vec3(1.,.49,.078)*(.23*shoulder+.24*rim+.29*panel)
-        + vec3(1.,.91,.48)*(glint+.63*stripe(horizon+.51,.058)+.43*rim));
+      ink *= 1.-lacquer*.48*mix(trough,1.-reflection,group);
+      ink += lacquer*mix(cool,vec3(1.,.9,.72),.23)*.31*reflection;
+      float gilt = max(glint,.71*reflection*band(nh,.83));
+      ink += gold*(vec3(1.,.49,.078)*(.17*shoulder+.19*reflection)
+        + vec3(1.,.91,.48)*gilt);
       float streak = stripe(vRegion.y-.56-.13*grain,.085)*blade;
       // Keep a narrow white edge even when the ground bevel takes up
       // a third of the face of the cleaver.
@@ -398,21 +444,33 @@ const fragmentShader = `
       float razor = bevel*(1.-band(vRegion.y,.12))*blade;
       ink += steel*vec3(.66,.84,1.)*(.71*streak+.12*shoulder+.61*glint+
         .33*panel+.28*bevel*blade+.99*razor+.3*rim+.07*blade);
+      // Integrate the two polished rails over the pixel footprint. Leave
+      // a blue temper line between them, even on the sunlit side.
+      float spine = stripe(vRegion.y-.87,.105+.045*small);
+      float edgeSheen = stripe(vRegion.y-.115,.13+.04*small);
+      vec3 katana = vec3(.085,.19,.32) + .12*cool*mid;
+      katana += vec3(.85,1.,1.2)*spine + vec3(1.24,1.19,1.05)*edgeSheen;
+      katana += .34*streak*vec3(.8,.94,1.);
+      ink = mix(ink,katana,step(1.5,vRegion.z));
 
       // Trace only the sunward silhouette, including on mirrored actors.
       float edge = smoothstep(.12,.74,nl)*(1.-band(nv,.39));
-      ink += edge*amber*(.55*skin+.43*hair+.75*hard+.21*mask*ivory+.44*cloth);
-      ink += rim*(.16*cool*smoothstep(.21,.82,-nl)*(cloth+hard+hair)
+      float hardRim = hard*(.38+.62*resolve)*(1.-.66*lacquer*group-.55*blade);
+      ink += edge*amber*(.55*skin+.43*hair+.68*hardRim+.08*mask*ivory+.44*cloth);
+      ink += rim*(.16*cool*smoothstep(.21,.82,-nl)*(cloth+hardRim+hair)
         + .46*skin*skinRim + bloodRim*vec3(.85,.018,.036));
       vec3 spill = lamp(lampA,lightA,n)+lamp(lampB,lightB,n);
-      ink += spill*(hard+.54*skin+.34*cloth+.49*hair+.26*mask*ivory);
+      ink += spill*(hard-.45*lacquer*group+.54*skin+.34*cloth+.49*hair+.14*mask*ivory);
       ink += totalEmissiveRadiance;
       #ifdef FLAME
         // The eyes share this emissive draw with the weapon.
-        if (blade > .5) ink = flame(vRest.xy,base);
+        if (blade > .5) ink = flame(vRest.xy,base)*(1.-.74*counter);
       #endif
       ink = mix(ink,vec3(.17,.67,1.),frost*(.14+.52*rim));
-      ink = mix(ink,vec3(1.,.86,.69),flash*(.17+.67*rim));
+      // Let the gold lamp define contact. Keep dark lacquer between the
+      // lit planes instead of bleaching the entire body on a riposte.
+      float hit = mix(.17+.67*rim,.018+.23*rim,counter);
+      ink = mix(ink,vec3(1.,.86,.69),flash*hit);
     #endif
     if (split > 0. || dissolve > 0.) {
       vec2 p = vRest.xy - vec2(0.,.48);
@@ -457,6 +515,7 @@ function cel(
     name: outline ? "Ink" : source.name,
     defines: {
       ...(outline ? { HULL: 1 } : {}),
+      ...(mesh.geometry.hasAttribute("form") ? { FORM: 1 } : {}),
       ...(flame && !outline ? { FLAME: 1 } : {}),
       ...(/scarf|streamer/i.test(title) ? { SCARF: 1 } : {}),
     },
@@ -512,19 +571,27 @@ function cel(
 // The same paint and roughness occur on both the mane and costume.
 // Tag the dominant joint once on the shared geometry. W controls ink
 // pressure on densely layered details independently of their finish.
-function markRegions(mesh: SkinnedMesh, hasBlade: boolean) {
+function markRegions(mesh: SkinnedMesh, key?: string) {
   const { geometry, skeleton } = mesh;
   if (geometry.hasAttribute("region")) return;
+  const hero = key === "hero";
+  const lord = key === "lord";
+  const hasBlade = hero || lord || key === "imp" || key === "ogre";
   const regions = skeleton.bones.map(({ name }) => {
     const hand = /hand|grip|thumb|free/i.test(name);
     const head = name === "head";
     const drape = /^(scarf|train)/.test(name);
     const blade = hasBlade && (name === "weapon" || name === "tip");
+    let pressure = 1;
+    if (hand) pressure = 0.16;
+    else if (head) pressure = hero ? 0.44 : 0.62;
+    else if (blade) pressure = 0.48;
+    else if (drape) pressure = 0.52;
     return [
       head ? -1 : Number(name === "hair"),
       hand ? -1 : 0,
       drape ? -1 : Number(blade),
-      hand ? 0.18 : head ? 0.68 : blade ? 0.48 : drape ? 0.76 : 1,
+      pressure,
     ];
   });
   const indices = geometry.getAttribute("skinIndex");
@@ -533,38 +600,81 @@ function markRegions(mesh: SkinnedMesh, hasBlade: boolean) {
   const position = geometry.getAttribute("position");
   const point = new Vector3();
   const mane = new Box3();
+  const form = hero || lord ? new Float32Array(indices.count * 3) : undefined;
+  const joints = lord ? new Uint16Array(indices.count) : undefined;
+  const plates = lord ? skeleton.bones.map(() => new Box3()) : [];
   // Blade cross sections share X in the bind mesh. Normalize the width
   // independently at each station so a glint follows the curved spine
   // and tapers to the point, even on the broad cleaver.
-  const sections = new Map<number, { low: number; high: number }>();
+  const sections = new Map<number, Box3>();
   const station = (i: number) => Math.round(position.getX(i) * 1000);
   for (let i = 0; i < indices.count; i++) {
     let joint = 0;
     for (let j = 1; j < 4; j++)
       if (weights.getComponent(i, j) > weights.getComponent(i, joint))
         joint = j;
-    data.set(regions[indices.getComponent(i, joint)], i * 4);
+    const bone = indices.getComponent(i, joint);
+    data.set(regions[bone], i * 4);
+    point.fromBufferAttribute(position, i);
+    if (joints) {
+      joints[i] = bone;
+      plates[bone].expandByPoint(point);
+    } else if (form && data[i * 4] === -1) {
+      // An ellipsoid centered under the brow gives all the disconnected
+      // bits of the muzzle, cheeks and painted markings one light field.
+      form.set(
+        [(point.x - 0.018) / 0.079, (point.y - 0.9) / 0.078, point.z / 0.067],
+        i * 3,
+      );
+    }
     if (data[i * 4 + 2] === 1) {
-      const key = station(i);
-      const y = position.getY(i);
-      const span = sections.get(key);
-      if (span) {
-        span.low = Math.min(span.low, y);
-        span.high = Math.max(span.high, y);
-      } else sections.set(key, { low: y, high: y });
+      const x = station(i);
+      let span = sections.get(x);
+      if (!span) {
+        span = new Box3();
+        sections.set(x, span);
+      }
+      span.expandByPoint(point);
     }
     if (data[i * 4] === 1) {
-      mane.expandByPoint(
-        point.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld),
-      );
+      mane.expandByPoint(point.applyMatrix4(mesh.matrixWorld));
+    }
+  }
+  if (joints && form) {
+    // Use one coordinate system per articulated mass. Rivets, lames
+    // and overlapping plates inherit the same continuous reflection.
+    const frames = plates.map((box) => ({
+      center: box.getCenter(new Vector3()),
+      size: box.getSize(new Vector3()).clampScalar(0.025, Infinity),
+    }));
+    for (let i = 0; i < joints.length; i++) {
+      const { center, size } = frames[joints[i]];
+      point
+        .fromBufferAttribute(position, i)
+        .sub(center)
+        .divide(size)
+        .toArray(form, i * 3);
     }
   }
   if (sections.size) {
     for (let i = 0; i < indices.count; i++) {
       if (data[i * 4 + 2] !== 1) continue;
-      const { low, high } = sections.get(station(i))!;
+      const x = station(i);
+      const span = sections.get(x)!;
+      const low = span.min.y,
+        high = span.max.y;
       data[i * 4 + 1] =
         high > low ? (position.getY(i) - low) / (high - low) : 0;
+      // The hero's collar ends at x=.066 in bind space. Leave its gold
+      // and the wrapped hilt at their authored width.
+      if (hero && form && x > 66) {
+        data[i * 4 + 2] = 2;
+        span.getCenter(point);
+        form.set(
+          [position.getY(i) - point.y, position.getZ(i) - point.z, high - low],
+          i * 3,
+        );
+      }
     }
   }
   // Cache a common root-to-tip coordinate across disconnected hair islands.
@@ -583,6 +693,7 @@ function markRegions(mesh: SkinnedMesh, hasBlade: boolean) {
     }
   }
   geometry.setAttribute("region", new Float32BufferAttribute(data, 4));
+  if (form) geometry.setAttribute("form", new Float32BufferAttribute(form, 3));
 }
 
 // Weld coincident normals across UV islands and hard shading edges only
@@ -710,18 +821,12 @@ export async function loadGlbRig(
       const inverse = mesh.matrixWorld.clone().invert();
       const bladeAxis = blade.clone().transformDirection(inverse);
       const drapeAxis = drape.clone().transformDirection(inverse);
+      if (mesh instanceof SkinnedMesh)
+        markRegions(mesh, opts.hero ? "hero" : key);
       const surface = materials(mesh, (source) =>
         cel(source, mesh, state, bladeAxis, drapeAxis),
       );
       if (mesh instanceof SkinnedMesh) {
-        markRegions(
-          mesh,
-          opts.hero ||
-            key === "hero" ||
-            key === "lord" ||
-            key === "imp" ||
-            key === "ogre",
-        );
         mesh.frustumCulled = false;
         if (width > 0) {
           smoothNormals(mesh.geometry);
@@ -758,9 +863,10 @@ export function createGlbActor(
   const bones = mapBones(visual);
   const root = previous?.rig.root ?? new Group();
   Object.assign(root.userData, visual.userData);
-  const state =
-    previous?.shader.uniforms ??
-    stageUniforms(root.userData.enemy, root.userData.keeper);
+  const state = {
+    ...stageUniforms(root.userData.enemy, root.userData.keeper),
+    ...previous?.shader.uniforms,
+  };
   let shader: ShaderMaterial | undefined;
   visual.traverse((node) => {
     if (!(node instanceof Mesh)) return;

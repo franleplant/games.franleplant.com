@@ -146,6 +146,16 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const lamps: Lamp[] = [];
   const impact = rearImpact(c);
   const atmosphere = combatAtmosphere(c);
+  // A short value dip behind the clash leaves the models and HUD untouched.
+  const shadeBrush = document.createElement("canvas");
+  shadeBrush.width = shadeBrush.height = 96;
+  const ground = shadeBrush.getContext("2d")!;
+  const vignette = ground.createRadialGradient(48, 48, 0, 48, 48, 48);
+  vignette.addColorStop(0, "#160f2b");
+  vignette.addColorStop(0.45, "#160f2ba8");
+  vignette.addColorStop(1, "#160f2b00");
+  ground.fillStyle = vignette;
+  ground.fillRect(0, 0, 96, 96);
   const contacts: ShaderMaterial[] = [];
   // The moon is already baked into the back layer at this point. Refract
   // nearby scenery through its dark center, feathering to zero before the
@@ -196,6 +206,18 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     c.restore();
   }
   let frame: OverlayFrame | undefined;
+  let counter: Mark | undefined;
+  let counterLamp: Lamp | undefined;
+  let sweepGain = 1;
+  let counterStrength = 0;
+  function trailOpacity(m: Mark) {
+    return counter &&
+      m.id === counter.id &&
+      m.tick <= counter.tick &&
+      impactWeight(m).sweep
+      ? sweepGain
+      : 1;
+  }
   function add(
     x: number,
     y: number,
@@ -203,7 +225,10 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     power: number,
     radius: number,
   ) {
-    if (power > 0.025) lamps.push({ x, y, rgb, power, radius });
+    if (power <= 0.025) return;
+    const lamp = { x, y, rgb, power, radius };
+    lamps.push(lamp);
+    return lamp;
   }
   let heroX: number | undefined,
     area = 0,
@@ -214,6 +239,22 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const color = new Vector3();
   function gather(f: OverlayFrame | undefined, tip: Point | undefined) {
     frame = f;
+    counterLamp = undefined;
+    // A dodge and its automatic return share a tick. Fade the spent
+    // odachi at launch, before the travelling cut reaches the chest.
+    counter = f?.marks.findLast(
+      (m) =>
+        m.kind === fx.riposte &&
+        Math.abs(m.target) === 6 &&
+        f.t >= (m.flight ?? m.start) &&
+        f.t - m.start < 0.42,
+    );
+    sweepGain =
+      counter && f
+        ? 0.32 * (1 - ease((f.t - (counter.flight ?? counter.start)) / 0.055))
+        : 1;
+    counterStrength =
+      counter && f ? 1 - ease((f.t - counter.start - 0.055) / 0.17) : 0;
     lamps.length = 0;
     contacts.length = 0;
     area = f ? (f.s.stage - 1) % lanterns.length : 0;
@@ -275,7 +316,14 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       if (e.kind === 2) add(p.x + 0.2, p.y - 0.47, fire, 0.35, 0.84);
       if (e.kind === 6) {
         const hue = guardian[s.bossId];
-        add(p.x + 0.13, p.y - p.size * 0.86, hue, e.open ? 0.19 : 0.41, 1.27);
+        const gain = counter?.id === e.id ? 1 - 0.6 * counterStrength : 1;
+        add(
+          p.x + 0.13,
+          p.y - p.size * 0.86,
+          hue,
+          gain * (e.open ? 0.19 : 0.41),
+          1.27,
+        );
       }
       if (!e.tell || e.slot) continue;
       const left = e.tell - f.fraction;
@@ -311,7 +359,27 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       )
         continue;
       if (!m.target && m.kind !== fx.hit && m.kind !== fx.evade) continue;
+      // Replace stacked gold, red bounce and damage lights with one
+      // tight, fast pulse. Keep the longer boss defeat lighting.
+      if (m.kind === fx.riposte && !ending) {
+        const lamp = add(
+          m.x * ratio,
+          m.y,
+          gold,
+          1.12 * (1 - ease(age / 0.145)),
+          0.64,
+        );
+        if (m === counter) counterLamp = lamp;
+        continue;
+      }
+      if (
+        m.kind === fx.break &&
+        counter?.id === m.id &&
+        counter.tick === m.tick
+      )
+        continue;
       const incoming = m.kind === fx.hit || m.kind === fx.evade;
+      const gain = trailOpacity(m);
       const power = ending
         ? 1.63 * clamp(1.52 - age * 1.87)
         : (1 - ease(age / 0.285)) *
@@ -324,7 +392,8 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         age < 0.15 &&
         (!incoming || (m.kind === fx.hit && m.damage))
       ) {
-        const pulse = (1 - age / 0.15) ** 2 * weight * (reduced ? 0.45 : 1);
+        const pulse =
+          gain * (1 - age / 0.15) ** 2 * weight * (reduced ? 0.45 : 1);
         const x = incoming ? (slam ? (m.slam?.x ?? 0.19) : 0.13) : m.x * ratio;
         const y = slam ? -0.06 : incoming ? -0.53 : m.y;
         add(
@@ -342,7 +411,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         incoming ? 0 : m.x * ratio,
         incoming ? -0.54 : m.y,
         m.cause === fx.fury && age < 0.067 ? katana : hue,
-        power * (incoming || ending ? 1 : 1.24),
+        gain * power * (incoming || ending ? 1 : 1.24),
         ending ? 2.18 : 1.14,
       );
     }
@@ -365,7 +434,25 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     if (rig && rig.root.userData.enemy !== 3) {
       contacts.push(shader);
       if (rig.root.userData.keeper === 2) {
-        odachiLight(rig, u.clock.value, 1 - u.dissolve.value);
+        u.counter.value = counterStrength;
+        // At full extension the Lord's chest is well ahead of his root.
+        // Refine the scene's live chest estimate after pose sync, so the
+        // returning projectile, spark and light all hit the same plate.
+        if (frame && counter?.target === 6 && time - counter.start <= 0.21) {
+          rig.torso.getWorldPosition(point);
+          if (rig.neck) point.lerp(rig.neck.getWorldPosition(hilt), 0.5);
+          counter.x = point.x / frame.ratio;
+          counter.y = point.z * pitch - point.y * rise;
+          if (counterLamp) {
+            counterLamp.x = point.x;
+            counterLamp.y = counter.y;
+          }
+        }
+        odachiLight(
+          rig,
+          u.clock.value,
+          (1 - u.dissolve.value) * (1 - 0.76 * counterStrength),
+        );
       }
     }
     const { direction, fill, key, stones } = sunlight[area];
@@ -541,6 +628,19 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     c.save();
     if (frame) {
       const { hero, actors, marks, ratio, t } = frame;
+      if (counter && !reduced) {
+        const age = t - counter.start;
+        if (age >= 0 && age < 0.115) {
+          c.globalAlpha = 0.26 * (1 - age / 0.115) ** 2;
+          c.drawImage(
+            shadeBrush,
+            counter.x * ratio - 0.96,
+            counter.y - 0.74,
+            1.92,
+            1.48,
+          );
+        }
+      }
       anchor(hero.x, hero.y, 0, 1, 0.41);
       for (const { p, e } of actors) {
         const heavy = e.kind === 6 || e.kind === 4;
@@ -568,6 +668,8 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           const age = t - m.start;
           if (age < 0 || age > 0.42 || !m.target) continue;
           const incoming = m.kind === fx.hit || m.kind === fx.evade;
+          c.globalAlpha = trailOpacity(m);
+          if (!c.globalAlpha) continue;
           impact(
             m,
             age,

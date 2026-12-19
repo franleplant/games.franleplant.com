@@ -219,6 +219,11 @@ export function modelStage(
     frame = 0,
     time = 0;
   const shadow = roadShadow(c);
+  // Enlarge only the two rigs. Keep the road, warning markers and the
+  // full horizontal reaction distance in the original camera units.
+  let duelScale = 1,
+    duelWeight = 0,
+    isolated = false;
   let direction = 1;
   function begin(
     width: number,
@@ -231,6 +236,11 @@ export function modelStage(
   ) {
     direction = -sunSide(area);
     frame++;
+    const dt = clamp((t - time) / 0.19);
+    duelWeight = reduced
+      ? Number(isolated)
+      : clamp(duelWeight + (isolated ? dt : -dt));
+    duelScale = 1 + 0.12 * duelWeight ** 2 * (3 - 2 * duelWeight);
     time = t;
     active.length = 0;
     enemyTrails.length = 0;
@@ -610,7 +620,7 @@ export function modelStage(
       );
     }
   }
-  function hero(f: HeroFrame, size = 1, menu = false) {
+  function hero(f: HeroFrame, size = duelScale, menu = false) {
     plantFeet(f);
     const m = acquire(0, 0, -1);
     // The simulation reports the next windup in four whole ticks.
@@ -896,6 +906,12 @@ export function modelStage(
     }
   }
   function foe(motion: MonsterFrame) {
+    // Pass the displayed height into the stride and floor constraints too.
+    if (motion.e.kind === 6 && duelScale !== 1)
+      motion = {
+        ...motion,
+        p: { ...motion.p, size: motion.p.size * duelScale },
+      };
     const { e, p, time: clock, bossId, wound, locked } = motion;
     const m = acquire(e.kind, bossId, e.id);
     // Wounds are scheduled ahead of their visual contact. Match by
@@ -1068,7 +1084,8 @@ export function modelStage(
     m.fall = start;
     const { p, x, y, flash, dissolve } = impact;
     if (dissolve >= 1) return;
-    place(m, p, x, y, -0.29, pose.size, true, time, flash * 0.88, dissolve);
+    const size = mark.target === -6 ? pose.size * duelScale : pose.size;
+    place(m, p, x, y, -0.29, size, true, time, flash * 0.88, dissolve);
     const u = m.shader.uniforms;
     const rgb = impactHue(mark);
     u.embers.value.set(
@@ -1111,7 +1128,7 @@ export function modelStage(
       rig,
       x,
       y,
-      pose.size,
+      size,
       pose.sprite === 2 || pose.sprite === 4,
       pose.depth ?? 0,
       dissolve,
@@ -1352,6 +1369,17 @@ export function modelStage(
     c.restore();
   }
   function flush(overlay?: OverlayFrame, flame?: Point) {
+    // The complete roster arrives after posing. Set the next frame's
+    // scale here so hero, keeper and trail samples always agree.
+    const enemies = overlay?.s.enemies;
+    isolated =
+      !!enemies &&
+      (enemies.length === 1
+        ? enemies[0].kind === 6
+        : !enemies.length &&
+          overlay.marks.some(
+            (m) => m.target === -6 && m.pose && time - m.start < 0.92,
+          ));
     cloth.flush(time);
     marks = overlay?.marks ?? [];
     spirit(overlay);
@@ -1397,34 +1425,24 @@ export function modelStage(
     size: number,
     foeSize: number,
     t: number,
-    batHeight: number,
-    batSize: number,
+    _batHeight: number,
+    _batSize: number,
   ) {
-    const x = width * 0.273;
+    // Give the flaming point room past the lead boot on square and
+    // portrait screens. Keep the wide composition on landscape.
+    const narrow = clamp((1.64 - width / height) / 0.54);
+    const x = width * (0.273 - 0.031 * narrow);
     begin(width, height, x, floor, size, t);
     c.save();
     c.translate(x, floor);
     c.scale(size, size);
     hero(idle, 1.04, true);
-    const king = acquire(6, 2, -2),
-      bat = acquire(3, 0, -3);
+    const king = acquire(6, 2, -2);
     const clock = reduced ? 0 : t;
     const lord = lordStance(clock);
-    const kx = (0.759 * width - x) / size;
+    const kx = ((0.759 + 0.023 * narrow) * width - x) / size;
     place(king, lord, kx, 0, -0.14, foeSize / size, true, clock);
     footing(king.rig, kx, 0, foeSize / size, false, 0);
-    // Keep the full wing span in the negative space between the fighters.
-    const narrow = clamp((1.76 - width / height) / 0.44);
-    const bx = (width * (0.486 + 0.083 * narrow) - x) / size;
-    const span = (batSize / size) * (1 - 0.26 * narrow);
-    // Where the blades cross, pass above the flames. The scene already
-    // raises the bat on portrait screens to clear both weapons.
-    const by = -batHeight / size - (width >= height ? 0.37 * narrow : 0);
-    const flight = heroStance(idle, clock);
-    flight.yaw = -1.06;
-    place(bat, flight, bx, by, -0.22, span, true, clock);
-    creature(bat.rig, 3, 0, clock, 0, false, 0);
-    footing(bat.rig, bx, by, span, true, 0);
     const tip = socket(king.rig.tip),
       hilt = socket(king.rig.hand);
     flush(undefined, {
@@ -1434,6 +1452,9 @@ export function modelStage(
     c.restore();
   }
   function clear() {
+    duelScale = 1;
+    duelWeight = 0;
+    isolated = false;
     drawing = false;
     marks = [];
     pack.length = 0;

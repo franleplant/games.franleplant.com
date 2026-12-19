@@ -59,20 +59,20 @@ export function readyGuard(time: number, menu: boolean) {
   const breath = sin(beat);
   const follow = sin(beat - 0.64);
   return {
-    right: -0.178,
-    left: 0.166,
-    shift: 0.014 + 0.021 * sway,
-    crouch: (menu ? 0.048 : 0.074) - 0.006 * breath + 0.008 * sway,
-    yaw: menu ? -0.56 : -0.4,
-    pelvis: -0.17 - 0.045 * sway,
-    twist: 0.175 + 0.063 * sway + 0.037 * follow,
-    bank: -0.097 + 0.026 * breath,
-    lean: (menu ? 0.15 : 0.22) - 0.029 * breath + 0.025 * sway,
-    look: 0.012 - 0.017 * breath,
+    right: -0.214,
+    left: 0.235,
+    shift: 0.046 + 0.019 * sway,
+    crouch: (menu ? 0.103 : 0.133) - 0.008 * breath + 0.009 * sway,
+    yaw: menu ? -0.53 : -0.4,
+    pelvis: -0.31 - 0.053 * sway,
+    twist: 0.435 + 0.077 * sway + 0.033 * follow,
+    bank: 0.083 + 0.023 * breath,
+    lean: (menu ? 0.47 : 0.52) - 0.026 * breath + 0.032 * sway,
+    look: 0.085 - 0.014 * breath,
     arm: (menu ? 0.95 : 0.78) + 0.026 * follow,
     elbow: 0.85 - 0.018 * breath,
-    blade: (menu ? 0.46 : 0.51) + 0.018 * follow,
-    sweep: menu ? 0.22 : 0.15,
+    blade: (menu ? 0.47 : 0.39) + 0.018 * follow,
+    sweep: menu ? 0.12 : 0.07,
     spread: 0.13,
     off: 0.18 + 0.016 * follow,
     bend: 1.25 - 0.022 * breath,
@@ -294,6 +294,18 @@ export function swordPhase(age: number, fury = false, spin = false) {
   if (t < 0.15) return mix(0.532, 0.64, (t - carry) / (0.15 - carry));
   if (t < 0.19) return mix(0.64, 0.67, (t - 0.15) / 0.04);
   return 0.67 + 0.33 * smooth((t - 0.19) / 0.147);
+}
+
+// The next tell spans four ticks. Spend its first third braking the old
+// cut, even when haste shortens the time between contacts. Hold the low
+// or high finish until then, and let an unanswered cut unwind on its own.
+export function cutLink(age: number, windup: number) {
+  const finish = smooth((age - releaseHold) / 0.065);
+  return {
+    hold: finish * (windup ? 1 : 1 - smooth((age - 0.34) / 0.145)),
+    release: finish * smooth(windup / 0.32),
+    load: clamp((windup - 0.32) / 0.68),
+  };
 }
 
 // The dash clip extends its arm at launch, brakes at the far edge and

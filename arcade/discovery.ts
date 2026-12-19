@@ -29,13 +29,13 @@ function videoGame(game: Game) {
     applicationCategory: "GameApplication",
     inLanguage: game.lang ?? "en",
     isAccessibleForFree: true,
-    playMode: game.onlineDuel || game.onlineCoop
+    playMode: game.onlineDuel || game.onlineCoop || game.onlineArena
       ? ["https://schema.org/SinglePlayer", "https://schema.org/MultiPlayer"]
       : "https://schema.org/SinglePlayer",
     numberOfPlayers: {
       "@type": "QuantitativeValue",
       minValue: 1,
-      maxValue: game.onlineDuel || game.onlineCoop ? 2 : 1,
+      maxValue: game.onlineArena ? 4 : game.onlineDuel || game.onlineCoop ? 2 : 1,
     },
     gameTip: { "@type": "CreativeWork", url: gameUrl("guides") + "#" + game.slug },
     potentialAction: { "@type": "PlayAction", target: url },

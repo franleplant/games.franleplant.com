@@ -36,6 +36,34 @@
       }
     },
     {
+      "slug": "fusefall",
+      "name": "Fusefall",
+      "genre": "3D bomb arena",
+      "description": "Outrun chain reactions in a crumbling sky garden. Blast through crates, collect charms and win two rounds against bots or friends.",
+      "language": "en",
+      "url": "https://games.franleplant.com/fusefall/",
+      "guide": "https://games.franleplant.com/guides/#fusefall",
+      "markdown": "https://games.franleplant.com/fusefall/index.md",
+      "image": "https://games.franleplant.com/fusefall/cover.jpg",
+      "players": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "modes": [
+        "solo-with-cpu",
+        "online-arena"
+      ],
+      "requiresWebGL2": true,
+      "start": "Choose Play solo, pick a spirit and press Start match. For 2–4 players, choose Play online, create a room and share its link. Everyone selects Ready. Bots fill open seats.",
+      "controls": {
+        "keyboard": "Move with WASD or arrows. Space plants a bomb and Shift dashes two tiles. P pauses solo play, M toggles sound and F toggles fullscreen.",
+        "pointerAndTouch": "Drag to move or use the stick. Tap Bomb to plant a bomb and Dash to burst forward. Right-click also plants a bomb."
+      },
+      "tip": "Plant a bomb beside a crate and turn a corner before the 2.4-second fuse burns out. Stone blocks the blast. Red tiles fall away after a warning, so head for the center."
+    },
+    {
       "slug": "ashen-vow",
       "name": "Ashen Vow",
       "genre": "Side-scrolling action RPG",

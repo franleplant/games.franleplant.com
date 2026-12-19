@@ -2,7 +2,11 @@
 
 [**Play today's Lotus Leap puzzle**](https://games.franleplant.com/daily/?utm_source=github) · Sink every lily pad and reach the flower last. The pond changes at midnight UTC. [Follow the daily feed](https://games.franleplant.com/daily/feed.xml) or try the [24 campaign levels](https://games.franleplant.com/lotus-leap/?utm_source=github).
 
-[Play in the arcade](https://games.franleplant.com/). All games run in the browser with keyboard, pointer and touch controls. Stormline and Bump Bay use separate Cloudflare Workers for multiplayer rooms. No player accounts are needed.
+[Play in the arcade](https://games.franleplant.com/). All games run in the browser with keyboard, pointer and touch controls. Fusefall, Stormline and Bump Bay use separate Cloudflare Workers for multiplayer rooms. No player accounts are needed.
+
+## Fusefall
+
+[Play Fusefall](https://games.franleplant.com/fusefall/) · [Jugar en español](https://games.franleplant.com/fusefall/?lang=es). Dash around corners, set off chain reactions and survive a collapsing sky garden. Win two rounds to take the crown. Play against bots at three difficulties or invite up to three friends. [Controls, the Rust/WebAssembly engine and room deployment](games/fusefall/README.md).
 
 ## Ashen Vow
 
@@ -64,6 +68,7 @@ Redline Meridian’s conversations and radio calls and The Velvet Hour’s heist
 
 | Game | Touch and pointer | Keyboard |
 | --- | --- | --- |
+| Fusefall | Drag to steer. Tap Bomb or right-click to plant a bomb. Tap Dash to burst forward. | WASD or arrows move. Space plants a bomb, Shift dashes, P opens the match menu and M toggles sound. |
 | Ashen Vow | Tap a skill or, at full charge, one signature. Tap Upgrade to choose a perk. Spend Mastery points in the Skill tree. | 1–4 cast core skills and 5–7 spend shared charge on a signature. U opens upgrades, 1–3 select a perk, P or Escape pauses and M toggles sound. |
 | Riftwing | Drag to steer. Tap Roll to dodge or Pulse to counter. Tap a refit to install it. | WASD or arrows steer, Shift rolls, Space triggers Pulse, 1–3 pick a refit, P pauses and M toggles sound. |
 | Chain of Thought | Tap Parry on gold, then tap the enemy three times for a finisher. Swipe across enemies and release to chain cuts. Tap Dash or empty ground to evade. Tap Burst or right-click to clear fire and violet replays. Dash on white to reverse red replays. | Move with WASD or arrows. Press F to parry. Tap Space to combo or hold to mark targets and release to cut. Shift dashes, E triggers Burst, P or Escape pauses and M toggles sound. |
@@ -128,7 +133,7 @@ The daily challenge, story campaigns and featured row are set in `arcade/catalog
 
 ## Deployment
 
-Push to `main` on GitHub. Deploy any changed room Workers first using the instructions for [Stormline](games/stormline/README.md#deployment) or [Bump Bay](games/bump-bay/README.md#production). Run `npx wrangler@4 deploy` from the project root with the Cloudflare account that manages franleplant.com. The Worker publishes `site/` and handles play counts at `/count/*`. The first deployment uses [Wrangler's automatic provisioning](https://developers.cloudflare.com/workers/wrangler/configuration/#automatic-provisioning) to create the COUNTS D1 database. Keep the resulting binding ID in `wrangler.jsonc` for subsequent releases. The first event initializes the table.
+Push to `main` on GitHub. Deploy any changed room Workers first using the instructions for [Fusefall](games/fusefall/README.md#deployment), [Stormline](games/stormline/README.md#deployment) or [Bump Bay](games/bump-bay/README.md#production). Run `npx wrangler@4 deploy` from the project root with the Cloudflare account that manages franleplant.com. The Worker publishes `site/` and handles play counts at `/count/*`. The first deployment uses [Wrangler's automatic provisioning](https://developers.cloudflare.com/workers/wrangler/configuration/#automatic-provisioning) to create the COUNTS D1 database. Keep the resulting binding ID in `wrangler.jsonc` for subsequent releases. The first event initializes the table.
 
 The public sitemap lives at [sitemap.xml](https://games.franleplant.com/sitemap.xml). Run `node indexnow.ts prepare` before deploying from a fresh checkout to create the local verification file. After deploying, run `node indexnow.ts submit` to notify IndexNow of changed pages. The verification file is served publicly for ownership checks and excluded from Git.
 

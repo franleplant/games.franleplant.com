@@ -103,8 +103,8 @@ function halo(shoulder: string, road: string) {
   c.fillStyle = depth;
   c.fillRect(0, 0, 96, 96);
   const falloff = c.createRadialGradient(48, 48, 0, 48, 48, 48);
-  falloff.addColorStop(0.36, "#000");
-  falloff.addColorStop(0.65, "#0009");
+  falloff.addColorStop(0.45, "#000");
+  falloff.addColorStop(0.69, "#0009");
   falloff.addColorStop(0.87, "#0002");
   falloff.addColorStop(1, "#0000");
   c.globalCompositeOperation = "destination-in";
@@ -117,8 +117,8 @@ export function combatAtmosphere(c: CanvasRenderingContext2D) {
   const amber = halo("#695e73", "#b38b6e");
   const blue = halo("#5b6781", "#8793ad");
   const snow = halo("#405478", "#80a3c5");
-  // Composite the pack once at low resolution. Even fully overlapping
-  // silhouettes can only pull the painting 23% toward the mist color.
+  // Lay a thin bank across the lane to quiet fine branches between actors.
+  // The denser pockets share its buffer so clustered enemies can't stack fog.
   const layer = document.createElement("canvas");
   layer.width = 320;
   layer.height = 144;
@@ -136,15 +136,23 @@ export function combatAtmosphere(c: CanvasRenderingContext2D) {
     mist.resetTransform();
     mist.clearRect(0, 0, layer.width, layer.height);
     mist.setTransform(sx, 0, 0, sy, -left * sx, -top * sy);
+    const bank = mist.createLinearGradient(0, -1.47, 0, -0.03);
+    const dye = snowStage(area) ? "#52698a" : warm ? "#977882" : "#7583a2";
+    bank.addColorStop(0, dye + "00");
+    bank.addColorStop(0.39, dye + "44");
+    bank.addColorStop(0.67, dye + "36");
+    bank.addColorStop(1, dye + "00");
+    mist.fillStyle = bank;
+    mist.fillRect(left, -1.47, width, 1.44);
     function behind(x: number, y: number, size: number, bat = false) {
-      const w = size * (bat ? 1.06 : 0.68);
-      const h = size * (bat ? 0.62 : 0.83);
-      mist.drawImage(brush, x - w, y - size * 0.56 - h, 2 * w, 2 * h);
+      const w = size * (bat ? 1.06 : 0.81);
+      const h = size * (bat ? 0.62 : 0.84);
+      mist.drawImage(brush, x - w, y - size * 0.63 - h, 2 * w, 2 * h);
     }
     for (const { e, p } of frame.actors) behind(p.x, p.y, p.size, e.kind === 3);
     behind(frame.hero.x, frame.hero.y, 1);
     c.save();
-    c.globalAlpha *= 0.23;
+    c.globalAlpha *= 0.29;
     c.drawImage(layer, left, top, width, height);
     c.restore();
   };

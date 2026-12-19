@@ -292,6 +292,10 @@ export function modelStage(
     duelWeight = 0,
     isolated = false;
   let direction = 1;
+  // Keep the same road-space origin and reach markers through the KO.
+  function keeperScale(id: number) {
+    return duelScale * (id === 0 ? 1.11 : 1);
+  }
   function begin(
     width: number,
     height: number,
@@ -1110,10 +1114,10 @@ export function modelStage(
   }
   function foe(motion: MonsterFrame) {
     // Pass the displayed height into the stride and floor constraints too.
-    if (motion.e.kind === 6 && duelScale !== 1)
+    if (motion.e.kind === 6)
       motion = {
         ...motion,
-        p: { ...motion.p, size: motion.p.size * duelScale },
+        p: { ...motion.p, size: motion.p.size * keeperScale(motion.bossId) },
       };
     const { e, p, time: clock, bossId, wound, locked } = motion;
     const m = acquire(e.kind, bossId, e.id);
@@ -1340,7 +1344,10 @@ export function modelStage(
     m.fall ??= { base: start, start: mark.start };
     const { p, x, y, flash, dissolve } = impact;
     if (dissolve >= 1) return;
-    const size = mark.target === -6 ? pose.size * duelScale : pose.size;
+    const size =
+      mark.target === -6
+        ? pose.size * keeperScale(mark.keeper ?? 0)
+        : pose.size;
     const depth = pose.depth ?? 0;
     const z = depth / pitch - (mark.target === -6 ? 0.02 : 0.06);
     place(

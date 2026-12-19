@@ -90,6 +90,7 @@ export type Mark = Effect & {
   pose?: Pose;
   attack?: number;
   slam?: { x: number; y: number };
+  contact?: { x: number; y: number; dx: number; dy: number };
   before?: Pose;
   held?: Enemy;
   flight?: number;
@@ -135,6 +136,69 @@ export function impactWeight(m: Mark) {
 
 function bladeStrike(k: number) {
   return k === fx.cut || k === fx.finish || k === fx.riposte || k === fx.dash;
+}
+
+type Point = { x: number; y: number };
+export type ImpactBlade = {
+  hand: Point;
+  tip: Point;
+  bladeSamples?: readonly BladeSample[];
+};
+// Latch the nearest point on the cutting edge in chest-relative space.
+// A delayed hit can arrive after the sword has passed through the body.
+// In that case keep the wound on the near edge of the torso.
+export function anchorImpact(
+  m: Mark,
+  x: number,
+  y: number,
+  radius: number,
+  blade?: ImpactBlade,
+) {
+  if (!m.contact) {
+    let dx = 0,
+      dy = 0;
+    if (
+      blade &&
+      (m.kind === fx.cut ||
+        m.kind === fx.finish ||
+        m.kind === fx.dash ||
+        m.kind === fx.hit)
+    ) {
+      let { hand, tip } = blade;
+      let sample: BladeSample | undefined;
+      let nearest = 1 / 30;
+      for (const p of blade.bladeSamples ?? []) {
+        const dt = Math.abs(p.t - m.start);
+        if (dt < nearest) {
+          nearest = dt;
+          sample = p;
+        }
+      }
+      if (sample) {
+        hand = project(sample.base);
+        tip = project(sample.tip);
+      }
+      const vx = tip.x - hand.x,
+        vy = tip.y - hand.y;
+      const u = clamp(
+        ((x - hand.x) * vx + (y - hand.y) * vy) / max(1e-6, vx * vx + vy * vy),
+      );
+      dx = hand.x + u * vx - x;
+      dy = hand.y + u * vy - y;
+      const scale = min(1, radius / max(1e-6, Math.hypot(dx, dy)));
+      dx *= scale;
+      dy *= scale;
+    }
+    m.contact = { x, y, dx, dy };
+  }
+  const hit = m.contact;
+  hit.x = x + hit.dx;
+  hit.y = y + hit.dy;
+  return hit;
+}
+
+export function project(p: Vector3) {
+  return { x: p.x, y: p.z * pitch - p.y * rise };
 }
 
 // Use the same material response for the graphic and its reflected light.
@@ -508,7 +572,10 @@ export function releaseSmear(c: Gfx) {
       c.fill();
     }
     c.save();
-    c.globalAlpha *= strength * (age > 0 ? peak * peak : 0.48 + 0.52 * peak);
+    // Hand off to the contact core as the edge reaches its apex.
+    const handoff = 1 - 0.38 * ease((age + 0.009) / 0.026);
+    c.globalAlpha *=
+      handoff * strength * (age > 0 ? peak * peak : 0.48 + 0.52 * peak);
     const ink = strokes[kind] === katana ? "#0b102b" : "#29071e";
     if (kind === "odachi") {
       band(0, 1, 0, 1.03, ink, 0.56);
@@ -536,6 +603,14 @@ export function releaseSmear(c: Gfx) {
 // Block-print layers over the translucent breaker in overlays.back.
 // All paths share its lip at x = 0 and leave the barrel open to the stage.
 export function tideCrest(c: Gfx, reduced: boolean) {
+  const drawIn = new Path2D(
+    "M-1.08 -.04 Q-.62 -.038 -.12 -.18 L-.24 -.12 .08 -.155 " +
+      "Q-.18 -.015 -.72 -.018 L-.56 -.052Z " +
+      "M-.82 -.094 Q-.39 -.19 -.23 -.177 Q-.49 -.109 -.82 -.094Z",
+  );
+  const spray = new Path2D(
+    "M0 0 L-.18 -.037 -.126 -.009 -.32 .017 -.106 .025Z",
+  );
   const shadow = new Path2D(
     "M-1.5 0 Q-.84 -.055 -.57 -.68 Q-.42 -1.08 -.14 -.97 " +
       "C-.43 -.96 -.38 -.56 -.04 -.53 Q-.39 -.32 -.035 0 " +
@@ -589,16 +664,25 @@ export function tideCrest(c: Gfx, reduced: boolean) {
     c.fill(path);
   }
   return (age: number, x: number, lift: number, speed = 0) => {
-    if (age <= 0 || age >= 0.49) return;
-    // Match the underlying wash as it rises, then roll the lip into
-    // the open barrel before the leading edge leaves the screen.
-    const form = phase(age, 0, 0.1);
-    const curl = phase(age, 0.075, 0.205);
-    const crash = phase(age, 0.188, 0.317);
-    const scatter = phase(age, 0.29, 0.374);
+    if (age <= 0 || age >= 0.446) return;
+    // Gather along the road, then lift the current into the barrel.
+    const form = phase(age, 0.048, 0.106);
+    const curl = phase(age, 0.066, 0.139);
+    const crash = phase(age, 0.233, 0.319);
+    const scatter = phase(age, 0.3, 0.354);
     const height = (1.1 + min(0.6, lift)) * ease(age / 0.129);
     c.save();
     c.translate(max(0.05, x), 0.012);
+    if (form < 1) {
+      const pull = phase(age, 0, 0.086);
+      c.save();
+      c.globalAlpha *= phase(age, 0, 0.022) * (1 - form);
+      c.scale(1.15 - 0.39 * pull, 0.58 + 0.88 * pull);
+      print(drawIn, "#0b81a6", 0.019);
+      c.scale(0.91, 0.75);
+      print(drawIn, "#befeff");
+      c.restore();
+    }
     c.scale(height, height);
     c.lineJoin = "round";
     c.save();
@@ -607,47 +691,81 @@ export function tideCrest(c: Gfx, reduced: boolean) {
     print(current, "#008fa9");
     print(light, "#54e9e2");
     c.save();
-    c.globalAlpha *= phase(age, 0.054, 0.146);
+    c.globalAlpha *= phase(age, 0.055, 0.108);
     c.translate(-0.46, -0.83);
-    c.rotate(-0.14 * sin(PI * curl) + 0.16 * crash);
-    c.scale(0.81 + 0.19 * curl, 1);
+    c.rotate(-0.14 * sin(PI * curl) + 0.29 * crash);
+    c.scale(0.81 + 0.24 * curl, 1 + 0.095 * curl - 0.27 * crash);
     c.translate(0.46, 0.83);
     print(cap, "#fffef3", 0.014);
     print(hook, "#53dadd");
     c.restore();
     // Stagger the white fingers so the crest folds over itself. The
     // falling prongs separate into spray instead of recycling at the lip.
-    if (crash > 0) {
-      for (let i = 0; i < 3; i++) {
-        const fall = phase(age, 0.188 + i * 0.014, 0.309 + i * 0.014);
+    if (crash > 0 && scatter < 1) {
+      for (let i = 0; i < 4; i++) {
+        const fall = phase(age, 0.233 + i * 0.009, 0.302 + i * 0.009);
         if (!fall) continue;
         c.save();
-        c.translate(-0.065 - i * 0.092, -0.86 + i * 0.055 + 0.48 * fall * fall);
-        c.rotate(0.73 + 0.84 * fall - 0.26 * i);
-        c.scale(1.29 * fall, fall * (1.2 - 0.58 * fall));
-        print(finger, i === 1 ? "#b9fafa" : "#fffef3", 0.012);
+        c.translate(
+          -0.085 - i * 0.108 + 0.16 * fall,
+          -0.86 + i * 0.039 + 0.56 * fall * fall,
+        );
+        c.rotate(0.44 + 0.81 * fall - 0.29 * i);
+        c.scale(1.65 * fall, fall * (1.62 - 0.61 * fall));
+        print(finger, i === 1 ? "#b9fafa" : "#fffef3", 0.014);
         c.restore();
       }
     }
     // A smaller crest peels away from the foot of the first.
-    c.globalAlpha *= curl;
+    c.globalAlpha *= curl * (1 - crash);
     c.translate(-0.52 - 0.18 * crash, 0.015);
     c.scale(0.53, 0.19 + 0.19 * curl - 0.15 * crash);
     print(cap, "#d9ffff", 0.023);
     print(hook, "#168cac");
     c.restore();
-    if (!reduced) {
-      for (let i = 0; i < 16; i++) {
+    // The breaking fan loses speed at release. Keep it on screen as
+    // the simulated wave front passes the last possible target.
+    if (!reduced && crash > 0 && age < 0.348) {
+      c.save();
+      c.globalAlpha *=
+        phase(age, 0.233, 0.262) * (1 - phase(age, 0.291, 0.348));
+      c.translate(
+        -0.18 - (0.65 * speed * (age - 0.233)) / height,
+        -0.79 + 0.41 * crash,
+      );
+      for (let i = 0; i < 7; i++) {
+        c.save();
+        c.rotate(-0.72 + i * 0.286 + crash * 0.49);
+        const reach = crash * (0.58 + 0.17 * cos(i * 9));
+        c.translate(reach, 0);
+        c.scale(0.48 + reach, 1 - 0.37 * crash);
+        print(spray, i % 2 ? "#86f9ff" : "#fffef2", 0.011);
+        c.restore();
+      }
+      c.restore();
+    }
+    if (age > 0.3) {
+      const fade = phase(age, 0.3, 0.446);
+      c.save();
+      c.globalAlpha *= 0.27 * sin(PI * fade);
+      c.translate(-0.45 - (speed * (age - 0.27)) / height, -0.09 - 0.12 * fade);
+      c.scale(1.15 + fade, 0.45 + 0.37 * fade);
+      print(drawIn, "#cbffff");
+      c.restore();
+    }
+    if (!reduced && crash > 0) {
+      for (let i = 0; i < 12; i++) {
         // Dissipation stays in the wake. Shed most of the front's
         // horizontal speed at launch, then fall under gravity.
-        const launch = 0.199 + 0.006 * i;
+        const launch = 0.234 + 0.005 * i;
         const dt = age - launch;
-        const f = dt / (0.19 + 0.014 * cos(i * 7));
+        const f = dt / (0.153 + 0.009 * cos(i * 7));
         if (f <= 0 || f >= 1) continue;
         const dx = 0.18 + 0.48 * cos(i * 7);
         const h = 0.74 + 0.59 * sin(i * 13);
         const size = phase(f, 0, 0.14) * (1 - f * f) * (i % 3 ? 1.12 : 1.81);
         c.save();
+        c.globalAlpha *= 1 - phase(f, 0.52, 1);
         c.translate(
           -0.12 - 0.075 * (i % 3) + dx * f - (0.89 * speed * dt) / height,
           -0.88 + 0.14 * (i % 3) - h * f * (1 - f) + 0.67 * f * f,
@@ -966,13 +1084,11 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     x: number,
     y: number,
     contact: number,
-    kind: typeof fx.hit | typeof fx.parry | typeof fx.dash,
+    kind: typeof fx.hit | typeof fx.dash,
   ) {
     if (reduced || contact < 0 || contact >= 1) return;
     const slam = kind === fx.hit;
-    const parry = kind === fx.parry;
-    const size = slam ? 1 : parry ? 0.58 : 0.49;
-    const hue = parry ? aqua : orange;
+    const size = slam ? 1 : 0.49;
     c.save();
     c.translate(x, y);
     c.scale(size, size);
@@ -990,7 +1106,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.scale(1, 0.18);
     const radius = faultRadius(front);
     crescent(0, 0, 1.53, radius, 0.2 * (1 - f), "#ffeac2dc");
-    crescent(0, 0, -1.79, radius, 0.13 * (1 - f), hue);
+    crescent(0, 0, -1.79, radius, 0.13 * (1 - f), orange);
     c.restore();
     // Roll two banks out from the club, or sweep one forward in the
     // direction of the counter. Keep the rising dust below knee level.
@@ -1021,7 +1137,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         const dx = cos(angle) * distance,
           dy = sin(angle) * distance * 0.48;
         const tail = 1 - 0.76 * flash;
-        filament(dx * tail, dy * tail, dx, dy, 0.015, 0.021 * flash, hue);
+        filament(dx * tail, dy * tail, dx, dy, 0.015, 0.021 * flash, orange);
         filament(dx * tail, dy * tail, dx, dy, 0, 0.009 * flash, "#fff2b5");
       }
     }
@@ -1294,19 +1410,28 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     "M-.26 .042 L-.039 -.049 -.055 -.008 .063 -.02 .027 .012 " +
       ".26 -.038 -.012 .062 .002 .019 -.108 .047 -.082 .005Z",
   );
-  function steel(age: number) {
+  function steel(age: number, parry: boolean) {
+    if (parry && age < 0.13) {
+      const t = age / 0.13;
+      const r = 0.095 + 0.125 * ease(t);
+      const w = 0.032 * (1 - t * t);
+      ring(0, 0, r, "#34132b", w * 1.55);
+      ring(0, 0, r, gold, w);
+      ring(0, 0, r - w * 0.22, "#fff9ce", w * 0.36);
+    }
     const flash = 1 - clamp((age - 2 / 60) / 0.048);
     if (flash > 0) {
-      star(0, 0, 0.32 * flash, "#33132b");
-      star(0, 0, 0.291 * flash, gold);
-      star(0, 0, 0.229 * flash, "#fffef5");
+      const r = (parry ? 0.18 : 0.265) * flash;
+      star(0, 0, r, "#33132b");
+      star(0, 0, r * 0.9, gold);
+      star(0, 0, r * 0.72, "#fffef5");
     }
     const f = aftermath(age, 0.18);
-    if (reduced || f < 0 || f >= 1) return;
-    for (const angle of [-2.85, -0.48, -0.16, 0.27, 2.68]) {
+    if (parry || reduced || f < 0 || f >= 1) return;
+    for (const angle of [-2.85, -0.4, 0.16, 2.68]) {
       const dx = cos(angle),
         dy = sin(angle);
-      const tip = 0.12 + (0.32 + 0.09 * dx) * ease(f);
+      const tip = 0.095 + (0.24 + 0.065 * dx) * ease(f);
       const tail = tip * (0.26 + 0.74 * f);
       filament(
         dx * tail,
@@ -1347,7 +1472,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     if (reduced || f < 0 || f >= 1) return;
     for (let i = 0; i < (seal ? 6 : 4); i++) {
       const angle = i === 0 ? PI - 0.26 : 0.26 * (i - 3);
-      const d = (seal ? 0.24 : 0.13) + ease(f) * (0.36 + 0.16 * sin(11 * i));
+      const d = (seal ? 0.21 : 0.1) + ease(f) * (0.27 + 0.12 * sin(11 * i));
       const size = (i % 2 ? 0.61 : 1) * (1 - f * f);
       c.save();
       c.translate(d * cos(angle), d * sin(angle) + 0.21 * f * f);
@@ -1377,7 +1502,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     if (reduced || f < 0 || f >= 1) return;
     for (let i = 0; i < 4; i++) {
       const a = 0.21 * (i - 1.6);
-      const d = 0.15 + ease(f) * (0.31 + 0.12 * sin(8 * i));
+      const d = 0.11 + ease(f) * (0.23 + 0.1 * sin(8 * i));
       ellipse(
         d * cos(a),
         d * sin(a) + 0.13 * f * f,
@@ -1410,7 +1535,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     if (reduced || f < 0 || f >= 1) return;
     for (let i = 0; i < 5; i++) {
       const a = water ? 0.36 * (i - 2) : (i * tau) / 5;
-      const d = 0.092 + (0.29 + 0.1 * cos(i * 9)) * ease(f);
+      const d = 0.072 + (0.21 + 0.08 * cos(i * 9)) * ease(f);
       const size = 1 - f;
       c.save();
       c.translate(d * cos(a), d * sin(a) + (water ? 0.16 * f * f : 0));
@@ -1434,6 +1559,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       return;
     const k = m.kind;
     const type = contactType(m);
+    if (m.contact) ({ x, y } = m.contact);
     const { weight, sweep, slam } = impactWeight(m);
     const water =
       (m.cause ?? k) === fx.tide ||
@@ -1448,7 +1574,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
             ? -2.78
             : -2.63
           : strikeAngle(k, sweep);
-    if ((k === fx.dash || k === fx.parry) && grounded(m.before))
+    if (k === fx.dash && grounded(m.before))
       roadBreak(x, m.before.y, age / 0.27, k);
     c.save();
     c.translate(x, y);
@@ -1457,10 +1583,10 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.lineCap = "butt";
     const size = (reduced ? 0.67 : 1) * (0.84 + 0.32 * weight);
     c.scale(size, size);
-    c.globalAlpha *= (reduced ? 0.62 : 1) * (1 - ease((age - 0.107) / 0.14));
+    c.globalAlpha *= (reduced ? 0.62 : 1) * (1 - ease((age - 0.078) / 0.125));
     switch (type) {
       case "steel":
-        steel(age);
+        steel(age, k === fx.parry);
         break;
       case "armor":
         fracture(age, k === fx.break);
@@ -1479,6 +1605,15 @@ export function canvasArt(c: Gfx, reduced: boolean) {
           brush(0, 0, 0, 0.21, 0.071 * fade, color);
         }
       }
+    }
+    // A small fixed pin holds the eye at the wound while debris departs.
+    if (
+      age < 0.09 &&
+      (type === "ink" || type === "armor" || type === "magic")
+    ) {
+      const r = 0.074 * (1 - ease((age - debrisDelay) / 0.05));
+      star(0, 0, r, type === "ink" ? red : type === "magic" ? aqua : gold);
+      star(0, 0, r * 0.62, "#fff9ed");
     }
     c.restore();
   }

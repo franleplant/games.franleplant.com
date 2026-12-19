@@ -117,9 +117,10 @@ export function hitPhase(age: number) {
     (1 - smooth((age - hold) / (end - hold)));
   return {
     recoil: beat(-0.017, 0.013, 0.046, 0.139),
-    lag: beat(-0.003, 0.036, 0.068, 0.17),
-    catchStep: beat(0.016, 0.091, 0.115, 0.252),
+    lag: beat(-0.005, 0.028, 0.068, 0.17),
+    catchStep: beat(0.016, 0.091, 0.115, 0.234),
     reset: beat(0.104, 0.173, 0.19, 0.27),
+    settle: beat(0.161, 0.214, 0.225, 0.27),
   };
 }
 // Keep the crossing locked to cutTime. Match its velocity with short
@@ -313,6 +314,8 @@ export function recoveryPhase(age: number, phase: number) {
     spring: sin(PI * gather),
     land: smooth((age - 0.206) / 0.06) * (1 - smooth((age - 0.289) / 0.055)),
     wide: smooth((age - 0.193) / 0.062) * (1 - smooth((age - 0.29) / 0.054)),
+    // Keep a bend after the returning foot touches down, even with haste.
+    settle: smooth((age - 0.27) / 0.044) * (1 - smooth((age - 0.319) / 0.031)),
   };
 }
 

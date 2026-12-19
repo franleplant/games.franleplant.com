@@ -1,5 +1,6 @@
 import { Vector3, type ShaderMaterial } from "three";
 import {
+  anchorImpact,
   bloodShock,
   clamp,
   contactType,
@@ -7,9 +8,11 @@ import {
   impactFrame,
   impactWeight,
   mix,
+  project,
   rearImpact,
   releaseSmear,
   tideCrest,
+  type ImpactBlade,
   type Mark,
 } from "./combat-fx.ts";
 import { moonRadius, spellFlight, type OverlayFrame } from "./overlays.ts";
@@ -49,14 +52,14 @@ const sunlight = lanterns.map(([sky, sun, stone], area) => {
   const snow = snowStage(area);
   const low = area === 1 || area === 4 || area >= 7;
   const direction = new Vector3(
-    sunSide(area) * (low ? 0.84 : 0.68),
-    snow ? 0.84 : low ? 0.44 : 0.66,
-    0.44,
+    sunSide(area) * (low ? 0.88 : 0.76),
+    snow ? 0.79 : low ? 0.44 : 0.66,
+    0.34,
   ).normalize();
   const fill = new Vector3();
   const key = new Vector3();
-  setRgb(fill, sky).lerp(new Vector3(0.43, 0.51, 1), snow ? 0.23 : 0.41);
-  setRgb(key, sun).lerp(new Vector3(1, 0.68, 0.35), snow ? 0.38 : 0.61);
+  setRgb(fill, sky).lerp(new Vector3(0.39, 0.5, 1), snow ? 0.36 : 0.53);
+  setRgb(key, sun).lerp(new Vector3(1, 0.72, 0.41), snow ? 0.61 : 0.68);
   // Match diffuse exposure across panoramas while keeping the hue of
   // each sky and key for reflected highlights.
   const luma = new Vector3(0.213, 0.715, 0.072);
@@ -245,7 +248,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   let counter: Mark | undefined;
   let seal: Mark | undefined;
   let sealHit: Mark | undefined;
-  let contactLamp: Lamp | undefined;
+  const contactLamps = new Map<Mark, Lamp | undefined>();
   let sweepGain = 1;
   let counterStrength = 0;
   function trailOpacity(m: Mark) {
@@ -280,7 +283,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     frame = f;
     const view = c.getTransform();
     screenPixel = 1 / Math.max(1, Math.hypot(view.a, view.b));
-    contactLamp = undefined;
+    contactLamps.clear();
     seal = f?.marks.findLast(
       (m) => m.kind === fx.break && f.t >= m.start && f.t - m.start <= 0.21,
     );
@@ -385,7 +388,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           p.x + 0.13,
           p.y - p.size * 0.86,
           hue,
-          gain * (e.open ? 0.19 : 0.41),
+          gain * (e.open ? 0.19 : s.bossId === 2 ? 0.26 : 0.41),
           1.27,
         );
       }
@@ -415,6 +418,8 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     for (const m of f.marks) {
       const age = t - m.start;
       const ending = m.target === -6;
+      if (age < 0 && m === counter && m.target === 6)
+        contactLamps.set(m, undefined);
       if (
         age < 0 ||
         age > (ending ? 0.83 : 0.285) ||
@@ -436,7 +441,27 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
             p.tick === m.tick &&
             p.start === m.start,
         );
-        if (m.parried && !ending) continue;
+        if (m.parried && !ending) {
+          contactLamps.set(m, undefined);
+          continue;
+        }
+      }
+      // Defeated actors have already left the live roster. Sample the
+      // blade against their final standing pose before the fall carries on.
+      if (
+        m.pose &&
+        !m.contact &&
+        (m.kind === fx.cut || m.kind === fx.finish || m.kind === fx.dash)
+      ) {
+        const hit = anchorImpact(
+          m,
+          m.x * ratio,
+          m.y,
+          m.pose.size * 0.13,
+          f.sockets,
+        );
+        m.x = hit.x / ratio;
+        m.y = hit.y;
       }
       if (
         (m.kind === fx.riposte || m.kind === fx.parry || m.kind === fx.break) &&
@@ -449,10 +474,11 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           1.12 * (1 - ease(age / 0.145)),
           0.64,
         );
-        if (m === counter || m === seal) contactLamp = lamp;
+        contactLamps.set(m, lamp);
         continue;
       }
       const incoming = m.kind === fx.hit || m.kind === fx.evade;
+      const guard = m.kind === fx.hit && !m.damage;
       const gain = trailOpacity(m);
       const power = ending
         ? 1.63 * clamp(1.52 - age * 1.87)
@@ -466,13 +492,79 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           ? weight * (1 - ease(age / 0.15)) * (reduced ? 0.36 : 0.86)
           : 0;
       if (m.slam) add(m.slam.x, m.slam.y, fire, power * 0.66, 1.04);
-      add(
-        incoming ? (sweep || slam ? 0.13 : 0) : m.x * ratio,
-        incoming ? -0.54 : m.y,
+      // The shield uses a fixed arc. Keep spent light at the last
+      // resolved wound once debris has separated from the fighter.
+      const x = incoming ? hero.x + (sweep || slam ? 0.13 : 0) : m.x * ratio;
+      const y = incoming ? hero.y - 0.54 : m.y;
+      const lamp = add(
+        guard ? 0.62 : (m.contact?.x ?? x),
+        guard ? -0.5 : (m.contact?.y ?? y),
         impactHue(m),
         gain * (power + pulse),
         ending ? 2.18 : 0.91,
       );
+      if (!guard && m.kind !== fx.evade && m.target > 0)
+        contactLamps.set(m, lamp);
+    }
+  }
+
+  // The scene queues opponents before the hero. Read their posed weapons
+  // when the hero receives a melee hit, never for a travelling spell.
+  function focusContacts(f: OverlayFrame, rig: Rig) {
+    const { root } = rig;
+    const hero = !root.userData.enemy && root.userData.keeper === undefined;
+    const actor =
+      !hero &&
+      f.actors.find(
+        ({ p, e }) =>
+          p.x === root.position.x && e.kind === (root.userData.enemy ?? 6),
+      );
+    if (!hero && !actor) return;
+    for (const [m, lamp] of contactLamps) {
+      const incoming = m.kind === fx.hit;
+      if (incoming !== hero || (!incoming && (!actor || actor.e.id !== m.id)))
+        continue;
+      const age = f.t - m.start;
+      if (age > (m.target === 6 && !incoming ? 0.21 : 0.071)) continue;
+      rig.torso.getWorldPosition(point);
+      if (rig.neck) point.lerp(rig.neck.getWorldPosition(hilt), 0.5);
+      const chest = project(point);
+      let blade: ImpactBlade | undefined = incoming ? undefined : f.sockets;
+      if (
+        incoming &&
+        !m.contact &&
+        (m.attack === move.slash || impactWeight(m).sweep)
+      ) {
+        const source = f.actors.find(({ e }) => e.id === m.id);
+        const attacker =
+          source &&
+          contacts.find((shader) => {
+            const root = posedRig(shader)?.root;
+            return (
+              root?.position.x === source.p.x &&
+              (root.userData.enemy ?? 6) === source.e.kind
+            );
+          });
+        const foe = attacker && posedRig(attacker);
+        if (foe)
+          blade = {
+            hand: project(foe.weapon.getWorldPosition(hilt)),
+            tip: project(foe.tip.getWorldPosition(point)),
+          };
+      }
+      const hit = anchorImpact(m, chest.x, chest.y, root.scale.y * 0.13, blade);
+      if (lamp) {
+        lamp.x = hit.x;
+        lamp.y = hit.y;
+      }
+      if (!incoming) {
+        m.x = hit.x / f.ratio;
+        m.y = hit.y;
+        if (m === seal && sealHit) {
+          sealHit.x = m.x;
+          sealHit.y = m.y;
+        }
+      }
     }
   }
 
@@ -491,6 +583,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     if (reduced && u.uTime) u.uTime.value = 0;
     const rig = posedRig(shader);
     if (rig) {
+      if (frame && contactLamps.size) focusContacts(frame, rig);
       u.screenPixel.value = screenPixel;
       // Use projected standing height so a crouch cannot pop the ink.
       // Respect both the final camera push and the WebGL resolution cap.
@@ -509,24 +602,6 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         // attack (e.g. a bolt) also triggers the seal's damage flash.
         if (seal)
           u.flash.value *= 0.24 + 0.76 * ease((time - seal.start) / 0.15);
-        // At full extension the Lord's chest is well ahead of his root.
-        // Refine the scene's live chest estimate after pose sync, so the
-        // returning projectile, spark and light all hit the same plate.
-        const contact = seal ?? counter;
-        if (frame && contact?.target === 6 && time - contact.start <= 0.21) {
-          rig.torso.getWorldPosition(point);
-          if (rig.neck) point.lerp(rig.neck.getWorldPosition(hilt), 0.5);
-          contact.x = point.x / frame.ratio;
-          contact.y = point.z * pitch - point.y * rise;
-          if (sealHit) {
-            sealHit.x = contact.x;
-            sealHit.y = contact.y;
-          }
-          if (contactLamp) {
-            contactLamp.x = point.x;
-            contactLamp.y = contact.y;
-          }
-        }
         odachiLight(
           rig,
           shader,
@@ -891,7 +966,12 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           const incoming = m.kind === fx.hit || m.kind === fx.evade;
           c.globalAlpha = trailOpacity(m);
           if (!c.globalAlpha) continue;
-          impact(m, age, incoming ? 0 : m.x * ratio, incoming ? -0.53 : m.y);
+          impact(
+            m,
+            age,
+            m.contact?.x ?? (incoming ? hero.x : m.x * ratio),
+            m.contact?.y ?? (incoming ? hero.y - 0.53 : m.y),
+          );
         }
     }
     c.globalCompositeOperation = "screen";

@@ -237,17 +237,27 @@ const vertexShader = `
       vKey = smoothstep(.2,.85,facing);
       vMane = step(.5,region.x);
       vHead = step(region.x,-.5);
-      float contour = mix(.6,1.2,weight)*(1.-.18*vKey);
-      float silhouette = clamp(1.6+.45*weight+outline*size/unit*.18-.31*vKey,1.5,2.5);
-      float rimWidth = smoothstep(.32,.62,facing)*(.72+.85*vKey+.54*vHead);
+      float contour = mix(.52,1.,weight)*(1.-.22*vKey);
+      float silhouette = clamp(1.66+.42*weight+outline*size/unit*.21-.21*vKey,1.65,2.55);
+      // Let only broad, sun-facing profiles catch the key. The smoothed
+      // normal moves with the skin, including through a mirrored lunge.
+      float rake = smoothstep(.49,.89,facing)*(1.-smoothstep(.44,.94,abs(outward.z)));
+      float rimWidth = rake*(.48+.75*detail+.36*vHead)*(1.-.38*vMane);
+      #ifdef PORCELAIN
+        silhouette = mix(silhouette,2.16+.32*detailGain,vHead);
+        rimWidth *= 1.-vHead;
+      #endif
       // Tighten internal lines on rivets, fingers and steeply turning faces.
       #ifdef CONTOUR
         float profile = 1.-smoothstep(.3,.86,abs(outward.z));
-        float pressure = mix(.24,1.,detail)*profile;
+        float pressure = detail*profile;
         // Let the independent silhouette and sun rim carry the shape.
         // Keep a little joint separation, losing the fine locks first.
         float jointInk = .28*weight*detail*(1.-vMane);
-        pressure *= mix(jointInk,1.,detailGain);
+        pressure *= mix(jointInk,.76*weight,detailGain);
+        #ifdef PORCELAIN
+          pressure = mix(pressure,profile*detail*.89,vHead);
+        #endif
         if (region.z > 1.5) pressure = 1.;
         eye.xy += dir * unit * max(.6,contour) * pressure;
         eye.z -= max(1.5*unit,size*(.018+.04*(1.-weight)));
@@ -402,7 +412,7 @@ const fragmentShader = `
     #include <color_fragment>
     #include <alphatest_fragment>
     #ifdef HULL
-      vec3 ink = mix(vec3(.004,.002,.012),mix(vec3(.14,.035,.026),sun*.11,.35),vKey);
+      vec3 ink = mix(vec3(.004,.002,.012),vec3(.042,.017,.031),vKey);
       ink = mix(ink,vec3(.014,.022,.064),vMane);
       #if defined(RIM) || defined(CONTOUR)
         vec3 rimColor = mix(vec3(1.,.96,.83),sun,.57);
@@ -412,8 +422,11 @@ const fragmentShader = `
         #else
           // Internal contours separate plates. Reserve the bright rim
           // for the independent outer hull and the crown of the head.
-          ink = mix(ink,rimColor,.22*vHead*smoothstep(.73,.98,vKey));
+          ink = mix(ink,rimColor,.09*vHead*smoothstep(.73,.98,vKey));
         #endif
+      #endif
+      #ifdef PORCELAIN
+        ink = mix(ink,vec3(.005,.003,.017),vHead);
       #endif
     #else
       #include <normal_fragment_begin>
@@ -473,8 +486,8 @@ const fragmentShader = `
       float nv = abs(dot(n,view));
       float nl = dot(n,keyDir);
       float rim = 1.-band(nv,.25);
-      vec3 cool = mix(vec3(.43,.46,1.),sky,.34);
-      vec3 key = mix(vec3(1.64,1.35,1.14),sun,.29);
+      vec3 cool = mix(vec3(.39,.48,.96),sky,.42);
+      vec3 key = mix(vec3(1.66,1.31,1.02),sun,.32);
       vec3 amber = mix(vec3(1.,.46,.12),sun,.33);
       float up = smoothstep(-.35,.68,n.y);
       float low = 1.-smoothstep(.07,.58,-vViewPosition.y);
@@ -482,16 +495,16 @@ const fragmentShader = `
 
       // Four planes in linear light. Leave the midtone wide enough for
       // the front of a plate, with a narrow key across its turning edge.
-      float incidence = nl + .05*hair;
-      float terminator = .16;
-      float w = clamp(.52*fwidth(incidence),.012,.10)+.046*skin;
+      float incidence = nl + .05*hair + .085*n.y;
+      float terminator = .19;
+      float w = clamp(.46*fwidth(incidence),.006,.073)+.032*skin;
       float fill = smoothstep(-.38-w,-.38+w,incidence);
       float mid = smoothstep(terminator-w,terminator+w,incidence);
       float lit = smoothstep(.66-w,.66+w,incidence);
       vec3 shade = mix(vec3(.145,.135,.27),vec3(.39,.37,.56),fill)*cool;
       shade += .045*cool*up;
       shade = mix(shade,mix(vec3(.32,.13,.05),vec3(.67,.39,.13),fill),gold);
-      vec3 light = mix(mix(shade,vec3(.83,.77,.86),mid),key,lit);
+      vec3 light = mix(mix(shade,vec3(.91,.81,.78),mid),key,lit);
       // Lift dark dyes without turning the mask apertures or gold grey.
       vec3 lift = cool*(.005+.009*fill+.023*mid+.043*lit);
       // Keep dyed surfaces on their local hue from shadow through key.
@@ -576,13 +589,16 @@ const fragmentShader = `
       ash = mix(mass,ash,detail);
       ink = mix(ink,ash,hair);
       float ivory = smoothstep(.28,.70,base.g);
-      float faceLight = band(nl,.075);
-      vec3 glaze = base*mix(vec3(.53,.61,.84),vec3(1.14,1.07,.96),faceLight);
-      glaze += ivory*(.115*(1.-faceLight)+.08*band(nh,.91)*faceLight);
+      // Keep a single cool cheek below a warm brow, even on snow. Give
+      // the inset ivory a dark return where the mask crosses the mane.
+      float faceLight = band(nl+.19*n.y,.25);
+      vec3 glaze = base*mix(vec3(.38,.47,.72),vec3(1.12,1.02,.87),faceLight);
+      glaze += ivory*(.048*(1.-faceLight)+.065*band(nh,.91)*faceLight);
       // Recover vermilion coverage where the markings filter into ivory.
       float paint = smoothstep(.07,.39,base.r-max(base.g,base.b))*small*mask;
       glaze = mix(glaze,vec3(.74,.009,.018)*(.72+.28*faceLight),paint);
       ivory *= 1.-paint;
+      glaze *= .62+.38*band(nv,.21);
       ink = mix(ink,glaze,mask);
 
       // Broad sky and horizon reflections describe the plate curvature.
@@ -601,10 +617,15 @@ const fragmentShader = `
       float shoulder = band(nh,.92-.08*rough);
       // Budget a single reflection per plate. Keep the helmet legible
       // at play size without restoring every rivet in a close shot.
-      float polish = mix(.46+.16*detail,1.,max(head,blade));
+      // Bind-space seams distinguish the cuirass and limbs from the
+      // crescent even when an arm passes in front of the helmet.
+      float armor = group*(1.-head)*step(.5,vSeam.y);
+      float greave = step(2.5,vSeam.y)*(1.-smoothstep(.29,.46,vSeam.x));
+      float polish = mix(.46+.16*detail,1.,max(head,blade))
+        *(1.-armor*(.46+.21*greave));
       ink *= 1.-lacquer*.48*trough;
       vec3 obsidian = vec3(.002,.003,.008)+base*(.07+.34*mid+.15*lit);
-      obsidian *= 1.-.67*trough;
+      obsidian *= 1.-(.67-.34*armor)*trough;
       ink = mix(ink,obsidian,group*lacquer);
       vec3 gloss = mix(cool,vec3(1.,.9,.72),.23);
       float lip = stripe(slope-.125,.015+.009*small)*detail;
@@ -635,7 +656,7 @@ const fragmentShader = `
       ink = mix(ink,katana,step(1.5,vRegion.z));
 
       // Trace only the sunward silhouette, including on mirrored actors.
-      float edge = smoothstep(.12,.74,nl)*(1.-band(nv,.24));
+      float edge = smoothstep(.38,.83,nl)*(1.-band(nv,.19));
       float hardRim = hard*polish*(.19+.31*resolve)*(1.-group)*(1.-reflection);
       float hairRim = hair*(1.-.82*lord)*detail;
       ink += edge*amber*(.24*hairRim+.68*hardRim+.08*mask*ivory+.44*silk);
@@ -655,9 +676,11 @@ const fragmentShader = `
         float bevelLight = (1.-band(nv,.22))*smoothstep(-.18,.54,nl)*resolve;
         float catchLight = max(bevelLight,glint*(.14+.86*skyBand));
         ink *= 1.-group*gold*(.42*trough+.19*(1.-mid));
+        ink *= 1.-armor*(.28*gold+.12*steel+.12*greave*hard);
         ink += group*polish*(1.-skyBand)*(.58*lacquer*vec3(.53,.69,.96)*catchLight
           + gold*vec3(1.,.79,.28)*.45*bevelLight);
-        ink += fireSpill(plate,gold,steel)*hard*(1.-.31*body)*.73;
+        ink += fireSpill(plate,gold,steel)*hard*(1.-.31*body)*.73
+          *(1.-armor*(.44+.23*greave));
         float visor = head*(1.-smoothstep(.012,.024,abs(-vRegion.x-.905)));
         ink *= 1.-visor*(1.-.8*gold)*(.79+.16*small);
       #endif
@@ -679,6 +702,9 @@ const fragmentShader = `
       // Let the gold lamp define contact. Keep dark lacquer between the
       // lit planes instead of bleaching the entire body on a riposte.
       float hit = mix(.17+.67*rim,.018+.23*rim,counter);
+      // Preserve the dark plate under the flare, especially on greaves
+      // far below the wound. Let the local lamp supply the bright accent.
+      hit *= 1.-armor*(.58+.21*greave);
       ink = mix(ink,vec3(1.,.86,.69),flash*hit*(1.-.72*head));
     #endif
     if (split > 0. || dissolve > 0.) {
@@ -726,7 +752,7 @@ function cel(
     defines: {
       ...(outline ? { HULL: 1, [pass]: 1 } : {}),
       ...(mesh.geometry.hasAttribute("form") ? { FORM: 1 } : {}),
-      ...(/porcelain/i.test(title) && !outline ? { PORCELAIN: 1 } : {}),
+      ...(/porcelain/i.test(title) ? { PORCELAIN: 1 } : {}),
       ...(/linen/i.test(title) && !outline ? { LINEN: 1 } : {}),
       ...(flame && !outline ? { FLAME: 1 } : {}),
       ...(state.lord.value && !outline && !flame ? { ODACHI: 1 } : {}),

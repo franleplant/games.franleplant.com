@@ -3,10 +3,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Quaternion, Vector3 } from "three";
 import { createHero } from "./hero-model.ts";
+import { appendWasmMesh, finishRig, makeRig, materials } from "./model-kit.ts";
 import { applyStance, createCutPitch, heroStance } from "./rig-motion.ts";
 import {
   bone,
   motion,
+  sdfOp,
   createRigEngine,
   type Clip,
   type Vec3,
@@ -415,4 +417,213 @@ test("A chest-pinned scarf follows the spinning cleave at the physics cadence", 
   const ref = simulate(120);
   for (const hz of [30, 60])
     simulate(hz).forEach((x, i) => close(x, ref[i], 0.0001));
+});
+
+test("Surface Nets weld a carved shoulder to its tapered arm in under 50 ms", (t) => {
+  const e = engine(),
+    rig = e.alloc();
+  const sculpt = () =>
+    e.sdf
+      .begin([-1, -1.5, -0.75], [1, 1.5, 0.75], [64, 96, 48])
+      .ellipsoid([0, 0.4, 0], [0.56, 0.72, 0.45], {
+        color: 0x882215,
+        boneA: bone.lumbar,
+        boneB: bone.chest,
+      })
+      .capsule([0.46, 0.62, 0], [0.65, -0.24, 0.02], 0.23, 0.155, {
+        k: 0.19,
+        boneA: bone.arm,
+        boneB: bone.elbow,
+      })
+      .capsule([0.65, -0.24, 0.02], [0.47, -0.91, 0.22], 0.16, 0.095, {
+        k: 0.12,
+        boneA: bone.elbow,
+        boneB: bone.hand,
+      })
+      .ellipsoid([0.53, 0.51, 0], [0.238, 0.305, 0.21], {
+        rotation: [0.02, 0, 0.31],
+        k: 0.095,
+        boneA: bone.arm,
+      })
+      .box([0.46, -1, 0.24], [0.115, 0.14, 0.1], 0.06, {
+        rotation: [-0.18, 0.25, -0.24],
+        k: 0.09,
+        boneA: bone.hand,
+      })
+      .ellipsoid([0, 0.52, 0.45], [0.19, 0.12, 0.16], {
+        op: sdfOp.subtract,
+        k: 0.04,
+        rotation: [0, 0, 0.23],
+      });
+  function measure() {
+    const brush = sculpt();
+    const start = performance.now();
+    const mesh = brush.extract();
+    return { mesh, ms: performance.now() - start };
+  }
+  const runs = Array.from({ length: 5 }, measure);
+  const mesh = runs.at(-1)!.mesh;
+  const median = runs.map((r) => r.ms).sort((a, b) => a - b)[2];
+  const position = mesh.getAttribute("position"),
+    normals = mesh.getAttribute("normal"),
+    weights = mesh.getAttribute("skinWeight"),
+    joints = mesh.getAttribute("skinIndex"),
+    surface = mesh.getAttribute("ao_gloss_mat"),
+    contour = mesh.getAttribute("contourIndex");
+  const count = position.count;
+  t.diagnostic(`${count} vertices, median extraction ${median.toFixed(2)} ms`);
+  assert.ok(median < 50);
+  assert.ok(count > 5000);
+  for (const a of Object.values(mesh.attributes)) {
+    assert.equal(a.count, count);
+    assert.equal(a.array.buffer, rig.positions.buffer);
+    assert.ok(a.array.every(Number.isFinite));
+  }
+  let four = 0,
+    socket = 0,
+    ink = 0;
+  for (let i = 0; i < count; i++) {
+    close(point(normals.array, i).length(), 1);
+    assert.equal(contour.getX(i), i);
+    const w = weights.array.subarray(i * 4, i * 4 + 4);
+    close(w[0] + w[1] + w[2] + w[3], 1);
+    assert.ok(w.every((v) => v >= 0 && v <= 1));
+    if (w[3] > 0) {
+      assert.equal(new Set(joints.array.subarray(i * 4, i * 4 + 4)).size, 4);
+      four++;
+    }
+    const p = point(position.array, i);
+    if (Math.hypot(p.x, p.y - 0.52) < 0.045 && p.z > 0) {
+      // The original chest reaches z=.44 here. The cut exposes its floor.
+      assert.ok(p.z > 0.28 && p.z < 0.32 && normals.getZ(i) > 0.83);
+      socket++;
+    }
+    if (surface.getX(i) < 0.5) ink++;
+  }
+  assert.ok(
+    four > 0 && socket > 0 && ink > 0,
+    `four=${four} socket=${socket} ink=${ink}`,
+  );
+  const index = mesh.index!.array;
+  const edges = new Set<number>();
+  const parents = Array.from({ length: count }, (_, i) => i);
+  function root(i: number) {
+    while (parents[i] !== i) i = parents[i] = parents[parents[i]];
+    return i;
+  }
+  let volume = 0;
+  for (let j = 0; j < index.length; j += 3) {
+    const a = point(position.array, index[j]),
+      b = point(position.array, index[j + 1]),
+      c = point(position.array, index[j + 2]);
+    const area = b.sub(a).cross(c.sub(a));
+    assert.ok(area.lengthSq() > 1e-16);
+    volume += a.dot(area);
+    for (let k = 0; k < 3; k++) {
+      const u = index[j + k],
+        v = index[j + ((k + 1) % 3)];
+      assert.ok(u < count && v < count && u !== v);
+      assert.ok(!edges.has(u * count + v), "Repeated directed edge");
+      edges.add(u * count + v);
+      parents[root(u)] = root(v);
+    }
+  }
+  for (const key of edges)
+    assert.ok(
+      edges.has((key % count) * count + Math.floor(key / count)),
+      "Open boundary",
+    );
+  assert.equal(new Set(parents.map((_, i) => root(i))).size, 1);
+  assert.equal(count - edges.size / 2 + index.length / 3, 2);
+  assert.ok(volume > 0);
+  const posed = rig.skin(mesh);
+  rig.pose(motion.slam, 0.4);
+  e.update(0);
+  posed.update();
+  assert.ok(
+    posed.geometry.getAttribute("position").array.every(Number.isFinite),
+  );
+  const actor = makeRig({ heroic: e.bind });
+  finishRig(appendWasmMesh(actor, mesh));
+  e.beginMesh();
+  assert.throws(() => posed.update(), /Expired/);
+});
+
+test("SDF paint leaves the projected sphere, normals and skin untouched", () => {
+  const e = engine();
+  const sphere = () =>
+    e.sdf
+      .begin([-1, -1, -1], [1, 1, 1], [41, 41, 41])
+      .ellipsoid([0, 0, 0], [0.7, 0.7, 0.7], {
+        color: 0xff0000,
+        boneA: bone.head,
+        op: sdfOp.hardUnion,
+      });
+  const plain = sphere().extract().clone();
+  const g = sphere()
+    .box([0, 0, 0.67], [0.24, 0.06, 0.12], 0.03, {
+      rotation: [0, 0, 0.6],
+      op: sdfOp.paint,
+      k: 0.075,
+      color: 0x0000ff,
+      material: materials.mask,
+    })
+    .extract();
+  for (const name of ["position", "normal", "skinIndex", "skinWeight"])
+    assert.deepEqual(
+      g.getAttribute(name).array,
+      plain.getAttribute(name).array,
+    );
+  assert.deepEqual(g.index!.array, plain.index!.array);
+  const pos = g.getAttribute("position"),
+    surface = g.getAttribute("ao_gloss_mat");
+  let painted = 0,
+    feather = 0;
+  for (let i = 0; i < pos.count; i++) {
+    const p = point(pos.array, i);
+    close(p.length(), 0.7, 0.00001);
+    close(
+      p.normalize().dot(point(g.getAttribute("normal").array, i)),
+      1,
+      0.00001,
+    );
+    close(surface.getX(i), 1);
+    const blue = g.getAttribute("color").getZ(i);
+    if (surface.getZ(i) === materials.mask) {
+      assert.ok(blue >= 0.5 && p.z > 0.85);
+      painted++;
+    }
+    if (blue > 0 && blue < 1) feather++;
+  }
+  assert.ok(painted > 0 && feather > 0);
+});
+
+test("SDF intersections trim remote surfaces and invalid sculpts cannot leak stale meshes", () => {
+  const e = engine();
+  const begin = () => e.sdf.begin([-1, -1, -1], [1, 1, 1], [36, 36, 36]);
+  const g = begin()
+    .capsule([-0.64, 0, 0], [0.64, 0, 0], 0.23, 0.23)
+    .box([-0.45, 0, 0], [0.32, 0.33, 0.35], 0.04, {
+      op: sdfOp.intersect,
+      k: 0.05,
+    })
+    .extract();
+  g.computeBoundingBox();
+  close(g.boundingBox!.max.x, -0.13, 0.001);
+  close(g.boundingBox!.min.x, -0.77, 0.001);
+  assert.throws(() => e.sdf.extract());
+  assert.throws(() => begin().extract(), /Empty/);
+  assert.throws(
+    () => begin().ellipsoid([0, 0, 0], [1.3, 0.5, 0.5]).extract(),
+    /bounds/,
+  );
+  assert.throws(
+    () => begin().capsule([0, 0, 0], [1, 1, 1], -1, 0.1),
+    RangeError,
+  );
+  assert.throws(() => begin().box([0, 0, 0], [0.1, 0.2, 0.3], 0.4), RangeError);
+  assert.throws(
+    () => e.sdf.begin([-1, -1, -1], [1, 1, 1], [256, 256, 256]),
+    RangeError,
+  );
 });

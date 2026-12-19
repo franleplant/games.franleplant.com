@@ -1,5 +1,6 @@
 // Character coordinates are in standing heights. X faces forward, Y up, Z near.
 // All buffers have fixed addresses. No allocator or host callbacks on the frame path.
+mod sdf;
 use std::{
     cell::RefCell,
     f32::consts::TAU,
@@ -300,6 +301,7 @@ impl Mesh {
             let front = tangent.cross(right);
             for j in 0..cols {
                 let cmd = &self.command;
+                let mut dye = 1.;
                 let (x, y) = if sheet {
                     let inner = j > sides;
                     let u = if inner { cols - 1 - j } else { j } as f32 / sides as f32;
@@ -310,6 +312,14 @@ impl Mesh {
                         (2. * u - 1., 1. - (2. * u - 1.).powi(2))
                     };
                     let fold = cmd.amplitude * pleat(TAU * cmd.pleats * u + s.skew);
+                    // Self-shadow the recessed side of the pleat even
+                    // when the entire sheet faces the key. Reverse the
+                    // fold on the lining and preserve the edge pigment.
+                    if cmd.material == 0. && cmd.amplitude > 0. && cmd.pleats > 0. {
+                        let relief = if inner { -fold } else { fold };
+                        let valley = ease(0.5 - 0.5 * relief / cmd.amplitude);
+                        dye -= 0.27 * valley * (cmd.amplitude * 70.).min(1.);
+                    }
                     let inset = if inner { cmd.thickness } else { 0. };
                     (
                         x * (s.width - if shape == Shape::Shell { inset } else { 0. }),
@@ -351,6 +361,20 @@ impl Mesh {
                     (s.width * x * fold, s.depth * y * fold * (1. + s.skew * sin))
                 };
                 self.vertex(s.center + right * x + front * y, t);
+                // Carry the temper boundary down both faces, even when
+                // the sharpened edge turns away from the light. The
+                // shinogi separates the dark spine from the blade flat.
+                self.color[self.count - 1] = if shape == Shape::Blade && self.command.material == 6.
+                {
+                    match j {
+                        0 => V(0.96, 0.99, 1.),
+                        1 | 6 => self.command.color * 0.78,
+                        2 | 5 => self.command.color * 0.56,
+                        _ => self.command.color * 0.32,
+                    }
+                } else {
+                    self.command.color * dye
+                };
             }
         }
         // The perimeter runs clockwise viewed down the positive tangent.
@@ -571,7 +595,7 @@ fn ik(root: V, target: V, pole: V, a: f32, b: f32, previous: &mut V) -> (V, V) {
 // Angles are deliberately unwrapped so a full turn survives interpolation.
 type Key = [f32; 13];
 const READY: Key = [
-    0., 0., 0.05, 0.10, -0.12, 0.12, 0.18, -0.19, 0.02, 0.94, 0.05, 0.14, -0.20,
+    0., 0., 0.05, 0.10, -0.12, 0.12, 0.18, -0.19, 0.02, 0.94, 0.05, 0.235, -0.049,
 ];
 const END: Key = {
     let mut k = READY;
@@ -583,73 +607,74 @@ const END: Key = {
 #[rustfmt::skip]
 const KESA: [Key; 10] = [
     READY,
-    [0.11, -0.052, 0.128,  0.24, -0.46, -0.48,  0.08,  0.04,  0.13,  1.79, -0.41,  0.235, -0.10],
-    [0.21, -0.104, 0.166, -0.30, -0.64, -1.04, -0.13,  0.29,  0.08,  2.82, -0.22,  0.296,  0.06],
-    [0.29,  0.013, 0.103, -0.21,  0.18, -0.76, -0.01,  0.31,  0.11,  2.58, -0.27,  0.25,  -0.08],
-    [0.34,  0.064, 0.046,  0.13,  0.28, -0.35,  0.21,  0.23,  0.08,  1.61, -0.44,  0.16,  -0.14],
-    [0.42,  0.119, 0.111,  0.54,  0.43,  0.21,  0.336,-0.026, 0.01, -0.21,  0.18, -0.264, -0.092],
-    [0.49,  0.151, 0.161,  0.70,  0.56,  0.73,  0.271,-0.139,-0.08, -0.76,  0.19, -0.26,  -0.11],
-    [0.62,  0.132, 0.176,  0.73,  0.52,  0.99,  0.185,-0.169,-0.15, -0.68,  0.21, -0.19,  -0.19],
-    [0.80,  0.054, 0.111,  0.32,  0.09,  0.51,  0.18, -0.214,-0.09, -0.24,  0.18, -0.02,  -0.23],
+    [0.11, -0.078,  0.154,  0.38, -0.55, -0.37,  0.08,  0.04,  0.13,  1.79, -0.41, 0.235, -0.10],
+    [0.21, -0.132,  0.213, -0.49, -0.36, -1.19, -0.174, 0.268, 0.084,  2.86, -0.11, 0.296,  0.06],
+    [0.29,  0.027,  0.142, -0.36,  0.43, -0.81, -0.062, 0.312, 0.086,  2.75, -0.18,  0.25, -0.08],
+    [0.34,  0.082,  0.062,  0.16,  0.57, -0.47, 0.197, 0.232, 0.078,  1.82, -0.32,  0.16, -0.14],
+    [0.42,  0.178,  0.156,  0.84,  0.51,  0.18, 0.336, -0.026,  0.01, -0.21,  0.18, -0.264, -0.092],
+    [0.49,  0.219,  0.232,  0.99,  0.47,  0.83, 0.294, -0.068, -0.08, -0.57,  0.16, -0.26, -0.11],
+    [0.60,  0.183,  0.271,  0.95,  0.23,  1.07, 0.185, -0.089, -0.15, -0.43,  0.22, -0.19, -0.19],
+    [0.79,  0.053,  0.193,  0.39, -0.12,  0.53,  0.18, -0.174, -0.09, -0.15,  0.18, -0.02, -0.23],
     END,
 ];
 #[rustfmt::skip]
 const RISING: [Key; 10] = [
     READY,
-    [0.12, -0.025, 0.12,   0.31,  0.23,  0.39,  0.13, -0.24,  0.13, -0.11,  0.74,  0.19, -0.09],
-    [0.22, -0.093, 0.216,  0.72,  0.57,  0.91, -0.083,-0.139, 0.125,-0.53, -0.24,  0.279, 0.114],
-    [0.31,  0.024, 0.182,  0.66, -0.12,  0.68,  0.129,-0.191, 0.09, -0.61, -0.14,  0.21, -0.03],
-    [0.36,  0.083, 0.118,  0.43, -0.31,  0.36,  0.261,-0.175, 0.07, -0.61,  0.06,  0.12, -0.12],
-    [0.42,  0.096, 0.031,  0.04, -0.38, -0.12,  0.332, 0.029, 0.035, 0.29, -0.24, -0.25, -0.152],
-    [0.53,  0.043, 0.008, -0.34, -0.42, -0.69,  0.237, 0.229, 0.04,  1.52, -0.63, -0.23, -0.11],
-    [0.64,  0.007, 0.011, -0.26, -0.37, -0.79,  0.097, 0.313, 0.02,  2.22, -0.78, -0.22, -0.19],
-    [0.79, -0.042, 0.084, -0.08, -0.28, -0.52,  0.18,  0.134, 0.11,  1.93, -0.34,  0.04, -0.26],
+    [0.12, -0.052,   0.15,  0.49,  0.17,  0.48,  0.13, -0.24,  0.13, -0.11,  0.74,  0.19, -0.09],
+    [0.22, -0.118,  0.249,  0.89,  0.32,  1.04, -0.116, -0.083, 0.125, -0.42, -0.31, 0.279, 0.114],
+    [0.31,  0.034,  0.223,  0.81, -0.37,  0.78, 0.107, -0.135,  0.09, -0.46, -0.18,  0.21, -0.03],
+    [0.36,  0.097,  0.143,  0.59, -0.59,  0.42, 0.258, -0.144,  0.07, -0.48,  0.03,  0.12, -0.12],
+    [0.42,  0.176,  0.061,  0.34, -0.52, -0.06, 0.332, 0.029, 0.035,  0.29, -0.24, -0.25, -0.152],
+    [0.53,  0.117,  0.023, -0.41, -0.38, -0.78, 0.237, 0.229,  0.04,  1.52, -0.63, -0.23, -0.11],
+    [0.64,  0.043,  0.068, -0.31, -0.22, -0.88, 0.097, 0.313,  0.02,  2.22, -0.78, -0.22, -0.19],
+    [0.78, -0.074,  0.191,  0.33, -0.17, -0.54,  0.18, 0.134,  0.11,  1.93, -0.34,  0.04, -0.26],
     END,
 ];
 #[rustfmt::skip]
 const SPIN: [Key; 10] = [
     READY,
-    [0.15, -0.105, 0.197,  0.42, -0.84, -1.23, -0.274, 0.035, 0.164, 2.94, -0.93,  0.24, -0.12],
-    [0.22, -0.062, 0.129, -0.07,  1.15,  0.16, -0.198, 0.15,  0.19,  2.86, -1.21,  0.19,  0.07],
-    [0.28, -0.015, 0.062, -0.28,  3.42,  2.53,  0.027, 0.257, 0.21,  2.78, -1.36,  0.12,  0.07],
-    [0.36,  0.097, 0.089,  0.15,  5.97,  5.13,  0.189, 0.261, 0.089, 1.74, -0.87,  0.29,  0.02],
-    [0.42,  0.213, 0.213,  0.91,  6.68,  6.51,  0.336, 0.041, 0.,   -0.49,  0.06, -0.319, 0.041],
-    [0.49,  0.225, 0.229,  0.99,  6.78,  7.09,  0.301,-0.028,-0.062,-0.73,  0.42, -0.27, -0.09],
-    [0.65,  0.166, 0.211,  0.89,  6.91,  7.65,  0.22, -0.061,-0.14, -0.66,  1.59, -0.23, -0.16],
-    [0.81,  0.068, 0.15,   0.46,  6.45,  7.08,  0.169,-0.152,-0.11, -0.36,  0.47, -0.06, -0.24],
+    [0.15, -0.131,  0.233,  0.59, -0.61, -1.31, -0.274, 0.035, 0.164,  2.94, -0.93,  0.24, -0.12],
+    [0.22, -0.038,  0.166, -0.16,  1.36,   0.1, -0.198,  0.15,  0.19,  2.86, -1.21,  0.19,  0.07],
+    [0.28,  0.001,  0.079, -0.44,  3.61,  2.41, 0.027, 0.257,  0.21,  2.78, -1.36,  0.12,  0.07],
+    [0.36,  0.116,  0.094,  0.23,  6.22,  5.08, 0.189, 0.261, 0.089,  1.74, -0.87,  0.29,  0.02],
+    [0.42,  0.284,  0.253,  1.09,  6.86,  6.48, 0.336, 0.059,    0., -0.49,  0.06, -0.319, 0.041],
+    [0.50,  0.294,  0.303,  1.18,  6.69,  7.16, 0.301, 0.051, -0.062, -0.61,  0.37, -0.27, -0.09],
+    [0.65,  0.208,  0.297,  1.03,  6.64,  7.67,  0.22, 0.008, -0.14, -0.53,  1.56, -0.23, -0.16],
+    [0.81,  0.057,  0.225,  0.56,  6.23,  7.08, 0.169, -0.152, -0.11, -0.36,  0.47, -0.06, -0.24],
     { let mut k = END; k[4] += TAU; k[5] += TAU; k },
 ];
 #[rustfmt::skip]
 const DASH: [Key; 9] = [
     READY,
-    [0.14, -0.083, 0.183, 0.65, -0.54, -0.97, -0.176,-0.19, 0.08,  3.08,-1.27,  0.255,-0.08],
-    [0.22,  0.028, 0.161, 0.81,  0.28, -0.54,  0.056,-0.21, 0.15,  1.63,-0.84,  0.084,-0.18],
-    [0.29,  0.164, 0.141, 0.99,  0.38,  0.26,  0.337, 0.02, 0.02,  0.03, 0.09, -0.31, -0.055],
-    [0.46,  0.148, 0.108, 1.05,  0.24,  0.39,  0.328, 0.07, 0.04, -0.04, 0.29, -0.313, 0.042],
-    [0.58,  0.108, 0.178, 0.69,  0.49,  0.83,  0.236,-0.09, 0.16, -0.32, 0.19, -0.16, -0.22],
-    [0.64,  0.042, 0.204, 0.48,  0.29,  1.02,  0.146,-0.14, 0.19, -0.27, 0.32,  0.073,-0.25],
-    [0.76, -0.071, 0.115,-0.23, -0.33,  0.58, -0.074,-0.21, 0.11,  0.37, 0.76,  0.241,-0.11],
+    [0.14, -0.105,  0.212,  0.79, -0.34, -1.06, -0.176, -0.19,  0.08,  3.08, -1.27, 0.255, -0.08],
+    [0.22,  0.051,  0.174,  0.93,  0.52, -0.51, 0.056, -0.21,  0.15,  1.63, -0.84, 0.084, -0.18],
+    [0.29,   0.19,  0.158,  1.13,  0.42,   0.2, 0.337,  0.02,  0.02,  0.03,  0.09, -0.31, -0.055],
+    [0.46,  0.172,  0.132,  1.16,  0.28,  0.35, 0.328,  0.07,  0.04, -0.04,  0.29, -0.313, 0.042],
+    [0.58,  0.136,  0.217,  0.95,  0.39,  0.89, 0.236, -0.09,  0.16, -0.32,  0.19, -0.16, -0.22],
+    [0.64,  0.063,  0.232,  0.69,   0.1,  1.04, 0.146, -0.14,  0.19, -0.27,  0.32, 0.073, -0.25],
+    [0.76, -0.088,  0.154, -0.29, -0.46,  0.61, -0.074, -0.21,  0.11,  0.37,  0.76, 0.241, -0.11],
     END,
 ];
 #[rustfmt::skip]
 const GUARD: [Key; 3] = [
     READY,
-    [0.13,  0.027, 0.098, 0.16, -0.12,  0.24, 0.284, 0.01,-0.037, 1.53,-0.28, 0.186,-0.06],
-    [0.26, -0.068, 0.157, 0.39, -0.46, -0.17, 0.239,-0.04,-0.072, 1.24,-0.29, 0.194,-0.14],
+    [0.13,  0.027, 0.098, 0.16, -0.12,  0.24, 0.284, 0.01,-0.037, 1.53,-0.28, 0.227, 0.053],
+    [0.26, -0.068, 0.157, 0.39, -0.46, -0.17, 0.239,-0.04,-0.072, 1.24,-0.29, 0.262, 0.021],
 ];
-// Chamber the long blade with the pommel leading. Keep the edge down
-// while the knees fold, then lever the weight back towards the body.
+// Hold the blade above the back heel while the pelvis starts forward.
+// The ribs sweep past the stopped hips before the front leg unloads.
 #[rustfmt::skip]
-const ODACHI: [Key; 10] = [
+const ODACHI: [Key; 11] = [
     READY,
-    [0.11, -0.072, 0.163, 0.26,-0.42,-0.65, 0.184,-0.047,-0.08, 0.96, 0.18, 0.15,-0.16],
-    [0.22, -0.101, 0.106,-0.24,-0.52,-0.81, 0.141, 0.263,-0.09, 2.49, 0.94, 0.16, 0.17],
-    [0.31, -0.023, 0.033,-0.37, 0.14,-0.44, 0.138, 0.294,-0.09, 2.69, 0.76, 0.21, 0.19],
-    [0.37,  0.062, 0.072, 0.16, 0.39, 0.09, 0.239, 0.167,-0.09, 1.82, 0.16, 0.24, 0.03],
-    [0.42,  0.127, 0.126, 0.56, 0.41, 0.31, 0.311,-0.078,-0.09,-0.25, 0.19, 0.18,-0.06],
-    [0.53,  0.166, 0.209, 0.82, 0.52, 0.61, 0.271,-0.129,-0.12,-0.54, 0.29, 0.16,-0.09],
-    [0.65,  0.125, 0.194, 0.71, 0.39, 0.78, 0.223,-0.138,-0.13,-0.51, 0.41, 0.13,-0.10],
-    [0.81, -0.012, 0.133, 0.33, 0.09, 0.35, 0.174,-0.175,-0.08,-0.19, 0.18, 0.09,-0.14],
+    [0.11, -0.069,  0.139,  0.19, -0.32, -0.53, 0.193, -0.052, -0.08,  1.07,  0.12,  0.15, -0.16],
+    [0.23, -0.113,  0.173, -0.38, -0.21, -0.98, 0.087, 0.274, -0.095,  2.65,  0.84,  0.16,  0.17],
+    [0.32, -0.077,  0.165, -0.41,  0.21, -0.92,  0.09, 0.283, -0.098,  2.68,  0.81,  0.18,  0.18],
+    [0.36,  0.064,  0.092, -0.11,  0.53, -0.36, 0.217, 0.213, -0.09,  1.98,  0.36,  0.24,  0.09],
+    [0.42,  0.157,  0.158,  0.78,  0.59,  0.24, 0.318, -0.051, -0.09, -0.23,  0.16,  0.18, -0.06],
+    [0.49,  0.193,  0.222,  1.01,  0.54,  0.81, 0.287, -0.071, -0.12, -0.48,  0.29,  0.16, -0.09],
+    [0.62,  0.178,  0.225,  0.97,  0.33,  1.05, 0.264, -0.094, -0.12, -0.39,  0.33,  0.16, -0.10],
+    [0.73,  0.148,  0.209,  0.75,  0.12,  0.78, 0.238, -0.122, -0.11, -0.36,  0.33,  0.14, -0.13],
+    [0.86,  0.039,  0.138,  0.32, -0.09,  0.37, 0.161, -0.193, -0.08, -0.22,  0.17,  0.12, -0.15],
     END,
 ];
 const SPELL: [Key; 5] = [
@@ -665,24 +690,133 @@ const SPELL: [Key; 5] = [
     ],
     END,
 ];
-// Hold the club behind the head as the pelvis starts falling. The road
-// lock in pose() takes over from .56 through the compression and rebound.
+// Sink below the club, then straighten the legs while the weapon drags.
+// At .44 the chest has started down but the head of the club is still
+// rising. Keep the road lock through the delayed second drop of the hips.
 #[rustfmt::skip]
-const SLAM: [Key; 13] = [
+const SLAM: [Key; 18] = [
     READY,
-    [0.16, -0.115, 0.228,  0.81, -0.65, -1.03, -0.268,-0.138, 0.12, 3.28,  0.98, 0.303, 0.036],
-    [0.29, -0.067, 0.092, -0.21, -0.31, -0.74, -0.298, 0.124, 0.08, 3.34,  0.82, 0.23,  0.18],
-    [0.38, -0.046, 0.009, -0.56,  0.09, -0.51, -0.139, 0.301, 0.04, 2.46,  0.46, 0.21,  0.24],
-    [0.44,  0.012, 0.043, -0.39,  0.29, -0.37, -0.087, 0.321, 0.03, 2.63,  0.36, 0.22,  0.21],
-    [0.48,  0.078, 0.077,  0.12,  0.28,  0.01,  0.237, 0.224, 0.01, 1.97,  0.02, 0.21,  0.17],
-    [0.515, 0.109, 0.093,  0.52,  0.32,  0.14,  0.329, 0.068, 0.01, 0.86,  0.09, 0.19,  0.01],
-    [0.56,  0.127, 0.109,  0.81,  0.34,  0.24,  0.31, -0.062, 0.01,-1.15,  0.08, 0.26, -0.04],
-    [0.64,  0.155, 0.239,  1.08,  0.47,  0.41,  0.29, -0.086, 0.01,-1.,    0.08, 0.23, -0.07],
-    [0.73,  0.134, 0.195,  0.92,  0.31,  0.37,  0.29, -0.08,  0.01,-0.94,  0.08, 0.23, -0.07],
-    [0.79,  0.106, 0.184,  0.84,  0.24,  0.29,  0.29, -0.08,  0.01,-0.83,  0.08, 0.23, -0.07],
-    [0.9,   0.016, 0.121,  0.46,  0.04,  0.12,  0.211,-0.179, 0.05,-0.29,  0.19, 0.12, -0.17],
+    [0.065, -0.055,  0.139,  0.59, -0.18, -0.43, -0.02, -0.225,  0.14,  1.87,  0.39, 0.278, 0.021],
+    [0.16, -0.172,  0.298,  1.03, -0.19, -1.37, -0.29, -0.111, 0.122,  3.28,  1.17, 0.167, 0.165],
+    [0.22, -0.154,  0.282,  0.78,  0.16, -1.28, -0.316, -0.018,  0.11,  3.37,  1.12, 0.182, 0.172],
+    [0.29, -0.081,  0.069, -0.21,  0.24, -1.01, -0.302, 0.127,  0.08,  3.33,  0.97, 0.248, 0.181],
+    [0.38, -0.052,  0.003, -0.99,  0.34, -0.74, -0.201, 0.269,  0.04,  2.69,  0.69, 0.223, 0.229],
+    [0.44,   0.03,  0.021, -0.59,  0.55, -0.48, -0.107, 0.316,  0.03,  2.35,  0.51, 0.261, 0.163],
+    [0.48,  0.091,  0.061,  0.17,  0.63, -0.14, 0.189, 0.275,  0.02,  2.17,  0.18, 0.281, 0.094],
+    [0.515,  0.137,  0.091,  0.67,  0.58,  0.16, 0.319, 0.101,  0.01,  1.04,  0.09, 0.269, 0.037],
+    [0.56,  0.175,  0.147,  1.03,  0.41,  0.27,  0.31, -0.062,  0.01, -1.15,  0.08, 0.253, 0.026],
+    // Arrest the shaft. Let the knees give before the shoulder bottoms out.
+    [0.58,  0.179,  0.151,  1.04,  0.41,  0.27,  0.31, -0.062,  0.01, -1.15,  0.08, 0.253, 0.026],
+    [0.64,  0.198,  0.349,  1.33,  0.43,  0.46, 0.255, -0.043,  0.01,   -1.,  0.08, 0.174, 0.115],
+    [0.68,  0.182,  0.327,  1.37,  0.36,  0.55, 0.243, -0.042,  0.01,   -1.,  0.08, 0.128, 0.102],
+    [0.75,  0.187,  0.225,  1.14,  0.38,  0.46, 0.276, -0.073,  0.01, -0.94,  0.08, 0.172, 0.036],
+    [0.79,  0.184,  0.221,  1.12,  0.35,  0.36, 0.285, -0.086,  0.01, -0.93,  0.08, 0.213, 0.023],
+    // Haul back from the belt, then uncurl the spine and finally the elbow.
+    [0.86,  0.109,  0.197,  0.95,  0.05,  0.28, 0.267, -0.153, 0.035, -0.81,  0.13, 0.226, -0.046],
+    [0.94, -0.032,  0.103,  0.33, -0.21,  0.09, 0.176, -0.226,  0.06,  0.23,  0.21, 0.167, -0.139],
     END,
 ];
+// Additional looping clips use normalized distance. Translate the actor
+// by one stride per cycle. The gait supplies both foot targets.
+const SPRINT: u32 = 9;
+const STOMP: u32 = 10;
+
+struct Gait {
+    key: Key,
+    bank: f32,
+    sway: f32,
+    feet: [(V, Q); 2],
+}
+
+fn locomotion(clip: u32, phase: f32) -> Option<Gait> {
+    if !matches!(clip, SPRINT | STOMP) {
+        return None;
+    }
+    let t = phase.rem_euclid(1.);
+    let beat = t * TAU;
+    if clip == SPRINT {
+        // Hold the sword behind the hip. The belt leads the ribs by
+        // 6.5% of a stride and the free hand pumps past the cheek.
+        let support = (beat - TAU * 0.12).cos();
+        let ribs = (beat - TAU * 0.185).cos();
+        let load = support * support;
+        let key = [
+            t,
+            0.029 - 0.018 * load,
+            0.112 + 0.054 * load,
+            0.68 + 0.07 * load,
+            0.2 * support,
+            -0.2 * support - 0.23 * ribs,
+            -0.257 - 0.034 * ribs,
+            -0.161 + 0.057 * ribs,
+            0.065,
+            3.32 + 0.052 * ribs,
+            0.14,
+            0.098 + 0.176 * ribs,
+            -0.084 + 0.136 * ribs,
+        ];
+        let feet = [(t, 0.056), ((t + 0.5).fract(), -0.056)].map(|(cycle, z)| {
+            let swing = ((cycle - 0.352) / 0.648).max(0.);
+            let lift = (0.5 * TAU * swing).sin();
+            // Push the toe back only after release. Both the kick and
+            // its derivative vanish before the next contact.
+            let kick = (0.5 * TAU * (swing / 0.57).min(1.)).sin();
+            let x = 0.94 * (0.176 - cycle + ease(swing))
+                - 0.106 * (TAU * swing).sin() * lift
+                - 0.154 * kick * kick;
+            let y = lift * (0.156 + 0.04 * (0.5 * TAU * swing).cos());
+            let pitch = lift * (-0.58 - 0.62 * (0.5 * TAU * swing).cos()) - 0.24 * kick * kick;
+            (V(x, y, z), Q::axis(Z, pitch))
+        });
+        return Some(Gait {
+            key,
+            bank: 0.082 * ribs,
+            sway: 0.015 * support,
+            feet,
+        });
+    }
+    // Long double support. The club-side heel drops from almost twice
+    // the height of the dragging foot. Delay the shoulder after the hip.
+    let load =
+        |cycle: f32, duration: f32| ease(cycle / 0.13) * (1. - ease((cycle - 0.155) / duration));
+    let stamp = load((t + 0.046).fract(), 0.21);
+    let drag = load((t + 0.546).fract(), 0.155);
+    let belt = (beat + TAU * 0.034).sin();
+    let ribs = (beat - TAU * 0.067).sin();
+    let key = [
+        t,
+        0.05 * stamp - 0.026 * drag,
+        0.114 + 0.104 * stamp + 0.051 * drag,
+        0.36 + 0.19 * stamp + 0.07 * drag,
+        0.28 * belt,
+        -0.28 * belt - 0.33 * ribs,
+        0.097 - 0.113 * ribs,
+        -0.218 - 0.042 * stamp,
+        0.102,
+        0.59 - 0.21 * (beat - TAU * 0.14).sin() - 0.29 * stamp,
+        0.12,
+        0.147 + 0.139 * ribs,
+        -0.183 + 0.077 * belt,
+    ];
+    let feet = [
+        (t, 0.59, 0.17, 0.12),
+        ((t + 0.5).fract(), 0.54, 0.096, -0.12),
+    ]
+    .map(|(cycle, support, height, z)| {
+        let swing = ((cycle - support) / (1. - support)).max(0.);
+        let lift = (0.5 * TAU * swing * swing.sqrt()).sin();
+        let y = height * lift * lift;
+        let x = 1.04 * (0.5 * support - cycle + ease(swing));
+        (V(x, y, z), Q::axis(Z, -3.4 * y))
+    });
+    Some(Gait {
+        key,
+        bank: 0.21 * belt + 0.13 * stamp,
+        sway: 0.052 * belt,
+        feet,
+    })
+}
+
 fn sample(clip: u32, t: f32) -> Key {
     let keys: &[Key] = match clip {
         1 => &KESA,
@@ -863,16 +997,51 @@ impl Rig {
         self.rotations[j + 2] = end;
     }
     fn pose(&mut self, input: Frame) {
-        let k = sample(input.clip as u32, input.phase);
+        let clip = input.clip as u32;
+        let gait = locomotion(clip, input.phase);
+        let k = gait
+            .as_ref()
+            .map_or_else(|| sample(clip, input.phase), |g| g.key);
         let pelvis = Q::axis(Y, k[4]);
-        let spine = Q::axis(Y, (k[4] + k[5]) * 0.5).then(Q::axis(Z, -0.48 * k[3]));
-        let chest = Q::axis(Y, k[5]).then(Q::axis(Z, -k[3]));
+        // Carry the lean through the lumbar joint. Roll the loaded
+        // shoulder down under the club, then lead the leap with it.
+        let slam = input.clip == 7.;
+        let bank = if let Some(g) = &gait {
+            g.bank
+        } else if slam {
+            let t = input.phase;
+            0.46 * ease(t / 0.16) - 0.8 * ease((t - 0.21) / 0.17)
+                + 0.34 * ease((t - 0.44) / 0.12)
+                + 0.19 * (ease((t - 0.58) / 0.055) - ease((t - 0.65) / 0.14))
+                - 0.14 * (ease((t - 0.79) / 0.13) - ease((t - 0.92) / 0.08))
+        } else {
+            0.
+        };
+        let hinge = match input.clip as u32 {
+            1..=4 | 7 | 8 | SPRINT | STOMP => k[3] - READY[3],
+            _ => 0.,
+        };
+        let spine = Q::axis(X, 0.4 * bank)
+            .then(Q::axis(Y, (k[4] + k[5]) * 0.5))
+            .then(Q::axis(Z, -0.48 * k[3] - 0.22 * hinge));
+        let chest = Q::axis(X, bank)
+            .then(Q::axis(Y, k[5]))
+            .then(Q::axis(Z, -k[3]));
         // Track the opponent in the coil and spot the exit of the turn.
         let gaze = k[5] - 0.63 * k[5].sin();
         let head = Q::axis(Z, -0.23 * k[3]).then(Q::axis(Y, gaze));
-        let feet = input.feet.map(|p| p + Y * ANKLE);
+        let mut feet = input.feet.map(|p| p + Y * ANKLE);
+        let mut ankles = [ID; 2];
+        let mut sway = 0.;
+        if let Some(g) = gait {
+            sway = g.sway;
+            for (i, (offset, pitch)) in g.feet.into_iter().enumerate() {
+                feet[i] = input.root + offset + Y * ANKLE;
+                ankles[i] = pitch;
+            }
+        }
         let offsets = [5, 8].map(|j| pelvis.rotate(BIND[j] - BIND[0]));
-        let mut hips = input.root + V(k[1], HIP - k[2], 0.);
+        let mut hips = input.root + V(k[1], HIP - k[2], sway);
         // Constrain horizontal travel first, then lower the pelvis to the
         // intersection of both reach spheres. Targets remain in road space.
         let reach = THIGH + SHIN - 1e-5;
@@ -896,14 +1065,18 @@ impl Rig {
             self.joints[j] =
                 self.joints[j - 1] + self.rotations[j - 1].rotate(BIND[j] - BIND[j - 1]);
         }
+        // Open the knees as the hips sink, so the trailing shin folds
+        // out to the side instead of driving the patella into the road.
+        let flare = if slam || clip == STOMP { 0.87 } else { 0.28 };
+        let stance = 0.22 + flare * ease((k[2] - 0.16) / 0.13);
         for i in 0..2 {
             let root = hips + offsets[i];
             self.limb(
                 5 + 3 * i,
                 root,
                 feet[i],
-                root + X + Z * (if i == 0 { 0.22 } else { -0.22 }),
-                ID,
+                root + X + Z * (if i == 0 { stance } else { -stance }),
+                ankles[i],
             );
         }
         let shoulder = |j: usize| chest.rotate(BIND[j] - BIND[2]);
@@ -913,11 +1086,14 @@ impl Rig {
         let mut target = near + yaw.rotate(V(k[6], k[7], k[8]));
         let mut sweep = k[10] + k[5];
         let mut pitch = k[9];
-        let slam = input.clip == 7.;
         if slam && (0.48..=1.).contains(&input.phase) {
             let t = input.phase;
-            let lock = ease((t - 0.48) / 0.08) * (1. - ease((t - 0.79) / 0.21));
-            let pin = V(input.root.0 + 0.68, 0., input.root.2);
+            let release = ease((t - 0.815) / 0.165);
+            let lock = ease((t - 0.48) / 0.08) * (1. - release);
+            // Lift the rim clear before the wrist starts to draw it back.
+            let clearance =
+                0.052 * ease((t - 0.79) / 0.13) + 0.024 * (1. - ease((t - 0.515) / 0.045));
+            let pin = V(input.root.0 + 0.68, clearance, input.root.2);
             let aim = (pin - target).unit(X);
             target = target.mix(pin - aim * BLADE, lock);
             pitch += (aim.1.clamp(-1., 1.).asin() - pitch) * lock;
@@ -935,17 +1111,28 @@ impl Rig {
         self.rotations[17] = grip;
         self.rotations[18] = grip;
         self.joints[18] = self.joints[17] + grip.rotate(X * BLADE);
-        // Bring the free fist inside the guard without crossing the edge.
+        // Float the heel of the palm outside the far shoulder, then roll
+        // it inward above the tsuba. Keep the elbow below the wrist.
         let brace = if input.clip == 5. {
-            ease(input.phase / 0.26)
+            ease(input.phase / 0.13)
         } else {
             0.
         };
-        let free = far + yaw.rotate(V(k[11], k[12], -0.055 + 0.18 * brace));
-        // Keep the heel of the free palm in line with the forearm.
+        // Sweep the counterarm outside the leading knee as the shoulders
+        // turn away from the target, keeping the tusks clear of the fist.
+        let spread = if slam {
+            ease(input.phase / 0.15) * (1. - ease((input.phase - 0.22) / 0.14))
+        } else {
+            0.
+        };
+        let free = far + yaw.rotate(V(k[11], k[12], -0.055 + 0.073 * brace - 0.17 * spread));
         self.limb(14, far, free, far + yaw.rotate(V(-0.3, -0.8, -0.52)), ID);
-        self.rotations[16] = Q::axis(X, -0.24)
-            .then(Q::axis(Z, -0.16))
+        // Open the thumb side as the arm reaches forward. Let the palm
+        // trail along the forearm on the outward sweep of the counterarm.
+        let guard = ease((k[11] + 0.04) / 0.24);
+        self.rotations[16] = Q::axis(Y, -0.26 * guard - 0.17 * brace)
+            .then(Q::axis(X, -0.12 - 0.18 * guard))
+            .then(Q::axis(Z, -0.14 + 0.41 * guard + 0.13 * brace))
             .then(self.rotations[15]);
     }
     fn update(&mut self, dt: f64) {
@@ -965,7 +1152,12 @@ impl Rig {
             let mut frame = current;
             if f < 1. {
                 if prev.clip == current.clip {
-                    frame.phase = prev.phase + (current.phase - prev.phase) * f;
+                    let mut delta = current.phase - prev.phase;
+                    if matches!(current.clip as u32, SPRINT | STOMP) {
+                        // Take the short path through the looping footfall.
+                        delta -= delta.round();
+                    }
+                    frame.phase = prev.phase + delta * f;
                 }
                 frame.root = prev.root.mix(current.root, f);
                 frame.feet = std::array::from_fn(|i| prev.feet[i].mix(current.feet[i], f));
@@ -1003,25 +1195,33 @@ impl Rig {
     // to avoid the radial collapse of linearly blended matrices on deep bends.
     fn deform(&self, m: &mut Mesh) {
         for i in 0..m.count {
-            let [a, b, _, _] = m.bones[i].map(|x| x as usize);
-            let [wa, wb, _, _] = m.weights[i];
+            let ids = m.bones[i].map(|x| x as usize);
+            let weights = m.weights[i];
             let pair = |j: usize| {
                 let r = self.rotations[j];
                 let d = self.joints[j] - r.rotate(self.bind[j]);
                 (r, r.then(Q(d, 0.)))
             };
-            let (r, d) = pair(a);
-            let (s, e) = pair(b);
-            let w = if r.0.dot(s.0) + r.1 * s.1 < 0. {
-                -wb
-            } else {
-                wb
-            };
-            let v = r.0 * wa + s.0 * w;
-            let f = r.1 * wa + s.1 * w;
+            let (r, d) = pair(ids[0]);
+            let mut v = r.0 * weights[0];
+            let mut f = r.1 * weights[0];
+            let mut dual = Q(d.0 * weights[0], d.1 * weights[0]);
+            for j in 1..4 {
+                if weights[j] == 0. {
+                    continue;
+                }
+                let (s, e) = pair(ids[j]);
+                let w = if r.0.dot(s.0) + r.1 * s.1 < 0. {
+                    -weights[j]
+                } else {
+                    weights[j]
+                };
+                v = v + s.0 * w;
+                f += s.1 * w;
+                dual = Q(dual.0 + e.0 * w, dual.1 + e.1 * w);
+            }
             let inv = 1. / (v.dot(v) + f * f).sqrt();
             let q = Q(v * inv, f * inv);
-            let dual = Q(d.0 * wa + e.0 * w, d.1 * wa + e.1 * w);
             let offset = Q(q.0 * (-1.), q.1).then(dual).0 * inv;
             m.bent[i] = q.rotate(m.pos[i]) + offset;
             m.bent_normal[i] = q.rotate(m.normal[i]);

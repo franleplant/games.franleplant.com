@@ -132,7 +132,7 @@ Checkpoint replay supports up to 24 hours of active game time in one run. Time s
 
 ## Development
 
-Use Node.js 24 LTS from the repository root. Tests and the regular build use the checked-in `engine.wasm`. After editing `engine.rs`, install the target once with `rustup target add wasm32-unknown-unknown`, then rebuild with `node games/ashen-vow/compile.ts` before testing.
+Use Node.js 24 LTS from the repository root. Tests and the regular build use the checked-in `engine.wasm` and `rig.wasm`. After editing `engine.rs`, `rig.rs` or `sdf.rs`, install the target once with `rustup target add wasm32-unknown-unknown`, then rebuild with `node games/ashen-vow/compile.ts` before testing.
 
 ```sh
 node --test games/ashen-vow/*.test.ts
@@ -145,5 +145,32 @@ npm run serve
 The balance command accepts a seed count and a time limit in minutes, defaulting to 24 and 60. It compares 14 play styles. Use `idle`, `auto` and `casual` for low-input play. Compare `spam`, `timed` and `trained` to isolate timing and talents. Compare `optimized` and `pair` to test all four skills against Dash and Bloom alone. The `patient` and `counters` policies read enemy warnings. The `signature` and `expert` policies spend shared charge on top of the counters and optimized strategies. Compare `hunter` with `expert` for timed spirit calls and `mash` with `spam` for immediate follow-ups.
 
 Rust advances combat at 30 ticks per second. TypeScript handles controls, rendering, audio and saves. The renderer shares target contact times with Web Audio. Checkpoints replay the seed, starting talents and input journal up to the saved tick. Bump the journal version in `sim.ts` whenever rule changes invalidate replays.
+
+### Sculpting a joint
+
+Use one `engine.sdf.begin()` per continuous body. Overlap adjacent volumes in bind space and give the union a positive `k` in model units. X faces forward, Y points up and Z points toward the camera. This example joins the near upper arm and forearm at the heroic elbow.
+
+```ts
+import { bone, sdfOp, type RigEngine } from "./wasm-rig.ts";
+import { appendWasmMesh, materials, type Rig } from "./model-kit.ts";
+
+function nearArm(engine: RigEngine, rig: Rig) {
+  const skin = { color: 0xae4834, material: materials.skin };
+  const arm = engine.sdf
+    .begin([-0.09, 0.39, 0.04], [0.09, 0.86, 0.2], [40, 96, 36])
+    .capsule([0, 0.78, 0.117], [0, 0.60, 0.117], 0.047, 0.031,
+      { ...skin, boneA: bone.arm })
+    .capsule([0, 0.60, 0.117], [0, 0.44, 0.117], 0.033, 0.022,
+      { ...skin, boneA: bone.elbow, k: 0.026 })
+    .ellipsoid([0.041, 0.60, 0.117], [0.009, 0.012, 0.03],
+      { op: sdfOp.subtract, k: 0.008 })
+    .extract();
+  appendWasmMesh(rig, arm);
+}
+```
+
+Brushes run in order. Subtract and intersect preserve the underlying skin and color. Paint changes pigment and material only. Use `boneA` and `boneB` for a gradient along a capsule or the local Y axis of a box or ellipsoid. Rotations use intrinsic XYZ radians. Material IDs switch at half coverage.
+
+Leave at least one empty sample around the sculpt. Keep details several samples wide. The grid accepts 4–256 samples per axis and up to 1,048,576 samples total. A sculpt can contain 256 brushes and output up to 65,536 vertices and 393,216 indices. Append or clone the geometry before the next `sdf.begin()` or `beginMesh()` reuses its buffers.
 
 [Local game](http://127.0.0.1:4173/ashen-vow/) · [Characters and combat art](ART.md) · [Hero motion](MOTION_ART.md) · [Enemy animation](FOES_ART.md) · [Keepers and signatures](SIGNATURE_ART.md) · [Interface art](HUD_ART.md) · [Shrine causeway](LANDSCAPE_ART.md) · [Alternate landscapes](SEASONS.md)

@@ -21,6 +21,7 @@ import {
   roadGait,
   heroStance,
   lordStance,
+  lordCutAge,
   monsterStance,
   wolfGait,
   wolfStride,
@@ -29,7 +30,7 @@ import {
   type HeroFrame,
 } from "./rig-motion.ts";
 import { fps, fx, move } from "./sim.ts";
-import { groundLane } from "./foes.ts";
+import { groundLane, waveStep } from "./foes.ts";
 import { spiritRig } from "./spectral.ts";
 import { impactHue, stageLight, sunSide } from "./stage-light.ts";
 import type { OverlayFrame } from "./overlays.ts";
@@ -45,11 +46,14 @@ type Model = {
   id: number;
   seen: number;
   lastTime: number;
+  blockStart?: number;
+  lastRun?: number;
   stance?: Stance;
   fall?: Stance;
   smear?: Smear;
   combo?: number;
   tell?: number;
+  slamChain?: boolean;
   gait?: { distance: number; phase: number; run: number; clock: number };
 };
 type Sample = {
@@ -62,20 +66,30 @@ type Sample = {
 };
 type Socket = Point & { depth: number };
 type Point = { x: number; y: number };
-type Sweep = "kesa" | "rising" | "spin" | "dash" | "slam" | "salute";
+type Sweep = "kesa" | "rising" | "spin" | "dash" | "slam" | "odachi" | "salute";
 type Smear = {
   path: Sample[];
   kind: Sweep;
   crimson: boolean;
   start: number;
   peak: number;
+  exposure?: { at: number; frame: number };
 };
 function newSmear(): Smear {
   return { path: [], kind: "kesa", crimson: false, start: 0, peak: 0 };
 }
-function trailLifetime(kind: Sweep) {
-  return kind === "dash" ? 0.046 : kind === "slam" ? 0.093 : 0.072;
-}
+const exposureTime = 2 / 60;
+// One release per action. Times are relative to the attack clock, speed
+// is projected tip travel in hero heights per second.
+const releases: Record<Sweep, [number, number, number]> = {
+  kesa: [0.025, 0.042, 24],
+  rising: [0.025, 0.042, 24],
+  spin: [0.021, 0.042, 24],
+  dash: [0.059, 0.13, 6],
+  slam: [-0.04, 0, 20],
+  odachi: [-0.024, 0.02, 18],
+  salute: [0.548, 0.648, 3],
+};
 
 // A pack uses one set of vertex/index buffers. SkeletonUtils remaps the
 // bones for each actor, whose shader uniforms and animation stay independent.
@@ -157,14 +171,14 @@ export function modelStage(
   const models = new Map<number, Model[]>();
   const point = new Vector3();
   const sword = newSmear();
-  const slams: Smear[] = [];
+  const enemyTrails: Smear[] = [];
   const arc: (Point & { u: number; v: number; distance: number })[] = [];
   const fromBlade = new Vector3(),
     toBlade = new Vector3(),
     blade = new Vector3();
   const turn = new Quaternion(),
     rotation = new Quaternion();
-  const contour = Array.from({ length: 41 }, () => ({
+  const contour = Array.from({ length: 65 }, () => ({
     x: 0,
     y: 0,
     u: 0,
@@ -190,7 +204,7 @@ export function modelStage(
     frame++;
     time = t;
     active.length = 0;
-    slams.length = 0;
+    enemyTrails.length = 0;
     pack.length = 0;
     for (const actor of scene.children) actor.visible = false;
     const from = -origin / body;
@@ -242,9 +256,12 @@ export function modelStage(
       m.id = id;
       if (m.smear) m.smear.path.length = 0;
       m.stance = undefined;
+      m.blockStart = undefined;
+      m.lastRun = undefined;
       m.fall = undefined;
       m.gait = undefined;
       m.combo = m.tell = undefined;
+      m.slamChain = false;
     }
     m.seen = frame;
     return m;
@@ -391,9 +408,10 @@ export function modelStage(
       });
       const dt = max(0, clock - gait.clock);
       const wolf = e.kind === 2;
-      if (dt && moving)
-        gait.phase +=
-          (distance - gait.distance) / (p.size * (wolf ? wolfStride : 0.92));
+      if (dt && moving) {
+        const stride = wolf ? wolfStride : 0.92;
+        gait.phase += (distance - gait.distance) / (p.size * stride);
+      }
       gait.distance = distance;
       gait.clock = clock;
       gait.run = mix(gait.run, Number(moving), 1 - exp(-dt * 24));
@@ -429,10 +447,116 @@ export function modelStage(
   function hero(f: HeroFrame, size = 1, menu = false) {
     plantFeet(f);
     const m = acquire(0, 0, -1);
-    const p = heroStance(f, reduced ? 0 : time, menu, cutPitch);
+    // The simulation reports the next windup in four whole ticks.
+    // Interpolate the coil on the stage clock before sampling its joints.
+    if (f.windup) {
+      const ticks = time * fps;
+      const fraction = ticks - Math.floor(ticks + 1e-7);
+      f = { ...f, windup: clamp(f.windup - (1 - fraction) / 4) };
+    }
     const dash = f.dash >= 0,
-      slash = f.cut >= -0.038 && f.cut < 0.27;
-    damp(m, p, dash ? 107 : slash ? 77 : f.run ? 51 : 24, f.run || dash);
+      slash = f.cut >= -0.125 && f.cut < 0.35;
+    // Let the knee finish unloading after the block indicator clears.
+    if (f.block) {
+      if (m.blockStart === undefined || time - m.blockStart >= 0.148)
+        m.blockStart = time;
+    } else if (m.blockStart !== undefined && time - m.blockStart >= 0.221)
+      m.blockStart = undefined;
+    if (f.run && !reduced) m.lastRun = time;
+    else if (
+      menu ||
+      dash ||
+      slash ||
+      f.windup ||
+      f.block ||
+      f.spell ||
+      f.stagger < 0.135 ||
+      (m.lastRun !== undefined && time - m.lastRun >= 0.38)
+    )
+      m.lastRun = undefined;
+    const stopAge =
+      !f.run && m.lastRun !== undefined ? time - m.lastRun : undefined;
+    const blockAge =
+      m.blockStart === undefined ? undefined : time - m.blockStart;
+    const p = heroStance(
+      { ...f, blockAge, stopAge },
+      reduced ? 0 : time,
+      menu,
+      cutPitch,
+    );
+    const cutting =
+      slash &&
+      !f.spell &&
+      !f.block &&
+      f.stagger >= 0.135 &&
+      // Finish the ink before the blade doubles back towards the body.
+      f.cut >= -0.018 &&
+      f.cut < (f.combo === 2 ? 0.091 : 0.068);
+    const salute =
+      f.victory !== undefined && f.victory > 0.521 && f.victory < 0.712;
+    const kind = dash
+      ? "dash"
+      : salute
+        ? "salute"
+        : f.combo === 3
+          ? "spin"
+          : f.combo === 2
+            ? "rising"
+            : "kesa";
+    drawing =
+      !reduced &&
+      !menu &&
+      (dash ? f.dash >= 0.056 && f.dash <= 0.246 : cutting || salute);
+    // A two-frame cut can turn through its entire crest between displays.
+    // Sample the actual joints at 240 Hz before placing the live rig. Only
+    // the final pose enters the scene, lighting, cloth and gameplay sockets.
+    const dt = time - m.lastTime;
+    if (
+      drawing &&
+      cutting &&
+      !dash &&
+      !salute &&
+      m.stance &&
+      dt > 1 / 240 &&
+      dt <= 0.08
+    ) {
+      const r = m.rig;
+      const x = r.root.position.x,
+        y = r.root.position.y;
+      const steps = Math.ceil(dt * 240 - 1e-6);
+      for (let i = 1; i < steps; i++) {
+        const fwd = i / steps;
+        const ago = (1 - fwd) * dt;
+        const cut = f.cut - ago;
+        if (cut < -0.018 || cut > 0.056) continue;
+        const sample = heroStance({ ...f, cut }, time - ago, false, cutPitch);
+        r.root.position.x = mix(x, f.x, fwd);
+        r.root.position.y = mix(y, (-f.y + pitch * 0.57) / rise, fwd);
+        r.root.rotation.y = sample.yaw;
+        applyStance(r, sample, time - ago, cutPitch);
+        record(
+          sword,
+          kind,
+          time - f.cut,
+          socket(r.tip),
+          socket(r.hand),
+          f.fury,
+          time - ago,
+        );
+      }
+    }
+    damp(
+      m,
+      p,
+      dash || f.spell || f.block
+        ? 107
+        : slash
+          ? 77
+          : f.run || stopAge !== undefined
+            ? 51
+            : 24,
+      f.run || dash || slash || (stopAge ?? 0) >= 0.055,
+    );
     place(
       m,
       p,
@@ -445,32 +569,9 @@ export function modelStage(
       clamp(1 - f.stagger * 15) * 0.27,
     );
     footing(m.rig, f.x, f.y, size, false, 0);
-    const cutting =
-      slash &&
-      !f.spell &&
-      !f.block &&
-      f.stagger >= 0.135 &&
-      // Finish the ink before the blade doubles back towards the body.
-      f.cut >= -0.018 &&
-      f.cut < (f.combo === 2 ? 0.091 : 0.068);
-    const salute =
-      f.victory !== undefined && f.victory > 0.521 && f.victory < 0.712;
     const tip = socket(m.rig.tip);
     const hand = socket(m.rig.hand);
-    drawing =
-      !reduced &&
-      !menu &&
-      (dash ? f.dash >= 0.031 && f.dash <= 0.246 : cutting || salute);
     if (drawing) {
-      const kind = dash
-        ? "dash"
-        : salute
-          ? "salute"
-          : f.combo === 3
-            ? "spin"
-            : f.combo === 2
-              ? "rising"
-              : "kesa";
       record(
         sword,
         kind,
@@ -548,18 +649,40 @@ export function modelStage(
     // Count visual windups per actor so the clip survives that transition.
     if (e.tell > (m.tell ?? 0)) m.combo = ((m.combo ?? 0) % 3) + 1;
     m.tell = e.tell;
-    const q = monsterStance({ ...motion, hit: mark, combo: m.combo });
+    // The simulation keeps the preceding move for just one tick. Finish
+    // the Oni's knee compression even if a wave starts on that very tick.
+    m.slamChain =
+      bossId === 0 &&
+      e.kind === 6 &&
+      waveStep(e, motion.fraction) < 1 &&
+      (motion.prev?.move === move.slam || !!m.slamChain);
+    const q = monsterStance({
+      ...motion,
+      hit: mark,
+      combo: m.combo,
+      slamChain: m.slamChain,
+    });
+    const cutAge = lordCutAge(motion);
+    const odachi = cutAge !== undefined;
+    // The sprite's rush and wave arcs include a hop. The armoured rig
+    // crosses on its soles and retains the simulation's actual leap.
+    const y = odachi && !e.retreat && !e.leap ? 0 : p.y;
     const hit =
       (e.tell && e.tell - motion.fraction < 7) || motion.incoming < 0.15;
-    const plant = e.move === move.slam && !e.tell && motion.incoming <= 0.15;
-    damp(m, q, locked ? 0 : hit ? 88 : wound < 0.12 ? 63 : 27, plant);
+    const keeperStep = e.kind === 6 && (bossId === 0 || bossId === 2);
+    const plant =
+      (e.move === move.slam &&
+        !e.tell &&
+        motion.incoming <= (e.kind === 6 && bossId === 0 ? 0.45 : 0.15)) ||
+      (keeperStep && !e.tell && !e.stun && !e.retreat && !e.open);
+    damp(m, q, locked || odachi ? 0 : hit ? 88 : wound < 0.12 ? 63 : 27, plant);
     const depth = p.depth ?? groundLane(e);
     const z = depth / pitch - (e.kind === 6 ? 0.02 : 0.06);
     place(
       m,
       q,
       p.x,
-      p.y,
+      y,
       z,
       p.size,
       true,
@@ -590,36 +713,45 @@ export function modelStage(
     const air = p.sprite === 2 || p.sprite === 4;
     if (
       !air &&
+      !keeperStep &&
       !e.tell &&
       !e.stun &&
       !e.retreat &&
       !e.open &&
-      motion.incoming >= 0.31 &&
+      motion.incoming >= (odachi ? 0.52 : 0.31) &&
       (!motion.prev || motion.prev.x > e.x)
     ) {
       pack.push({ model: m, motion });
     } else {
       m.gait = undefined;
-      footing(m.rig, p.x, p.y, p.size, air, depth);
+      footing(m.rig, p.x, y, p.size, air, depth);
     }
     const tip = socket(m.rig.tip);
     if (!reduced && !locked && (e.kind === 6 || e.kind === 4)) {
-      // A chained wave replaces the slam on the impact tick.
-      const chained = e.move === move.wave && motion.prev?.move === move.slam;
+      // A chained wave can replace the weapon clip on the contact tick.
+      const previous = e.move === move.wave ? motion.prev?.move : undefined;
+      const chained = previous === move.slam;
+      const cut = odachi && !chained;
       const age = chained
         ? (e.windup - e.tell + motion.fraction) / fps
-        : e.tell
-          ? (motion.fraction - e.tell) / fps
-          : motion.incoming;
+        : (cutAge ??
+          (e.tell ? (motion.fraction - e.tell) / fps : motion.incoming));
       if (
-        (e.move === move.slam || chained) &&
-        age >= -0.138 &&
+        (cut || e.move === move.slam || chained) &&
+        age >= (cut ? -0.08 : -0.085) &&
         age <= 1 / fps
       ) {
         const trail = (m.smear ??= newSmear());
-        record(trail, "slam", time - age, tip, socket(m.rig.hand), true);
+        record(
+          trail,
+          cut ? "odachi" : "slam",
+          time - age,
+          tip,
+          socket(m.rig.hand),
+          true,
+        );
       }
-      if (m.smear?.path.length) slams.push(m.smear);
+      if (m.smear?.path.length) enemyTrails.push(m.smear);
     }
     return tip;
   }
@@ -697,30 +829,40 @@ export function modelStage(
     tip: Socket,
     hand: Socket,
     crimson: boolean,
+    at = time,
   ) {
     const path = smear.path;
     const last = path.at(-1);
-    const span = trailLifetime(kind);
     if (
       !last ||
       kind !== smear.kind ||
-      time < last.t ||
-      time - last.t > 0.08 ||
+      at < last.t ||
+      at - last.t > 0.08 ||
       abs(start - smear.start) > 0.018
     ) {
       path.length = 0;
       smear.peak = 0;
-    } else if (time === last.t) path.pop();
+      smear.exposure = undefined;
+    } else if (at === last.t) path.pop();
     smear.kind = kind;
     smear.start = start;
     smear.crimson = crimson;
-    while (path.length > 1 && (path[1].t <= time - span || path.length >= 24))
+    while (
+      path.length > 1 &&
+      (path[1].t <= at - exposureTime || path.length >= 24)
+    )
       path.shift();
     const prev = path.at(-1);
     const step = prev ? Math.hypot(tip.x - prev.x, tip.y - prev.y) : 0;
     if (prev) {
-      const speed = step / (time - prev.t);
-      // Hold the ink through hit stop, then peel it off as the wrist slows.
+      const speed = step / (at - prev.t);
+      // Latch once, on the fast pass through contact. Earlier velocity
+      // peaks on the pickup and a fast return must not flash a second edge.
+      const age = at - start;
+      const [open, close, speedGate] = releases[kind];
+      if (age >= open && age <= close && speed >= speedGate)
+        smear.exposure ??= { at, frame };
+      // Keep velocity available for the scarf after the ink expires.
       const threshold = kind === "salute" ? 2 : kind === "rising" ? 3 : 5;
       const braking =
         (kind === "spin" || kind === "kesa") &&
@@ -728,14 +870,14 @@ export function modelStage(
         tip.x < prev.x;
       smear.peak = max(
         braking ? 0 : clamp((speed - threshold) / (threshold * 1.7)),
-        smear.peak * exp((braking ? -80 : -27) * (time - prev.t)),
+        smear.peak * exp((braking ? -80 : -27) * (at - prev.t)),
       );
     }
     path.push({
       ...tip,
       u: hand.x,
       v: hand.y,
-      t: time,
+      t: at,
       depth: tip.depth - hand.depth,
     });
   }
@@ -749,11 +891,21 @@ export function modelStage(
     const spin = kind === "spin",
       slam = kind === "slam",
       dash = kind === "dash";
-    const decay = 1 - (time - head.t) / (slam || spin ? 0.088 : 0.064);
+    // Cap both elapsed time and presented frames, including 120 Hz displays.
+    const exposure = smear.exposure;
+    const exposed =
+      exposure &&
+      frame - exposure.frame < 2 &&
+      time >= exposure.at &&
+      time - exposure.at < exposureTime - 1e-6;
+    const decay = 1 - (time - head.t) / exposureTime;
     if (decay <= 0 || time < head.t) {
       path.length = 0;
       return;
     }
+    // Gate the entire cut, including the ink outline. Keep collecting
+    // samples for scarf inertia after the two presented frames expire.
+    if (!exposed) return;
     if (peak < 0.045) return;
 
     // Subdivide in camera space before projecting. Even a blade pointing
@@ -778,22 +930,26 @@ export function modelStage(
     if (spin)
       for (let i = 1; i < path.length - 1; i++)
         if (path[i].y < path[first].y) first = i;
-    const cutoff = head.t - trailLifetime(kind);
+    // Confine the graphic silhouette to the fast part of the actual arc.
+    // Keep the older pickup out of the rising cut's change of direction.
+    const cutoff = max(time - exposureTime, exposure.at - 0.016);
+    if (cutoff >= head.t) return;
     for (let i = first + 1; i < path.length; i++) {
       const a = path[i - 1],
         b = path[i];
       // Clip the oldest arc continuously instead of shedding whole frames.
       const start = max(0, (cutoff - a.t) / (b.t - a.t));
-      if (i === first + 1 && start === 0) sample(a.x, a.y, a.u, a.v);
+      if (start >= 1) continue;
+      if (!count && start === 0) sample(a.x, a.y, a.u, a.v);
       fromBlade.set(a.x - a.u, a.y - a.v, a.depth);
       toBlade.set(b.x - b.u, b.y - b.v, b.depth);
       const startLength = fromBlade.length(),
         endLength = toBlade.length();
       if (startLength > 0.001 && endLength > 0.001) {
         turn.setFromUnitVectors(fromBlade.normalize(), toBlade.normalize());
-        // At most 7.5 degrees per step, bounded at 24 for a half turn.
+        // At most 3.75 degrees per step, even across a dropped frame.
         const angle = 2 * Math.acos(min(1, turn.w));
-        const steps = max(1, Math.ceil(((1 - start) * angle) / (PI / 24)));
+        const steps = max(1, Math.ceil(((1 - start) * angle) / (PI / 48)));
         for (let j = start > 0 ? 0 : 1; j < steps; j++) {
           const f = mix(start, 1, j / steps);
           rotation.identity().slerp(turn, f);
@@ -808,14 +964,17 @@ export function modelStage(
       }
       sample(b.x, b.y, b.u, b.v);
     }
-    if (travel < 0.04) return;
+    if (travel < (slam || spin ? 0.28 : 0.075)) return;
 
     // Space the brush by distance, keeping its inner edge aimed at the
     // moving grip. A thrust needs a transverse wake.
+    // Limit long sweeps to the final section of the tip path. This also
+    // bounds the dash wake when a dropped frame spans half the arena.
+    const span = min(travel, dash ? 0.45 : slam || spin ? 0.79 : 0.64);
     const n = contour.length - 1;
     let j = 1;
     for (let i = 0; i <= n; i++) {
-      const d = (travel * i) / n;
+      const d = travel - span * (1 - i / n);
       while (j < count - 1 && arc[j].distance < d) j++;
       const a = arc[j - 1],
         b = arc[j];
@@ -829,58 +988,35 @@ export function modelStage(
       p.u = mix(a.u, b.u, f);
       p.v = mix(a.v, b.v, f);
     }
-    // Round joins between measured poses without moving the live blade tip.
-    for (let pass = 0; pass < 5; pass++) {
-      let x = contour[0].x,
-        y = contour[0].y;
-      for (let i = 1; i < n; i++) {
-        const p = contour[i],
-          next = contour[i + 1];
-        const px = p.x,
-          py = p.y;
-        p.x = (x + 2 * px + next.x) * 0.25;
-        p.y = (y + 2 * py + next.y) * 0.25;
-        x = px;
-        y = py;
+    // The outer edge is the sampled point. Cut back along the projected
+    // steel so a foreshortened blade also narrows the ink. Only the thrust
+    // needs a wake transverse to the path of its point.
+    for (let i = 0; i <= n; i++) {
+      const p = contour[i];
+      if (dash) {
+        const a = contour[max(0, i - 1)],
+          b = contour[min(n, i + 1)];
+        const dx = b.x - a.x,
+          dy = b.y - a.y;
+        const scale =
+          min(0.034, travel * 0.09) / max(0.001, Math.hypot(dx, dy));
+        p.u = -dy * scale;
+        p.v = dx * scale;
+      } else {
+        const scale = min(
+          slam || spin ? 0.104 : kind === "salute" ? 0.058 : 0.084,
+          min(0.067, travel * 0.24) / max(0.001, Math.hypot(p.u, p.v)),
+        );
+        p.u *= scale;
+        p.v *= scale;
       }
     }
-    const sign = slam || kind === "rising" ? -1 : 1;
-    for (let i = 0; i <= n; i++) {
-      const a = contour[max(0, i - 2)],
-        b = contour[min(n, i + 2)],
-        p = contour[i];
-      const dx = b.x - a.x,
-        dy = b.y - a.y;
-      const inv = sign / max(0.001, Math.hypot(dx, dy));
-      const radius = max(0.001, Math.hypot(p.u, p.v));
-      const width = min(
-        dash ? 1 : min(radius, slam ? 0.95 : 0.66),
-        travel * 0.82,
-      );
-      // Ease into the perpendicular at the tail, where the wrist can
-      // reverse direction and otherwise fold the first stroke over itself.
-      const cross = dash ? 1 : 0.68 * (1 - clamp(i / (n * 0.32)));
-      p.u = width * mix(p.u / radius, -dy * inv, cross);
-      p.v = width * mix(p.v / radius, dx * inv, cross);
-    }
-    const width = dash
-      ? 0.126
-      : spin
-        ? 0.37
-        : slam
-          ? 0.33
-          : kind === "rising"
-            ? 0.29
-            : kind === "salute"
-              ? 0.16
-              : 0.31;
-    // Each closed stroke has a needle tail, a forward-weighted belly and
-    // a short chisel point. Offsetting the ends leaves slits of negative space.
+    // Taper the inner edge to the measured tip at both ends.
     function stroke(
       from: number,
       to: number,
-      center: number,
-      half: number,
+      outer: number,
+      inner: number,
       color: string,
     ) {
       from = Math.round(from * n);
@@ -890,11 +1026,15 @@ export function modelStage(
         const i = k <= to ? k : 2 * to - k;
         const f = (i - from) / (to - from);
         const p = contour[i];
-        const taper = Math.sqrt(f) * (1 - f ** (slam ? 6 : 4));
-        const d =
-          width *
-          taper *
-          ((dash ? center - 0.44 : center) + (k <= to ? half : -half));
+        const u = i / n;
+        const taper = 1.76 * u * (1 - u ** (slam ? 6 : 4));
+        const edge = (outer + inner) / 2 - (dash ? 0.5 : 0);
+        const half =
+          (inner - outer) *
+          0.5 *
+          (from ? min(1, 6 * f) : 1) *
+          (to === n ? 1 : min(1, 6 * (1 - f)));
+        const d = taper * (edge + (k <= to ? -half : half));
         const x = p.x + p.u * d,
           y = p.y + p.v * d;
         if (k === from) c.moveTo(x, y);
@@ -905,19 +1045,13 @@ export function modelStage(
       c.fill();
     }
     c.save();
-    c.globalAlpha *= decay * decay * peak;
+    c.globalAlpha *=
+      decay * decay * peak * (frame === exposure.frame ? 1 : 0.55);
     c.globalCompositeOperation = "source-over";
     const ink = crimson ? "#2a0619" : "#101328";
-    stroke(0, 1, 0.42, 0.93, ink);
-    stroke(0.1, 1, 0.42, 0.78, crimson ? "#df103b" : "#80dafa");
-    stroke(0.2, 1, 0.31, 0.48, crimson ? "#ff5960" : "#d4f6ff");
-    stroke(0.3, 1, 0.24, 0.32, "#fffef0");
-    stroke(0, 0.7, -0.41, 0.092, ink);
-    stroke(0.25, 0.9, 1.19, 0.095, ink);
-    if (spin || slam) {
-      stroke(0.05, 0.85, 1.57, 0.16, ink);
-      stroke(0.2, 0.85, 1.55, 0.074, crimson ? "#ff5e53" : "#ebffff");
-    }
+    stroke(0, 1, 0, 1, ink);
+    stroke(0.04, 1, 0.065, 0.87, crimson ? "#ef303b" : "#80dafa");
+    stroke(0.15, 1, 0.11, 0.46, "#fffef0");
     c.restore();
   }
   function flush(overlay?: OverlayFrame, flame?: Point) {
@@ -936,7 +1070,7 @@ export function modelStage(
     }
     renderer.render(scene, camera);
     // Keep the actual hand, blade and face legible through the cleave.
-    for (const smear of slams) bladeTrail(smear);
+    for (const smear of enemyTrails) bladeTrail(smear);
     bladeTrail(sword);
     c.drawImage(
       layer,
@@ -1002,15 +1136,18 @@ export function modelStage(
     drawing = false;
     marks = [];
     pack.length = 0;
-    sword.path.length = slams.length = 0;
+    sword.path.length = enemyTrails.length = 0;
     for (const list of models.values())
       for (const m of list) {
         lighting.reset(m.shader);
         cloth.reset(m.rig);
         m.stance = m.fall = undefined;
+        m.blockStart = undefined;
+        m.lastRun = undefined;
         if (m.smear) m.smear.path.length = 0;
         m.gait = undefined;
         m.combo = m.tell = undefined;
+        m.slamChain = false;
       }
   }
   return {

@@ -14,7 +14,19 @@ import {
   Vector3,
 } from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { bone, type RigEngine } from "./wasm-rig.ts";
+import { bone, type Clip, type RigEngine } from "./wasm-rig.ts";
+
+// The Wasm pose buffer also accepts two looping distance clips beyond
+// the combat Clip union. They supply their own sole targets. Translate
+// the root 0.94 heights per sprint cycle or 1.04 per stomp cycle.
+export function poseLocomotion(
+  handle: ReturnType<RigEngine["alloc"]>,
+  gait: "sprint" | "stomp",
+  phase: number,
+) {
+  const clip: number = gait === "sprint" ? 9 : 10;
+  handle.pose(clip as Clip, phase);
+}
 
 export type Point = [number, number, number];
 export type Section = [number, number, number, number, number?];
@@ -146,9 +158,9 @@ function wasmBones(r: Rig) {
   return palette;
 }
 
-/** Append engine.beginMesh()…finishMesh() in actor bind space before finishRig.
+/** Append a finished sweep or engine.sdf.extract() in bind space before finishRig.
  * Supply overrides for strand IDs or custom joints. Copy the transient Wasm
- * views immediately, since the next beginMesh reuses the same storage. */
+ * views immediately, since both builders reuse the same storage. */
 export function appendWasmMesh(
   r: Rig,
   geometry: BufferGeometry,
@@ -183,7 +195,28 @@ export function appendWasmMesh(
   const skinIndex = new Uint8BufferAttribute(n * 4, 4);
   const skinWeight = new Uint8BufferAttribute(n * 4, 4, true);
   for (let i = 0; i < n; i++) {
-    const material = surface.getZ(i);
+    let material = surface.getZ(i);
+    // The original glove lining and heel counter use the cloth builder.
+    // Restrict the dye lookup to their sockets so linen stays matte.
+    if (material === materials.cloth) {
+      const socket = palette[joints.getX(i)];
+      const rgb =
+        (Math.round(color.getX(i) * 255) << 16) |
+        (Math.round(color.getY(i) * 255) << 8) |
+        Math.round(color.getZ(i) * 255);
+      if (
+        (rgb === 0x2b1924 &&
+          (socket === r.hand ||
+            socket === r.offHand ||
+            socket === r.elbow ||
+            socket === r.offElbow ||
+            socket?.parent === r.hand ||
+            socket?.parent === r.offHand)) ||
+        ((rgb === 0x191c34 || rgb === 0x485070) &&
+          (socket === r.foot || socket === r.offFoot))
+      )
+        material = materials.leather;
+    }
     dye.setXYZW(
       i,
       color.getX(i),
@@ -209,6 +242,8 @@ export function appendWasmMesh(
       skinWeight.array[4 * i + k] = Math.round(sum * 255) - before;
     }
   }
+  if (bindings[0] === r.scarf && r.root.userData.keeper !== undefined)
+    mantleShadows(dye, cover, surfaceId);
   // Rust emits each swept quad as (a,b,c), (c,b,d). The first edge
   // follows the path between rings, including on curved blades and locks.
   const triangles = geometry.index.array;
@@ -232,6 +267,7 @@ export function appendWasmMesh(
     const material = surfaceId.getX(a);
     if (
       material !== materials.steel &&
+      material !== materials.leather &&
       material !== materials.brass &&
       material !== materials.hair &&
       material !== materials.fur
@@ -239,6 +275,30 @@ export function appendWasmMesh(
       continue;
     along(a, b);
     along(c, d);
+  }
+  // Hand-built panels have no kernel cavity bake. Look for normals
+  // converging along a short edge, ignoring back faces and long spans.
+  if (!geometry.hasAttribute("contourIndex")) {
+    const n0 = new Vector3(),
+      n1 = new Vector3();
+    for (let j = 0; j < triangles.length; j++) {
+      const a = triangles[j],
+        b = triangles[j % 3 === 2 ? j - 2 : j + 1];
+      const id = surfaceId.getX(a);
+      if (id !== materials.cloth && id !== materials.lacquer) continue;
+      tangent
+        .fromBufferAttribute(position, b)
+        .sub(start.fromBufferAttribute(position, a));
+      const span = tangent.length();
+      if (span < 0.0001 || span > 0.04) continue;
+      n0.fromBufferAttribute(normal, a);
+      n1.fromBufferAttribute(normal, b);
+      if (n0.dot(n1) < -0.2) continue;
+      const turn = n0.sub(n1).dot(tangent) / span;
+      const depth = Math.min(0.68, (turn - 0.23) * 0.82);
+      cover.setX(a, Math.max(cover.getX(a), depth));
+      cover.setX(b, Math.max(cover.getX(b), depth));
+    }
   }
   const part = new BufferGeometry();
   part.setIndex(geometry.index.clone());
@@ -292,6 +352,39 @@ export function appendWasmMesh(
     }
   }
   return r;
+}
+
+// Cape patterns bake the relief of each fold into the vertex brightness.
+// Recover a flat dye for each panel, preserving the different chromaticities
+// of the outer face, lining and piping. Negative cover encodes painted light.
+function mantleShadows(
+  dye: Float32BufferAttribute,
+  cover: Float32BufferAttribute,
+  surface: Uint8BufferAttribute,
+) {
+  const peaks = new Map<number, number>();
+  const pigment = (i: number, value: number) =>
+    Math.round((255 * dye.getX(i)) / value) * 256 +
+    Math.round((255 * dye.getY(i)) / value);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < dye.count; i++) {
+      if (surface.getX(i) !== materials.cloth) continue;
+      const r = dye.getX(i),
+        g = dye.getY(i),
+        b = dye.getZ(i);
+      const value = r + g + b;
+      if (!value) continue;
+      const id = pigment(i, value);
+      const peak = peaks.get(id) ?? 0;
+      if (pass === 0) {
+        peaks.set(id, Math.max(peak, value));
+      } else {
+        const light = value / peak;
+        dye.setXYZ(i, r / light, g / light, b / light);
+        cover.setX(i, -light);
+      }
+    }
+  }
 }
 
 // Hand-built panels have no Rust smoothing groups. Weld their shared
@@ -355,6 +448,7 @@ export const materials = {
   bone: 9,
   emissive: 10,
   membrane: 11,
+  leather: 12,
 } as const;
 export type Material = keyof typeof materials;
 function legacySurface(b: Bone, rgb: number, g: number): Material {
@@ -363,6 +457,8 @@ function legacySurface(b: Bone, rgb: number, g: number): Material {
     blue = rgb & 255;
   if (g > 1.5) return "emissive";
   if (b.name === "hair") return "hair";
+  if ((b.name === "foot" || b.name === "offFoot") && g === 0.24)
+    return "leather";
   if (b.name === "scarf" && g < 0.47) return "cloth";
   if (
     (b.name === "elbow" || b.name === "offElbow") &&
@@ -496,6 +592,8 @@ export function sweep(
   // sculpt. Treat that pigment as a fine skin shadow, leaving scars alone.
   const muscleInk =
     rgb === 0x33152a && options?.material === "cloth" && !!options.blend;
+  const shoulderStrap =
+    rgb === 0x802132 && options?.material === "cloth" && !!options.blend;
   const axes: Vector3[] = [];
   const pos: Vector3[] = [],
     indices: number[] = [];
@@ -566,7 +664,7 @@ export function sweep(
     axes,
     blend,
     sides,
-    muscleInk ? "skin" : options?.material,
+    muscleInk ? "skin" : shoulderStrap ? "leather" : options?.material,
   );
 }
 // Insert a Catmull-Rom midpoint between each pair of cross sections for
@@ -708,7 +806,7 @@ function ambientOcclusion(positions: number[]) {
 
 // Rigid vertices need one bone lookup. Blended seams use up to four. The
 // palette is in sRGB so that the shade bands match the painted landscape.
-function lacquer(hairIndex: number, tailIndex: number) {
+function lacquer(hairIndex: number, tailIndex: number, enemy?: number) {
   return new ShaderMaterial({
     defines: Object.fromEntries(
       Object.entries(materials).map(([name, id]) => ["MAT_" + name, id + ".0"]),
@@ -725,6 +823,14 @@ function lacquer(hairIndex: number, tailIndex: number) {
       sun: { value: new Vector3(1, 0.68, 0.36) },
       paving: { value: new Vector3(1, 0.73, 0.49) },
       bloodRim: { value: 0 },
+      skinRim: {
+        value:
+          enemy === 1
+            ? new Vector3(0.27, 0.67, 0.79)
+            : enemy === 4
+              ? new Vector3(0.21, 0.33, 0.45)
+              : new Vector3(),
+      },
       lampA: { value: new Vector3() },
       lampB: { value: new Vector3() },
       lightA: { value: new Vector3() },
@@ -740,16 +846,16 @@ function lacquer(hairIndex: number, tailIndex: number) {
       uniform vec3 keyDir;
       flat varying float surface;
       attribute vec3 fiber;
-      varying vec3 strand;
+      centroid varying vec3 strand;
       uniform float pixel;
       uniform vec2 scarfPull;
       uniform float clock;
       attribute float cover;
-      varying vec4 tone;
-      varying vec3 N;
+      centroid varying vec4 tone;
+      centroid varying vec3 N;
       varying vec3 point;
       varying vec2 stage;
-      varying float cavity;
+      centroid varying float cavity;
       mat4 actorBone(float id){
         // Cancel the stage scale and left-facing reflection before testing
         // rigidity. Both are restored by modelViewMatrix after deformation.
@@ -773,23 +879,33 @@ function lacquer(hairIndex: number, tailIndex: number) {
       vec4 dual(vec3 t,vec4 q){
         return vec4(q.w*t+cross(t,q.xyz),-dot(t,q.xyz));
       }
+      void blendBone(mat4 m,float weight,vec4 reference,inout vec4 q,inout vec4 d){
+        vec4 s=rotationOf(mat3(m));
+        float w=dot(reference,s)<0.?-weight:weight;
+        q+=s*w;
+        d+=dual(m[3].xyz,s)*w;
+      }
       mat4 deform(){
         mat4 a=actorBone(skinIndex.x);
         if(skinWeight.y+skinWeight.z+skinWeight.w==0.)return a;
         mat4 b=actorBone(skinIndex.y);
         if(skinWeight.y==1.)return b;
-        // All authored joint zones have two influences. Preserve affine
-        // scaling and support externally supplied four-weight meshes.
-        if(skinWeight.z+skinWeight.w>0. || !rigid(mat3(a)) || !rigid(mat3(b))){
+        // Keep rigid three- and four-way sculpt blends on the same dual
+        // quaternion path as the CPU. Affine animation retains its scale.
+        mat4 c=mat4(1.),e=mat4(1.);
+        if(skinWeight.z>0.)c=actorBone(skinIndex.z);
+        if(skinWeight.w>0.)e=actorBone(skinIndex.w);
+        if(!rigid(mat3(a)) || !rigid(mat3(b))
+          || (skinWeight.z>0. && !rigid(mat3(c))) || (skinWeight.w>0. && !rigid(mat3(e)))){
           mat4 m=a*skinWeight.x+b*skinWeight.y;
-          if(skinWeight.z>0.)m+=actorBone(skinIndex.z)*skinWeight.z;
-          if(skinWeight.w>0.)m+=actorBone(skinIndex.w)*skinWeight.w;
+          m+=c*skinWeight.z+e*skinWeight.w;
           return m;
         }
-        vec4 r=rotationOf(mat3(a)),s=rotationOf(mat3(b));
-        float w=dot(r,s)<0.?-skinWeight.y:skinWeight.y;
-        vec4 q=r*skinWeight.x+s*w;
-        vec4 d=dual(a[3].xyz,r)*skinWeight.x+dual(b[3].xyz,s)*w;
+        vec4 r=rotationOf(mat3(a));
+        vec4 q=r*skinWeight.x,d=dual(a[3].xyz,r)*skinWeight.x;
+        blendBone(b,skinWeight.y,r,q,d);
+        if(skinWeight.z>0.)blendBone(c,skinWeight.z,r,q,d);
+        if(skinWeight.w>0.)blendBone(e,skinWeight.w,r,q,d);
         float inv=inversesqrt(dot(q,q));
         q*=inv;
         vec3 t=(q.w*d.xyz-d.w*q.xyz+cross(q.xyz,d.xyz))*inv;
@@ -832,9 +948,10 @@ function lacquer(hairIndex: number, tailIndex: number) {
         if(dye.w==3.){
           vec2 outward=-N.xy/max(length(N),.0001);
           float size=length(modelViewMatrix[0].xyz);
-          float width=clamp(.0041*size,pixel*.92,pixel*2.35);
-          float lit=smoothstep(-.5,.65,dot(outward,keyDir.xy));
-          float pressure=mix(1.16,.68,lit)*(1.-.11*outward.y);
+          float width=clamp(.0051*size,pixel*1.04,pixel*2.75);
+          float lit=smoothstep(-.36,.51,dot(outward,keyDir.xy));
+          float pressure=mix(1.24,.63,lit)*(1.-.12*outward.y);
+          if(surface==MAT_skin || surface==MAT_bone)pressure*=.83;
           if(surface==MAT_membrane || surface==MAT_brass || surface==MAT_hair || surface==MAT_mask)pressure*=.76;
           // Legacy hulls already include a physical offset.
           float offset=dye.r>0. ? .0024*size : 0.;
@@ -843,7 +960,9 @@ function lacquer(hairIndex: number, tailIndex: number) {
           // Put soft contours behind the full thickness of the body so
           // overlapping muscles and folded fabric mask each other's hulls.
           bool soft=surface==MAT_skin || surface==MAT_cloth || surface==MAT_membrane;
-          eye.z-=max((soft ? .58 : .009)*size,width*1.7);
+          // Recess the hull enough to let the cavity stroke describe
+          // interior plate boundaries without doubling the silhouette.
+          eye.z-=max((soft ? .58 : .024)*size,width*1.7);
         }
         gl_Position=projectionMatrix*eye;
         stage=eye.xy;
@@ -858,14 +977,21 @@ function lacquer(hairIndex: number, tailIndex: number) {
       uniform float flash,dissolve,frost,fracture,split;
       uniform vec3 sky,sun,embers,keyDir,paving;
       uniform float bloodRim;
-      varying vec3 strand;
+      uniform vec3 skinRim;
+      centroid varying vec3 strand;
       uniform vec3 lampA,lightA,lampB,lightB;
       float salt(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
-      varying vec4 tone;
-      varying vec3 N;
+      centroid varying vec4 tone;
+      centroid varying vec3 N;
       varying vec3 point;
       varying vec2 stage;
-      varying float cavity;
+      centroid varying float cavity;
+      // Limit the transition to a pixel, retaining a solid interior even
+      // when the normals swing rapidly around a small knuckle or bevel.
+      float band(float x,float edge,float feather){
+        float w=clamp(.44*fwidth(x),feather,.065);
+        return smoothstep(edge-w,edge+w,x);
+      }
       // Each light's XY and the fragment are in the same camera plane.
       // Z stores the inverse squared falloff radius in hero heights.
       vec3 illuminate(vec3 lamp,vec3 color,vec3 n,float polish){
@@ -877,27 +1003,15 @@ function lacquer(hairIndex: number, tailIndex: number) {
         // The same pool painted on the stones returns light to the lower
         // planes of a sleeve, jaw or blade, even when facing away.
         float pool=max(0.,1.-(d.x*d.x+lamp.y*lamp.y+stage.y*stage.y)*lamp.z);
-        float bounce=pool*pool*(.025+.15*max(0.,-n.y));
-        float direct=w*w*(.04+facing*.43+polish*.38*smoothstep(.93,.998,spec));
+        float bounce=pool*pool*(.025+.11*band(-n.y,.39,.004));
+        float direct=w*w*(.04+.24*band(facing,.32,.006)+.16*band(facing,.79,.006)
+                         +polish*.38*band(spec,.972,.002));
         return color*(direct+bounce*paving);
       }
-      // Anti-aliased paint boundaries, even on a subpixel blade bevel.
-      float band(float x,float edge,float feather){
-        float w=max(feather,min(.085,.48*fwidth(x)));
-        return smoothstep(edge-w,edge+w,x);
-      }
-      // Continuous bind-space pigment. Filter out details smaller than two
-      // pixels to keep the nap and folded steel still on moving silhouettes.
+      // Suppress secondary glints when the projected surface is too small.
       float detail(vec2 p){
         vec2 span=fwidth(p);
         return 1.-smoothstep(.32,.86,max(span.x,span.y));
-      }
-      float wash(vec2 p){
-        vec2 cell=floor(p), f=fract(p);
-        f=f*f*(3.-2.*f);
-        vec3 q=vec3(cell,1.);
-        return (mix(mix(salt(q),salt(q+vec3(1,0,0)),f.x),
-                    mix(salt(q+vec3(0,1,0)),salt(q+vec3(1,1,0)),f.x),f.y)-.5)*detail(p);
       }
       void main(){
         vec3 n=N/max(length(N),.0001);
@@ -913,134 +1027,159 @@ function lacquer(hairIndex: number, tailIndex: number) {
         vec3 T=strand/max(length(strand),.0001);
         vec3 base=tone.rgb;
         float cloth=float(surface==MAT_cloth), skin=float(surface==MAT_skin);
+        float leather=float(surface==MAT_leather);
         float coat=float(surface==MAT_lacquer), mask=float(surface==MAT_mask);
         float hair=float(surface==MAT_hair), fur=float(surface==MAT_fur);
         float horn=float(surface==MAT_horn), bone=float(surface==MAT_bone);
         float brass=float(surface==MAT_brass), steel=float(surface==MAT_steel);
         float web=float(surface==MAT_membrane), metal=brass+steel;
         float pile=hair+fur;
-        vec2 uv=vec2(point.x+.47*point.z,point.y-.63*point.z);
-        float daub=wash(uv*vec2(14.,24.));
-        vec2 dragged=vec2(uv.x+.26*uv.y,uv.y-.24*uv.x);
-        float stroke=wash(dragged*vec2(6.,16.)+.14*daub);
-        // Fine cross weave only resolves in close-ups. Keep it out of the
-        // normals so the diffuse shadow line follows the actual fold.
-        vec2 loom=dragged*vec2(113.,138.);
-        float thread=sin(loom.x*6.283)*sin(loom.y*6.283)*detail(loom);
-        vec2 fold=vec2(uv.x,uv.y+.006*sin(uv.x*56.)+.004*daub)*vec2(9.,32.);
-        float layers=sin(fold.y*6.283)*detail(fold);
-        float grain=.62*stroke+.38*daub;
-        base=mix(base,vec3(.83,.605,.323)+daub*.06,brass*.48);
+        // Only the porcelain mask has a hard rouge boundary. Skin
+        // pigments, including painted markings, come straight from the mesh.
+        float porcelain=band(base.g,.49,.016);
+        float rouge=mask*smoothstep(.63,.84,base.r);
+        base=mix(base,mix(vec3(.89,.1,.095),vec3(1.,.951,.863),porcelain),rouge);
+        // Separate the dark coat, guard hairs and pale muzzle without
+        // tinting the tips. Retain the original chroma within each group.
+        float value=dot(base,vec3(.25,.6,.15));
+        float pelt=.24+.19*band(value,.335,.009)+.35*band(value,.62,.009);
+        base=max(vec3(0.),base+fur*clamp(pelt-value,-.12,.12)*.82);
+        base=mix(base,vec3(.83,.605,.323),brass*.48);
         base=mix(base,vec3(.82,.635,.429),horn*.68+bone*.18);
         float red=smoothstep(.21,.61,base.r-max(base.g,base.b));
-        // Keep the Oni's lit reds in the earth palette. Modulate across
-        // broad planes in bind space, never with screen-space noise.
-        float flush=skin*red;
-        base=mix(base,base*vec3(.83,.86,.78)+vec3(.024,.055,.039),flush);
-        base*=1.+grain*(.04*coat+.04*skin+.11*cloth+.08*pile+.08*horn)+.03*thread*cloth;
+        float matte=skin+cloth;
         float nl=dot(n,keyDir);
         float nv=clamp(abs(n.z),0.,1.);
         float grazing=1.-nv;
-        float rim=band(grazing,.68,.018);
-        // Two painted boundaries. Recesses stay in the shadow group while
-        // the light slides across the cheek, chest or a raised pleat.
-        float soft=skin+cloth+web;
-        float recess=cavity*(1.-.38*soft);
+        float rim=band(grazing,.72,.004);
+        // Broad shadows on fabric and flesh. Deep contact can move a
+        // plane into shadow without multiplying dark patches into the dye.
+        float depth=max(cavity,0.);
+        // Negative cover is the cape's authored light mask. Only the
+        // darkest returns receive contact ink.
+        if (cloth>0. && cavity<0.) depth=1.-smoothstep(.35,.64,-cavity);
+        float recess=mix(smoothstep(.24,.58,depth),smoothstep(.49,.82,depth),skin);
+        float contact=smoothstep(.10,.55,depth);
         float brow=smoothstep(.82,.94,point.y);
-        float diffuse=nl+.08*pile+.19*web-.47*recess
-                     +skin*(.06+.08*brow+.049*stroke)+mask*.09*brow;
-        float shade=band(diffuse,-.19+.07*skin,.012+.032*soft);
-        float day=band(diffuse,.25+.095*skin-.13*mask+.055*coat,.009+.021*soft);
-        float peak=band(diffuse,.79,.015);
-        float ao=clamp(1.-(1.03-.42*mask)*recess,.44,1.);
+        float diffuse=nl+.08*pile+.19*web-.31*recess
+                     +skin*(.06+.08*brow)+mask*.09*brow;
+        // Give the broad painted planes precedence over individual pleats.
+        if (cloth>0. && cavity<0.) diffuse=.21*nl+1.9*(-cavity-.61);
+        float splitLight=.16+.085*skin-.10*mask+.04*coat+.11*cloth;
+        float day=band(diffuse,splitLight,.003);
+        // Red light travels just into the unlit side of flesh. Keep this
+        // interval in light space so the edge follows the moving key.
+        float shade=band(diffuse,splitLight-.025*(horn+bone)-.093*skin,.003);
+        float terminator=max(0.,shade-day);
+        float peak=band(diffuse,.79,.004);
+        float ao=1.-(.31-.14*mask)*recess*(1.-matte);
+        ao*=1.-contact*(.59*coat+.41*brass+.32*leather+.12*skin);
+        ao*=1.-cloth*.47*band(depth,.38,.015);
         vec3 cool=mix(vec3(.72,.76,.9),sky,.63);
         vec3 key=mix(vec3(1.,.968,.934),sun,.21);
-        vec3 umbra=mix(vec3(.31,.32,.51),vec3(.43,.23,.38),red);
-        umbra=mix(umbra,vec3(.46,.26,.28),brass+horn*.56);
-        umbra=mix(umbra,vec3(.41,.26,.34),skin);
-        vec3 halfTone=mix(cool*.69,vec3(.74,.48,.51),skin);
-        halfTone=mix(halfTone,vec3(.57,.62,.78),cloth*(1.-red));
-        vec3 ramp=mix(mix(umbra,halfTone,shade),key,day);
-        vec3 ceramic=mix(vec3(.52,.49,.64),vec3(.74,.73,.85),shade);
-        ramp=mix(ramp,mix(ceramic,vec3(.96,.947,.936),day),mask);
+        vec3 umbra=mix(vec3(.34,.31,.56),vec3(.49,.245,.44),red);
+        umbra=mix(umbra,vec3(.52,.485,.68),mask);
+        umbra=mix(umbra,vec3(.39,.45,.65),cloth);
+        umbra=mix(umbra,vec3(.14,.14,.26),coat);
+        umbra=mix(umbra,vec3(.55,.365,.46),leather);
+        umbra=mix(umbra,vec3(.59,.39,.53),skin);
+        vec3 hot=mix(vec3(.83,.39,.38),vec3(1.,.67,.345),horn);
+        hot=mix(hot,vec3(1.03,.36,.26),skin);
+        vec3 ramp=umbra*(1.-shade)+hot*terminator+key*day;
+        ramp+=cloth*day*vec3(.048,.021,.0);
+        // Diffuse dyed fibers scatter sky light at grazing angles.
+        // No half-vector or direct specular term on fabric or flesh.
+        vec3 velvet=mix(cool,base,.36)*smoothstep(.68,.96,grazing)*(.045+.082*back);
+        vec3 scatter=vec3(.155,.061,.009)*terminator*(1.-recess)
+                     +.041*paving*base*(1.-day);
         // Silver hair keeps a violet half-tone even under the warm sun.
         float silver=hair*smoothstep(.53,.92,base.b);
         ramp=mix(ramp,ramp*vec3(.81,.79,.84)+vec3(.05,.023,.041),silver);
         // The road is at eye-space y=0. Its soft return reaches upright
         // hems near the ground and favors downward bevels higher up.
         float low=1.-smoothstep(.02,.91,stage.y);
-        float road=(.037*low+(.11+.123*low)*max(0.,-n.y))*(1.-.64*day);
-        float skyView=.5+.5*n.y;
-        vec3 ink=base*ramp*ao;
-        ink+=cool*skyView*(.019+.021*(1.-day))*ao;
-        ink+=paving*road*ao*(.32+.53*metal+.11*base);
+        float road=(.028*low+(.087+.087*low)*band(-n.y,.43,.005))*(1.-.64*day);
+        float skyView=.31+.59*band(n.y,.27,.006);
+        vec3 ink=(base*ramp+cloth*velvet+skin*scatter)*ao;
+        ink+=(1.-matte)*ao*(cool*skyView*(.019+.021*(1.-day))
+                        +paving*road*(.32+.53*metal+.11*base));
         ink+=vec3(.037,.023,.043)*(1.-ao);
         vec3 H=normalize(keyDir+vec3(0.,0.,1.));
         float nh=max(0.,dot(n,H));
         vec3 along=T-n*dot(T,n);
         float ht=dot(H,along)/max(length(along),.001);
-        // Break reflections into a cool horizon, a narrow warm return
-        // and a directional glint whose width follows the worked surface.
-        float rough=clamp(.36-.08*metal-.053*coat-.12*tone.a,.12,.46);
-        float a2=rough*rough;
-        // Stretch the half-vector lobe along the blade's skinned tangent.
-        // The transverse reflection stays narrow as the wrist rolls.
-        float denom=max(a2,1.-nh*nh*(1.-a2)-metal*ht*ht*.92);
-        float lobe=a2*a2/(denom*denom);
-        float spec=.18*band(lobe,.12,.013)+.68*band(lobe,.56,.015);
-        vec3 alloy=mix(vec3(.65,.81,.94),vec3(1.,.76,.45),brass);
+        // Brushed steel stretches a reflection along the transported
+        // grinding direction. The reflected horizon has a near-black
+        // trough immediately beneath its bright lip.
+        // The narrow axis is perpendicular to the grinding marks.
+        float crossGrain=max(0.,1.-nh*nh-ht*ht);
+        float spec=(1.-band(crossGrain+.055*ht*ht,.042-.023*clamp(tone.a,0.,1.),.002))
+                   *band(nh,.62,.006);
         float horizon=2.*nv*n.y;
-        float fresnel=grazing*grazing*grazing;
-        float reflection=band(horizon,.22,.012);
-        ink*=1.-metal*(.32-.21*reflection);
-        float streak=(1.-band(abs(horizon-.135),.056,.005))*scaleDetail;
-        ink+=ao*metal*alloy*(spec+.14*reflection+.34*fresnel+streak*(.46+.03*layers));
+        float fresnel=.16*band(grazing,.55,.005)+.58*rim;
+        float skyBand=band(horizon,.22,.004);
+        float trough=band(horizon,-.19,.005)*(1.-band(horizon,.098,.004));
+        float streak=(1.-band(abs(horizon-.143),.044,.003))*scaleDetail;
+        vec3 silverBlue=vec3(.72,.89,1.);
+        // Preserve the authored pale temper line through a turn. Leave
+        // a value step below the white hot ha, even on the sunward face.
+        float temper=steel*smoothstep(.77,.91,value);
+        ink*=1.-steel*(.34-.22*skyBand+.47*trough);
+        ink+=ao*steel*silverBlue*(.53*spec+.12*skyBand+.39*fresnel+streak*.46);
+        ink=mix(ink,clamp(ink,vec3(.71,.83,.93)*ao,vec3(.87,.94,1.)),temper);
+        // Hard enamel and gilt share a crisp white core, with distinct
+        // reflected colors. Leather has a broad, low-value wax bloom.
         float glaze=.074*band(nh,.959,.003)+.21*band(nh,.988,.001);
-        // Bow the reflected sky across the shoulder, with a smaller warm
-        // core. Blade bevels retain their directional steel highlight.
+        float edgeLight=band(grazing,.68,.006)*(.27+.73*back);
+        float core=band(nh,.985,.002);
+        ink+=ao*brass*(vec3(1.,.68,.22)*(.36*edgeLight+.13*skyBand)
+                      +vec3(1.,.93,.68)*(.56*core+.21*band(nh,.942,.003)));
+        float wax=smoothstep(.61,.98,nh)*(1.-.72*abs(ht));
+        ink+=ao*leather*(vec3(.135,.09,.067)*wax+.072*cool*rim*(.4+.6*back));
         float arc=abs(horizon-.58+.38*n.x*n.x);
-        float stripe=(1.-band(arc,.185,.022))*band(nh,.72,.034);
-        float pearl=band(grazing,.49,.036)*(1.-band(grazing,.91,.023));
-        ink+=ao*(coat*(key*(stripe*.19+spec*.115)+cool*.14*fresnel)
-               +metal*stripe*.105*alloy
-               +mask*(key*glaze+cool*(.057*fresnel+.133*pearl*(.51+.49*back)))
+        float stripe=(1.-band(arc,.026,.003))*band(nh,.76,.006);
+        float glint=(1.-band(abs(nv-.235),.065,.004))*band(back,.56,.016);
+        float polishLine=max(glint,max(.76*stripe,.62*band(nh,.996,.001)));
+        ink*=1.-coat*(.19+.29*(1.-day));
+        ink+=coat*ao*(vec3(.92,.96,1.)*polishLine+.13*cool*edgeLight);
+        float pearl=band(grazing,.53,.006)*(1.-band(grazing,.91,.005));
+        ink+=ao*(mask*(key*glaze+cool*(.057*fresnel+.133*pearl*(.51+.49*back)))
                +(horn+bone)*cool*(.066*peak+.072*fresnel));
-        float sheen=1.-band(abs(dot(H,T)-.13+.072*stroke),.118,.014);
+        float sheen=1.-band(abs(dot(H,T)-.13),.118,.006);
         // One curved ribbon of light across neighboring locks. The strand
         // tangent only breaks its lower edge, so the band moves as a group.
         float lock=point.y-.974+.43*point.z*point.z-.105*point.x;
-        float ribbon=1.-band(abs(lock+.006*sheen),.016,.003);
+        float ribbon=1.-band(abs(lock),.016,.003);
         float accent=(1.-band(abs(lock+.037),.004,.002))*scaleDetail*sheen;
-        ink+=ao*(hair*mix(cool,key,.45)*(.22*ribbon+.12*accent)*(.32+.68*shade)
+        ink+=ao*(hair*mix(cool,key,.45)*((.18+.04*sheen)*ribbon+.12*accent)*(.32+.68*shade)
                 +fur*key*sheen*(.058+.023*day)
-                +pile*sun*back*sqrt(grazing)*.093);
-        ink+=ao*cloth*cool*.028*rim;
-        float terminator=shade*(1.-day);
-        ink+=ao*skin*(vec3(.059,.021,.022)*terminator
-                      +vec3(.033,.063,.037)*peak
-                      +red*(vec3(.055,.014,.038)*(1.-shade)
-                           +vec3(.026,.052,.041)*day));
-        ink+=web*mix(vec3(.052,.015,.066),sun*.23,back*(1.-nv*.61));
-        ink+=ao*sun*rim*back*(.18+.09*coat+.14*metal-.075*cloth);
-        float polish=metal+.47*coat+.32*mask;
+                +pile*sun*back*rim*.093);
+        ink+=mix(vec3(.048,.023,.078),vec3(.025,.019,.047),matte)*(1.-shade)*ao;
+        // Warm transmission through the thin span between wing fingers.
+        // Keep it opaque in the depth buffer for overlapping wings.
+        float through=smoothstep(.54,.96,1.-depth)*(.32+.68*max(0.,-nl));
+        ink+=web*(vec3(.032,.012,.045)+vec3(.42,.115,.064)*through);
+        ink+=ao*sun*rim*back*.16*(1.-matte-coat-metal);
+        // A cold graphic rim separates red road demons from the leaves.
+        ink+=skin*band(grazing,.61,.008)*skinRim*(.48+.52*back);
+        float polish=metal+.56*coat+.32*mask+.08*leather;
         vec3 spell=illuminate(lampA,lightA,n,polish)+illuminate(lampB,lightB,n,polish);
-        ink+=spell*ao*(.59+rim*.37);
+        ink+=spell*ao*mix(.59+rim*.37,.19,matte);
         // Crimson in the forged facets leaves the emissive cutting edge white.
         ink=mix(ink,vec3(.98,.065,.12),bloodRim*steel*.42);
-        ink+=bloodRim*vec3(1.,.076,.115)*(.48*rim+.19*steel*peak+.14*coat*fresnel);
-        // Use signed curvature so convex highlights stay clean. Baked AO
-        // carries sharp folds where split normals have zero derivative.
-        float valley=max(0.,-dFdx(n.x)-dFdy(n.y));
-        float armor=coat+metal;
-        float crease=band(cavity,.34-.064*armor,.036);
-        float foldInk=crease*(.47+.31*armor)
-                     +scaleDetail*smoothstep(.08,.36,valley)*smoothstep(.045,.24,cavity)*.46;
-        foldInk*=1.-.94*soft-.58*mask-.36*pile;
-        float contour=clamp(1.06*fwidth(nv),.055,.26);
-        float edge=(1.-smoothstep(.48*contour,1.32*contour,nv))*(1.-.28*back);
-        float line=edge*(.91-.34*metal-.55*mask-.67*soft);
-        ink=mix(ink,soot,max(line,min(foldInk,.81)));
-        if(surface==MAT_emissive)ink=tone.rgb*(1.+.065*grain)+.09*sun;
+        ink+=bloodRim*vec3(1.,.076,.115)*(.48*rim*(1.-matte)+.19*steel*peak+.14*coat*fresnel);
+        // Threshold the signed cavity bake independently of light, texture
+        // and pose. Screen derivatives only control antialiasing and width.
+        float crease=band(depth,.82-.18*(coat+metal),.009);
+        // Soft surfaces use the silhouette hull. Grazing normals inside a
+        // bent limb or a pleat must never turn into black strokes.
+        float foldInk=crease*(.87-.44*pile-.12*mask-.38*cloth-.87*skin);
+        float contour=clamp(fwidth(nv)*mix(.77,.42,back),.014,.125);
+        float line=(1.-smoothstep(.18*contour,1.22*contour,nv))*(.82-.25*mask-.18*metal)*(1.-matte);
+        // Road creatures omit the expanded silhouette mesh.
+        float roadLine=${enemy === undefined ? "0." : "1."}*(1.-smoothstep(.012,clamp(1.7*contour,.074,.21),nv))*(.72-.33*back);
+        ink=mix(ink,soot,max(roadLine,max(line,foldInk)));
+        if(surface==MAT_emissive)ink=tone.rgb+.09*sun;
         if(tone.a>2.5){
           ink=soot+vec3(.031,.017,.028)*back;
         }else{
@@ -1107,6 +1246,7 @@ function assemblePieces(model: Assembly) {
   mesh.computeVertexNormals();
   model.meshes.push(mesh);
 }
+
 export function finishRig(r: Rig) {
   const model = skins.get(r.hips)!;
   r.root.updateMatrixWorld(true);
@@ -1118,6 +1258,7 @@ export function finishRig(r: Rig) {
   const material = lacquer(
     model.bones.indexOf(r.hair),
     model.bones.indexOf(r.tail),
+    r.root.userData.enemy,
   );
   const actor = new SkinnedMesh(mesh, material);
   actor.boundingSphere = new Sphere(new Vector3(0, 0.5, 0), 2);

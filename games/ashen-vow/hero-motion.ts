@@ -50,6 +50,24 @@ function smooth(x: number) {
   const f = clamp(x);
   return f * f * (3 - 2 * f);
 }
+
+// The forward sole catches the body first. The shoulders continue past
+// the belt, rock back, then lower as the rear foot takes weight again.
+export function stopPhase(age: number) {
+  const catchStep = smooth(age / 0.071) * (1 - smooth((age - 0.084) / 0.116));
+  const rock =
+    smooth((age - 0.061) / 0.087) * (1 - smooth((age - 0.15) / 0.17));
+  const settle = sin(PI * clamp((age - 0.17) / 0.21)) ** 2;
+  return { catchStep, rock, settle };
+}
+
+// A sharp check at the shoulders precedes the slower bend of the knee.
+export function parryPhase(age: number) {
+  const shock = smooth(age / 0.028) * (1 - smooth((age - 0.045) / 0.066));
+  const load = smooth(age / 0.058) * (1 - smooth((age - 0.077) / 0.096));
+  const answer = sin(PI * clamp((age - 0.079) / 0.142)) ** 2;
+  return { shock, load, answer };
+}
 // Keep the crossing locked to cutTime. Match its velocity with short
 // acceleration and braking ramps whose travel is capped on wide arenas.
 const landing = launch + traverse;
@@ -57,16 +75,23 @@ const brakeTime = 0.06,
   brakeDistance = 0.125;
 const returnStart = 0.318,
   returnEnd = 0.465;
+const snap = 2 / 60;
 export function dashPhase(t: number) {
   const hop = clamp((t - returnStart) / (returnEnd - returnStart));
   return {
-    drive: smooth((t - 0.026) / 0.052),
+    drive: smooth((t - launch + snap) / snap),
+    flight:
+      smooth((t - launch) / 0.036) *
+      (1 - smooth((t - landing + 0.058) / 0.058)),
     brake: smooth((t - landing + 0.047) / 0.047),
     // Seat the leading foot on the crossing's final tick. The hips catch
     // the remaining skid before the reverse spring begins.
     plant:
       smooth((t - landing + 0.033) / 0.033) *
       (1 - smooth((t - landing - 0.016) / 0.056)),
+    // The trailing silk overtakes the body after the sole has stopped.
+    whip:
+      smooth((t - landing) / 0.032) * (1 - smooth((t - returnStart) / 0.065)),
     hop: smooth(hop),
     recoil: sin(PI * hop) ** 2,
     settle: sin(PI * clamp((t - returnEnd + 0.016) / 0.051)) ** 2,
@@ -160,37 +185,46 @@ export function spellPose(kind: number, age: number) {
   return -1;
 }
 
-// Authored phase .42 meets the first painted contact. Keep the next
-// simulation tick inside the cutting arc even during Blood Moon.
+// The damage socket is fixed at 36 ms. Start the hip turn before the
+// two-frame wrist release, leaving time for a planted hold and a slow catch.
 export function swordPhase(age: number, fury = false, spin = false) {
   const t = age + max(0, age - 0.067) * (fury ? 0.43 : 0);
-  // Start the full turn during anticipation so the back silhouette gets
-  // screen time. All three wrists still cross the target at 36 ms.
-  if (spin && t < 0.036) {
-    if (t < -0.071) return 0.15 * smooth((t + 0.125) / 0.054);
-    const f = (t + 0.071) / 0.107;
-    return 0.15 + 0.27 * f * (0.68 + 0.32 * f);
+  const release = 0.036 - snap;
+  const coil = spin ? 0.15 : 0.21;
+  const load = spin ? -0.078 : -0.047;
+  const lead = spin ? 0.316 : 0.27;
+  if (t < load) return coil * smooth((t + 0.125) / (load + 0.125));
+  if (t < release) {
+    const f = (t - load) / (release - load);
+    return mix(coil, lead, spin ? f * f : f * f * f);
   }
-  // Arrive early in the coil. Let the hips turn under the held blade,
-  // then spend the last 24 ms on extension through the contact key.
-  if (t < -0.02) return 0.21 * smooth((t + 0.125) / 0.105);
   if (t < 0.036) {
-    const f = (t + 0.02) / 0.056;
-    return 0.21 + 0.21 * f * (0.58 + 0.42 * f);
+    const f = (t - release) / snap;
+    return mix(lead, 0.42, f * (0.72 + 0.28 * f));
   }
-  if (t < 0.16) {
-    const f = (t - 0.036) / 0.124;
-    return 0.42 + 0.22 * f * (1.58 - 0.58 * f);
+  // The edge runs ahead of the weight. Brake first at the elbow, then
+  // let the hips settle over the front foot before rising into guard.
+  // Give the extended diagonal one full display frame, even if the
+  // damage tick falls between two presents. Fury only retimes recovery.
+  const releaseHold = 0.036 + 1 / 60;
+  if (t < releaseHold) return 0.42;
+  const carry = spin ? 0.098 : 0.089;
+  if (t < carry) {
+    const f = (t - releaseHold) / (carry - releaseHold);
+    return 0.42 + 0.112 * f * (1.62 - 0.62 * f);
   }
-  return 0.64 + 0.36 * clamp((t - 0.16) / 0.177);
+  if (t < 0.15) return mix(0.532, 0.64, (t - carry) / (0.15 - carry));
+  if (t < 0.19) return mix(0.64, 0.67, (t - 0.15) / 0.04);
+  return 0.67 + 0.33 * smooth((t - 0.19) / 0.147);
 }
 
 // The dash clip extends its arm at launch, brakes at the far edge and
 // recovers during the return hop. Travel and hit times stay in dashPose.
 export function dashClipPhase(t: number) {
+  if (t < launch - snap) return 0.14 * smooth(t / (launch - snap));
   if (t < launch) {
-    const f = clamp(t / launch);
-    return 0.29 * f * (0.68 + 0.32 * f);
+    const f = 1 - (launch - t) / snap;
+    return 0.14 + 0.15 * f * (0.52 + 0.48 * f);
   }
   if (t < landing) {
     // Stay long through the crossing. Fold the sword in the last 47 ms.

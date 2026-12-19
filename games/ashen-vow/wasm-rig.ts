@@ -74,11 +74,47 @@ export type Strand = {
   drag?: number;
   stiffness?: number;
 };
+/** Borrowed geometry. Clone or append before starting either kind of mesh. */
+export type WasmMeshView = BufferGeometry;
+export const sdfOp = {
+  union: 0,
+  subtract: 1,
+  hardUnion: 2,
+  intersect: 3,
+  paint: 4,
+} as const;
+export type SdfBrush = {
+  op?: (typeof sdfOp)[keyof typeof sdfOp];
+  /** Smooth CSG radius or paint feather width in bind-space units. */
+  k?: number;
+  color?: number;
+  material?: number;
+  /** A to B along a capsule, or from local -Y to +Y on other brushes. */
+  boneA?: number;
+  boneB?: number;
+};
+type OrientedBrush = SdfBrush & {
+  /** Intrinsic XYZ radians. */ rotation?: Vec3;
+};
+export interface WasmSdfSculptor {
+  /** Sample counts include both bounds. Leave a margin outside the surface. */
+  begin(min: Vec3, max: Vec3, resolution: Vec3): this;
+  capsule(a: Vec3, b: Vec3, ra: number, rb: number, brush?: SdfBrush): this;
+  ellipsoid(center: Vec3, radii: Vec3, brush?: OrientedBrush): this;
+  /** Half extents include the bevel radius. */
+  box(center: Vec3, half: Vec3, radius: number, brush?: OrientedBrush): this;
+  extract(): WasmMeshView;
+}
 type Add = (count: number, steps: number, sides: number) => number;
 type Engine = {
   memory: WebAssembly.Memory;
   mesh_buffer(id: number): number;
   begin_mesh(): void;
+  sdf_begin(...args: number[]): number;
+  sdf_capsule(...args: number[]): number;
+  sdf_ellipsoid(...args: number[]): number;
+  sdf_box(...args: number[]): number;
+  sdf_extract(): number;
   add_loft: Add;
   add_shell: Add;
   add_ribbon: Add;
@@ -123,7 +159,8 @@ export function createRigEngine(bytes: Uint8Array<ArrayBuffer>) {
     new Float32Array(buffer, address, n);
   const command = floats(wasm.mesh_buffer(0), 39 + 32 * 6);
   let revision = 0,
-    building = false;
+    building = false,
+    sculpting = false;
   function add(shape: "loft" | "shell" | "ribbon" | "blade", p: Profile) {
     if (!building) throw new Error("Call beginMesh before adding a surface");
     const {
@@ -198,47 +235,121 @@ export function createRigEngine(bytes: Uint8Array<ArrayBuffer>) {
     addRibbon: (p: Profile) => add("ribbon", p),
     addBlade: (p: Profile) =>
       add("blade", { axis: [0, 1, 0], material: 6, gloss: 0.94, ...p }),
-    /** These views are valid until beginMesh. Use .clone() to retain an asset. */
+    /** These views are valid until beginMesh or sdf.begin. Use .clone() to retain an asset. */
     finishMesh(): BufferGeometry {
       if (!building) throw new Error("No open mesh");
       building = false;
-      const n = wasm.finish_mesh(),
-        count = wasm.index_count();
-      if (!count) throw new Error("Empty mesh");
-      const g = new BufferGeometry();
-      function attribute(name: string, id: number, size = 3) {
-        g.setAttribute(
-          name,
-          new BufferAttribute(floats(wasm.mesh_buffer(id), n * size), size),
-        );
-      }
-      attribute("position", 1);
-      attribute("normal", 2);
-      attribute("color", 3);
-      attribute("ao_gloss_mat", 4);
-      // Split normals share a contour vertex. Older modules have no map.
-      const source = wasm.mesh_buffer(10);
-      if (source)
-        g.setAttribute(
-          "contourIndex",
-          new BufferAttribute(new Uint32Array(buffer, source, n), 1),
-        );
+      return meshView(wasm.finish_mesh());
+    },
+  };
+  function meshView(n: number): WasmMeshView {
+    const count = wasm.index_count();
+    if (!count) throw new Error("Empty mesh");
+    const g = new BufferGeometry();
+    function attribute(name: string, id: number, size = 3) {
       g.setAttribute(
-        "skinIndex",
-        new BufferAttribute(
-          new Uint8Array(buffer, wasm.mesh_buffer(5), 4 * n),
-          4,
-        ),
+        name,
+        new BufferAttribute(floats(wasm.mesh_buffer(id), n * size), size),
       );
-      attribute("skinWeight", 6, 4);
-      g.setIndex(
-        new BufferAttribute(
-          new Uint32Array(buffer, wasm.mesh_buffer(7), count),
-          1,
-        ),
+    }
+    attribute("position", 1);
+    attribute("normal", 2);
+    attribute("color", 3);
+    attribute("ao_gloss_mat", 4);
+    // Split normals share a contour vertex. Older modules have no map.
+    const source = wasm.mesh_buffer(10);
+    if (source)
+      g.setAttribute(
+        "contourIndex",
+        new BufferAttribute(new Uint32Array(buffer, source, n), 1),
       );
-      current = g;
-      return g;
+    g.setAttribute(
+      "skinIndex",
+      new BufferAttribute(
+        new Uint8Array(buffer, wasm.mesh_buffer(5), 4 * n),
+        4,
+      ),
+    );
+    attribute("skinWeight", 6, 4);
+    g.setIndex(
+      new BufferAttribute(
+        new Uint32Array(buffer, wasm.mesh_buffer(7), count),
+        1,
+      ),
+    );
+    current = g;
+    return g;
+  }
+  function brush(
+    shape: "capsule" | "ellipsoid" | "box",
+    args: number[],
+    {
+      op = sdfOp.union,
+      k = 0,
+      color = 0xffffff,
+      material = 1,
+      boneA = bone.hips,
+      boneB = boneA,
+    }: SdfBrush,
+  ) {
+    if (!sculpting) throw new Error("Call sdf.begin before sculpting");
+    args.push(
+      integer(op, 4),
+      k,
+      integer(color, 0xffffff),
+      integer(material, 255),
+      integer(boneA, 255),
+      integer(boneB, 255),
+    );
+    if (
+      !args.every((v) => Number.isFinite(Math.fround(v))) ||
+      !wasm[`sdf_${shape}`](...args)
+    )
+      throw new RangeError(
+        "Invalid SDF brush or 256-command capacity exceeded",
+      );
+  }
+  const sdf: WasmSdfSculptor = {
+    begin(min, max, resolution) {
+      if (
+        ![...min, ...max].every((v) => Number.isFinite(Math.fround(v))) ||
+        !resolution.every((v) => Number.isInteger(v) && v >= 4 && v <= 256) ||
+        !wasm.sdf_begin(...min, ...max, ...resolution)
+      )
+        throw new RangeError("Invalid SDF grid or more than 1,048,576 samples");
+      revision++;
+      current = undefined;
+      building = false;
+      sculpting = true;
+      return this;
+    },
+    capsule(a, b, ra, rb, options = {}) {
+      brush("capsule", [...a, ...b, ra, rb], options);
+      return this;
+    },
+    ellipsoid(center, radii, options = {}) {
+      brush(
+        "ellipsoid",
+        [...center, ...radii, ...(options.rotation ?? [0, 0, 0])],
+        options,
+      );
+      return this;
+    },
+    box(center, half, radius, options = {}) {
+      brush(
+        "box",
+        [...center, ...half, radius, ...(options.rotation ?? [0, 0, 0])],
+        options,
+      );
+      return this;
+    },
+    extract() {
+      if (!sculpting) throw new Error("No open sculpt");
+      sculpting = false;
+      const n = wasm.sdf_extract();
+      if (n === -2) throw new RangeError("SDF surface crosses grid bounds");
+      if (n < 0) throw new RangeError("Rig mesh capacity exceeded");
+      return meshView(n);
     },
   };
   function alloc() {
@@ -348,7 +459,9 @@ export function createRigEngine(bytes: Uint8Array<ArrayBuffer>) {
   };
   return {
     bind: floats(wasm.bind_pose(), joints * 3).slice(),
+    sdf,
     beginMesh() {
+      sculpting = false;
       revision++;
       current = undefined;
       building = true;

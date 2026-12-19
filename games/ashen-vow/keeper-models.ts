@@ -1,5 +1,17 @@
-import { Bone, type BufferGeometry } from "three";
-import type { RigEngine, Profile } from "./wasm-rig.ts";
+import {
+  Bone,
+  BufferGeometry,
+  Float32BufferAttribute,
+  Uint32BufferAttribute,
+  Vector3,
+} from "three";
+import {
+  bone,
+  sdfOp,
+  type SdfBrush,
+  type RigEngine,
+  type Profile,
+} from "./wasm-rig.ts";
 import { defaultMotion } from "./rig-motion.ts";
 import {
   appendWasmMesh,
@@ -221,120 +233,296 @@ function stream(
   return joint;
 }
 
+// The cloth pattern is a grid of folds. Split normals only at the pressed
+// seams, retaining the same cut, thickness and skin weights on either side.
 function crimsonMantle(r: Rig, hue: number, lining: number, span: number) {
-  for (const s of [-1, 1]) {
-    sweep(
-      r.scarf,
-      hue,
-      [
-        [0.062, 0.001, s * 0.087, 0.014],
-        [0.007, 0.009, s * 0.104, 0.022],
-        [-0.054, -0.033, s * 0.087, 0.019],
-        [-0.094, -0.06, s * 0.044, 0.007],
-      ],
-      6,
-      0.15,
-      false,
-      { material: "cloth" },
-    );
-  }
-
-  // One continuous sheet. The two selvages follow the two simulated
-  // strands, with a gradual transfer of weight across the cloth.
-  const edges: Bone[] = [];
+  const pins = [r.scarf];
   for (const side of [1, -1]) {
     let parent = r.scarf;
     for (let i = 1; i <= 3; i++) {
-      const joint = secondaryJoint(
-        parent,
-        (side > 0 ? "mantle" : "farMantle") + i,
-        [-span * 0.22, -0.11, side * (i === 1 ? 0.145 : 0.037)],
-      );
-      joint.userData.flex = [i, (side > 0 ? 0.34 : 0.47) + 0.073 * i, side];
-      edges.push(joint);
-      parent = joint;
+      parent = secondaryJoint(parent, (side > 0 ? "mantle" : "farMantle") + i, [
+        -span * 0.22,
+        -0.11,
+        side * (i === 1 ? 0.145 : 0.037),
+      ]);
+      parent.userData.flex = [i, (side > 0 ? 0.34 : 0.47) + 0.073 * i, side];
+      pins.push(parent);
     }
   }
-  surface(r.scarf, {
-    shape: "addRibbon",
-    color: hue,
-    material: materials.cloth,
-    gloss: 0.09,
-    crossJoints: edges,
-    sides: 64,
-    steps: 6,
-    creaseDegrees: 78,
-    thickness: 0.004,
-    // Use a rectangular pattern to recover cloth coordinates on both
-    // faces, including the normal splits along the hem.
-    sections: Array.from({ length: 7 }, (_, i) => [0, -i / 6, 0, 1, 0.0001]),
-    sculpt(g) {
-      const p = g.getAttribute("position"),
-        c = g.getAttribute("color"),
-        index = g.getAttribute("skinIndex"),
-        weights = g.getAttribute("skinWeight");
-      for (let i = 0; i < p.count; i++) {
-        const u = p.getZ(i),
-          v = Math.max(0, Math.min(1, -p.getY(i))),
-          inside = p.getX(i) > 0.002;
+  // Keep the standard palette intact. The sheets use real face normals
+  // for lighting, with no painted shadow bands or extruded ink hull.
+  const base = bone.tip + 1;
+  const bindings = Object.fromEntries(pins.map((b, i) => [base + i, b]));
+  const positions: number[] = [],
+    colors: number[] = [],
+    surfaces: number[] = [],
+    indices: number[] = [],
+    joints: number[] = [],
+    weights: number[] = [];
+  r.scarf.updateWorldMatrix(true, false);
+
+  const halfThickness = 0.004;
+  type Sample = { point: Vector3; u: number; v: number; chest?: number };
+  function sheet(grid: Sample[][], pleat: number, dye: number, hem: boolean) {
+    const last = grid.length - 1,
+      width = grid[0].length - 1;
+    const rows = grid.map((row, j) =>
+      row.map(({ point, u, v, chest = 0 }, i) => {
+        const along = grid[Math.min(last, j + 1)][i].point
+          .clone()
+          .sub(grid[Math.max(0, j - 1)][i].point);
+        const across = row[Math.min(width, i + 1)].point
+          .clone()
+          .sub(row[Math.max(0, i - 1)].point);
+        const normal = along.cross(across).normalize();
         const bias = (u + 1) * 0.5,
           near = bias * bias * (3 - 2 * bias);
-        const row = Math.min(2, Math.floor(v * 3)),
-          t = v * 3 - row,
-          a = row,
-          b = row ? row + 3 : 0;
-        index.setXYZW(i, a, row + 1, b, row + 4);
-        weights.setXYZW(
-          i,
-          near * (1 - t),
-          near * t,
-          (1 - near) * (1 - t),
-          (1 - near) * t,
+        const link = Math.min(2, Math.floor(v * 3)),
+          t = v * 3 - link;
+        return (depth: number, color: number, metal = false) => {
+          const index = positions.length / 3;
+          positions.push(
+            point.x + normal.x * depth,
+            point.y + normal.y * depth,
+            point.z + normal.z * depth,
+          );
+          colors.push(
+            (color >> 16) / 255,
+            ((color >> 8) & 255) / 255,
+            (color & 255) / 255,
+          );
+          surfaces.push(
+            1,
+            metal ? 0.64 : 0,
+            metal ? materials.brass : materials.cloth,
+          );
+          // Shoulder tabs transition from the rigid cuirass to the
+          // scarf joint before the moving edge chains take over.
+          if (chest > 0) {
+            joints.push(bone.chest, base, 0, 0);
+            weights.push(chest, 1 - chest, 0, 0);
+            return index;
+          }
+          joints.push(
+            base + link,
+            base + link + 1,
+            base + (link ? link + 3 : 0),
+            base + link + 4,
+          );
+          weights.push(
+            near * (1 - t),
+            near * t,
+            (1 - near) * (1 - t),
+            (1 - near) * t,
+          );
+          return index;
+        };
+      }),
+    );
+    function quad(a: number, b: number, c: number, d: number) {
+      indices.push(a, b, c, c, b, d);
+    }
+    for (let start = 0; start < width; start += pleat) {
+      for (const face of [1, -1]) {
+        const panel = rows.map((row) =>
+          row
+            .slice(start, start + pleat + 1)
+            .map((vertex) =>
+              vertex(face * halfThickness, face > 0 ? dye : lining),
+            ),
         );
-        const hem = v ** 7,
-          fan = v * (1.42 - 0.42 * v),
-          phase = 8.3 * u + 1.35 * v + 1.5 * sin(3 * u - v),
-          fold = 0.032 * sin(phase) + 0.011 * cos(phase * 1.78 - 2 * v),
-          scallop =
-            hem *
-            (0.036 * cos(6 * u + 0.5) +
-              0.015 * sin(14 * u) +
-              0.068 * Math.max(0, cos(17 * u + 1)) ** 10);
-        const length = span * v - scallop;
-        p.setXYZ(
-          i,
-          0.016 -
-            length * (1.09 - 0.13 * v) -
-            0.051 * (1 - u * u) +
-            0.228 * fan * u +
-            fold +
-            (inside ? 0.004 : 0),
-          0.013 -
-            length * (0.49 + 0.215 * v) -
-            0.221 * fan * u -
-            0.031 * fan * cos(5 * u - v) -
-            0.75 * fold,
-          u * (0.116 + 0.158 * fan) - 0.025 * v + 0.035 * fan * sin(3 * u + v),
-        );
-        const dye = inside ? lining : hue,
-          shade =
-            0.89 +
-            0.12 * sin(phase + 0.5) -
-            0.13 * hem +
-            0.07 * fan -
-            0.13 * Math.abs(u) ** 12;
-        c.setXYZ(
-          i,
-          ((dye >> 16) * shade) / 255,
-          (((dye >> 8) & 255) * shade) / 255,
-          ((dye & 255) * shade) / 255,
-        );
+        for (let j = 0; j < last; j++)
+          for (let i = 0; i < pleat; i++) {
+            const a = panel[j],
+              b = panel[j + 1];
+            if (face > 0) quad(a[i], b[i], a[i + 1], b[i + 1]);
+            else quad(a[i + 1], b[i + 1], a[i], b[i]);
+          }
       }
-      // Inverted hulls would trace the return folds through the thin cloth.
-      g.getAttribute("contourIndex")?.array.fill(0xffffffff);
-      g.computeVertexNormals();
-    },
-  });
+    }
+    // Walk the boundary in face order and close the two plies. The
+    // turned bottom edge carries a proud gilt welt and inset running stitch.
+    const border = [
+      ...rows.slice(0, last).map((row) => row[0]),
+      ...rows[last].slice(0, width),
+      ...rows
+        .slice(1)
+        .reverse()
+        .map((row) => row[width]),
+      ...rows[0].slice(1).reverse(),
+    ];
+    border.forEach((a, i) => {
+      const b = border[(i + 1) % border.length],
+        gilt = hem && i >= last && i < last + width;
+      const tone = gilt ? gold : 0x62142a;
+      quad(
+        b(halfThickness, tone, gilt),
+        a(halfThickness, tone, gilt),
+        b(-halfThickness, tone, gilt),
+        a(-halfThickness, tone, gilt),
+      );
+    });
+    if (hem)
+      for (let i = 0; i < width; i++) {
+        for (const j of [last - 1, last - 3]) {
+          if (j === last - 3 && i % 2) continue;
+          const a = rows[j],
+            b = rows[j + 1],
+            color = j === last - 1 ? gold : 0xffd482;
+          for (const face of [1, -1]) {
+            const depth = face * (halfThickness + 0.0007);
+            const from = face > 0 ? i : i + 1,
+              to = face > 0 ? i + 1 : i;
+            quad(
+              a[from](depth, color, true),
+              b[from](depth, color, true),
+              a[to](depth, color, true),
+              b[to](depth, color, true),
+            );
+          }
+        }
+      }
+  }
+
+  const collar = r.scarf.matrixWorld
+    .clone()
+    .invert()
+    .multiply(r.torso.matrixWorld);
+  const yoke = (u: number) =>
+    new Vector3(-0.083 + 0.051 * u * u, 0.035 - 0.009 * u * u, 0.174 * u);
+  for (const s of [-1, 1]) {
+    // Two bias-cut shoulder pieces narrow to the gold fasteners and
+    // flare across the pauldrons into the gathered back edge.
+    sheet(
+      Array.from({ length: 9 }, (_, j) =>
+        Array.from({ length: 9 }, (_, i) => {
+          const t = j / 8,
+            u = s * 0.72 + (i - 4) * 0.07;
+          const point = new Vector3(0.079, 0.174, s * 0.093 + (i - 4) * 0.004)
+            .applyMatrix4(collar)
+            .lerp(yoke(u), t);
+          point.y += sin(PI * t) * (0.043 + 0.007 * wedge((i - 4) / 2));
+          point.z += s * 0.02 * sin(PI * t);
+          return { point, u, v: 0, chest: 1 - t * t * (3 - 2 * t) };
+        }),
+      ),
+      4,
+      hue,
+      false,
+    );
+    for (const [x, radius, color] of [
+      [0.071, 0.031, bronze],
+      [0.078, 0.027, gold],
+      [0.084, 0.019, crimson],
+      [0.09, 0.011, 0xffdc81],
+    ]) {
+      sweep(
+        r.torso,
+        color,
+        [
+          [x, 0.174, s * 0.093, radius],
+          [x + 0.006, 0.174, s * 0.093, radius * 0.87],
+        ],
+        8,
+        0.81,
+        false,
+        { material: "brass", creaseCaps: true },
+      );
+    }
+  }
+  // Each column runs from a gather on the yoke to a point on the bias
+  // hem. Paired mountain and valley folds diverge from the two pins.
+  // [suspension, hem position, fold depth, change in hem length]
+  const folds = [
+    [-1, -1, 0.009, -0.014],
+    [-0.84, -0.88, -0.023, 0.002],
+    [-0.74, -0.67, 0.041, 0.016],
+    [-0.61, -0.49, -0.032, 0.01],
+    [-0.38, -0.18, 0.023, 0.028],
+    [0.13, 0.07, -0.02, 0.008],
+    [0.51, 0.33, 0.038, 0.015],
+    [0.68, 0.52, -0.038, 0.01],
+    [0.79, 0.74, 0.028, 0.005],
+    [0.91, 0.89, -0.026, -0.012],
+    [1, 1, 0.008, -0.052],
+  ];
+  const divisions = 6;
+  for (const short of [false, true]) {
+    const steps = short ? 10 : 25,
+      seam = short ? 0.021 : 0.009;
+    const lengths = Array.from(
+      { length: steps },
+      (_, i) => (i / steps) * (1 - 4 * seam),
+    );
+    lengths.push(1 - 4 * seam, 1 - 3.4 * seam, 1 - seam, 1);
+    sheet(
+      lengths.map((length) =>
+        Array.from({ length: (folds.length - 1) * divisions + 1 }, (_, i) => {
+          const k = Math.min(folds.length - 2, Math.floor(i / divisions)),
+            t = i / divisions - k;
+          const [pin, edge, depth, drop] = folds[k].map(
+            (a, n) => a + (folds[k + 1][n] - a) * t,
+          );
+          const v =
+            length *
+            (short ? 0.347 + 0.066 * (1 - pin * pin) + 0.016 * pin : 1);
+          const u = pin + (edge - pin) * v;
+          const fall = v * v,
+            slack = sin(PI * v);
+          const fold =
+            (depth + 0.006 * sin(PI * t)) *
+            (1 - Math.exp(-6 * v)) *
+            (1 - 0.38 * fall);
+          const point = yoke(pin).lerp(
+            new Vector3(
+              -span * (1.02 - 0.57 * edge),
+              -0.47 - 0.112 * edge + 0.064 * edge * edge - drop,
+              0.208 * edge - 0.032 * edge * edge,
+            ),
+            v,
+          );
+          point.x -=
+            0.099 * slack +
+            0.044 * fall * (1 - u * u) +
+            0.029 * sin(2 * PI * v) * slack * (0.48 - u);
+          point.y -=
+            0.074 * slack +
+            0.038 * fall * (1 - u * u) +
+            0.026 * sin(2 * PI * v + u) * slack;
+          point.z += 0.067 * slack * (1 - u * u) + 0.021 * sin(2 * PI * v) * u;
+          const lift = fold + (short ? 0.012 + 0.027 * length : 0);
+          point.x -= 0.45 * lift;
+          point.y += 0.56 * lift;
+          point.z += 0.82 * lift;
+          // Turn the loose selvage across the train, exposing the lining.
+          const turn = Math.max(0, (u - 0.79) / 0.21) * fall;
+          point.z += 0.057 * turn;
+          point.x -= 0.096 * turn;
+          point.y += 0.048 * turn;
+          return { point, u, v };
+        }),
+      ),
+      divisions,
+      short ? 0xcc2736 : hue,
+      true,
+    );
+  }
+  const mesh = new BufferGeometry();
+  mesh.setIndex(indices);
+  mesh.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  mesh.setAttribute("color", new Float32BufferAttribute(colors, 3));
+  mesh.setAttribute("ao_gloss_mat", new Float32BufferAttribute(surfaces, 3));
+  mesh.setAttribute("skinIndex", new Float32BufferAttribute(joints, 4));
+  mesh.setAttribute("skinWeight", new Float32BufferAttribute(weights, 4));
+  mesh.setAttribute(
+    "contourIndex",
+    new Uint32BufferAttribute(
+      new Uint32Array(positions.length / 3).fill(0xffffffff),
+      1,
+    ),
+  );
+  mesh.computeVertexNormals();
+  appendWasmMesh(r, mesh.applyMatrix4(r.scarf.matrixWorld), bindings);
 }
 
 function cloak(r: Rig, hue: number, lining: number, span: number) {
@@ -415,7 +603,15 @@ function cloak(r: Rig, hue: number, lining: number, span: number) {
     },
   });
 }
-const oniStride = 1.14;
+const oniThigh = 1.14,
+  oniShin = 1.21;
+const oniRise = 22;
+const armLengths: Partial<Record<number, [number, number]>> = {
+  0: [0.185, 0.183],
+  2: [0.196, 0.186],
+  4: [0.17, 0.154],
+  5: [0.185, 0.17],
+};
 function proportions(r: Rig, id: number) {
   const giant = id === 0 || id === 5;
   r.head.scale.setScalar(
@@ -426,8 +622,8 @@ function proportions(r: Rig, id: number) {
     return;
   }
   r.lumbar.position.y = 0.037;
-  r.torso.position.y = 0.036;
-  r.neck.position.set(0.009, 0.226, 0);
+  r.torso.position.y = 0.036 + (id === 0 ? oniRise / 1000 : 0);
+  r.neck.position.set(0.009, id === 0 ? 0.253 : 0.226, 0);
   r.scarf.position.set(-0.04, -0.032, 0);
   r.head.position.set(
     id === 0 ? 0.039 : 0.013,
@@ -438,37 +634,45 @@ function proportions(r: Rig, id: number) {
   // sole offset and the hip-to-ankle span consistent in the bind as well.
   if (id === 0)
     r.hips.position.y +=
-      (oniStride - 1) * (-r.knee.position.y - r.foot.position.y);
+      (1 - oniThigh) * r.knee.position.y + (1 - oniShin) * r.foot.position.y;
+  // Raise the hips on longer tibiae. Keep both soles on the bind plane.
+  if (id === 2) r.hips.position.y += 0.032;
+  const [upper, lower] = armLengths[id] ?? [0.155, 0.15];
   for (const { a, t, s, e, h, k, f } of both(r)) {
     if (id === 0) {
-      k.position.y *= oniStride;
-      f.position.y *= oniStride;
-    }
-    e.position.y = -0.155;
-    h.position.y = -0.15;
-    a.position.set(-s * 0.013, 0.178, s * (giant ? 0.154 : 0.117));
-    t.position.set(-s * 0.018, 0, s * (giant ? 0.078 : 0.061));
-    if ([0, 2, 4, 5].includes(id)) {
-      e.position.y = giant ? -0.185 : -0.17;
-      h.position.y = giant ? -0.17 : -0.154;
-    }
+      k.position.y *= oniThigh;
+      f.position.y *= oniShin;
+    } else if (id === 2) f.position.y -= 0.032;
+    e.position.y = -upper;
+    h.position.y = -lower;
+    a.position.set(
+      -s * 0.013,
+      id === 0 ? (s < 0 ? 0.225 : 0.21) : 0.178,
+      s * (id === 0 ? 0.213 : id === 2 ? 0.17 : giant ? 0.154 : 0.117),
+    );
+    t.position.set(
+      -s * 0.018,
+      0,
+      s * (giant ? 0.078 : id === 2 ? 0.073 : 0.061),
+    );
   }
   if (id !== 0 && id !== 8) {
-    surface(r.torso, {
-      color: id === 5 ? bronze : midnight,
-      material: materials.lacquer,
-      gloss: 0.46,
-      joints: [
-        [0.1, 0.62, r.neck],
-        [0.62, 1, r.head],
-      ],
-      sections: [
-        [0, 0.155, 0, 0.08, 0.052],
-        [0.003, 0.201, 0, 0.054, 0.049],
-        [0.015, 0.235, 0, 0.04, 0.041],
-        [0.023, 0.277, 0, 0.043, 0.042],
-      ],
-    });
+    if (id !== 2)
+      surface(r.torso, {
+        color: id === 5 ? bronze : midnight,
+        material: materials.lacquer,
+        gloss: 0.46,
+        joints: [
+          [0.1, 0.62, r.neck],
+          [0.62, 1, r.head],
+        ],
+        sections: [
+          [0, 0.155, 0, 0.08, 0.052],
+          [0.003, 0.201, 0, 0.054, 0.049],
+          [0.015, 0.235, 0, 0.04, 0.041],
+          [0.023, 0.277, 0, 0.043, 0.042],
+        ],
+      });
     if (id === 2 || id === 4 || id === 7)
       for (let i = 0; i < 3; i++) {
         const y = 0.248 - 0.016 * i,
@@ -541,6 +745,26 @@ function obi(r: Rig, hue: number) {
 // The plate, rolled edge and stitches share one elliptical section. Keep
 // the section horizontal even when the lower edge flares away from the leg.
 type Lamella = [y: number, width: number, depth: number, offset: number];
+type PlatePoint = (u: number, v: number, raise?: number) => Point;
+// Thread the paired holes across a joint, keeping the braid clear of
+// the flared bottom rim of the upper plate.
+function lacePlates(b: Bone, upper: PlatePoint, lower: PlatePoint) {
+  for (const u of [-0.55, 0.55]) {
+    for (const side of [-1, 1]) {
+      const from = u + 0.115 * side,
+        to = u - 0.115 * side;
+      const points = [
+        upper(from, 0.59, 0.003),
+        upper(u + side * 0.036, 0.96, 0.006),
+        lower(u - side * 0.032, 0.35, 0.009),
+        lower(to, 0.62, 0.002),
+      ];
+      line(b, side > 0 ? 0xff4833 : 0xc61e30, 0.0043, points, 0.18);
+      for (const hole of [points[0], points[3]])
+        orb(b, gold, hole, [0.0056, 0.0056, 0.0056], 0.78, false);
+    }
+  }
+}
 function lamella(
   b: Bone,
   angle: number,
@@ -552,6 +776,7 @@ function lamella(
   stitches: number,
   cord = gold,
   point = 0.008,
+  thickness = 0.005,
 ) {
   const at = (u: number, v: number, raise = 0): Point => {
     const a = (u * arc) / 2,
@@ -572,10 +797,10 @@ function lamella(
     shape: "addShell",
     axis: [0, 0, -1],
     arc,
-    thickness: 0.005,
+    thickness,
     color,
     material: materials.lacquer,
-    gloss: 0.64,
+    gloss: 0.59,
     steps: 1,
     sides,
     sections: [
@@ -586,10 +811,14 @@ function lamella(
       const p = g.getAttribute("position");
       for (let i = 0; i < p.count; i++) {
         const v = (p.getY(i) - top[0]) / (bottom[0] - top[0]);
-        const x = p.getX(i) / (top[2] + (bottom[2] - top[2]) * v),
-          z = p.getZ(i) / (top[1] + (bottom[1] - top[1]) * v);
-        const u = (2 * Math.atan2(z, x)) / arc;
-        p.setXYZ(i, ...at(u, v, Math.hypot(x, z) < 0.98 ? -0.005 : 0));
+        const depth = top[2] + (bottom[2] - top[2]) * v,
+          width = top[1] + (bottom[1] - top[1]) * v,
+          x = p.getX(i),
+          z = p.getZ(i);
+        const inset = Math.hypot(x / depth, z / width) < 0.98 ? thickness : 0;
+        const u =
+          (2 * Math.atan2(z / (width - inset), x / (depth - inset))) / arc;
+        p.setXYZ(i, ...at(u, v, -inset));
       }
       g.computeVertexNormals();
     },
@@ -611,6 +840,26 @@ function lamella(
   for (let i = 0; i < stitches; i++) {
     const u = (2 * i + 1) / stitches - 1,
       du = 0.54 / stitches;
+    if (b.name === "oniSode")
+      for (const edge of [-1, 1]) {
+        const hole = u + edge * du;
+        orb(
+          b,
+          bronze,
+          at(hole, 0.29, 0.001),
+          [0.006, 0.006, 0.006],
+          0.86,
+          false,
+        );
+        orb(
+          b,
+          gold,
+          at(hole, 0.29, 0.004),
+          [0.0035, 0.0035, 0.0035],
+          0.89,
+          false,
+        );
+      }
     line(
       b,
       cord,
@@ -626,10 +875,10 @@ function lamella(
       4,
     );
   }
+  return at;
 }
 function warFoot(f: Bone, s: number, oni: boolean) {
-  const size = oni ? 1.09 : 1,
-    skin = oni ? 0x9e2e30 : 0x292339;
+  const size = oni ? 1.09 : 1;
   // Flat tread, cut-back arch and rounded projecting forefoot.
   const sole = [
     [-0.049, 0.022],
@@ -654,21 +903,6 @@ function warFoot(f: Bone, s: number, oni: boolean) {
       sections: sole.map(([x, w]) => [x * size, y, 0, w * size, d]),
     });
   }
-  surface(f, {
-    color: skin,
-    material: oni ? materials.skin : materials.cloth,
-    bevel: 0.38,
-    steps: 2,
-    sides: 12,
-    sections: [
-      [-0.04, 0, 0, 0.026 * size, 0.018],
-      [-0.013, 0.008, 0, 0.035 * size, 0.031],
-      [0.012, 0.01, 0, 0.035 * size, 0.033],
-      [0.048 * size, 0, 0, 0.034 * size, 0.023],
-      [0.075 * size, -0.003, 0, 0.043 * size, 0.018],
-      [0.093 * size, -0.006, 0, 0.041 * size, 0.013],
-    ],
-  });
   if (oni) {
     // The heel cup rises behind the Achilles and ties into both straps.
     surface(f, {
@@ -736,155 +970,323 @@ function warFoot(f: Bone, s: number, oni: boolean) {
       0.48,
     );
   }
-  for (let i = 0; i < 3; i++)
-    trim(
+  // Anchor the crossing straps to the counter below the ankle hinge.
+  for (const d of [-1, 1]) {
+    line(f, oni ? 0x492032 : midnight, 0.007, [
+      [-0.044, 0.004, d * 0.023],
+      [-0.028, 0.016, d * 0.035],
+      [-0.019, 0.022, d * 0.035],
+      [0.003, 0.017, d * 0.034],
+    ]);
+    orb(
       f,
-      0.026 + 0.009 * i,
-      ((oni ? 0.034 : 0.039) - i * 0.002) * size,
-      i === 1 ? bronze : midnight,
-      0.01,
-      0.43,
+      bronze,
+      [-0.019, 0.019, d * 0.04],
+      [0.006, 0.006, 0.003],
+      0.76,
+      false,
     );
+  }
 }
 function lordLeg(t: Bone, k: Bone, f: Bone, s: number) {
-  surface(t, {
-    color: 0x211831,
-    material: materials.cloth,
-    pleats: 8,
-    amplitude: 0.057,
-    sides: 40,
-    steps: 3,
-    bevel: 0.2,
-    joints: [
-      [4 / 11, 8 / 11, k],
-      [0.93, 1, f],
-    ],
-    sections: [
-      [0, 0.025, -0.014 * s, 0.047, 0.051],
-      [0, -0.047, 0, 0.06, 0.065],
-      [-0.005, -0.119, 0, 0.061, 0.062, 0.09 * s],
-      [-0.004, -0.171, 0, 0.055, 0.054],
-      [-0.013, -0.203, 0, 0.055, 0.056, -0.13 * s],
-      [0, -0.223, 0, 0.043, 0.044],
-      [0, -0.247, 0, 0.037, 0.038],
-      [0, -0.272, 0, 0.034, 0.036],
-      [-0.011, -0.324, 0.004 * s, 0.037, 0.042],
-      [-0.008, -0.369, 0, 0.034, 0.038],
-      [-0.003, -0.438, 0, 0.027, 0.029],
-      [0, -0.496, 0, 0.029, 0.029],
-    ],
-  });
   // Separate thigh guards follow the femur beneath front and side tassets.
   for (let i = 0; i < 2; i++) {
-    const y = -0.11 - i * 0.043,
+    const y = -0.108 - i * 0.039,
       w = 0.07 - i * 0.006;
     lamella(
       t,
       s * 0.57,
       2.48,
       [y, w, w, 0],
-      [y - 0.047, w + 0.002, w + 0.001, 0.005],
+      [y - 0.04, w + 0.002, w + 0.001, 0.005],
       i === 1 ? 0x302c44 : 0x253049,
       i ? bronze : midnight,
       0,
     );
   }
   for (const angle of [-0.03, 1.53, 3.08]) {
+    let previous: PlatePoint | undefined;
     for (let i = 0; i < 2; i++) {
-      const y = 0.015 - i * 0.055,
-        w = 0.069 + i * 0.007;
-      lamella(
+      const y = 0.017 - i * 0.054,
+        w = 0.073 + i * 0.006;
+      const plate = lamella(
         t,
         s * angle,
         1.44,
         [y, w, w, 0.002],
-        [y - 0.063, w + 0.011, w + 0.01, 0.007],
+        [y - 0.064, w + 0.013, w + 0.013, 0.009],
         i === 1 ? 0x282339 : steel,
         i ? gold : bronze,
-        3,
-        i === 0 ? scarlet : gold,
-        0.012,
+        0,
+        crimson,
+        0.006,
+        0.008,
+      );
+      if (previous) lacePlates(t, previous, plate);
+      previous = plate;
+    }
+  }
+
+  // The pivot is carried between femur and tibia. The two crimson
+  // webbing tails take up the bend independently above and below it.
+  const hinge = 0.44;
+  for (const d of [-1, 1]) {
+    for (const upper of [false, true]) {
+      const y = upper ? 0.059 : -0.058;
+      const strap: Section[] = [
+        [-0.047, y, d * 0.017, 0.008, 0.004],
+        [-0.024, y, d * 0.047, 0.009, 0.004],
+        [-0.004, y * 0.64, d * 0.051, 0.008, 0.004],
+        [0.014, 0, d * 0.051, 0.007, 0.004],
+      ];
+      sweep(k, upper ? 0xd11d32 : crimson, strap, 8, 0.17, false, {
+        material: "cloth",
+        blend: {
+          bone: t,
+          weights: upper ? [1, 1, 0.86, hinge] : [0, 0, 0.12, hinge],
+        },
+      });
+    }
+    for (const [z, radius, hue] of [
+      [0.04, 0.019, midnight],
+      [0.051, 0.016, gold],
+      [0.057, 0.01, steel],
+      [0.061, 0.004, ivory],
+    ]) {
+      sweep(
+        k,
+        hue,
+        [
+          [0.014, 0, d * z, radius],
+          [0.014, 0, d * (z + 0.005), radius * 0.88],
+        ],
+        8,
+        0.72,
+        false,
+        { material: "steel", blend: { bone: t, weights: [hinge, hinge] } },
       );
     }
   }
-  // Carry the floating knee cup over the top of a continuous greave.
-  // Its upper rim follows the thigh while the tip slides onto the shin.
-  surface(k, {
-    color: 0x48536a,
-    material: materials.steel,
-    gloss: 0.69,
-    steps: 3,
-    sides: 16,
-    bone: t,
-    joints: [[0, 0.94, k]],
-    bevel: 0.52,
-    axis: [0, 0, -1],
-    sections: [
-      [0.015, 0.048, 0, 0.039, 0.026],
-      [0.018, 0.029, 0, 0.046, 0.032],
-      [0.022, 0.006, 0, 0.049, 0.038],
-      [0.025, -0.016, 0, 0.044, 0.035],
-      [0.037, -0.038, 0, 0.027, 0.02],
-      [0.045, -0.059, 0, 0.007, 0.005],
+  // A fluted shield floats outside two narrower sliding lames. Each
+  // lame has a constant weight across its full width so its rim stays
+  // straight. The open back leaves the quilted knee hollow free to fold.
+  function poleyn(weight: number, rows: Lamella[], tone: number) {
+    surface(k, {
+      shape: "addShell",
+      axis: [0, 0, -1],
+      arc: 2.96,
+      thickness: 0.005,
+      color: tone,
+      material: materials.steel,
+      gloss: 0.76,
+      crossJoints: [t],
+      sides: 12,
+      steps: 1,
+      creaseDegrees: 22,
+      sections: rows.map(([y, w, depth]) => [0, y, 0, w, depth]),
+      sculpt(g) {
+        const p = g.getAttribute("position"),
+          color = g.getAttribute("color"),
+          ids = g.getAttribute("skinIndex"),
+          weights = g.getAttribute("skinWeight");
+        for (let i = 0; i < p.count; i++) {
+          ids.setXYZW(i, 0, 1, 0, 0);
+          weights.setXYZW(i, 1 - weight, weight, 0, 0);
+          const x = p.getX(i),
+            y = p.getY(i),
+            z = Math.abs(p.getZ(i));
+          const ridge = wedge(z / 0.038);
+          const row = rows.find(([height]) => Math.abs(height - y) < 0.001)!;
+          p.setX(i, x + row[3] + 0.009 * ridge);
+          p.setY(i, y - 0.009 * ridge);
+          if (Math.abs(y - rows[0][0]) < 0.001)
+            color.setXYZ(i, 0.93, 0.64, 0.28);
+          else if (x < 0.015) color.setXYZ(i, 0.13, 0.15, 0.23);
+          else if (z < 0.002) color.setXYZ(i, 0.51, 0.59, 0.71);
+        }
+        g.computeVertexNormals();
+      },
+    });
+  }
+  poleyn(
+    0.68,
+    [
+      [0.044, 0.038, 0.032, 0.009],
+      [0.039, 0.043, 0.036, 0.009],
+      [0.015, 0.042, 0.034, 0.008],
     ],
-  });
+    0x30374e,
+  );
+  poleyn(
+    0.22,
+    [
+      [-0.016, 0.045, 0.04, 0.008],
+      [-0.022, 0.046, 0.042, 0.008],
+      [-0.043, 0.041, 0.038, 0.008],
+    ],
+    0x333d54,
+  );
+  poleyn(
+    hinge,
+    [
+      [0.035, 0.04, 0.045, 0.018],
+      [0.028, 0.046, 0.048, 0.017],
+      [0.009, 0.05, 0.049, 0.014],
+      [-0.009, 0.048, 0.047, 0.014],
+      [-0.028, 0.032, 0.038, 0.021],
+      [-0.033, 0.022, 0.033, 0.025],
+    ],
+    0x56617b,
+  );
+  // Suneate with a peaked center stave, turned lip and a cutaway
+  // behind the knee. Taper the side plates into the ankle mortise.
+  const ankle = f.position.y;
   surface(k, {
     shape: "addShell",
     axis: [0, 0, -1],
-    arc: 4.75,
+    arc: 3.58,
     thickness: 0.006,
-    gloss: 0.74,
-    color: 0x30394f,
-    material: materials.lacquer,
-    sides: 24,
+    color: 0x424d68,
+    material: materials.steel,
+    gloss: 0.69,
+    sides: 16,
     steps: 3,
+    creaseDegrees: 24,
     sections: [
-      [0.001, -0.008, 0, 0.039, 0.038],
-      [0.001, -0.033, 0, 0.044, 0.044],
-      [-0.006, -0.067, 0.003 * s, 0.051, 0.052],
-      [-0.01, -0.092, 0.003 * s, 0.05, 0.05],
-      [-0.008, -0.121, 0.002 * s, 0.044, 0.045],
-      [-0.004, -0.164, 0, 0.035, 0.037],
-      [-0.002, -0.192, 0, 0.031, 0.032],
-      [0, -0.216, 0, 0.033, 0.033],
+      [0, -0.039, 0, 0.043, 0.041],
+      [0, -0.047, 0, 0.048, 0.046],
+      [-0.009, -0.078, 0, 0.054, 0.054],
+      [-0.009, -0.108, 0, 0.051, 0.052],
+      [-0.006, -0.144, 0, 0.04, 0.044],
+      [-0.001, -0.185, 0, 0.032, 0.036],
+      [0, ankle + 0.066, 0, 0.032, 0.033],
+      [0, ankle + 0.047, 0, 0.033, 0.034],
+      [0, ankle + 0.041, 0, 0.03, 0.031],
     ],
     sculpt(g) {
-      const p = g.getAttribute("position");
+      const p = g.getAttribute("position"),
+        c = g.getAttribute("color");
       for (let i = 0; i < p.count; i++) {
-        const ridge =
-          wedge((p.getZ(i) - s * 0.004) / 0.024) *
-          Math.max(0, p.getX(i)) *
-          0.19;
-        p.setX(i, p.getX(i) + ridge);
+        const x = p.getX(i),
+          y = p.getY(i),
+          z = Math.abs(p.getZ(i));
+        if (x > 0 && z < 0.002) p.setX(i, x + 0.009);
+        if (y > -0.065) p.setY(i, y - 0.013 * wedge((x + 0.03) / 0.055));
+        if (y < ankle + 0.051 || y > -0.046) c.setXYZ(i, 0.52, 0.33, 0.2);
+        else if (x < 0.017) c.setXYZ(i, 0.15, 0.16, 0.25);
       }
       g.computeVertexNormals();
     },
   });
-  sweep(
-    k,
-    0xc69859,
-    [
-      [0.055, -0.048, 0.004 * s, 0.003],
-      [0.055, -0.068, 0.004 * s, 0.0035],
-      [0.046, -0.106, 0.004 * s, 0.003],
-      [0.039, -0.164, 0.004 * s, 0.002],
-      [0.035, -0.199, 0.003 * s, 0.001],
+  for (const d of [-1, 1]) {
+    line(
+      k,
+      0x788299,
+      0.0025,
+      [
+        [0.024, -0.05, d * 0.04],
+        [0.021, -0.083, d * 0.044],
+        [0.019, -0.12, d * 0.04],
+        [0.017, ankle + 0.049, d * 0.028],
+      ],
+      0.84,
+    );
+  }
+  surface(f, {
+    color: 0x39344d,
+    material: materials.cloth,
+    gloss: 0.1,
+    bevel: 0.63,
+    sides: 10,
+    sections: [
+      [0, 0.04, 0, 0.026, 0.028],
+      [-0.005, 0.027, 0, 0.035, 0.036],
+      [-0.008, 0.001, 0, 0.039, 0.04],
+      [-0.008, -0.019, 0, 0.037, 0.039],
     ],
-    5,
-    0.78,
-    false,
-  );
-  lamella(
-    k,
-    0,
-    4.4,
-    [-0.187, 0.033, 0.035, 0],
-    [-0.214, 0.037, 0.036, 0.001],
-    steel,
-    bronze,
-    0,
-  );
+  });
+  // The two ties close behind the calf. The lower tie sits just above
+  // the ankle, where the laced tabi emerges from the open greave.
+  for (const [y, x, w, depth] of [
+    [-0.064, -0.008, 0.054, 0.056],
+    [-0.18, -0.004, 0.034, 0.039],
+  ]) {
+    const band = Array.from({ length: 21 }, (_, j): Point => {
+      const a = (j * PI) / 10;
+      const front = Math.max(0, cos(a));
+      return [
+        x + depth * cos(a) + 0.006 * front ** 12,
+        y + 0.007 * sin(a) - 0.009 * cos(a),
+        w * sin(a),
+      ];
+    });
+    line(k, 0x66182a, 0.006, band, 0.2);
+    line(
+      k,
+      scarlet,
+      0.003,
+      band.map(([x, y, z]) => [x, y + 0.004, z]),
+      0.26,
+    );
+    orb(k, gold, [x, y + s * 0.007, s * w], [0.009, 0.008, 0.005], 0.81, false);
+  }
+  // Bind the split toe to a high cloth ankle. A pair of cords crosses
+  // the instep and returns to the heel beneath the shin plate.
+  surface(f, {
+    color: 0x393449,
+    material: materials.cloth,
+    gloss: 0,
+    axis: [0, 0, 1],
+    sides: 12,
+    steps: 3,
+    sections: [
+      [-0.026, 0.009, 0, 0.029, 0.028],
+      [0.001, 0.013, 0, 0.036, 0.033],
+      [0.025, 0.009, 0, 0.035, 0.028],
+      [0.057, 0.002, 0, 0.036, 0.022],
+      [0.089, -0.003, 0, 0.042, 0.018],
+    ],
+  });
   warFoot(f, s, false);
+  for (const d of [-1, 1]) {
+    const lace: Point[] = [
+      [-0.031, 0.026, d * 0.021],
+      [-0.008, 0.036, d * 0.033],
+      [0.015, 0.022, d * 0.035],
+      [0.032, 0.007, d * 0.034],
+      [0.053, -0.013, d * 0.036],
+    ];
+    line(f, 0xc5302b, 0.0046, lace, 0.2);
+    line(
+      f,
+      0xf6bd6b,
+      0.0032,
+      [
+        [-0.032, 0.004, d * 0.035],
+        [-0.01, 0.011, d * 0.04],
+        [0.012, 0.025, d * 0.036],
+        [0.026, 0.033, d * 0.024],
+        [0.036, 0.035, 0],
+      ],
+      0.17,
+    );
+  }
+  for (const d of [-1, 1]) {
+    line(
+      f,
+      0xf3b86b,
+      0.0036,
+      [
+        [-0.025, 0.038, d * 0.024],
+        [0.001, 0.026, d * 0.037],
+        [0.028, 0.039, 0],
+        [0.042, 0.024, -d * 0.032],
+        [0.067, 0.03, 0],
+        [0.084, 0.01, d * 0.036],
+      ],
+      0.25,
+    );
+  }
 }
 
 // The rectangular section of the greave opens at the knee. Separate thigh
@@ -892,14 +1294,6 @@ function lordLeg(t: Bone, k: Bone, f: Bone, s: number) {
 function legArmor(r: Rig, main: number, edging: number, muscle: boolean) {
   const skin = main === steel ? 0xc63132 : 0x476c69;
   for (const { t, k, f, s } of both(r)) {
-    if (r.root.userData.keeper === 0) {
-      oniLeg(r, t, k, f, s);
-      continue;
-    }
-    if (r.root.userData.keeper === 2) {
-      lordLeg(t, k, f, s);
-      continue;
-    }
     const size = muscle ? 1.23 : 1;
     surface(t, {
       color: muscle ? skin : ash,
@@ -1075,223 +1469,7 @@ function legArmor(r: Rig, main: number, edging: number, muscle: boolean) {
 
 // The unloaded hand closes toward the palm (+Z on the far arm).
 // The middle metacarpal projects furthest and the little finger rolls in.
-function oniFist(hand: Bone) {
-  const palm = secondaryJoint(hand, "knuckles-1", [0, 0, 0]);
-  surface(palm, {
-    color: 0xad3028,
-    material: materials.skin,
-    gloss: 0.13,
-    axis: [1, 0, 0],
-    sides: 10,
-    steps: 2,
-    bevel: 0.76,
-    sections: [
-      [0, 0.017, 0, 0.023, 0.02],
-      [0.001, 0.001, -0.002, 0.029, 0.025],
-      [0.003, -0.021, -0.006, 0.04, 0.026],
-      [0.004, -0.045, -0.009, 0.043, 0.023, 0.18],
-      [0.006, -0.055, -0.01, 0.034, 0.015, 0.27],
-    ],
-  });
-  for (const [i, [x, y, z, w]] of [
-    [0.034, -0.045, -0.019, 0.0125],
-    [0.011, -0.05, -0.022, 0.012],
-    [-0.011, -0.046, -0.019, 0.011],
-    [-0.031, -0.037, -0.012, 0.0095],
-  ].entries()) {
-    const knuckle = secondaryJoint(palm, "knuckle-1_" + i, [x, y, z]);
-    const middle = secondaryJoint(knuckle, "middle-1_" + i, [0, -0.025, 0.03]);
-    const tip = secondaryJoint(middle, "distal-1_" + i, [0, 0.015, 0.018]);
-    surface(knuckle, {
-      color: i < 2 ? 0xc94430 : 0xaa2d29,
-      material: materials.skin,
-      gloss: 0.12,
-      axis: [1, 0, 0],
-      bevel: 0.68,
-      steps: 2,
-      sides: 8,
-      joints: [
-        [0.19, 0.54, middle],
-        [0.6, 0.94, tip],
-      ],
-      sections: [
-        [-x * 0.22, 0.024, 0.001, w * 0.71, w * 0.74],
-        [0, 0.001, -0.003, w, w * 1.16],
-        [0, -0.012, 0.003, w, w],
-        [0, -0.023, 0.026, w * 0.94, w],
-        [-x * 0.05, -0.02, 0.041, w * 0.91, w * 0.95],
-        [-x * 0.1, -0.004, 0.046, w * 0.9, w * 0.83],
-        [-x * 0.16, 0.011, 0.035, w * 0.72, w * 0.67],
-      ],
-    });
-  }
-  // The thenar pad starts at the wrist. Carry the thumb diagonally over
-  // the index and middle phalanges with the nail facing the viewer.
-  const thumb = secondaryJoint(palm, "thumb-1", [0.019, -0.008, 0.011]);
-  const tip = secondaryJoint(thumb, "thumbTip-1", [0.014, -0.034, 0.022]);
-  surface(thumb, {
-    color: 0xc23c2d,
-    material: materials.skin,
-    bevel: 0.51,
-    steps: 3,
-    sides: 10,
-    joints: [[0.46, 0.81, tip]],
-    sections: [
-      [-0.015, 0.01, 0.001, 0.015, 0.012],
-      [0.012, -0.003, 0.008, 0.019, 0.018],
-      [0.025, -0.02, 0.012, 0.015, 0.016],
-      [0.021, -0.034, 0.021, 0.014, 0.014],
-      [0.002, -0.047, 0.026, 0.012, 0.012],
-      [-0.012, -0.05, 0.024, 0.007, 0.008],
-    ],
-  });
-  sweep(
-    tip,
-    0x682033,
-    [
-      [0.001, -0.007, 0.015, 0.006, 0.003],
-      [-0.014, -0.015, 0.014, 0.008, 0.003],
-      [-0.022, -0.016, 0.01, 0.003, 0.002],
-    ],
-    6,
-    0.32,
-    false,
-  );
-}
-
-function weaponGrip(hand: Bone, s: number, club: boolean) {
-  const palm = secondaryJoint(hand, "knuckles" + s, [0, 0, 0]);
-  palm.scale.setScalar(club ? 1.12 : 0.93);
-  const radius = club ? 0.023 : 0.018;
-  const material = club ? materials.skin : materials.lacquer;
-  // X is the shaft axis. The web spans the top of the grip and its heel
-  // runs back into the wrist, leaving the underside for the fingertips.
-  surface(palm, {
-    color: club ? 0xa73129 : 0x382737,
-    material,
-    axis: [1, 0, 0],
-    bevel: 0.71,
-    sides: 10,
-    steps: 2,
-    sections: [
-      [-0.019, 0.002, 0, 0.023, 0.018],
-      [-0.012, 0.019, 0, 0.031, 0.022],
-      [-0.003, radius + 0.005, 0.008 * s, 0.044, 0.019],
-      [0.002, radius + 0.003, 0.022 * s, 0.042, 0.015],
-      [0.005, 0.014, (radius + 0.007) * s, 0.036, 0.009],
-    ],
-  });
-  if (!club) {
-    surface(palm, {
-      color: 0x535c76,
-      material: materials.steel,
-      gloss: 0.68,
-      axis: [1, 0, 0],
-      bevel: 0.68,
-      sides: 10,
-      steps: 2,
-      sections: [
-        [-0.017, 0.013, 0, 0.022, 0.015],
-        [-0.013, 0.03, 0.004 * s, 0.031, 0.021],
-        [0, 0.038, 0.014 * s, 0.041, 0.014],
-        [0.003, 0.031, 0.026 * s, 0.037, 0.009],
-      ],
-    });
-  }
-  for (let i = 0; i < 4; i++) {
-    const x = [0.031, 0.009, -0.012, -0.031][i],
-      w = 0.0115 - 0.0008 * i;
-    const knuckle = secondaryJoint(palm, "knuckle" + s + "_" + i, [x, 0, 0]);
-    const middle = secondaryJoint(knuckle, "middle" + s + "_" + i, [
-      0,
-      -radius,
-      radius * s,
-    ]);
-    const tip = secondaryJoint(middle, "distal" + s + "_" + i, [
-      0,
-      -w,
-      -radius * s,
-    ]);
-    const d = radius + w * 0.84;
-    const y = [0.019, 0.023, 0.02, 0.015][i];
-    surface(knuckle, {
-      color: club ? 0xb73628 : 0x36263a,
-      material,
-      axis: [1, 0, 0],
-      sides: 8,
-      bevel: 0.56,
-      steps: 2,
-      joints: [
-        [0.23, 0.56, middle],
-        [0.6, 0.93, tip],
-      ],
-      sections: [
-        [-0.003, y + 0.013, 0.012 * s, w * 0.84, w * 0.78],
-        [0, y, (d - 0.003) * s, w, w * 1.07],
-        [0, -0.005, d * s, w * 0.93, w],
-        [0, -radius, (d - 0.006) * s, w * 0.96, w * 0.94],
-        [0, -d, 0.009 * s, w * 0.85, w * 0.9],
-        [0.001, -d, -0.01 * s, w * 0.82, w * 0.85],
-        [0.002, -0.015, -d * 0.88 * s, w * 0.63, w * 0.7],
-      ],
-    });
-    // Stagger the knuckle faces and leave dark leather in the hinge gaps.
-    surface(knuckle, {
-      color: club
-        ? i < 2
-          ? 0xd24a32
-          : vermilion
-        : i < 2
-          ? 0x8793a5
-          : 0x667688,
-      material: club ? materials.skin : materials.steel,
-      gloss: club ? 0.14 : 0.7,
-      axis: [1, 0, 0],
-      sides: 8,
-      steps: 2,
-      bevel: 0.76,
-      sections: [
-        [-0.003, y + 0.013, (d - 0.015) * s, w * 0.76, w * 0.55],
-        [0, y + 0.004, (d - 0.001) * s, w * 0.98, w * 0.94],
-        [0, y - 0.005, (d + 0.004) * s, w * 0.92, w * 0.94],
-        [0, 0.001, (d + 0.005) * s, w * 0.79, w * 0.61],
-      ],
-    });
-  }
-  const thumb = secondaryJoint(palm, "thumb" + s, [0.024, 0, 0]);
-  const tip = secondaryJoint(thumb, "thumbTip" + s, [
-    0.018,
-    -0.013,
-    -0.026 * s,
-  ]);
-  surface(thumb, {
-    color: club ? 0xc54731 : 0x646678,
-    material: club ? materials.skin : materials.steel,
-    gloss: club ? 0.15 : 0.52,
-    bevel: 0.57,
-    sides: 9,
-    steps: 3,
-    joints: [[0.43, 0.83, tip]],
-    sections: [
-      [-0.025, radius + 0.002, 0, 0.018, 0.015],
-      [0, radius + 0.003, -0.015 * s, 0.018, 0.018],
-      [0.017, 0.012, -(radius + 0.008) * s, 0.014, 0.014],
-      [0.02, -0.009, -(radius + 0.007) * s, 0.013, 0.013],
-      [0.014, -(radius + 0.007), -0.019 * s, 0.012, 0.012],
-      [-0.005, -(radius + 0.017), -0.002 * s, 0.008, 0.009],
-    ],
-  });
-}
-
-function fingers(
-  palm: Bone,
-  hue: number,
-  s: number,
-  heavy: boolean,
-  grip?: "club" | "odachi",
-) {
-  if (grip === "club" && s < 0) return oniFist(palm);
-  if (grip) return weaponGrip(palm, s, grip === "club");
+function fingers(palm: Bone, hue: number, s: number, heavy: boolean) {
   const mat = heavy ? materials.skin : materials.lacquer;
   const knuckles = secondaryJoint(palm, "knuckles" + s, [0, 0, 0]);
   knuckles.scale.setScalar(heavy ? 1 : 0.8);
@@ -1376,23 +1554,6 @@ function fingers(
 }
 
 function kote(torso: Bone, a: Bone, e: Bone, s: number) {
-  // The collar bridges the torso and upper arm. The lames pivot with the arm.
-  surface(a, {
-    color: 0x242039,
-    material: materials.lacquer,
-    gloss: 0.59,
-    bone: torso,
-    joints: [[0, 0.85, a]],
-    bevel: 0.5,
-    sides: 12,
-    steps: 3,
-    sections: [
-      [0, 0.051, -s * 0.031, 0.022, 0.038],
-      [0, 0.038, 0, 0.052, 0.059],
-      [0, 0.007, 0, 0.058, 0.064],
-      [0, -0.034, 0, 0.041, 0.049],
-    ],
-  });
   // Rolled leather straps pin the sode to the clavicle. Their lower
   // ends follow the shoulder, keeping the hinge seated as the arm lifts.
   for (const d of [-1, 1]) {
@@ -1422,65 +1583,65 @@ function kote(torso: Bone, a: Bone, e: Bone, s: number) {
       false,
     );
   }
+  let previous: PlatePoint | undefined;
   for (let i = 0; i < 2; i++) {
     const y = 0.043 - i * 0.044,
       w = 0.058 + i * 0.009;
-    lamella(
+    const plate = lamella(
       a,
       1.43 * s,
       3.13,
-      [y, w, 0.038 + 0.015 * i, 0.009 + 0.012 * i],
-      [y - 0.056, w + 0.013, 0.057 + 0.015 * i, 0.016 + 0.009 * i],
+      [y, w, 0.044 + 0.014 * i, 0.011 + 0.009 * i],
+      [y - 0.055, w + 0.016, 0.063 + 0.014 * i, 0.02 + 0.009 * i],
       i ? 0x31374d : 0x25263c,
       i ? gold : bronze,
-      i ? 3 : 0,
+      0,
+      scarlet,
+      0.007,
+      0.009,
+    );
+    if (previous) lacePlates(a, previous, plate);
+    previous = plate;
+  }
+  // Telescoping upper lames. Each lower edge stands proud of the
+  // next plate. Leave the inside of the crook free for the vambrace.
+  for (const [i, [y, width, offset]] of [
+    [-0.041, 0.061, 0.011],
+    [-0.076, 0.053, 0.007],
+    [-0.11, 0.046, 0.003],
+  ].entries()) {
+    lamella(
+      a,
+      s * (1.43 + i * 0.24),
+      2.85 - i * 0.16,
+      [y, width, width * 0.82, offset],
+      [y - 0.043, width + 0.005, width * 0.94, offset + 0.003],
+      i === 1 ? 0x3c445f : 0x29283f,
+      i === 2 ? bronze : 0x596681,
+      i === 0 ? 2 : 0,
       crimson,
-      0.011,
+      0.012,
+      0.006,
     );
   }
-  lamella(
-    a,
-    1.02 * s,
-    4.1,
-    [-0.067, 0.049, 0.054, 0],
-    [-0.136, 0.042, 0.044, 0],
-    0x302b41,
-    bronze,
-    0,
-  );
-  trim(a, -0.147, 0.039, midnight, 0.017);
   lamella(
     e,
     2 * s,
     3.85,
-    [0.022, 0.038, 0.036, 0],
-    [-0.021, 0.044, 0.046, 0],
+    [0.033, 0.04, 0.038, 0],
+    [-0.026, 0.047, 0.048, 0],
     steel,
-    gold,
+    bronze,
     0,
     gold,
     0.016,
   );
-  // One vambrace with a leather cuff leaves room for wrist rotation.
-  surface(e, {
-    color: 0x2b2b42,
-    material: materials.lacquer,
-    bevel: 0.45,
-    sides: 12,
-    gloss: 0.57,
-    sections: [
-      [0, -0.016, 0, 0.041, 0.043],
-      [0.004, -0.042, 0, 0.045, 0.047],
-      [0.005, -0.08, 0, 0.041, 0.043],
-      [0, -0.12, 0, 0.032, 0.034],
-      [0, -0.135, 0, 0.029, 0.029],
-    ],
-  });
-  for (let j = -1; j <= 1; j++) {
-    const angle = s * (1.16 + j * 0.56);
+
+  for (const j of [-1, 1]) {
+    const angle = s * (1.16 + j * 0.47);
     sweep(
       e,
-      j ? 0x5e667c : bronze,
+      0x596277,
       [
         [0.018, 0.039],
         [0.044, 0.052],
@@ -1511,46 +1672,39 @@ function arms(
     const d = heavy ? 1 : 0.71;
     const l = -e.position.y,
       f = -h.position.y;
-    const demon = r.root.userData.keeper === 0;
-    if (demon) oniArm(r, a, e, h, s);
-    else
-      surface(a, {
-        color: skin,
-        material: heavy ? materials.skin : materials.cloth,
-        sculpt: heavy ? limbRelief(s, true) : undefined,
-        gloss: 0.16,
-        bone: r.torso,
-        joints: [
-          [0, 0.245, a],
-          [0.37, 0.62, e],
-          [0.79, 0.94, h],
-          [0.94, 1, palm],
-        ],
-        bevel: 0.16,
-        sides: 24,
-        steps: 4,
-        sections: [
-          [0, 0.033, -0.066 * s, 0.026 * d, 0.036 * d],
-          [-0.006, 0.027, -0.029 * s, 0.047 * d, 0.063 * d],
-          [-0.008, 0.006, 0, 0.062 * d, 0.068 * d, 0.1 * s],
-          [-0.002, -0.038, 0.006 * s, 0.059 * d, 0.068 * d, 0.12 * s],
-          [0.004, -l * 0.45, 0.003 * s, 0.051 * d, 0.061 * d, 0.07 * s],
-          [0.009, -l * 0.63, 0, 0.05 * d, 0.068 * d, -0.13 * s],
-          [0.001, -l * 0.85, 0, 0.041 * d, 0.048 * d],
-          [-0.004, -l, 0, 0.039 * d, 0.038 * d],
-          [0.003, -l - f * 0.17, 0.005 * s, 0.046 * d, 0.05 * d, 0.13 * s],
-          [0.01, -l - f * 0.34, 0.006 * s, 0.047 * d, 0.053 * d, 0.12 * s],
-          [0.009, -l - f * 0.54, 0, 0.044 * d, 0.048 * d, 0.08 * s],
-          [0.002, -l - f * 0.8, 0, 0.031 * d, 0.034 * d],
-          [0, -l - f, 0, 0.028 * d, 0.029 * d],
-          [0, -l - f - 0.012, 0, 0.025 * d, 0.023 * d],
-        ],
-      });
-    const lord = r.root.userData.keeper === 2;
-    if (lord) kote(r.torso, a, e, s);
-    else if (demon) {
-      if (s === 1) oniShoulder(a);
-    } else if (!heavy || s === 1) {
+    surface(a, {
+      color: skin,
+      material: heavy ? materials.skin : materials.cloth,
+      sculpt: heavy ? limbRelief(s, true) : undefined,
+      gloss: 0.16,
+      bone: r.torso,
+      joints: [
+        [0, 0.245, a],
+        [0.37, 0.62, e],
+        [0.79, 0.94, h],
+        [0.94, 1, palm],
+      ],
+      bevel: 0.16,
+      sides: 24,
+      steps: 4,
+      sections: [
+        [0, 0.033, -0.066 * s, 0.026 * d, 0.036 * d],
+        [-0.006, 0.027, -0.029 * s, 0.047 * d, 0.063 * d],
+        [-0.008, 0.006, 0, 0.062 * d, 0.068 * d, 0.1 * s],
+        [-0.002, -0.038, 0.006 * s, 0.059 * d, 0.068 * d, 0.12 * s],
+        [0.004, -l * 0.45, 0.003 * s, 0.051 * d, 0.061 * d, 0.07 * s],
+        [0.009, -l * 0.63, 0, 0.05 * d, 0.068 * d, -0.13 * s],
+        [0.001, -l * 0.85, 0, 0.041 * d, 0.048 * d],
+        [-0.004, -l, 0, 0.039 * d, 0.038 * d],
+        [0.003, -l - f * 0.17, 0.005 * s, 0.046 * d, 0.05 * d, 0.13 * s],
+        [0.01, -l - f * 0.34, 0.006 * s, 0.047 * d, 0.053 * d, 0.12 * s],
+        [0.009, -l - f * 0.54, 0, 0.044 * d, 0.048 * d, 0.08 * s],
+        [0.002, -l - f * 0.8, 0, 0.031 * d, 0.034 * d],
+        [0, -l - f, 0, 0.028 * d, 0.029 * d],
+        [0, -l - f - 0.012, 0, 0.025 * d, 0.023 * d],
+      ],
+    });
+    if (!heavy || s === 1) {
       // Sode hang from the chest at the top and travel with the upper arm below.
       for (let i = 0; i < 3; i++) {
         const y = (heavy ? 0.078 : 0.063) - 0.036 * i,
@@ -1628,7 +1782,7 @@ function arms(
         });
       }
     }
-    if (!heavy && !lord) {
+    if (!heavy) {
       surface(e, {
         color: main,
         gloss: 0.74,
@@ -1643,12 +1797,9 @@ function arms(
         ],
       });
     }
-    if (lord) trim(e, -f + 0.02, 0.032, 0x854930, 0.012, 0.6);
-    else if (!demon) {
-      trim(e, -f + 0.027, heavy ? 0.038 : 0.031, edging, 0.01);
-      trim(e, -f + 0.043, heavy ? 0.042 : 0.035, midnight, 0.014, 0.47);
-    }
-    fingers(palm, skin, s, heavy, demon ? "club" : lord ? "odachi" : undefined);
+    trim(e, -f + 0.027, heavy ? 0.038 : 0.031, edging, 0.01);
+    trim(e, -f + 0.043, heavy ? 0.042 : 0.035, midnight, 0.014, 0.47);
+    fingers(palm, skin, s, heavy);
   }
 }
 function pauldron(b: Bone, s: number, hue: number, rim: number, span: number) {
@@ -1714,11 +1865,11 @@ function ashMane(r: Rig, oni = false) {
     ] of locks.entries()) {
       const curl = secondaryJoint(b, "lock" + s + "_" + i, [0, 0, 0]);
       curl.userData.flex = [1 + (i % 3), 0.55 + 0.19 * sin(i), s];
-      const scale = (oni ? 1.16 : 1.02) * (1 + 0.14 * sin(i * 4.3 + s)),
+      const scale = (oni ? 1.29 : 1.02) * (1 + 0.14 * sin(i * 4.3 + s)),
         length = reach * scale,
         end = tip + 32 * cos(i * 3 + s) + (oni ? (i < 3 ? 38 : -21) : 0),
-        width = w * (oni ? 1.13 : 1),
-        rise = arch + (oni ? 19 : 0),
+        width = w * (oni ? 1.27 : 1),
+        rise = arch + (oni ? 26 : 0),
         turn = hook * (s > 0 ? 1 : -0.61);
       const path = flow(
         [
@@ -1783,14 +1934,13 @@ function ashMane(r: Rig, oni = false) {
     }
 }
 
-function oniFace(r: Rig, skin: number, eye: number, outward = false) {
+function eclipseFace(r: Rig, skin: number, eye: number) {
   const b = r.head;
-  const red = skin === vermilion;
-  const cheek = red ? 0x9f2729 : skin;
+  const cheek = skin;
   surface(b, {
     color: skin,
     gloss: 0.18,
-    material: red ? materials.skin : materials.lacquer,
+    material: materials.lacquer,
     bevel: 0.36,
     sides: 20,
     sections: [
@@ -1803,14 +1953,13 @@ function oniFace(r: Rig, skin: number, eye: number, outward = false) {
       [-0.019, 0.218, 0, 0.038, 0.039],
     ],
   });
-  const jaw = red ? secondaryJoint(b, "mandible", [0.031, 0.049, 0]) : b;
-  const chin = red ? secondaryJoint(jaw, "chin", [-0.031, -0.049, 0]) : b;
+  const chin = b;
   surface(chin, {
     color: cheek,
-    material: red ? materials.skin : materials.lacquer,
+    material: materials.lacquer,
     gloss: 0.19,
-    bevel: red ? 0.65 : 0.49,
-    sides: red ? 9 : 14,
+    bevel: 0.49,
+    sides: 14,
     sections: [
       [0.022, 0.055, 0, 0.082, 0.024],
       [0.058, 0.006, 0, 0.085, 0.032],
@@ -1822,7 +1971,7 @@ function oniFace(r: Rig, skin: number, eye: number, outward = false) {
   surface(b, {
     color: 0x180b18,
     gloss: 0.03,
-    joints: red ? [[0.42, 1, chin]] : [],
+
     bevel: 0.32,
     sections: [
       [0.13, 0.066, 0, 0.077, 0.036],
@@ -1835,7 +1984,7 @@ function oniFace(r: Rig, skin: number, eye: number, outward = false) {
     color: skin,
     bevel: 0.53,
     sides: 10,
-    material: red ? materials.skin : materials.lacquer,
+    material: materials.lacquer,
     sections: [
       [0.073, 0.163, 0, 0.043, 0.021],
       [0.116, 0.12, 0, 0.029, 0.021],
@@ -1843,98 +1992,6 @@ function oniFace(r: Rig, skin: number, eye: number, outward = false) {
       [0.184, 0.073, 0, 0.023, 0.013],
     ],
   });
-  if (red) {
-    surface(chin, {
-      color: 0x932329,
-      material: materials.skin,
-      gloss: 0.13,
-      bevel: 0.54,
-      sides: 8,
-      steps: 2,
-      sections: [
-        [0.133, 0.002, 0, 0.069, 0.043],
-        [0.141, -0.022, 0, 0.081, 0.052],
-        [0.136, -0.049, 0, 0.061, 0.042],
-        [0.118, -0.065, 0, 0.038, 0.024],
-      ],
-    });
-    for (const s of [-1, 1]) {
-      sweep(
-        b,
-        0x8b1625,
-        [
-          [0.02, 0.152, 0.097 * s, 0.021],
-          [0.057, 0.157, s * 0.121, 0.035, 0.023],
-          [0.124, 0.139, s * 0.088, 0.029, 0.026],
-          [0.154, 0.117, s * 0.038, 0.014],
-        ],
-        5,
-        0.18,
-        false,
-        { material: "skin" },
-      );
-      sweep(
-        b,
-        0xe05a39,
-        [
-          [0.016, 0.103, s * 0.102, 0.009],
-          [0.053, 0.078, s * 0.121, 0.028, 0.022],
-          [0.117, 0.068, s * 0.103, 0.015, 0.02],
-          [0.147, 0.082, s * 0.074, 0.007],
-        ],
-        5,
-        0.18,
-        false,
-        { material: "skin" },
-      );
-      sweep(
-        b,
-        ink,
-        [
-          [0.012, 0.105, s * 0.113, 0.001],
-          [0.057, 0.081, s * 0.141, 0.009],
-          [0.097, 0.062, s * 0.126, 0.005],
-          [0.069, 0.04, s * 0.114, 0.001],
-        ],
-        5,
-        0.06,
-        false,
-      );
-      sweep(
-        chin,
-        0xa1312c,
-        [
-          [0.009, 0.067, s * 0.08, 0.016],
-          [0.045, 0.024, s * 0.106, 0.031, 0.019],
-          [0.098, -0.015, s * 0.091, 0.037, 0.021],
-          [0.157, -0.031, s * 0.056, 0.018],
-        ],
-        5,
-        0.2,
-        false,
-        { material: "skin" },
-      );
-      line(chin, ink, 0.004, [
-        [0.056, 0.024, s * 0.123],
-        [0.096, -0.023, s * 0.111],
-        [0.161, -0.047, s * 0.057],
-      ]);
-      for (const j of [0, 1])
-        sweep(
-          chin,
-          ivory,
-          [
-            [0.178, -0.012, s * (0.016 + j * 0.025), 0.011],
-            [0.186, 0.006, s * (0.016 + j * 0.025), 0.008],
-            [0.185, 0.017 - j * 0.005, s * (0.015 + j * 0.025), 0.001],
-          ],
-          5,
-          0.31,
-          false,
-          { material: "bone" },
-        );
-    }
-  }
   for (const s of [-1, 1]) {
     sweep(
       b,
@@ -2014,20 +2071,19 @@ function oniFace(r: Rig, skin: number, eye: number, outward = false) {
       [0.119, 0.049, s * 0.096],
       [0.153, 0.038, s * 0.088],
     ]);
-    if (!red)
-      for (let j = 0; j < 2; j++)
-        sweep(
-          b,
-          cheek,
-          [
-            [0.053, 0.197, s * (0.072 - j * 0.03), 0.011],
-            [0.104, 0.16, s * (0.048 - j * 0.022), 0.015],
-            [0.136, 0.126, s * (0.024 - j * 0.019), 0.008],
-          ],
-          6,
-          0.22,
-          false,
-        );
+    for (let j = 0; j < 2; j++)
+      sweep(
+        b,
+        cheek,
+        [
+          [0.053, 0.197, s * (0.072 - j * 0.03), 0.011],
+          [0.104, 0.16, s * (0.048 - j * 0.022), 0.015],
+          [0.136, 0.126, s * (0.024 - j * 0.019), 0.008],
+        ],
+        6,
+        0.22,
+        false,
+      );
     sweep(
       b,
       skin,
@@ -2066,416 +2122,1300 @@ function oniFace(r: Rig, skin: number, eye: number, outward = false) {
         { material: "bone" },
       );
     }
-    if (red)
+  }
+}
+function oniDetails(r: Rig) {
+  const b = r.head,
+    jaw = b.getObjectByName("mandible") as Bone;
+  const chin = secondaryJoint(jaw, "chin", [-0.031, -0.049, 0]);
+  for (const s of [-1, 1]) {
+    // Two long temple flicks break the outline between ear and horn.
+    for (let i = 0; i < 2; i++) {
+      const lock = flow([
+        [0.028, 0.173 - i * 0.03, s * 0.079, 0.015],
+        [-0.018, 0.179 - i * 0.039, s * 0.121, 0.024],
+        [-0.088, 0.202 - i * 0.046, s * 0.146, 0.016],
+        [-0.138 - i * 0.05, 0.254 - i * 0.097, s * 0.164, 0],
+      ]);
+      sweep(b, i ? 0xdac8d1 : ivory, lock, 7, 0.18, true, { material: "hair" });
+    }
+    const glare: Section[] = flow([
+      [0.053, 0.137, s * 0.122, 0.001],
+      [0.088, 0.122, s * 0.113, 0.013],
+      [0.121, 0.107, s * 0.086, 0.015],
+      [0.148, 0.099, s * 0.035, 0.001],
+    ]);
+    sweep(b, 0xff750e, glare, 7, 2, false);
+    sweep(
+      b,
+      0xfff8a3,
+      glare.map(([x, y, z, w]) => [
+        x + w * 0.47,
+        y,
+        z + s * w * 0.57,
+        w * 0.56,
+      ]),
+      6,
+      2,
+      false,
+    );
+    orb(b, ink, [0.177, 0.064, s * 0.041], [0.013, 0.007, 0.009], 0.17, false);
+    for (let i = 0; i < 4; i++) {
+      const z = s * (0.012 + 0.022 * i),
+        x = 0.174 - i * i * 0.005;
+      sweep(
+        b,
+        ivory,
+        [
+          [x - 0.007, 0.058, z, 0.011],
+          [x, 0.043, z, 0.01],
+          [x + 0.007, 0.023 - (i === 2 ? 0.032 : 0), z, 0.001],
+        ],
+        6,
+        0.32,
+        false,
+        { material: "bone" },
+      );
       sweep(
         chin,
         ivory,
-        flow([
-          [0.126, -0.024, s * 0.078, 0.023],
-          [0.158, -0.009, s * 0.099, 0.02],
-          [0.195, 0.022, s * 0.11, 0.014],
-          [0.206, 0.067, s * 0.092, 0],
-        ]),
-        8,
-        0.38,
-        true,
+        [
+          [x, -0.032, z, 0.012],
+          [x + 0.004, -0.014, z, 0.009],
+          [x + 0.006, 0.002, z, 0.001],
+        ],
+        6,
+        0.31,
+        false,
         { material: "bone" },
       );
-    if (outward) {
-      const horn = flow([
-        [0.042, 0.156, s * 0.071, 0.046],
-        [0.069, 0.213, s * 0.095, 0.037],
-        [0.081, 0.272, s * 0.132, 0.028],
-        [0.069, 0.324, s * 0.157, 0.017],
-        [0.03, 0.384, s * 0.163, 0],
-      ]);
-      sweep(b, 0xbb7838, horn, 9, 0.63, true, { material: "horn" });
+    }
+    sweep(
+      chin,
+      0xffe1ad,
+      flow([
+        [0.115, -0.047, s * 0.071, 0.021],
+        [0.158, -0.019, s * 0.091, 0.02],
+        [0.196, 0.019, s * 0.105, 0.014],
+        [0.211, 0.074, s * 0.087, 0],
+      ]),
+      9,
+      0.36,
+      true,
+      { material: "bone" },
+    );
+    sweep(
+      b,
+      oxblood,
+      [
+        [0.012, 0.095, s * 0.104, 0.018],
+        [-0.042, 0.12, s * 0.143, 0.011],
+        [-0.086, 0.173, s * 0.176, 0],
+      ],
+      6,
+      0.19,
+      false,
+    );
+    const horn = flow([
+      [0.042, 0.156, s * 0.071, 0.046],
+      [0.069, 0.213, s * 0.095, 0.037],
+      [0.081, 0.272, s * 0.132, 0.028],
+      [0.069, 0.324, s * 0.157, 0.017],
+      [0.03, 0.384, s * 0.163, 0],
+    ]);
+    sweep(b, 0xbb7838, horn, 9, 0.63, true, { material: "horn" });
+    sweep(
+      b,
+      0xf6cf84,
+      horn.map(([x, y, z, w]) => [x + w * 0.55, y, z + s * w * 0.57, w * 0.24]),
+      5,
+      0.58,
+      false,
+      { material: "horn" },
+    );
+    for (const j of [1, 2, 3])
       sweep(
         b,
-        0xf6cf84,
-        horn.map(([x, y, z, w]) => [
-          x + w * 0.55,
-          y,
-          z + s * w * 0.57,
-          w * 0.24,
-        ]),
-        5,
-        0.58,
+        0x74402a,
+        horn
+          .slice(j, j + 2)
+          .map(([x, y, z, w], i) => [x, y, z, w * (i ? 1 : 1.1)]),
+        9,
+        0.51,
         false,
         { material: "horn" },
       );
-      for (const j of [1, 2, 3])
-        sweep(
-          b,
-          0x74402a,
-          horn
-            .slice(j, j + 2)
-            .map(([x, y, z, w], i) => [x, y, z, w * (i ? 1 : 1.1)]),
-          9,
-          0.51,
-          false,
-          { material: "horn" },
-        );
-    }
   }
 }
-// Dimensions in thousandths of standing height. Each ring specifies four
-// independent extents. The front seam is angle zero, the outer seam pi/2.
-// Preserve the Wasm ring weights while cutting the planes in bind space.
-type FleshRing = [
-  y: number,
-  x: number,
-  z: number,
-  front: number,
-  back: number,
-  outer: number,
-  inner: number,
-];
-const vermilion = 0xbc382c,
-  ink = 0x5f1b2a;
-function carve(
-  b: Bone,
-  s: number,
-  rings: FleshRing[],
-  bone: Bone,
-  joints: Surface["joints"],
-  form: (
-    angle: number,
-    y: number,
-  ) => [relief: number, shade: number, drop?: number],
-  sides = 40,
-  lengthScale = 1,
-) {
-  function sample(a: number, y: number, out = 0) {
-    let i = 0;
-    while (i < rings.length - 2 && rings[i + 1][0] > y) i++;
-    const lo = rings[i],
-      hi = rings[i + 1],
-      t = (y - lo[0]) / (hi[0] - lo[0]);
-    const axis = (j: number) => lo[j] + (hi[j] - lo[j]) * t;
-    const [raise, shade, drop = 0] = form(a, y);
-    const x = cos(a),
-      z = sin(a);
-    const point: Point = [
-      (axis(1) + x * (axis(x >= 0 ? 3 : 4) + raise + out)) / 1000,
-      (y * lengthScale + drop) / 1000,
-      (s * (axis(2) + z * (axis(z >= 0 ? 5 : 6) + raise + out))) / 1000,
-    ];
-    return { point, shade };
-  }
-  surface(b, {
-    color: vermilion,
-    material: materials.skin,
-    gloss: 0.12,
-    steps: 2,
-    sides,
-    bone,
-    joints,
-    axis: [0, 0, -1],
-    sections: rings.map(([y]) => [0, y / 1000, 0, 0.05, 0.05]),
-    sculpt(g) {
-      const p = g.getAttribute("position"),
-        c = g.getAttribute("color");
-      for (let i = 0; i < p.count; i++) {
-        const x = p.getX(i),
-          z = p.getZ(i) * s,
-          y = p.getY(i) * 1000;
-        if (Math.hypot(x, z) < 0.001) {
-          const [, cx, cz] = y > rings[1][0] ? rings[0] : rings.at(-1)!;
-          p.setXYZ(i, cx / 1000, (y * lengthScale) / 1000, (s * cz) / 1000);
-          continue;
-        }
-        const { point, shade } = sample(Math.atan2(z, x), y);
-        p.setXYZ(i, ...point);
-        // Warm the upper planes and carry cooler reflected light into the flanks.
-        const light = Math.max(0, shade - 0.7),
-          side = Math.max(0, -x * 20);
-        c.setXYZ(
-          i,
-          0.789 * shade - 0.059 * side,
-          0.055 + 0.276 * light,
-          0.115 + 0.079 * light + 0.044 * side,
-        );
-      }
-      g.computeVertexNormals();
+const falloff = (t: number) => Math.exp(-t * t);
+const wedge = (x: number) => Math.max(0, 1 - Math.abs(x));
+const vermilion = 0xc0392d,
+  oxblood = 0x832031,
+  ink = 0x361329;
+
+// Work in thousandths of a model unit. The origin of each stamp is a
+// bind-pose landmark. Reflect its local Z axis for the far side.
+function stamps(engine: RigEngine, origin: Point = [0, 0, 0], side = 1) {
+  const field = engine.sdf;
+  const point = ([x, y, z]: Point): Point => [
+    origin[0] + x,
+    origin[1] + y,
+    origin[2] + side * z,
+  ];
+  const turn = ([x, y, z]: Point): Point => [side * x, side * y, z];
+  return {
+    oval(
+      at: Point,
+      radii: Point,
+      brush: SdfBrush,
+      rotation: Point = [0, 0, 0],
+    ) {
+      field.ellipsoid(point(at), radii, { ...brush, rotation: turn(rotation) });
     },
-  });
-  // Paint on the same section map as the muscle planes. Subdivide the
-  // brush path where it turns around a silhouette.
-  return (anchor: Bone, hue: number, path: Point[]) => {
-    const stroke: Section[] = [];
-    for (let i = 1; i < path.length; i++) {
-      const [a, y, w] = path[i - 1],
-        [end, h, r] = path[i],
-        n = Math.ceil(Math.max(1, Math.abs(end - a) * 9, Math.abs(h - y) / 6));
-      for (let j = i === 1 ? 0 : 1; j <= n; j++) {
-        const t = j / n,
-          width = w + (r - w) * t;
-        const { point } = sample(a + (end - a) * t, y + (h - y) * t, 0.4);
-        stroke.push([...point, width / 1550]);
-      }
-    }
-    sweep(b, hue, stroke, 5, 0.05, false, {
-      material: "cloth",
-      blend: { bone: anchor, weights: stroke.map(() => 1) },
-    });
+    block(
+      at: Point,
+      half: Point,
+      bevel: number,
+      brush: SdfBrush,
+      rotation: Point = [0, 0, 0],
+    ) {
+      field.box(point(at), half, bevel, { ...brush, rotation: turn(rotation) });
+    },
+    stroke(a: Point, b: Point, ra: number, rb: number, brush: SdfBrush) {
+      field.capsule(point(a), point(b), ra, rb, brush);
+    },
   };
 }
-const wedge = (x: number) => Math.max(0, 1 - Math.abs(x));
-function anatomy(r: Rig) {
-  const paint = carve(
-    r.hips,
-    1,
-    [
-      [393, 39, 0, 36, 41, 43, 43],
-      [362, 32, 0, 42, 51, 47, 47],
-      [337, 17, 0, 44, 57, 52, 52],
-      [315, 6, 0, 47, 65, 65, 65],
-      [293, -4, 0, 54, 74, 93, 93],
-      [269, -6, 0, 71, 85, 143, 143],
-      [251, -6, 0, 84, 94, 158, 158],
-      [231, -4, 0, 93, 97, 155, 155],
-      [210, -4, 0, 99, 99, 150, 150],
-      [187, -5, 0, 97, 96, 143, 143],
-      [170, -6, 0, 88, 90, 132, 132],
-      [157, -5, 0, 83, 85, 121, 121],
-      [136, -4, 0, 81, 79, 105, 105],
-      [111, -3, 0, 76, 74, 91, 91],
-      [86, -1, 0, 71, 68, 80, 80],
-      [64, 0, 0, 68, 66, 76, 76],
-      [44, 0, 0, 65, 68, 81, 81],
-      [10, 0, 0, 67, 77, 99, 99],
-      [-31, -6, 0, 60, 79, 97, 97],
-    ],
-    r.head,
-    [
-      [0, 0.13, r.neck!],
-      [0.13, 0.3, r.torso],
-      [0.69, 0.85, r.lumbar!],
-      [0.85, 1, r.hips],
-    ],
-    (a, y) => {
-      const u = Math.abs(a),
-        front = wedge(u / 1.57);
-      // Fan the fibres upward to the humerus. The costal margin rises
-      // laterally and the medial groove fades out above the manubrium.
-      const rise = 26 * Math.min(1, u * u),
-        sternum = wedge(u / 0.15) * wedge((y - 203) / 66),
-        pec = wedge((y - 204 - rise * 0.65) / 53) * wedge((u - 0.54) / 0.92),
-        fold = wedge((y - 169 - rise) / 13) * wedge((u - 0.45) / 0.72),
-        clavicle = wedge((y - 243 - 14 * u) / 18) * wedge((u - 0.77) / 0.88),
-        neck =
-          wedge((y - 302) / 62) * wedge((u - 0.28 - (y - 263) * 0.012) / 0.35),
-        hollow = wedge((y - 268) / 45) * wedge(u / 0.46),
-        trap = wedge((y - 325 + 33 * u) / 48) * wedge((u - 1.93) / 1.1),
-        waist = wedge((y - 109) / 65),
-        seam = wedge((u - 0.58 - (y - 103) * 0.004) / 0.16) * waist,
-        oblique = wedge((u - 1.04 + (y - 104) * 0.006) / 0.52) * waist,
-        serratus =
-          wedge((u - 1.07) / 0.48) *
-          wedge((y - 148) / 36) *
-          wedge((y - 128 - u * 21) / 16),
-        abdomen =
-          wedge((u - 0.31) / 0.34) *
-          (wedge((y - 137 - 9 * a) / 25) +
-            0.76 * wedge((y - 101 + 5 * a) / 23) +
-            0.48 * wedge((y - 69) / 29)),
-        back = wedge((u - 2.42) / 0.73) * wedge((y - 207) / 90);
-      return [
-        pec * 14 +
-          clavicle * 11 +
-          neck * 12 +
-          trap * 10 -
-          hollow * 6 -
-          4 * fold -
-          5 * sternum +
-          8 * abdomen -
-          3 * seam +
-          oblique * 8 +
-          serratus * 6 +
-          back * 12,
-        0.91 +
-          pec * 0.17 +
-          clavicle * 0.25 +
-          neck * 0.21 +
-          trap * 0.12 -
-          hollow * 0.16 -
-          fold * 0.24 -
-          0.18 * sternum +
-          0.12 * abdomen -
-          0.13 * seam +
-          0.13 * serratus,
-        wedge((y - 190) / 78) * rise * 0.46 -
-          5 * wedge((y - 246) / 32) * front +
-          waist * (4 * sin(a * 3) - 5 * u) * front,
-      ];
-    },
-    64,
+const tissue = (
+  boneA: number,
+  k: number,
+  color = vermilion,
+  boneB = boneA,
+  material: number = materials.skin,
+): SdfBrush => ({ boneA, boneB, k, color, material });
+const cut = (k: number): SdfBrush => ({ op: sdfOp.subtract, k });
+const paint = (
+  color: number,
+  k: number,
+  material: number = materials.skin,
+): SdfBrush => ({ op: sdfOp.paint, color, k, material });
+
+function oniTrunk(engine: RigEngine) {
+  const { hips, lumbar, chest, neck } = bone;
+  const { oval, stroke } = stamps(engine);
+  const rise = oniRise;
+  // The waist shares a long overlap with the tapered costal arch.
+  // Positive brush k is the kernel's polynomial smooth minimum.
+  oval([-9, 5, 0], [76, 76, 112], tissue(hips, 19, 0xaf302a));
+  oval([1, 108, 0], [65, 133, 88], tissue(hips, 26, 0xba362b, lumbar));
+  oval(
+    [-9, 223 + rise, 0],
+    [87, 114, 142],
+    tissue(lumbar, 26, vermilion, chest),
+  );
+  stroke(
+    [-8, 278 + rise, 0],
+    [18, 395 + rise, 0],
+    69,
+    49,
+    tissue(chest, 23, 0x9c2929, neck),
   );
   for (const s of [-1, 1]) {
-    paint(r.torso, ink, [
-      [0.12 * s, 234, 0],
-      [0.53 * s, 222, 5],
-      [1.08 * s, 231, 8],
-      [1.39 * s, 243, 1],
-    ]);
-    paint(r.torso, ink, [
-      [0.48 * s, 222, 4],
-      [0.78 * s, 207, 5],
-      [1.05 * s, 219, 4],
-      [0.77 * s, 187, 0],
-    ]);
+    const { oval, stroke, block } = stamps(engine, [0, rise, 0], s);
+    stroke(
+      [-24, 356, 21],
+      [-17, 285, 162],
+      42,
+      36,
+      tissue(neck, 20, 0xb43129, chest),
+    );
+    stroke(
+      [33, 392, 41],
+      [54, 297, 17],
+      17,
+      12,
+      tissue(neck, 12, 0xde5036, chest),
+    );
+    const arm = s > 0 ? bone.arm : bone.offArm;
+    const insertion = s > 0 ? 0 : 15;
+    // The lower fibres of the fan climb to the bicipital groove.
+    // Bring the clavicle over the same insertion from above.
+    oval(
+      [-51, 202, 92],
+      [42, 123, 46],
+      tissue(chest, 25, 0xb4322a),
+      [0.44, 0, 0],
+    );
+    oval(
+      [53, 247, 67],
+      [40, 48, 78],
+      tissue(chest, 19, 0xcf402d),
+      [-0.12, 0.17, -0.09],
+    );
+    stroke(
+      [66, 226, 28],
+      [52, 239 + insertion, 134],
+      29,
+      25,
+      tissue(chest, 16, 0xd2422e),
+    );
+    stroke(
+      [58, 243, 101],
+      [46 - s * 12, 235 + insertion, 199],
+      31,
+      16,
+      tissue(chest, 15, 0xcf402d, arm),
+    );
+    // The medial head emerges above the sternum. The shaft bows
+    // forward before flattening into the shelf over the deltoid.
+    const clavicle = tissue(chest, 7, 0xe85937);
+    block([62, 291, 18], [11, 10, 10], 5, clavicle, [0.16, 0, -0.22]);
+    stroke([64, 292, 19], [71, 298, 73], 10, 9, clavicle);
+    stroke([71, 298, 73], [47, 305 + insertion, 139], 9, 11, clavicle);
+    stroke(
+      [47, 305 + insertion, 139],
+      [15 - s * 12, 312 + insertion, 198],
+      11,
+      10,
+      tissue(chest, 9, 0xd64932, arm),
+    );
+    // The upper pectoral fills the hollow below the outer clavicle.
+    oval(
+      [44, 273 + insertion, 124],
+      [22, 29, 53],
+      tissue(chest, 13, 0xc73a2c, arm),
+      [-0.17, -0.26, 0.04],
+    );
+
+    // Sweep the costal margin down from the xiphoid. The three slips
+    // of serratus wrap back, interleaving with the diagonal flank.
+    const rib = tissue(chest, 10, 0xcc402a);
+    stroke([70, 183, 18], [59, 154, 67], 13, 12, rib);
+    stroke([59, 154, 67], [26, 135, 101], 12, 10, rib);
+    const pinch = 5 * s;
+    oval(
+      [24, 109 + pinch, 69],
+      [34, 83 - pinch, 29],
+      tissue(lumbar, 15, 0xba362b, chest),
+      [0.36, 0, -0.16],
+    );
+    for (let j = 0; j < 3; j++) {
+      const h = 166 - j * 22;
+      stroke(
+        [57 - j * 2, h, 72 - j * 4],
+        [26, h + 35, 128 - j * 12],
+        13,
+        11,
+        rib,
+      );
+      stroke([30, h + 30, 125 - j * 12], [3, h + 48, 136 - j * 10], 11, 7, rib);
+    }
+    // Oblique aponeurosis descends toward the linea alba. The iliac
+    // crest turns out from beneath its lower edge just above the rope.
+    stroke(
+      [32, 133, 92],
+      [52, 69 + pinch, 49],
+      17,
+      14,
+      tissue(lumbar, 11, 0xd1422c),
+    );
+    oval(
+      [18, 70 + pinch, 75],
+      [31, 38, 23],
+      tissue(lumbar, 14, 0xc93c28),
+      [0.1, 0.24, -0.28],
+    );
+    stroke(
+      [50, 46, 54],
+      [5, 66 + pinch, 93],
+      8,
+      7,
+      tissue(hips, 14, 0xd7492e, lumbar),
+    );
+    // One continuous rectus per side. Sculpt the tendinous intersections
+    // as shallow transverse depressions after extraction.
+    oval(
+      [56, 116, 25],
+      [26, 105, 30],
+      tissue(lumbar, 13, 0xce3e2d, chest),
+      [0.034, 0.12, -0.085],
+    );
+  }
+  // The manubrium lies below the two clavicular heads. Cut the
+  // jugular notch through the base of the neck after both halves meet.
+  stroke(
+    [66, 283 + rise, 0],
+    [76, 209 + rise, 0],
+    9,
+    6,
+    tissue(chest, 7, 0xb12c26),
+  );
+  oval([78, 304 + rise, 0], [15, 15, 17], cut(9), [0, 0, -0.4]);
+  stroke([-95, 285 + rise, 0], [-75, 108, 0], 7, 3, cut(8));
+}
+
+const mandible = bone.tip + 1;
+function oniSkull(engine: RigEngine, at: Point) {
+  const { oval, stroke, block } = stamps(engine, at);
+  const skull = tissue(bone.head, 14, 0xb22d28);
+  const jaw = tissue(mandible, 10, 0x972328);
+  oval([-3, 53, 0], [63, 72, 62], skull);
+  oval([40, 35, 0], [38, 48, 53], skull);
+  block([57, -13, 0], [37, 24, 47], 13, jaw, [0, 0, -0.19]);
+  stroke([36, 82, 0], [90, 38, 0], 16, 15, tissue(bone.head, 8, 0xe45133));
+  for (const s of [-1, 1]) {
+    const { stroke, oval, block } = stamps(engine, at, s);
+    stroke([4, 54, 41], [-46, 96, 95], 20, 3, skull);
+    stroke([14, 32, 42], [65, -17, 36], 22, 17, jaw);
+    block(
+      [41, 40, 45],
+      [28, 13, 16],
+      9,
+      tissue(bone.head, 7, 0xd7472c),
+      [0.08, 0.35, -0.24],
+    );
+    block([28, 86, 38], [23, 22, 20], 12, skull, [0.39, 0, -0.25]);
+    stroke([20, 90, 53], [74, 66, 11], 17, 11, tissue(bone.head, 7, 0x9b2124));
+    oval([67, 56, 44], [38, 13, 24], cut(4), [-0.21, -0.58, -0.12]);
+    oval([67, 56, 44], [41, 15, 27], paint(0x260e20, 5), [-0.21, -0.58, -0.12]);
+    oval([79, 36, 16], [19, 11, 13], tissue(bone.head, 4, 0xb33428));
+    stroke([24, 46, 68], [53, 16, 52], 7, 2, paint(ink, 4));
+  }
+  // The cavity opens through the lips. Leave the hinge intact behind the teeth.
+  oval([89, 8, 0], [51, 19, 63], cut(4), [0, 0, -0.09]);
+  oval([89, 8, 0], [54, 21, 66], paint(0x240d1e, 4), [0, 0, -0.09]);
+  stroke([93, -33, 0], [101, -7, 0], 10, 5, paint(ink, 6));
+}
+
+function lordTrunk(engine: RigEngine) {
+  const { oval, stroke } = stamps(engine);
+  const cloth = materials.cloth;
+  oval(
+    [0, -2, 0],
+    [63, 63, 87],
+    tissue(bone.hips, 15, midnight, bone.hips, cloth),
+  );
+  oval(
+    [0, 94, 0],
+    [53, 115, 71],
+    tissue(bone.hips, 15, midnight, bone.lumbar, cloth),
+  );
+  oval(
+    [-4, 211, 0],
+    [66, 91, 116],
+    tissue(bone.lumbar, 19, 0x272137, bone.chest, cloth),
+  );
+  stroke(
+    [0, 245, 0],
+    [17, 368, 0],
+    52,
+    38,
+    tissue(bone.chest, 18, midnight, bone.neck, cloth),
+  );
+  for (const s of [-1, 1])
+    stroke(
+      [-6, 276, 34 * s],
+      [0, 251, 134 * s],
+      36,
+      39,
+      tissue(bone.chest, 18, 0x272137, bone.chest, cloth),
+    );
+}
+
+function sculptLeg(
+  engine: RigEngine,
+  origin: Point,
+  s: number,
+  oni: boolean,
+  knee: number,
+  ankle: number,
+) {
+  const { stroke, oval, block } = stamps(engine, origin, s);
+  const thigh = s > 0 ? bone.thigh : bone.offThigh,
+    shin = thigh + 1,
+    foot = shin + 1;
+  const fabric = oni ? materials.skin : materials.cloth;
+  const upper = tissue(
+    thigh,
+    oni ? 13 : 18,
+    oni ? 0xbb3029 : 0x271f37,
+    thigh,
+    fabric,
+  );
+  const lower = tissue(
+    shin,
+    oni ? 10 : 15,
+    oni ? 0xbe362a : 0x262238,
+    shin,
+    fabric,
+  );
+  stroke([0, -16, -8], [0, knee + 12, 0], oni ? 61 : 54, oni ? 32 : 36, upper);
+  stroke(
+    [0, knee + 24, 0],
+    [-5, knee - 27, 0],
+    oni ? 34 : 35,
+    oni ? 30 : 32,
+    tissue(thigh, 14, oni ? 0xc53b2b : midnight, shin, fabric),
+  );
+  stroke([-7, knee - 38, 0], [0, ankle + 14, 0], 34, oni ? 18 : 23, lower);
+  stroke(
+    [-1, ankle + 52, 0],
+    [1, ankle + 3, 0],
+    oni ? 17 : 26,
+    oni ? 23 : 27,
+    tissue(shin, 10, oni ? 0xb3332b : midnight, foot, fabric),
+  );
+  if (oni) {
+    // A long rectus between the lateral sweep and the lower, medial
+    // teardrop. The adductors turn back under the fold of the groin.
+    oval([-29, -100, 6], [39, 112, 48], upper, [0.06, 0, -0.12]);
+    oval([-7, -91, -30], [46, 114, 35], upper, [-0.14, 0, 0.12]);
+    oval(
+      [36, -119, 2],
+      [39, 109, 34],
+      tissue(thigh, 12, 0xd8492e),
+      [0.1, -0.14, -0.08],
+    );
+    oval(
+      [11, -123, 35],
+      [47, 102, 35],
+      tissue(thigh, 12, 0xc83928),
+      [0.16, 0, 0.13],
+    );
+    // The medial belly hangs below the outer one, tapering back up
+    // the femur. Leave space for the narrow quadriceps tendon.
+    const vastus = tissue(thigh, 9, 0xda462f);
+    stroke([39, knee + 57, -27], [38, knee + 159, -11], 23, 11, vastus);
+    stroke([39, knee + 56, -27], [34, knee + 26, -18], 22, 9, vastus);
+    oval(
+      [18, knee + 118, 37],
+      [39, 73, 30],
+      tissue(thigh, 11, 0xd4402d),
+      [0.15, 0, 0.11],
+    );
+    stroke([51, knee + 119, 6], [38, knee + 19, 0], 17, 11, upper);
+    // Paired condyles flank a flat superior facet. The narrow lower
+    // pole of the patella feeds into the tibial tuberosity.
+    for (const d of [-1, 1])
+      oval(
+        [2, knee + 7, 25 * d],
+        [29, 29, 19],
+        tissue(thigh, 9, 0xc0372a, shin),
+      );
+    const cap = tissue(thigh, 5, 0xe65334, shin);
+    block([40, knee + 10, 0], [15, 15, 21], 9, cap, [0, 0, -0.16]);
+    stroke([44, knee + 6, 0], [39, knee - 15, 0], 14, 8, cap);
+    stroke([33, knee - 13, 0], [26, knee - 53, 0], 12, 10, lower);
+    // Two planes meet at the tibial crest. Keep the extensor belly
+    // lateral to it, tapering away before the malleoli.
+    const tibia = tissue(shin, 6, 0xd84b31);
+    oval([26, knee - 49, 0], [13, 21, 15], tibia, [0, 0, -0.1]);
+    stroke([30, knee - 46, 0], [16, ankle + 26, -3], 9, 5, tibia);
+    oval([10, knee - 107, 22], [21, 83, 18], lower, [0.12, 0, -0.12]);
+    oval([-32, knee - 78, 17], [35, 60, 32], lower, [0.14, 0, 0.16]);
+    oval([-31, knee - 102, -14], [40, 75, 32], lower, [-0.12, 0, 0.19]);
+    // The soleus narrows into the Achilles behind the ankle.
+    stroke([-28, knee - 120, 1], [-11, ankle + 66, 0], 25, 9, lower);
+    stroke(
+      [-43, knee - 135, 0],
+      [-30, ankle + 20, 0],
+      14,
+      6,
+      tissue(shin, 8, 0xce432e),
+    );
+    stroke([-25, ankle + 85, 0], [-21, ankle + 17, 0], 12, 10, lower);
+    for (const d of [-1, 1])
+      oval([-3, ankle + 25 - 5 * d, 19 * d], [11, 16, 9], lower);
+    // Plant the heel and metatarsal pads independently. A sloping
+    // instep spans them above the arch, under the crossed straps.
+    const pad = tissue(foot, 11, 0xb23428);
+    oval([-19, ankle + 5, 0], [29, 27, 34], pad);
+    oval([27, ankle + 12, 0], [53, 19, 32], pad, [0, 0, -0.27]);
+    oval([73, ankle - 3, 1], [33, 16, 43], pad);
+  } else {
+    oval(
+      [24, ankle + 5, 0],
+      [64, 22, 33],
+      tissue(foot, 9, midnight, foot, fabric),
+      [0, 0, -0.1],
+    );
+    // Cloth and calf sit inside the rigid greave, with the Achilles
+    // exposed between the rear edges of the two side plates.
+    oval([-6, -119, 0], [65, 93, 61], upper);
+    oval([-24, knee - 87, 3], [39, 64, 42], lower, [0, 0, 0.14]);
+    stroke([-32, knee - 101, 0], [-19, ankle + 15, 0], 24, 9, lower);
+    stroke([0, knee - 26, 0], [0, ankle + 27, 0], 36, 23, lower);
+    oval(
+      [-18, ankle + 3, 0],
+      [26, 24, 32],
+      tissue(foot, 10, midnight, foot, fabric),
+    );
+  }
+  // Recess the popliteal fold without cutting through the lateral tendons.
+  oval([-58, knee + 1, 0], [29, 19, 32], cut(10), [0, 0, 0.09]);
+}
+
+function sculptArm(
+  engine: RigEngine,
+  origin: Point,
+  s: number,
+  oni: boolean,
+  elbow: number,
+  wrist: number,
+) {
+  const { stroke, oval, block } = stamps(engine, origin, s);
+  const arm = s > 0 ? bone.arm : bone.offArm,
+    forearm = arm + 1,
+    hand = arm + 2;
+  const mat = oni ? materials.skin : materials.lacquer;
+  const upper = tissue(arm, oni ? 12 : 18, oni ? 0xc43b2d : 0x332b40, arm, mat);
+  const lower = tissue(
+    forearm,
+    oni ? 8 : 12,
+    oni ? 0xba352b : 0x343851,
+    forearm,
+    mat,
+  );
+  stroke(
+    [0, 4, -53],
+    [0, -20, 0],
+    oni ? 48 : 38,
+    oni ? 46 : 42,
+    tissue(bone.chest, 23, oni ? 0xbc372b : midnight, arm, mat),
+  );
+  if (!oni) oval([0, -5, 0], [57, 58, 51], upper, [0, 0, -0.15]);
+  stroke([0, -53, 0], [-3, elbow + 7, 0], oni ? 38 : 37, oni ? 26 : 28, upper);
+  stroke(
+    [-6, elbow + 22, 0],
+    [0, elbow - 20, 0],
+    oni ? 25 : 29,
+    oni ? 26 : 28,
+    tissue(arm, oni ? 9 : 14, oni ? 0xbc3429 : midnight, forearm, mat),
+  );
+  stroke(
+    [3, elbow - 29, 0],
+    [0, wrist + 35, 0],
+    oni ? 30 : 32,
+    oni ? 19 : 20,
+    lower,
+  );
+  if (oni) {
+    // Acromion to deltoid tuberosity. The heads curve around the
+    // humerus at different heights before meeting the brachialis.
+    oval([0, -4, -9], [54, 47, 56], upper, [-0.21, 0, 0.07]);
+    block(
+      [-3, 40, -8],
+      [32, 12, 32],
+      10,
+      tissue(arm, 9, 0xea603d),
+      [-0.16, 0.17, -0.09],
+    );
+    oval(
+      [33, -13, 4],
+      [30, 58, 38],
+      tissue(arm, 12, 0xde482d),
+      [0.12, 0.21, -0.32],
+    );
+    oval([-33, -25, 9], [31, 65, 39], upper, [0.08, -0.27, 0.27]);
+    oval(
+      [-2, -17, 37],
+      [40, 56, 31],
+      tissue(arm, 10, 0xcf3a2a),
+      [0.26, 0.12, -0.12],
+    );
+    // Anterior and posterior heads converge to a point on the
+    // humerus between the biceps and the lateral head of triceps.
+    const deltoid = tissue(arm, 8, 0xd9462d);
+    stroke([19, -28, 43], [5, -104, 37], 21, 8, deltoid);
+    stroke([-17, -19, 46], [5, -104, 37], 20, 8, deltoid);
+    oval(
+      [25, -96, -5],
+      [35, 58, 34],
+      tissue(arm, 11, 0xd4442f),
+      [0.08, 0, -0.2],
+    );
+    stroke([29, -117, -7], [12, elbow - 7, -7], 22, 9, upper);
+    oval(
+      [-25, -88, 4],
+      [32, 66, 37],
+      tissue(arm, 12, 0xb9352c),
+      [0.16, 0, -0.1],
+    );
+    stroke([-33, -108, 5], [-28, elbow + 4, 0], 19, 8, upper);
+    oval([6, -123, 24], [24, 46, 17], upper, [0.16, 0, -0.08]);
+
+    // The olecranon continues the ulna. The epicondyles stay on
+    // the humerus and project to either side of the narrower hinge.
+    const ulna = tissue(forearm, 5, 0xd94a30);
+    block([-30, elbow - 4, 1], [15, 15, 17], 6, ulna, [0.12, 0.19, -0.42]);
+    for (const d of [-1, 1]) {
+      block(
+        [-9, elbow + 8, 26 * d],
+        [14, 16, 10],
+        7,
+        tissue(arm, 9, 0xd94a30),
+        [d * 0.34, 0, 0.15],
+      );
+    }
+    stroke([-30, elbow - 8, 5], [-15, wrist + 34, 7], 12, 6, ulna);
+    // Brachioradialis crosses from above the lateral condyle to the
+    // thumb side. Leave two flatter planes either side of its peak.
+    const radial = tissue(forearm, 8, 0xd4432b);
+    stroke([12, elbow + 37, 25], [23, elbow - 41, 28], 10, 17, radial);
+    stroke([23, elbow - 41, 28], [10, wrist + 30, 8], 17, 4, radial);
+    oval([-10, elbow - 56, 17], [23, 51, 22], lower, [0.12, 0.25, 0.13]);
+    stroke([-16, elbow - 48, 20], [-9, wrist + 29, 12], 17, 7, lower);
+    oval([8, elbow - 46, -15], [31, 48, 27], lower, [-0.19, 0.13, -0.16]);
+    stroke(
+      [22, elbow - 45, -12],
+      [10, wrist + 25, -8],
+      22,
+      7,
+      tissue(forearm, 9, 0xca3d2c),
+    );
+    // A broad, shallow cubital crease opposite the point of the elbow.
+    stroke([31, elbow + 6, -16], [31, elbow - 5, 14], 7, 8, cut(6));
+    block([0, wrist + 32, 0], [17, 15, 20], 7, lower, [0.06, 0.19, -0.08]);
+    oval([-8, wrist + 33, 18], [10, 11, 8], ulna);
+    oval([9, wrist + 28, -16], [10, 12, 8], radial);
+  } else {
+    const iron = tissue(forearm, 7, steel, forearm, materials.steel);
+    block([-18, elbow, 4], [24, 26, 32], 12, iron, [0, 0, -0.26]);
+    block([3, elbow - 58, 3], [37, 45, 36], 17, iron, [0.12, 0.22, -0.08]);
+    stroke([4, elbow - 34, 28], [1, wrist + 39, 17], 16, 9, iron);
+  }
+  // End inside the palm heel. The clenched hand has a finer local grid.
+  stroke(
+    [0, wrist + 57, 0],
+    [0, wrist + (oni && s > 0 ? 12 : 18), 0],
+    oni ? 20 : 21,
+    oni ? 19 : 18,
+    tissue(forearm, 8, oni ? 0xa92929 : midnight, hand, mat),
+  );
+}
+
+// Seat the cuff on the forearm, independent of the roll of the palm.
+function wristGuard(elbow: Bone, hand: Bone, oni: boolean) {
+  const y = hand.position.y + (oni ? 0.063 : 0.057),
+    width = oni ? 0.031 : 0.029;
+  surface(elbow, {
+    color: midnight,
+    material: materials.lacquer,
+    gloss: 0.43,
+    sides: 12,
+    steps: 1,
+    bevel: 0.18,
+    sections: [
+      [0, y + 0.018, 0, width, width],
+      [0, y + 0.014, 0, width + 0.004, width + 0.004],
+      [0, y - 0.013, 0, width, width],
+      [0, y - 0.017, 0, width - 0.003, width - 0.003],
+    ],
+  });
+  for (const [dy, radius, color] of [
+    [0.013, width + 0.006, bronze],
+    [-0.012, width + 0.002, oni ? gold : bronze],
+  ]) {
+    surface(elbow, {
+      color,
+      material: materials.brass,
+      gloss: 0.78,
+      sides: 12,
+      steps: 1,
+      bevel: 0.18,
+      sections: [
+        [0, y + dy + 0.003, 0, radius, radius],
+        [0, y + dy - 0.003, 0, radius, radius],
+      ],
+    });
   }
 }
 
-function oniLeg(r: Rig, t: Bone, k: Bone, f: Bone, s: number) {
-  const paint = carve(
-    t,
-    s,
-    [
-      [32, -4, -17, 51, 58, 49, 52],
-      [-7, -5, -6, 66, 77, 65, 60],
-      [-54, -5, 0, 71, 81, 71, 64],
-      [-98, 0, 3, 73, 76, 69, 61],
-      [-137, 5, 3, 71, 66, 64, 55],
-      [-169, 8, 0, 62, 55, 54, 50],
-      [-201, 9, 0, 51, 45, 44, 48],
-      [-226, 6, 0, 45, 39, 41, 43],
-      [-248, 3, 0, 46, 33, 41, 40],
-      [-266, 0, 0, 41, 32, 37, 36],
-      [-286, -5, 0, 38, 42, 39, 41],
-      [-314, -9, 2, 39, 56, 48, 47],
-      [-341, -11, 2, 41, 60, 50, 46],
-      [-372, -10, 0, 39, 47, 41, 39],
-      [-409, -7, 0, 34, 36, 32, 31],
-      [-444, -5, 0, 29, 30, 25, 26],
-      [-469, -2, 0, 28, 28, 29, 30],
-      [-496, 0, 0, 28, 27, 30, 31],
-    ],
-    r.hips,
-    [
-      [0, 0.11, t],
-      [6 / 17, 10 / 17, k],
-      [0.9, 1, f],
-    ],
-    (a, y) => {
-      const d = -y,
-        u = Math.abs(a),
-        quad = wedge((d - 133) / 90),
-        split = wedge((a - 0.69 + (d - 135) * 0.004) / 0.18) * quad,
-        outer = wedge((a - 1.15) / 0.67) * quad,
-        inner = wedge((a + 0.63) / 0.45) * wedge((d - 193) / 50),
-        rectus = wedge((a - 0.05) / 0.49) * quad,
-        hamstring = wedge((u - 2.5) / 0.76) * wedge((d - 113) / 102),
-        knee = wedge(a / 0.76) * wedge((d - 247) / 31),
-        calf = wedge((d - 332 - 9 * sin(a)) / 70),
-        belly = calf * wedge((u - 2.14) / 0.81),
-        tendon = wedge((PI - u) / 0.48) * wedge((d - 414) / 68),
-        tibia = wedge((a - 0.13) / 0.38) * wedge((d - 339) / 86);
-      return [
-        outer * 10 +
-          inner * 12 +
-          rectus * 10 +
-          hamstring * 11 -
-          split * 8 +
-          knee * 10 +
-          belly * 11 +
-          tendon * 7 +
-          tibia * 6,
-        0.88 +
-          outer * 0.18 +
-          inner * 0.24 +
-          rectus * 0.19 -
-          split * 0.24 +
-          knee * 0.19 +
-          belly * 0.16 +
-          tibia * 0.18,
-        -6 * knee + 5 * inner - 6 * outer,
-      ];
-    },
-    40,
-    oniStride,
+// The hand and its socket share the weapon frame. Work in units of
+// one kanabo grip and scale the whole fist to the narrower sword hilt.
+function sculptFist(
+  r: Rig,
+  engine: RigEngine,
+  hand: Bone,
+  s: number,
+  oni: boolean,
+) {
+  const gripping = !oni || s > 0;
+  const scale = oni ? 0.00104 : 0.00082;
+  const radius = oni ? 23.5 : 20;
+  const id = s < 0 ? bone.offHand : oni ? bone.weapon : bone.hand;
+  const palm = tissue(id, 5, oni ? 0x341923 : 0x19162b, id, materials.lacquer);
+  const finger = tissue(
+    id,
+    3,
+    oni ? 0xe35938 : 0x667390,
+    id,
+    oni ? materials.skin : materials.steel,
   );
-  paint(t, ink, [
-    [2.59, -104, 1],
-    [1.51, -106, 7],
-    [0.93, -127, 6],
-    [0.66, -108, 4],
-    [0.09, -145, 0],
-  ]);
-  paint(t, ink, [
-    [2.1, -115, 1],
-    [1.41, -129, 5],
-    [1.19, -158, 5],
-    [0.88, -134, 3],
-    [0.69, -191, 0],
-  ]);
-  paint(k, ink, [
-    [2.65, -314, 0],
-    [1.63, -340, 6],
-    [0.89, -322, 4],
-    [1.2, -374, 0],
-  ]);
-  paint(k, ink, [
-    [-2.38, -310, 0],
-    [-1.54, -336, 4.5],
-    [-1.08, -317, 4],
-    [-0.75, -358, 0],
-  ]);
-  // Catch the patella between the condyles, with the top lip following
-  // the femur and the point rolling onto the tibial crest in a crouch.
-  surface(k, {
-    color: 0x512334,
-    material: materials.lacquer,
-    gloss: 0.35,
-    axis: [0, 0, -1],
-    sides: 10,
-    bevel: 0.6,
-    steps: 3,
-    bone: t,
-    joints: [[0, 1, k]],
-    sections: [
-      [0.042, 0.029, 0, 0.018, 0.009],
-      [0.05, 0.012, 0, 0.034, 0.012],
-      [0.054, -0.006, 0, 0.033, 0.012],
-      [0.046, -0.024, 0, 0.022, 0.009],
-      [0.038, -0.042, 0, 0.006, 0.004],
-    ],
-  });
-  // A fitted wrap leaves the Achilles exposed above the sandal.
-  surface(k, {
-    color: midnight,
-    material: materials.cloth,
-    axis: [0, 0, -1],
-    sides: 16,
-    sections: [
-      [-0.008, -0.174, 0, 0.04, 0.043],
-      [-0.006, -0.199, 0, 0.034, 0.037],
-      [-0.004, -0.222, 0, 0.03, 0.032],
-      [-0.003, -0.237, 0, 0.031, 0.031],
-    ],
-  });
-  for (const [y, w, x] of [
-    [-0.18, 0.042, -0.007],
-    [-0.223, 0.033, -0.004],
-  ]) {
-    sweep(
-      k,
-      bronze,
-      [
-        [x, y + 0.004, 0, w],
-        [x, y - 0.004, 0, w],
-      ],
-      14,
-      0.59,
-      false,
+  const brass = tissue(id, 1.5, 0xea9b45, id, materials.brass);
+  const linen = tissue(id, 1.5, 0xf7dbab, id, materials.cloth);
+  const ridge = tissue(
+    id,
+    1.8,
+    oni ? 0xff8956 : 0xb2c3d3,
+    id,
+    oni ? materials.skin : materials.steel,
+  );
+  engine.sdf.begin([-62, -70, -66], [70, 86, 72], [56, 64, 56]);
+  const { oval, block, stroke } = stamps(engine, [0, 0, 0], s);
+  // Cup the shaft between the heel of the hand and the thenar pad.
+  // The closed free fist has a filled palm and fingers curled further in.
+  if (oni && gripping) stroke([0, 27, -6], [0, 55, -26], 29, 24, palm);
+  oval([-3, 23, -4], [43, 26, 37], palm, [0.18, 0, 0.09]);
+  oval([-19, 1, -21], [23, 33, 19], palm, [-0.38, 0, -0.24]);
+  oval([19, 7, -22], [23, 34, 22], palm, [-0.34, 0, 0.22]);
+  if (!gripping) {
+    stroke([0, 19, 0], [0, 48, 0], 29, 22, palm);
+    oval([-2, -10, 0], [35, 25, 28], palm);
+  }
+  if (oni) {
+    // Wind linen over the heel of the leather palm and around the wrist.
+    // The club hand reaches back further to the offset wrist socket.
+    const cuff = gripping ? -20 : -1;
+    block([0, 42, cuff], [28, 8, 27], 7, linen, [0.21, 0, -0.19]);
+    block([1, 53, cuff - 3], [25, 5, 25], 4, linen, [-0.12, 0, 0.17]);
+    stroke([-33, 8, -36], [26, 31, -35], 7, 7, linen);
+    stroke([-32, 24, -33], [33, 4, -40], 6, 7, linen);
+    stroke([-36, 30, -18], [-40, 4, 21], 7, 7, linen);
+    stroke([-42, 8, -13], [-33, -15, -26], 6, 6, linen);
+    stroke([-33, -15, -26], [-9, -23, -26], 6, 6, linen);
+    stroke([-9, -23, -26], [23, -16, -36], 6, 6, linen);
+    stroke([23, -16, -36], [33, 4, -40], 6, 6, linen);
+    stroke(
+      [-32, 21, -33],
+      [27, 4, -39],
+      9,
+      9,
+      paint(0xffe2b3, 2, materials.cloth),
     );
   }
-  warFoot(f, s, true);
+  // Fan the metacarpals from the wrist. Vary the knuckle arc, reach,
+  // and closing angle independently for the four digits.
+  for (const [x, y, z, w, lean] of [
+    [35, 21, 31, 11.8, 4],
+    [10, 24, 34, 12.1, 1],
+    [-13, 20, 32, 11.3, -2],
+    [-35, 13, 29, 9.8, -4],
+  ]) {
+    const knuckle: Point = [x, y, z],
+      bend: Point = [x - lean, y - 32, z + (gripping ? 4 : 0)],
+      pad: Point = [x - lean * 1.6, -34 + Math.abs(lean), gripping ? 16 : 8];
+    stroke([x * 0.5, 34, 1], knuckle, w + 2, w + 1, palm);
+    block(knuckle, [w, w + 2, w + 1], w * 0.73, finger, [
+      -0.47,
+      0,
+      -lean * 0.035,
+    ]);
+    stroke(knuckle, bend, w * 0.96, w * 0.91, finger);
+    oval(bend, [w, w + 1, w], finger);
+    stroke(bend, pad, w * 0.92, w * 0.81, finger);
+    stroke(pad, [x * 0.83, -31, -13], w * 0.84, w * 0.72, finger);
+    const tilt: Point = [-0.24, lean * 0.038, -lean * 0.054];
+    if (oni) {
+      block(knuckle, [w, 12, 13], 5, palm, tilt);
+      block([x, y + 2, z + 12], [6.5, 6.5, 5], 3, brass, tilt);
+      block([x, y - 10, z + 2], [w, 4, 12], 3, linen, tilt);
+      // Carry the bindings around each proximal joint, with the leather
+      // stud seat on the outward bend, clear of the shaft.
+      block([bend[0], bend[1], bend[2] + 1], [w - 1, 12, 12], 5, palm, tilt);
+      block([bend[0], bend[1] + 7, bend[2] + 2], [w, 4, 13], 3, linen, tilt);
+      block(
+        [bend[0], bend[1] - 5, bend[2] + 11],
+        [6, 6, 6],
+        2,
+        brass,
+        [-0.4, 0, 0],
+      );
+      stroke(
+        [pad[0], pad[1] - 5, pad[2] + 5],
+        [bend[0], bend[1] - 10, bend[2] + 2],
+        6,
+        6,
+        ridge,
+      );
+    } else {
+      // Each overlapping knuckle guard pitches towards its own digit.
+      block([x, y, z + 4], [w - 1, 14, 12], 4, finger, tilt);
+      block([x, y + 4, z + 14], [w - 2, 6, 3], 2, ridge, tilt);
+      block([x, y - 9, z + 16], [w - 2, 2, 3], 1, brass, tilt);
+      block([bend[0], bend[1] + 4, bend[2] + 6], [w - 2, 10, 6], 3, finger, [
+        0.28,
+        0,
+        -lean * 0.045,
+      ]);
+    }
+  }
+  // Incise and darken the three interdigital clefts down to the pads.
+  for (const [x, z] of [
+    [23, 35],
+    [-1, 36],
+    [-24, 33],
+  ]) {
+    for (const brush of [cut(1.4), paint(0x2b1021, 1.7, materials.cloth)]) {
+      const width = brush.op === sdfOp.subtract ? 2 : 3.8;
+      stroke([x, 30, z + 8], [x * 0.92, -14, z + 4], width, width, brush);
+      stroke([x * 0.92, -14, z + 4], [x * 0.82, -39, 4], width, width, brush);
+    }
+  }
+  // Opposing thumb turns around the index web and bears down
+  // diagonally across both curled fingers, clear of the shaft bore.
+  stroke([26, 14, -23], [43, -12, -26], 17, 14, palm);
+  const hinge: Point = [28, -38, 30],
+    tip: Point = [4, -21, 44];
+  stroke([43, -12, -26], [41, -35, 4], 15, 14, palm);
+  stroke([41, -35, 4], hinge, 15, 14, palm);
+  stroke(hinge, tip, 14, 12, palm);
+  if (oni) {
+    block([43, -34, 4], [15, 16, 9], 5, linen, [0.22, -0.15, 0.14]);
+    block([42, -35, 13], [14, 16, 4], 3, linen, [0.22, -0.15, 0.14]);
+    block(
+      [43, -34, 5],
+      [17, 18, 11],
+      6,
+      paint(0xffe2b3, 2, materials.cloth),
+      [0.22, -0.15, 0.14],
+    );
+    stroke([34, -40, 21], hinge, 13, 14, finger);
+    stroke([27, -40, 32], tip, 13, 12, finger);
+    stroke([23, -46, 38], [6, -29, 50], 6, 7, ridge);
+    stroke([25, -42, 36], tip, 15, 13, paint(0xf7794a, 3));
+  } else {
+    block([42, -31, -4], [13, 13, 19], 6, finger, [0.58, 0, 0.08]);
+    block([34, -40, 22], [13, 13, 15], 5, ridge, [0.11, -0.44, 0]);
+    stroke([35, -50, 23], [25, -46, 34], 4, 4, brass);
+    block([13, -30, 45], [17, 11, 11], 6, ridge, [0, 0.36, -0.61]);
+    stroke([12, -43, 45], [22, -30, 54], 3, 3, brass);
+  }
+  if (!oni) {
+    const plate = tissue(id, 3, 0x515c78, id, materials.steel);
+    block([-4, 10, -36], [30, 21, 7], 5, plate, [0.13, 0, 0.08]);
+    block(
+      [-4, 24, -39],
+      [29, 3, 6],
+      2,
+      tissue(id, 2, bronze, id, materials.brass),
+      [0.13, 0, 0.08],
+    );
+  }
+  if (gripping) stroke([-68, 0, 0], [68, 0, 0], radius, radius, cut(2));
+  const fist = engine.sdf.extract().scale(scale, scale, scale);
+  if (!gripping) fist.translate(0, -0.018, 0);
+  else if (oni) fist.rotateX(-1.04);
+  appendWasmMesh(r, fist.applyMatrix4(hand.matrixWorld));
 }
+
+// Diffuse shoulder weights along the surface, so the inside of the
+// biceps can slide past the ribs even when the two are only a cell apart.
+function shoulderWeights(mesh: BufferGeometry) {
+  const ids = mesh.getAttribute("skinIndex"),
+    triangles = mesh.index!.array;
+  const w = new Float32Array(ids.count),
+    sum = new Float32Array(ids.count),
+    count = new Uint8Array(ids.count);
+  for (let i = 0; i < w.length; i++)
+    w[i] = Number(ids.getX(i) >= bone.arm && ids.getX(i) <= bone.offHand);
+  for (let j = 0; j < triangles.length; j++) count[triangles[j]]++;
+  for (let pass = 0; pass < 9; pass++) {
+    sum.fill(0);
+    for (let j = 0; j < triangles.length; j += 3) {
+      const a = triangles[j],
+        b = triangles[j + 1],
+        c = triangles[j + 2];
+      sum[a] += w[b];
+      sum[b] += w[c];
+      sum[c] += w[a];
+    }
+    for (let i = 0; i < w.length; i++)
+      w[i] = 0.25 * w[i] + (0.75 * sum[i]) / count[i];
+  }
+  return w;
+}
+
+// Refine the single continuous skin in bind space. These shallow changes
+// in section are smaller than a voxel and should not carry their own ink.
+function oniPlanes(mesh: BufferGeometry, knees: Point[], elbows: Point[]) {
+  const p = mesh.getAttribute("position"),
+    n = mesh.getAttribute("normal"),
+    color = mesh.getAttribute("color"),
+    surface = mesh.getAttribute("ao_gloss_mat");
+
+  const field = n.clone();
+  mesh.computeVertexNormals();
+  const before = n.clone();
+  for (let i = 0; i < p.count; i++) {
+    if (surface.getZ(i) !== materials.skin) continue;
+    const x = p.getX(i),
+      y = p.getY(i),
+      z = Math.abs(p.getZ(i)),
+      side = p.getZ(i) > 0 ? 0 : 1;
+    if (y > oniRise + 333) continue;
+    const [hip, knee, legZ] = knees[side],
+      [shoulder, elbow, armZ] = elbows[side];
+    // The field's cavity bake is useful around the face. Across the
+    // body let the broader changes in plane carry the muscle shadows.
+    surface.setX(i, 0.55 + 0.45 * surface.getX(i));
+    let offset = 0,
+      light = 0;
+    if (y > 40 && x > 24 && z < 150) {
+      const height = y - oniRise;
+      // Sternum, linea alba and the sweep below the costal margin.
+      const center = falloff(z / 10);
+      offset -=
+        center *
+        (6 * falloff((height - 247) / 53) + 3 * falloff((height - 118) / 79));
+      const rectus = falloff((z - 24) / 25) * falloff((height - 122) / 78);
+      const bias = (side ? 1 : -1) * 3;
+      offset += 5 * rectus;
+      offset -=
+        rectus *
+        (6 * falloff((height - 146 - bias + 0.18 * z) / 11) +
+          5 * falloff((height - 101 + bias - 0.12 * z) / 10));
+      offset -=
+        3 *
+        falloff((z - 54 - 0.12 * (height - 144)) / 10) *
+        falloff((height - 129) / 61);
+      offset -=
+        3 *
+        falloff((height - 191 - 0.0017 * z * z) / 11) *
+        falloff((z - 58) / 57);
+      // Carry a narrow occlusion plane under the clavicle onto the
+      // deltopectoral groove, then down along the costal margin.
+      const collar = height - 288 - z * (side ? 0.17 : 0.089);
+      const chest = falloff((z - 73) / 73);
+      const under = falloff((height - 191 - 0.0017 * z * z) / 10) * chest;
+      light +=
+        chest *
+          (0.15 * falloff((collar - 9) / 8) -
+            0.28 * falloff((collar + 5) / 7)) -
+        0.28 * under -
+        0.19 * center * falloff((height - 216) / 72);
+      light +=
+        0.23 * rectus -
+        0.2 *
+          falloff((z - 54 - 0.12 * (height - 144)) / 9) *
+          falloff((height - 129) / 64);
+      const facing = Math.min(1, (x - 24) / 27);
+      offset = (offset - 3 * under) * facing;
+      light *= facing;
+    }
+    // Cut the intercostal grooves across the flank rather than
+    // stopping at the forward-facing abdominal plane.
+    if (y > oniRise + 66 && y < oniRise + 233 && z > 48 && z < 150) {
+      const height = y - oniRise;
+      const flank = falloff((z - 100) / 32) * falloff((x - 40) / 32);
+      for (let j = 0; j < 3; j++) {
+        const rib = height - (166 - 22 * j) - 0.63 * (z - 72 + 4 * j);
+        offset +=
+          flank * (2.4 * falloff(rib / 10) - 3 * falloff((rib + 10) / 8));
+        light +=
+          flank * (0.11 * wedge(rib / 13) - 0.19 * falloff((rib + 10) / 7));
+      }
+      const oblique = falloff((x - 41) / 27) * falloff((z - 79) / 30);
+      offset -= oblique * 4 * falloff((height - 80 - 0.7 * (z - 73)) / 9);
+    }
+    if (y < 0 && z < 160) {
+      const h = y - knee,
+        lateral = z - Math.abs(legZ),
+        front = x - hip;
+      // Preserve the taper of the vasti in side light as well as
+      // frontal light. Their two insertions sit at different heights.
+      const medial = lateral < 0;
+      const sidePlane = falloff((Math.abs(lateral) - 47) / 21);
+      const sweep = front - (medial ? 17 : 3) + 0.16 * (h - 72);
+      const split = sidePlane * falloff(sweep / 10) * falloff((h - 119) / 69);
+      const tear =
+        sidePlane *
+        falloff((sweep - 20) / 21) *
+        falloff((h - (medial ? 72 : 96)) / 58);
+      const tendon =
+        falloff((Math.abs(lateral) - 25) / 9) *
+        falloff((front - 39) / 17) *
+        falloff((h - 6) / 32);
+      const joint = falloff((h + 21 - 0.24 * front) / 9) * sidePlane;
+      // The pointed lower margin of the kneecap turns under into the
+      // tendon. Keep this edge visible even when looking down the shin.
+      const apex = h + 23 - 0.55 * Math.abs(lateral);
+      const kneeFace = falloff((front - 46) / 24) * falloff(lateral / 32);
+      const rim = kneeFace * falloff(apex / 8);
+      light += kneeFace * 0.23 * falloff((h - 10) / 19) - 0.54 * rim;
+      offset -= 3 * rim;
+      const shin = falloff((front - 32) / 17) * falloff((h + 132) / 104);
+      const tibia = shin * wedge((lateral - 0.012 * (h + 43)) / 13);
+      const heel = falloff((front + 29) / 15) * falloff((h + 217) / 47);
+      offset +=
+        heel *
+        (3 * wedge(lateral / 10) - 3 * falloff((Math.abs(lateral) - 13) / 8));
+      const calf =
+        falloff((Math.abs(lateral) - 40) / 20) * falloff((h + 102) / 76);
+      const edge = front + 6 - 0.14 * (h + 95);
+      const hollow = falloff((front + 27) / 21) * falloff((h + 6) / 28);
+      // Keep the popliteal hollow and the two planes of the calf legible
+      // when the leg folds back across the thigh during a deep lunge.
+      offset += calf * (3 * falloff((edge + 21) / 21) - 3 * falloff(edge / 9));
+      light +=
+        calf * (0.15 * falloff((edge + 21) / 21) - 0.33 * falloff(edge / 10)) -
+        0.32 * hollow;
+      offset += 4 * tear - 4 * split - 3 * tendon - 3 * joint + 2 * tibia;
+      light +=
+        0.24 * tear -
+        0.31 * split -
+        0.43 * tendon -
+        0.34 * joint +
+        0.27 * tibia -
+        0.31 * shin * falloff((Math.abs(lateral) - 14) / 9) -
+        0.24 * heel * falloff((Math.abs(lateral) - 14) / 7);
+      // The lateral vastus turns toward the knee. Keep the plane of
+      // the patellar tendon intact below it and taper along the shin.
+      offset +=
+        falloff((front - 49) / 26) *
+        falloff((h - 130) / 80) *
+        (4 * falloff((lateral - 8) / 20) -
+          5 * falloff((lateral - 24 - 0.09 * h) / 11));
+      const patella = falloff((front - 40) / 22) * falloff((h - 4) / 33);
+      offset +=
+        patella *
+        (4 * falloff(lateral / 20) -
+          3 * falloff((Math.abs(lateral) - 26) / 11));
+      // Narrow behind the joint line and flare into the two condyles.
+      const flank = falloff((Math.abs(lateral) - 43) / 18);
+      offset +=
+        flank *
+        (3 * falloff((h - 9) / 19) -
+          5 * falloff((h + 22) / 16) -
+          3 * falloff((h - 48) / 19));
+      offset -=
+        4 *
+        falloff((front - 34) / 20) *
+        falloff((h + 27 - 0.18 * Math.abs(lateral)) / 12);
+      offset +=
+        falloff((front - 33) / 18) *
+        falloff((h + 124) / 100) *
+        (3 * falloff(lateral / 10) - 2 * falloff((lateral - 15) / 10));
+    }
+    if (z > 140) {
+      const h = y - elbow,
+        lateral = z - Math.abs(armZ),
+        front = x - shoulder;
+      const outside = falloff((Math.abs(lateral) - 34) / 18);
+      const crook =
+        falloff((h + 0.29 * lateral - 0.32 * (front - 20)) / 8) *
+        falloff((front - 24) / 23);
+      const ulna = falloff((front + 35) / 14) * falloff((h - 1) / 17);
+      const insertion = h - 80 - 1.46 * Math.abs(front - 5);
+      const deltoid = falloff(insertion / 12) * falloff((lateral - 44) / 18);
+      const biceps = outside * falloff((h - 79) / 54);
+      // Sharpen the lateral insertion and the long diagonal of
+      // brachioradialis against the flatter extensor compartment.
+      const armSide = falloff((lateral - 39) / 19);
+      const radial = front - 17 - 0.12 * (h + 58);
+      const forearm = armSide * falloff((h + 65) / 58);
+      const crest = forearm * wedge(radial / 17);
+      offset += 3 * crest - 2 * forearm * falloff((radial + 15) / 9);
+      light += 0.18 * crest - 0.16 * forearm * falloff((radial + 15) / 10);
+      offset += armSide * falloff((h - 117) / 41) * 4 * wedge((front - 4) / 24);
+      offset += 2 * ulna - 3 * crook - 4 * deltoid;
+      light +=
+        0.26 * ulna -
+        0.48 * crook -
+        0.33 * deltoid +
+        biceps *
+          (0.21 * falloff((front - 32) / 19) -
+            0.28 * falloff((front - 14) / 10));
+      // Tuck the brachialis between biceps and triceps and set off
+      // the long extensor plane against the straighter ulnar edge.
+      offset -=
+        4 *
+        falloff((front - 42) / 22) *
+        falloff((h - 154 - 0.66 * lateral) / 15);
+      offset -=
+        4 *
+        falloff((front - 16 - 0.15 * (h - 86)) / 12) *
+        falloff((h - 80) / 55) *
+        falloff((lateral - 39) / 22);
+      offset -=
+        3 *
+        falloff((front + 4 + 0.16 * (h + 66)) / 10) *
+        falloff((h + 69) / 45) *
+        falloff((lateral - 37) / 19);
+    }
+    // Preserve small changes of plane inside the cel shader's broad shadows.
+    light = Math.max(-0.65, light);
+    const warmth = Math.max(0, light);
+    color.setXYZ(
+      i,
+      Math.min(1, color.getX(i) * (1 + light)),
+      color.getY(i) * (1 + light) + 0.46 * warmth,
+      color.getZ(i) + 0.19 * warmth,
+    );
+    p.setXYZ(
+      i,
+      x + offset * field.getX(i),
+      y + offset * field.getY(i),
+      p.getZ(i) + offset * field.getZ(i),
+    );
+  }
+  // Transfer just the change in slope, preserving the field gradients
+  // on the irregular triangles from dual contouring.
+  mesh.computeVertexNormals();
+  for (let i = 0; i < p.count; i++) {
+    const x = field.getX(i) + n.getX(i) - before.getX(i),
+      y = field.getY(i) + n.getY(i) - before.getY(i),
+      z = field.getZ(i) + n.getZ(i) - before.getZ(i);
+    const length = Math.hypot(x, y, z) || 1;
+    n.setXYZ(i, x / length, y / length, z / length);
+  }
+}
+
+function sculptBody(r: Rig, engine: RigEngine, oni: boolean) {
+  r.root.updateMatrixWorld(true);
+  const at = (b: Bone): Point => {
+    const m = b.matrixWorld.elements;
+    return [m[12] * 1000, (m[13] - r.hips.position.y) * 1000, m[14] * 1000];
+  };
+  const bindings: Record<number, Bone> = {};
+  if (oni) {
+    engine.sdf.begin([-117, -620, -307], [174, 573, 307], [49, 199, 103]);
+    oniTrunk(engine);
+    oniSkull(engine, at(r.head));
+    bindings[mandible] = secondaryJoint(r.head, "mandible", [0.031, 0.049, 0]);
+  } else {
+    engine.sdf.begin([-110, -568, -244], [132, 440, 244], [36, 150, 72]);
+    lordTrunk(engine);
+  }
+  for (const { a, e, h, t, k, f, s } of both(r)) {
+    const knee = k.position.y * 1000,
+      elbow = e.position.y * 1000;
+    sculptLeg(engine, at(t), s, oni, knee, knee + f.position.y * 1000);
+    sculptArm(engine, at(a), s, oni, elbow, elbow + h.position.y * 1000);
+  }
+
+  const mesh = engine.sdf.extract();
+  // A cut can cross several brush boundaries. Keep weight gradients
+  // independent of those boundaries at the large flexion joints.
+  const p = mesh.getAttribute("position"),
+    ids = mesh.getAttribute("skinIndex"),
+    weights = mesh.getAttribute("skinWeight");
+  const shoulder = shoulderWeights(mesh),
+    elbows = [at(r.elbow), at(r.offElbow)],
+    wrists = [at(r.hand), at(r.offHand)],
+    knees = [at(r.knee), at(r.offKnee)],
+    ankle = at(r.foot)[1];
+  if (oni) oniPlanes(mesh, knees, elbows);
+  else {
+    // Quilt the continuous undersuit before skinning, so the compressed
+    // diamonds remain registered across both sides of each bend.
+    const color = mesh.getAttribute("color"),
+      n = mesh.getAttribute("normal"),
+      material = mesh.getAttribute("ao_gloss_mat");
+    for (let i = 0; i < p.count; i++) {
+      if (material.getZ(i) !== materials.cloth) continue;
+      const y = p.getY(i),
+        x = p.getX(i),
+        z = p.getZ(i);
+      if (y < ankle + 34) continue;
+      const bias = 0.079 * (x + 0.72 * Math.abs(z));
+      const loft = Math.abs(sin(0.091 * y + bias) * sin(0.091 * y - bias));
+      const knee = knees[z > 0 ? 0 : 1][1];
+      const padding = falloff((y - knee) / 57);
+      const light = 0.52 + loft * 0.88 - 0.26 * padding * (1 - loft);
+      const relief = 2 * loft + padding * (3 * loft - 2);
+      color.setXYZ(i, 0.18 * light, 0.16 * light, 0.26 * light);
+      p.setXYZ(
+        i,
+        x + relief * n.getX(i),
+        y + relief * n.getY(i),
+        z + relief * n.getZ(i),
+      );
+    }
+  }
+  function blend(i: number, a: number, b: number, fraction: number) {
+    const t = Math.min(1, Math.max(0, fraction)),
+      w = t * t * (3 - 2 * t);
+    ids.setXYZW(i, a, b, 0, 0);
+    weights.setXYZW(i, 1 - w, w, 0, 0);
+  }
+  for (let i = 0; i < p.count; i++) {
+    const id = ids.getX(i),
+      y = p.getY(i),
+      near = p.getZ(i) > 0;
+    const arm = near ? bone.arm : bone.offArm,
+      thigh = near ? bone.thigh : bone.offThigh;
+    const onArm = id >= arm && id <= arm + 2;
+    const side = near ? 0 : 1;
+    const [armX, elbow] = elbows[side],
+      wrist = wrists[side][1],
+      [legX, knee] = knees[side];
+    if (onArm && y < elbow + 46) {
+      if (y < elbow - 68)
+        // Keep the forearm straight to the palm. A long blend here
+        // bows the gauntlet around the shaft when the wrist rolls over.
+        blend(i, arm + 2, arm + 1, (y - wrist) / (oni ? 36 : 28));
+      else {
+        // Carry the olecranon with the ulna while the flexor side creases.
+        const back = Math.min(1, Math.max(0, (armX - p.getX(i)) / 40));
+        const condyle = oni
+          ? falloff((Math.abs(p.getZ(i) - elbows[side][2]) - 33) / 12) *
+            falloff((y - elbow - 6) / 21)
+          : 0;
+        blend(
+          i,
+          arm + 1,
+          arm,
+          (y - elbow + 24 - 18 * back + 12 * condyle) / (48 - 10 * back),
+        );
+      }
+    } else if (
+      onArm ||
+      shoulder[i] > 0.001 ||
+      id === bone.chest ||
+      id === bone.lumbar
+    ) {
+      const torso = 1 - shoulder[i],
+        lumbar = torso * Math.min(1, Math.max(0, (260 - y) / 154));
+      ids.setXYZW(i, arm, bone.chest, bone.lumbar, 0);
+      weights.setXYZW(i, shoulder[i], torso - lumbar, lumbar, 0);
+    } else if ((id >= thigh && id <= thigh + 2) || id === bone.hips) {
+      if (y < ankle + 80) blend(i, thigh + 2, thigh + 1, (y - ankle - 5) / 54);
+      else if (y < knee + 85) {
+        const front = Math.min(1, Math.max(0, (p.getX(i) - legX) / 48));
+        const width = oni ? 52 + 86 * front : 40 + 35 * front;
+        blend(
+          i,
+          thigh + 1,
+          thigh,
+          0.5 + (y - knee - (oni ? 2 : 11) * front) / width,
+        );
+      } else if (y < 29 || id !== bone.hips) {
+        const rise = Math.min(1, Math.max(0, (-y + 29) / 120));
+        const w = rise * rise * (3 - 2 * rise),
+          side = Math.max(
+            0,
+            Math.min(
+              1,
+              0.5 + p.getZ(i) / Math.max(10, 74 + Math.min(0, y + 88) * 0.9),
+            ),
+          );
+        ids.setXYZW(i, bone.hips, bone.thigh, bone.offThigh, 0);
+        weights.setXYZW(i, 1 - w, w * side, w * (1 - side), 0);
+      }
+    }
+  }
+  mesh.scale(0.001, 0.001, 0.001);
+  appendWasmMesh(r, mesh.translate(0, r.hips.position.y, 0), bindings);
+  for (const { e, h, s } of both(r)) {
+    wristGuard(e, h, oni);
+    if (!oni || s < 0) sculptFist(r, engine, h, s, oni);
+  }
+}
+
 function oniShoulder(arm: Bone) {
   const a = secondaryJoint(arm, "oniSode", [0, 0, -0.004]);
-  a.scale.setScalar(0.85);
+  a.scale.setScalar(1.02);
   surface(a, {
     color: 0x312b41,
     material: materials.steel,
@@ -2533,118 +3473,6 @@ function oniShoulder(arm: Bone) {
     );
   }
 }
-function oniArm(r: Rig, a: Bone, e: Bone, h: Bone, s: number) {
-  const paint = carve(
-    a,
-    s,
-    [
-      [47, -6, -47, 28, 37, 28, 26],
-      [37, -8, -24, 44, 50, 52, 42],
-      [19, -7, -4, 56, 61, 63, 51],
-      [-9, -4, 3, 60, 65, 65, 53],
-      [-36, -2, 5, 56, 66, 59, 50],
-      [-62, 1, 3, 53, 64, 52, 49],
-      [-89, 5, 1, 54, 65, 48, 47],
-      [-109, 6, 0, 55, 61, 45, 46],
-      [-135, 4, 0, 49, 54, 41, 43],
-      [-160, -3, 0, 38, 44, 37, 36],
-      [-184, -5, 0, 34, 43, 36, 36],
-      [-200, -2, 2, 41, 38, 42, 37],
-      [-221, 5, 4, 49, 47, 51, 44],
-      [-242, 8, 4, 49, 46, 49, 42],
-      [-264, 6, 3, 45, 42, 43, 39],
-      [-293, 3, 0, 37, 35, 36, 32],
-      [-323, 0, 0, 30, 27, 28, 29],
-      [-348, 0, 0, 27, 25, 28, 26],
-      [-362, 0, 0, 24, 24, 26, 24],
-    ],
-    r.torso,
-    [
-      [0, 0.2, a],
-      [8 / 18, 12 / 18, e],
-      [0.88, 1, h],
-    ],
-    (u, y) => {
-      const d = -y,
-        v = Math.abs(u),
-        cap = wedge((d - 11) / 72),
-        deltoid =
-          cap *
-          (wedge((u - 1.4) / 0.63) +
-            0.91 * wedge((u - 0.34) / 0.59) +
-            0.88 * wedge((u - 2.47) / 0.62)),
-        insert =
-          wedge((d - 82 + 36 * Math.abs(u - 1.34)) / 13) *
-          wedge((u - 1.34) / 1.32),
-        biceps = wedge((d - 104) / 72) * wedge((u - 0.03) / 1.02),
-        split =
-          wedge((u - 1.01 + (d - 113) * 0.005) / 0.23) * wedge((d - 109) / 52),
-        triceps = wedge((d - 94) / 81) * wedge((v - 2.32) / 0.97),
-        elbow = wedge((d - 181) / 26) * wedge((PI - v) / 0.65),
-        forearm = wedge((d - 232) / 90),
-        extensor = wedge((u - 1.41 - (d - 234) * 0.008) / 0.55) * forearm,
-        groove = wedge((u - 0.87 - (d - 234) * 0.008) / 0.21) * forearm,
-        flexor = wedge((u - 0.28 - (d - 230) * 0.008) / 0.58) * forearm;
-      return [
-        13 * deltoid -
-          4 * insert +
-          8 * biceps -
-          7 * split +
-          11 * triceps +
-          10 * elbow +
-          12 * extensor -
-          7 * groove +
-          11 * flexor,
-        0.91 +
-          0.21 * deltoid -
-          0.19 * insert +
-          0.18 * biceps -
-          0.21 * split +
-          0.14 * triceps +
-          0.21 * extensor -
-          0.29 * groove +
-          0.18 * flexor,
-        -10 * deltoid + 7 * triceps - 6 * elbow,
-      ];
-    },
-  );
-  for (const i of [0, 1]) {
-    paint(a, ink, [
-      [-0.71, -35 - i * 19, 0],
-      [0.42, -24 - i * 19, 5],
-      [1.31, -55 - i * 17, 7],
-      [2.17, -21 - i * 22, 5],
-      [2.86, -33 - i * 21, 0],
-    ]);
-  }
-  paint(a, ink, [
-    [0.46, -43, 3],
-    [0.82, -89, 6],
-    [0.25, -67, 4],
-    [0.68, -127, 0],
-  ]);
-  paint(a, ink, [
-    [2.14, -47, 2],
-    [1.67, -91, 6],
-    [1.34, -78, 4],
-    [1.48, -139, 0],
-  ]);
-  paint(e, ink, [
-    [2.48, -229, 0],
-    [1.91, -248, 5],
-    [1.42, -266, 3],
-    [1.26, -238, 4],
-    [0.49, -274, 0],
-  ]);
-  for (const [y, radius, hue] of [
-    [-0.115, 0.041, midnight],
-    [-0.125, 0.038, bronze],
-    [-0.141, 0.033, 0x302133],
-    [-0.156, 0.031, gold],
-  ])
-    trim(e, y, radius, hue, 0.015, 0.48);
-}
-
 // Roll the outer deltoid into the triceps, and split the front of each
 // thigh along the oblique seam between the two heads of the quadriceps.
 // Work in limb-local coordinates so the same cuts follow both sides.
@@ -2777,28 +3605,40 @@ function shimenawa(r: Rig) {
   }
 }
 
-function oni(r: Rig) {
-  anatomy(r);
-  legArmor(r, steel, gold, true);
-  arms(r, vermilion, steel, gold, true);
+function oni(r: Rig, engine: RigEngine) {
+  sculptBody(r, engine, true);
+  oniShoulder(r.arm);
+  for (const { f, s } of both(r)) warFoot(f, s, true);
   shimenawa(r);
-  oniFace(r, vermilion, 0xffbd35, true);
+  oniDetails(r);
   ashMane(r, true);
-  const k = r.weapon;
+  // The hand pivot is at the wrist. Seat the handle a palm's depth
+  // away, rotating the club about its striking rim so pinRim still
+  // solves against exactly the same point throughout the windup.
+  const reach = 0.747,
+    cant = 0.099;
+  const k = secondaryJoint(r.weapon, "kanaboGrip", [
+    reach * (1 - cos(cant)),
+    0,
+    reach * sin(cant),
+  ]);
+  k.rotation.y = cant;
+  k.updateWorldMatrix(true, false);
+  sculptFist(r, engine, k, 1, true);
   surface(k, {
     color: 0x572b25,
     gloss: 0.29,
     sides: 12,
     sections: [
-      [-0.182, 0, 0, 0.025, 0.025],
+      [-0.138, 0, 0, 0.025, 0.025],
       [0.02, 0, 0, 0.025, 0.025],
       [0.214, 0, 0, 0.027, 0.027],
       [0.276, 0, 0, 0.041, 0.041],
     ],
   });
   // Frayed grip wraps stop short of the iron socket.
-  for (let i = 0; i < 15; i++) {
-    const x = -0.145 + i * 0.022;
+  for (let i = 0; i < 13; i++) {
+    const x = -0.101 + i * 0.022;
     if (Math.abs(x) < 0.05) continue;
     sweep(
       k,
@@ -2830,7 +3670,7 @@ function oni(r: Rig) {
     ],
   });
   for (const [x, w] of [
-    [-0.172, 0.036],
+    [-0.128, 0.036],
     [0.205, 0.032],
     [0.267, 0.05],
     [0.511, 0.066],
@@ -2935,7 +3775,7 @@ function oni(r: Rig) {
       { creaseCaps: true },
     );
   }
-  r.tip.position.set(0.747, -0.084, 0);
+  r.tip.position.set(reach, -0.084, 0);
 }
 function kabuto(r: Rig, main: number, edging: number) {
   const b = r.head;
@@ -2956,10 +3796,10 @@ function kabuto(r: Rig, main: number, edging: number) {
     ],
   });
   for (let j = 0; j < 4; j++) {
-    const a = j * 1.6;
+    const a = (j * PI) / 2;
     line(
       b,
-      edging,
+      steel,
       0.007,
       [
         [0.129 * cos(a), 0.132, 0.131 * sin(a)],
@@ -2983,7 +3823,7 @@ function kabuto(r: Rig, main: number, edging: number) {
     );
     sweep(
       b,
-      edging,
+      i === 2 ? bronze : steel,
       [
         [-0.069, y - 0.042, 0, 0.11, 0.15],
         [-0.076, y - 0.053, 0, 0.111, 0.153],
@@ -3075,26 +3915,14 @@ function kabuto(r: Rig, main: number, edging: number) {
         false,
         0.007,
       );
-      line(
+      orb(
         b,
         bronze,
-        0.005,
-        [
-          [-0.166, y - 0.03, z + 0.005],
-          [-0.019, y - 0.058, z + 0.005],
-          [0.03, y - 0.042, z + 0.005],
-        ],
-        0.86,
+        [-0.031, y - 0.023, z + s * 0.004],
+        [0.006, 0.006, 0.006],
+        0.71,
+        false,
       );
-      for (const x of [-0.083, -0.031, 0.009])
-        orb(
-          b,
-          edging,
-          [x, y - 0.023, z + 0.004],
-          [0.005, 0.006, 0.006],
-          0.92,
-          false,
-        );
     }
   }
   sweep(
@@ -3112,118 +3940,81 @@ function kabuto(r: Rig, main: number, edging: number) {
   orb(b, bronze, [0.21, 0.178, 0], [0.008, 0.014, 0.012], 0.8, false);
 }
 
-function menpo(b: Bone) {
-  // A dark continuous recess separates the visor and cheek bevel. Keep the
-  // incandescent slit inside the rim even from the three-quarter view.
-  surface(b, {
-    color: 0x0c0816,
-    material: materials.cloth,
-    bevel: 0.54,
-    sides: 14,
-    steps: 2,
-    sections: [
-      [0, 0.165, 0, 0.115, 0.112],
-      [0.018, 0.124, 0, 0.127, 0.135],
-      [0.036, 0.069, 0, 0.119, 0.126],
-      [0.062, 0.032, 0, 0.105, 0.109],
-      [0.088, -0.016, 0, 0.084, 0.086],
-    ],
-  });
+function menpo(r: Rig, engine: RigEngine) {
+  // Use the helmet's local frame for fine relief below the visor.
+  const b = r.head;
+  engine.sdf.begin([-133, -96, -168], [245, 192, 168], [52, 44, 50]);
+  const { block, oval, stroke } = stamps(engine);
+  const steelPlate = tissue(bone.head, 6, 0x8290a5, bone.head, materials.steel);
+  const dark = tissue(bone.head, 8, 0x100e1d, bone.head, materials.lacquer);
+  oval([16, 83, 0], [136, 102, 124], dark);
+  block([105, 19, 0], [70, 61, 86], 38, dark);
+  block([160, -28, 0], [54, 36, 71], 23, steelPlate, [0, 0, -0.09]);
+  stroke(
+    [115, 115, 0],
+    [195, 55, 0],
+    17,
+    22,
+    tissue(bone.head, 5, 0xb8a18b, bone.head, materials.steel),
+  );
+  for (const s of [-1, 1]) {
+    const { block, oval, stroke } = stamps(engine, [0, 0, 0], s);
+    block([90, 51, 94], [74, 24, 33], 11, steelPlate, [0.16, 0.48, -0.15]);
+    block([106, 5, 87], [93, 26, 28], 12, steelPlate, [0.17, 0.42, -0.51]);
+    stroke([68, 123, 103], [152, 113, 29], 25, 17, dark);
+    oval([130, 100, 83], [84, 29, 58], cut(4), [-0.13, 0.6, -0.13]);
+    oval(
+      [130, 100, 83],
+      [90, 33, 62],
+      paint(0x080617, 5, materials.cloth),
+      [-0.13, 0.6, -0.13],
+    );
+    block([104, 16, 107], [59, 5, 27], 4, cut(3), [0.17, 0.42, -0.51]);
+    stroke([171, 56, 7], [185, 52, 35], 22, 14, steelPlate);
+    stroke([197, 44, 22], [189, 46, 36], 7, 5, cut(3));
+  }
+  oval([190, 18, 0], [44, 17, 92], cut(3));
+  oval([190, 18, 0], [48, 21, 98], paint(0x210e21, 5, materials.lacquer));
+  for (const i of [-1, 0, 1])
+    stroke([216, 0, i * 31], [209, -57, i * 19], 7, 4, cut(3));
+  appendWasmMesh(
+    r,
+    engine.sdf.extract().scale(0.001, 0.001, 0.001).applyMatrix4(b.matrixWorld),
+  );
   for (const s of [-1, 1]) {
     const eye: Section[] = [
-      [0.041, 0.12, s * 0.129, 0],
-      [0.091, 0.111, s * 0.124, 0.014],
-      [0.132, 0.101, s * 0.095, 0.014],
-      [0.158, 0.092, s * 0.031, 0.002],
+      [0.043, 0.122, 0.13 * s, 0],
+      [0.092, 0.109, 0.115 * s, 0.014],
+      [0.137, 0.099, 0.082 * s, 0.015],
+      [0.161, 0.088, 0.029 * s, 0.002],
     ];
-    sweep(b, 0xff8309, eye, 7, 2, false);
+    sweep(b, 0xff5909, eye, 7, 2, false);
     sweep(
       b,
       0xfff794,
-      eye.map(([x, y, z, w]) => [
-        x + w * 0.54,
-        y + 0.002,
-        z + w * 0.66 * s,
-        w * 0.58,
-      ]),
+      eye.map(([x, y, z, w]) => [x + w * 0.52, y, z + w * s * 0.64, w * 0.56]),
       6,
       2,
       false,
     );
-    sweep(
-      b,
-      0xb6ac96,
-      [
-        [0.002, 0.092, s * 0.109, 0.012],
-        [0.055, 0.067, s * 0.126, 0.029, 0.022],
-        [0.106, 0.053, s * 0.111, 0.027, 0.027],
-        [0.161, 0.065, s * 0.065, 0.012],
-      ],
-      5,
-      0.85,
-      false,
-    );
-    sweep(
-      b,
-      0x778397,
-      [
-        [0.01, 0.075, s * 0.114, 0.012],
-        [0.06, 0.02, s * 0.113, 0.039, 0.024],
-        [0.115, -0.019, s * 0.092, 0.035, 0.027],
-        [0.175, -0.038, s * 0.057, 0.026],
-        [0.193, -0.03, 0, 0.024],
-      ],
-      6,
-      0.83,
-      false,
-    );
-    sweep(
-      b,
-      0xf2ce8e,
-      [
-        [0.136, 0.064, s * 0.096, 0.014],
-        [0.16, 0.043, s * 0.094, 0.011],
-        [0.173, 0.009, s * 0.085, 0],
-      ],
-      6,
-      0.41,
-      false,
-      { material: "bone" },
-    );
+    for (const i of [0, 1, 2]) {
+      const x = 0.189 - i * i * 0.009,
+        z = s * (0.016 + i * 0.027);
+      sweep(
+        b,
+        0xbb9067,
+        [
+          [x, 0.044, z, 0.014],
+          [x + 0.009, 0.022, z, 0.009],
+          [x + 0.016, i === 2 ? -0.019 : 0.008, z, 0.001],
+        ],
+        6,
+        0.66,
+        false,
+        { material: "brass" },
+      );
+    }
   }
-  sweep(
-    b,
-    0x897c76,
-    [
-      [0.126, 0.123, 0, 0.013],
-      [0.167, 0.089, 0, 0.021, 0.027],
-      [0.195, 0.058, 0, 0.013, 0.045],
-      [0.187, 0.047, 0, 0.006, 0.031],
-    ],
-    5,
-    0.74,
-    false,
-  );
-  surface(b, {
-    color: 0x8b9097,
-    bevel: 0.58,
-    material: materials.steel,
-    gloss: 0.81,
-    sides: 10,
-    steps: 2,
-    sections: [
-      [0.159, 0.005, 0, 0.064, 0.043],
-      [0.161, -0.027, 0, 0.086, 0.057],
-      [0.152, -0.052, 0, 0.066, 0.052],
-      [0.139, -0.067, 0, 0.034, 0.031],
-    ],
-  });
-  for (const i of [-1, 0, 1])
-    line(b, 0x25182b, 0.004, [
-      [0.202, 0.001, i * 0.026],
-      [0.219, -0.024, i * 0.03],
-      [0.206, -0.049, i * 0.019],
-    ]);
 }
 
 function breastplate(b: Bone) {
@@ -3266,7 +4057,7 @@ function breastplate(b: Bone) {
       g.computeVertexNormals();
     },
   });
-  // One gilt collar line frames the seal. A single cord secures the cape.
+  // One gilt collar line frames the seal beneath the two shoulder clasps.
   for (const s of [-1, 1]) {
     line(
       b,
@@ -3281,42 +4072,30 @@ function breastplate(b: Bone) {
       0.84,
     );
   }
-  line(
-    b,
-    crimson,
-    0.007,
-    [
-      [-0.034, 0.204, 0.079],
-      [0.026, 0.208, 0.085],
-      [0.069, 0.183, 0.085],
-      [0.089, 0.161, 0.078],
-    ],
-    0.21,
-  );
-  orb(b, gold, [0.089, 0.16, 0.078], [0.009, 0.012, 0.012], 0.82, false);
 }
 function cuirass(r: Rig, main: number, edging: number, gem: number) {
   const b = r.torso,
     lord = r.root.userData.keeper === 2;
-  surface(b, {
-    color: midnight,
-    material: materials.cloth,
-    bone: r.hips,
-    joints: [
-      [0.01, 0.26, r.lumbar!],
-      [0.26, 0.62, b],
-    ],
-    bevel: 0.21,
-    sections: [
-      [0, -0.087, 0, 0.089, 0.066],
-      [0, -0.025, 0, 0.078, 0.058],
-      [0, 0.035, 0, 0.071, 0.055],
-      [0, 0.103, 0, 0.096, 0.064],
-      [0, 0.162, 0, 0.126, 0.072],
-      [0, 0.191, 0, 0.112, 0.065],
-      [0, 0.211, 0, 0.046, 0.04],
-    ],
-  });
+  if (!lord)
+    surface(b, {
+      color: midnight,
+      material: materials.cloth,
+      bone: r.hips,
+      joints: [
+        [0.01, 0.26, r.lumbar!],
+        [0.26, 0.62, b],
+      ],
+      bevel: 0.21,
+      sections: [
+        [0, -0.087, 0, 0.089, 0.066],
+        [0, -0.025, 0, 0.078, 0.058],
+        [0, 0.035, 0, 0.071, 0.055],
+        [0, 0.103, 0, 0.096, 0.064],
+        [0, 0.162, 0, 0.126, 0.072],
+        [0, 0.191, 0, 0.112, 0.065],
+        [0, 0.211, 0, 0.046, 0.04],
+      ],
+    });
   for (let i = 0; i < (lord ? 3 : 4); i++) {
     const y = 0.018 + i * 0.03,
       w = 0.08 + 0.009 * i,
@@ -3397,34 +4176,38 @@ function cuirass(r: Rig, main: number, edging: number, gem: number) {
   }
   orb(b, gem, [0.097, 0.133, 0], [0.009, 0.016, 0.012], 2, false);
 }
-function lord(r: Rig) {
-  legArmor(r, steel, bronze, false);
-  arms(r, midnight, steel, gold, false);
+function lord(r: Rig, engine: RigEngine) {
+  sculptBody(r, engine, false);
+  for (const { a, e, t, k, f, s } of both(r)) {
+    lordLeg(t, k, f, s);
+    kote(r.torso, a, e, s);
+  }
   cuirass(r, 0x211e34, bronze, fire);
 
   kabuto(r, midnight, 0xe5a54d);
-  menpo(r.head);
+  menpo(r, engine);
   ashMane(r);
   obi(r, crimson);
   const k = r.weapon;
   // Both wrists have the same orientation as the odachi in supportOdachi.
   // Expose the contact points in shaft space for pose and socket checks.
   secondaryJoint(k, "primaryGrip", [0, 0, 0]);
-  secondaryJoint(k, "supportGrip", [-0.148, 0, 0]);
+  const gripSpan = 0.178;
+  secondaryJoint(k, "supportGrip", [-gripSpan, 0, 0]);
   surface(k, {
     color: midnight,
     gloss: 0.28,
     bevel: 0.21,
     sides: 10,
     sections: [
-      [-0.215, 0, 0, 0.014, 0.014],
+      [-0.245, 0, 0, 0.014, 0.014],
       [-0.178, 0, 0, 0.017, 0.017],
       [0.086, 0, 0, 0.017, 0.017],
     ],
   });
   for (let i = 0; i < 14; i++) {
-    const x = -0.198 + i * 0.02;
-    if (Math.abs(x) < 0.041 || Math.abs(x + 0.148) < 0.039) continue;
+    const x = -0.216 + i * 0.02;
+    if (Math.abs(x) < 0.037 || Math.abs(x + gripSpan) < 0.037) continue;
     line(
       k,
       crimson,
@@ -3438,7 +4221,7 @@ function lord(r: Rig) {
     );
   }
   for (const [x, d] of [
-    [-0.208, 0.023],
+    [-0.238, 0.023],
     [0.078, 0.034],
     [0.101, 0.032],
   ]) {
@@ -3491,46 +4274,65 @@ function lord(r: Rig) {
     );
   }
 
-  // A single forged wedge with a bright cutting bevel and a hot spine.
-  const blade: Surface["sections"] = [
-    [0.091, 0, 0, 0.031, 0.009],
-    [0.16, 0.001, 0, 0.03, 0.008],
-    [0.4, 0.009, 0, 0.028, 0.0075],
-    [0.644, 0.028, 0, 0.025, 0.006],
-    [0.818, 0.054, 0, 0.021, 0.005],
-    [0.894, 0.073, 0, 0.015, 0.004],
-    [0.955, 0.105, 0, 0.0004, 0.0003],
-  ];
+  // The black spacer separates the guard from the hammered gold habaki.
+  for (const [x, y, hue] of [
+    [0.067, 0.023, 0x171121],
+    [0.095, 0.033, 0x301e23],
+    [0.11, 0.034, 0xffcb67],
+  ]) {
+    const h = x > 0.1 ? 0.016 : 0.004;
+    surface(k, {
+      color: hue,
+      material: x > 0.1 ? materials.brass : materials.lacquer,
+      gloss: 0.91,
+      axis: [0, 1, 0],
+      sides: 10,
+      steps: 1,
+      bevel: 0.72,
+      sections: [
+        [x - h, 0, 0, y, 0.017],
+        [x + h, 0, 0, y * 0.95, 0.012],
+      ],
+    });
+  }
+  // Use a common curve and derivative for the forged section,
+  // hamon and fiery spine. Narrow only the last sixth into the kissaki.
+  const bladeSlope = (t: number) =>
+    (0.105 * (1.18 * t + 2.46 * t ** 5)) / 0.864;
+  const bevel = Array.from({ length: 31 }, (_, i) => {
+    const t = i / 30,
+      tip = Math.max(0, 6 * t - 5);
+    const x = 0.091 + 0.864 * t,
+      y = 0.105 * (0.59 * t ** 2 + 0.41 * t ** 6);
+    const slope = bladeSlope(t);
+    const w = 0.031 - 0.011 * t - 0.0197 * tip ** 1.65;
+    const d = 0.0086 - 0.004 * t - 0.0044 * tip ** 1.65;
+    const dy = w / Math.hypot(1, slope);
+    return { x, y, w, d, dx: -slope * dy, dy };
+  });
   surface(k, {
     shape: "addBlade",
     color: 0x373649,
-    creaseDegrees: 8,
-    sections: blade,
-    steps: 7,
+    creaseDegrees: 6,
+    sections: bevel.map(({ x, y, w, d }) => [x, y, 0, w, d]),
+    steps: 1,
     sculpt(g) {
       const n = g.getAttribute("normal"),
         p = g.getAttribute("position"),
         color = g.getAttribute("color");
       for (let i = 0; i < n.count; i++) {
-        const edge = -n.getY(i),
-          x = p.getX(i);
+        const x = p.getX(i),
+          t = (x - 0.091) / 0.864;
+        const slope = bladeSlope(t);
+        const edge = (slope * n.getX(i) - n.getY(i)) / Math.hypot(1, slope);
         const glint =
-          0.32 * wedge((x - 0.34) / 0.14) + 0.37 * wedge((x - 0.785) / 0.085);
-        if (edge > 0.184) color.setXYZ(i, 1 + glint, 1 + glint, 1);
-        else if (edge > 0.028)
-          color.setXYZ(i, 0.46 + glint, 0.55 + glint, 0.66 + glint);
-        else color.setXYZ(i, 0.18 + glint, 0.21 + glint, 0.32 + glint);
+          0.38 * wedge((x - 0.33) / 0.074) + 0.45 * wedge((x - 0.78) / 0.056);
+        if (edge > 0.19) color.setXYZ(i, 0.88 + glint, 0.92 + glint, 1);
+        else if (edge > 0)
+          color.setXYZ(i, 0.32 + glint, 0.4 + glint, 0.52 + glint);
+        else color.setXYZ(i, 0.095 + glint, 0.11 + glint, 0.19 + glint);
       }
     },
-  });
-  // Offset perpendicular to the local tangent. A vertical offset buries
-  // the edge light in the blade at the steep turn into the kissaki.
-  const curve = flow(flow(blade.map(([x, y, z, w, d]) => [x, y, z, w, d])));
-  const bevel = curve.map(([x, y, , w, d], i) => {
-    const a = curve[Math.max(0, i - 1)],
-      b = curve[Math.min(curve.length - 1, i + 1)];
-    const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
-    return { x, y, w, d: d ?? w, dx: -sin(angle) * w, dy: cos(angle) * w };
   });
   // The wavy temper line follows the cutting bevel on both faces.
   for (const s of [-1, 1]) {
@@ -3538,11 +4340,11 @@ function lord(r: Rig) {
       k,
       0xb3c2cd,
       bevel.map(({ x, y, dx, dy, w, d }) => {
-        const offset = 0.67 + 0.062 * sin(x * 61) + 0.04 * sin(x * 34);
+        const offset = 0.56 + 0.04 * sin(x * 43) + 0.025 * sin(x * 24);
         return [
           x - dx * offset,
           y - dy * offset,
-          s * d * 1.19 * (1 - offset),
+          s * d * (0.64 / 0.54) * (1 - offset),
           w * 0.052,
           d * 0.087,
         ];
@@ -3555,10 +4357,10 @@ function lord(r: Rig) {
   }
   // White-hot cutting edge and three temperatures across the spine.
   for (const [hue, offset, width, depth] of [
-    [0xfff9dc, -1, 0.053, 0.25],
+    [0xfff9dc, -0.988, 0.046, 0.17],
     [0xb72515, 0.89, 0.28, 1.2],
     [0xff6010, 1, 0.2, 1.32],
-    [0xffed86, 1.12, 0.092, 1.28],
+    [0xffed86, 1.09, 0.079, 1.13],
   ]) {
     sweep(
       k,
@@ -3587,13 +4389,13 @@ function lord(r: Rig) {
     return (1 - t) * (a.y + a.dy) + t * (b.y + b.dy);
   };
   for (const [i, [x, len, h, bend]] of [
-    [0.101, 0.148, 0.024, 0.6],
+    [0.132, 0.13, 0.024, 0.6],
     [0.149, 0.217, 0.042, 1.1],
     [0.269, 0.126, 0.023, 0.8],
-    [0.304, 0.245, 0.067, 1.33],
+    [0.304, 0.235, 0.086, 1.33],
     [0.371, 0.145, 0.029, 0.63],
     [0.475, 0.196, 0.042, 0.63],
-    [0.584, 0.224, 0.053, 1.24],
+    [0.584, 0.224, 0.077, 1.24],
     [0.708, 0.134, 0.027, 1],
     [0.767, 0.171, 0.037, 0.72],
   ].entries()) {
@@ -3604,22 +4406,51 @@ function lord(r: Rig) {
         [
           [0, -0.09, 0.37],
           [0.21, 0.06, 1],
-          [0.46, 0.48 * bend, 0.78],
-          [0.69, 0.41 * bend, 0.42],
-          [0.84, 0.74, 0.23],
+          [0.41, 0.45 * bend, 0.83],
+          [0.58, 0.32 * bend, 0.45],
+          [0.74, 0.57, 0.54],
+          [0.84, 0.91, 0.24],
           [1, 1, 0],
         ].map(([u, v, t]) => {
-          const w = t * (0.004 + 0.15 * h);
+          const w = t * (0.004 + 0.19 * h);
           return [
             len * u,
             spine(x + len * u) - spine(x) + v * h,
-            0.006 * sin(u * 5 + i) * u,
+            0.014 * sin(u * 6 + i) * u,
             w,
             0.81 * w,
           ];
         }),
       ),
     );
+
+    // Secondary tongues share the foot of the flame, then curl away
+    // under a second ember joint with an independent flicker phase.
+    if (h > 0.035) {
+      const [a, b, z] = path[8];
+      const tip = secondaryJoint(root, "tongue" + i, [a, b, z]);
+      tip.userData.ember = i + 10;
+      for (const [color, w] of [
+        [0xff4911, 0.009],
+        [0xffd650, 0.005],
+      ]) {
+        const trail = flow([
+          [0, 0, 0, w * 0.82],
+          [len * 0.09, h * 0.34, 0.003, w],
+          [len * 0.28, h * 0.57, 0.002, w * 0.57],
+          [len * 0.33, h * 0.89, -0.001, w * 0.29],
+          [len * 0.51, h * 1.02, -0.003, 0],
+        ]);
+        sweep(
+          tip,
+          color,
+          trail.map(([x, y, z, r]) => [x, y - w, z, r, r * 0.73]),
+          6,
+          2,
+          false,
+        );
+      }
+    }
     for (const [hue, shift, radius] of [
       [0xe9380e, 0.08, 1],
       [0xff9618, -0.24, 0.85],
@@ -5752,7 +6583,7 @@ function eclipse(r: Rig) {
       [0.02, 0.266, 0, 0.054, 0.05],
     ],
   });
-  oniFace(r, obsidian, fire);
+  eclipseFace(r, obsidian, fire);
   for (const s of [-1, 1]) {
     // The beak and flared cheek guards frame a single burning slit.
     plate(
@@ -6067,8 +6898,8 @@ export function createKeeper(
   const r = makeRig(keeper === 6 ? undefined : { heroic: engine.bind });
   r.root.userData.keeper = keeper;
   proportions(r, keeper);
-  keepers[keeper](r);
-  if (keeper === 2) cloak(r, 0xe12638, 0x981a34, 0.63);
+  keepers[keeper](r, engine);
+  if (keeper === 2) cloak(r, 0xb91f32, 0x2c182e, 0.63);
   if (keeper === 7) cloak(r, 0x6e4299, 0x271a39, 0.42);
   if (keeper === 4) cloak(r, 0x473c73, 0x15112b, 0.5);
   return assemble(r, engine);

@@ -4,6 +4,32 @@ export function snowStage(area: number) {
   return area === 2 || area === 5 || area === 6;
 }
 
+// Draw into the scenery before the WebGL layer. Keep the contact clear
+// and feather the value drop out toward the corners of the current lens.
+export function impactVignette(
+  c: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+) {
+  const view = c.getTransform();
+  const { width, height } = c.canvas;
+  const cx = view.e + x * view.a;
+  const cy = view.f + y * view.d;
+  const radius = Math.hypot(
+    Math.max(cx, width - cx),
+    Math.max(cy, height - cy),
+  );
+  c.save();
+  c.resetTransform();
+  const shade = c.createRadialGradient(cx, cy, 0, cx, cy, radius);
+  shade.addColorStop(0, "#100b2000");
+  shade.addColorStop(0.45, "#100b2026");
+  shade.addColorStop(1, "#100b204d");
+  c.fillStyle = shade;
+  c.fillRect(0, 0, width, height);
+  c.restore();
+}
+
 // Bring bright sky and dark foliage toward a shared, low-chroma midtone.
 // The cool shoulder gives way to reflected road light below the waist.
 function halo(shoulder: string, road: string) {

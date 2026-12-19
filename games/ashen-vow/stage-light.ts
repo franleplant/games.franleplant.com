@@ -3,6 +3,7 @@ import {
   bloodShock,
   clamp,
   ease,
+  impactFrame,
   impactWeight,
   mix,
   rearImpact,
@@ -10,7 +11,7 @@ import {
 } from "./combat-fx.ts";
 import { moonRadius, spellFlight, type OverlayFrame } from "./overlays.ts";
 import { posedRig } from "./glb-rig.ts";
-import { combatAtmosphere, snowStage } from "./stage.ts";
+import { combatAtmosphere, impactVignette, snowStage } from "./stage.ts";
 import type { Rig } from "./model-kit.ts";
 import { groundLane } from "./foes.ts";
 import { soleHeight } from "./rig-motion.ts";
@@ -205,7 +206,9 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   }
   let frame: OverlayFrame | undefined;
   let counter: Mark | undefined;
-  let counterLamp: Lamp | undefined;
+  let seal: Mark | undefined;
+  let sealHit: Mark | undefined;
+  let contactLamp: Lamp | undefined;
   let sweepGain = 1;
   let counterStrength = 0;
   function trailOpacity(m: Mark) {
@@ -237,7 +240,22 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const color = new Vector3();
   function gather(f: OverlayFrame | undefined, tip: Point | undefined) {
     frame = f;
-    counterLamp = undefined;
+    contactLamp = undefined;
+    seal = f?.marks.findLast(
+      (m) => m.kind === fx.break && f.t >= m.start && f.t - m.start <= 0.21,
+    );
+    const broken = seal;
+    sealHit =
+      broken &&
+      f?.marks.findLast(
+        (m) =>
+          m.id === broken.id &&
+          m.tick === broken.tick &&
+          m.start === broken.start &&
+          m.damage !== 0 &&
+          m.kind !== fx.hit,
+      );
+    if (sealHit) sealHit.breaksSeal = true;
     // A dodge and its automatic return share a tick. Fade the spent
     // odachi at launch, before the travelling cut reaches the chest.
     counter = f?.marks.findLast(
@@ -359,7 +377,8 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       if (!m.target && m.kind !== fx.hit && m.kind !== fx.evade) continue;
       // Replace stacked gold, red bounce and damage lights with one
       // tight, fast pulse. Keep the longer boss defeat lighting.
-      if (m.kind === fx.riposte && !ending) {
+      if (m === sealHit) continue;
+      if ((m.kind === fx.riposte || m.kind === fx.break) && !ending) {
         const lamp = add(
           m.x * ratio,
           m.y,
@@ -367,15 +386,9 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           1.12 * (1 - ease(age / 0.145)),
           0.64,
         );
-        if (m === counter) counterLamp = lamp;
+        if (m === counter || m === seal) contactLamp = lamp;
         continue;
       }
-      if (
-        m.kind === fx.break &&
-        counter?.id === m.id &&
-        counter.tick === m.tick
-      )
-        continue;
       const incoming = m.kind === fx.hit || m.kind === fx.evade;
       const gain = trailOpacity(m);
       const power = ending
@@ -433,22 +446,31 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       contacts.push(shader);
       if (rig.root.userData.keeper === 2) {
         u.counter.value = counterStrength;
+        // Preserve the dark armor under the contact star when another
+        // attack (e.g. a bolt) also triggers the seal's damage flash.
+        if (seal)
+          u.flash.value *= 0.24 + 0.76 * ease((time - seal.start) / 0.15);
         // At full extension the Lord's chest is well ahead of his root.
         // Refine the scene's live chest estimate after pose sync, so the
         // returning projectile, spark and light all hit the same plate.
-        if (frame && counter?.target === 6 && time - counter.start <= 0.21) {
+        const contact = seal ?? counter;
+        if (frame && contact?.target === 6 && time - contact.start <= 0.21) {
           rig.torso.getWorldPosition(point);
           if (rig.neck) point.lerp(rig.neck.getWorldPosition(hilt), 0.5);
-          counter.x = point.x / frame.ratio;
-          counter.y = point.z * pitch - point.y * rise;
-          if (counterLamp) {
-            counterLamp.x = point.x;
-            counterLamp.y = counter.y;
+          contact.x = point.x / frame.ratio;
+          contact.y = point.z * pitch - point.y * rise;
+          if (sealHit) {
+            sealHit.x = contact.x;
+            sealHit.y = contact.y;
+          }
+          if (contactLamp) {
+            contactLamp.x = point.x;
+            contactLamp.y = contact.y;
           }
         }
         odachiLight(
           rig,
-          u.clock.value,
+          shader,
           (1 - u.dissolve.value) * (1 - 0.76 * counterStrength),
         );
       }
@@ -507,9 +529,19 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   fireBrush.fillStyle = heat;
   fireBrush.fillRect(0, 0, 96, 96);
   const hilt = new Vector3();
-  function odachiLight(rig: Rig, clock: number, fade: number) {
+  function odachiLight(rig: Rig, shader: ShaderMaterial, fade: number) {
     rig.weapon.getWorldPosition(hilt);
     rig.tip.getWorldPosition(point);
+    const u = shader.uniforms;
+    const clock = u.clock.value;
+    const flicker = reduced
+      ? 1
+      : 1 + 0.09 * sin(clock * 17) + 0.05 * sin(clock * 29);
+    // The bloom and the armor share one pulse. Preserve the full segment
+    // in 3D even when its projection collapses to a point.
+    u.odachiStart.value.copy(hilt);
+    u.odachiSpan.value.subVectors(point, hilt);
+    u.odachiHeat.value = fade * flicker;
     const dx = point.x - hilt.x;
     const dy = (point.z - hilt.z) * pitch - (point.y - hilt.y) * rise;
     const length = Math.hypot(dx, dy);
@@ -519,7 +551,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     c.translate(hilt.x, hilt.z * pitch - hilt.y * rise);
     c.rotate(Math.atan2(dy, dx));
     c.globalCompositeOperation = "screen";
-    c.globalAlpha *= fade * (0.68 + 0.08 * sin(clock * 17));
+    c.globalAlpha *= fade * 0.68 * flicker;
     c.drawImage(bloom, length * 0.02, -r, length * 1.06, r * 2);
     c.restore();
   }
@@ -660,6 +692,10 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     c.save();
     if (frame) {
       const { hero, actors, marks, ratio, t } = frame;
+      if (!reduced) {
+        const contact = marks.findLast((m) => impactFrame(m, t - m.start));
+        if (contact) impactVignette(c, contact.x * ratio, contact.y);
+      }
       if (counter && !reduced) {
         const age = t - counter.start;
         if (age >= 0 && age < 0.115) {

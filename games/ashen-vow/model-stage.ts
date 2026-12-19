@@ -1,4 +1,5 @@
 import {
+  Matrix4,
   OrthographicCamera,
   Quaternion,
   Scene,
@@ -59,7 +60,7 @@ type Model = {
   blockStart?: number;
   lastRun?: number;
   stance?: Stance;
-  fall?: Stance;
+  fall?: { base: Stance; start: number };
   smear?: Smear;
   soles?: Plant[];
   combo?: number;
@@ -102,6 +103,46 @@ type Smear = {
 };
 function newSmear(): Smear {
   return { path: [], kind: "kesa", crimson: false, start: 0, peak: 0 };
+}
+
+// The procedural club has a separate grip. The imported club is bound
+// to the visual weapon bone, whose translation isn't driven by syncPose.
+// Move just the iron after retargeting and restore it before pool reuse.
+function dropKanabo(r: Rig, age: number, reduced: boolean) {
+  const fall = clamp((age - 0.121) / 0.157);
+  if (!fall) return;
+  const club =
+    r.root.getObjectsByProperty("name", "weapon").find((b) => b !== r.weapon) ??
+    r.weapon.getObjectByName("kanaboGrip");
+  if (!club?.parent) return;
+  const parent = club.parent;
+  const origin = club.position.clone();
+  const rotation = club.quaternion.clone();
+  const bounce = reduced ? 0 : sin(PI * clamp((age - 0.278) / 0.084));
+  const target = new Vector3(-0.086, 0.094 + 0.045 * bounce, 0.26);
+  // Cancel the mirrored stage transform before extracting a rotation.
+  parent.updateWorldMatrix(true, false);
+  const basis = new Matrix4()
+    .copy(parent.matrixWorld)
+    .invert()
+    .multiply(r.root.matrixWorld);
+  const aim = new Quaternion()
+    .setFromRotationMatrix(new Matrix4().extractRotation(basis))
+    .multiply(
+      new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), PI - 0.28),
+    )
+    .multiply(
+      new Quaternion().setFromAxisAngle(
+        new Vector3(0, 0, 1),
+        0.025 - 0.055 * bounce,
+      ),
+    );
+  club.position.lerp(target.applyMatrix4(basis), fall * fall);
+  club.quaternion.slerp(aim, fall);
+  return () => {
+    club.position.copy(origin);
+    club.quaternion.copy(rotation);
+  };
 }
 const exposureTime = 2 / 60;
 // One release per action. Times are relative to the attack clock, speed
@@ -767,18 +808,15 @@ export function modelStage(
       p,
       f.stagger < 0.135 ||
         f.block ||
-        f.spell === fx.tide ||
-        f.spell === fx.bolt ||
+        f.spell ||
         dash ||
-        (slash && !f.spell && f.cut <= 0.19)
+        (slash && f.cut <= 0.19)
         ? 0
-        : f.spell
-          ? 107
-          : slash
-            ? 77
-            : f.run || stopAge !== undefined
-              ? 51
-              : 24,
+        : slash
+          ? 77
+          : f.run || stopAge !== undefined
+            ? 51
+            : 24,
       f.run || dash || slash || (stopAge ?? 0) >= 0.055,
     );
     place(
@@ -1078,8 +1116,14 @@ export function modelStage(
     const pose = mark.pose!;
     const m = acquire(-mark.target, mark.keeper ?? 0, mark.id);
     const rig = m.rig;
-    const start = m.fall ?? m.stance ?? heroStance(idle, time);
-    const impact = defeatStance(mark, start, time, risingCuts.get(mark));
+    const start = m.fall?.base ?? m.stance ?? heroStance(idle, time);
+    const impact = defeatStance(
+      mark,
+      start,
+      time,
+      risingCuts.get(mark),
+      reduced,
+    );
     if (!impact) {
       // Preserve the actor's layer, stance, moving wings and contact shadow
       // while the slash or spell is still crossing the road.
@@ -1097,11 +1141,14 @@ export function modelStage(
         });
       return;
     }
-    m.fall = start;
+    m.fall ??= { base: start, start: mark.start };
+    const age = time - mark.start;
     const { p, x, y, flash, dissolve } = impact;
     if (dissolve >= 1) return;
     const size = mark.target === -6 ? pose.size * duelScale : pose.size;
-    place(m, p, x, y, -0.29, size, true, time, flash * 0.88, dissolve);
+    const depth = pose.depth ?? 0;
+    const z = depth / pitch - (mark.target === -6 ? 0.02 : 0.06);
+    place(m, p, x, y, z, size, true, time, flash * 0.88, dissolve);
     const u = m.shader.uniforms;
     const rgb = impactHue(mark);
     u.embers.value.set(
@@ -1125,9 +1172,9 @@ export function modelStage(
         rig,
         p,
         m.gait?.phase ?? 0,
-        (m.gait?.run ?? 0) * (1 - dissolve),
+        (m.gait?.run ?? 0) * (1 - clamp((age - 0.037) / 0.138)),
         0,
-        clamp((time - mark.start) * 5),
+        clamp((age - 0.074) / 0.223),
         cutPitch.engine,
       );
     else
@@ -1138,7 +1185,8 @@ export function modelStage(
         time,
         0,
         false,
-        clamp((time - mark.start) * 5),
+        clamp(age * 5),
+        reduced ? 0 : mark.id,
       );
     footing(
       rig,
@@ -1146,7 +1194,7 @@ export function modelStage(
       y,
       size,
       pose.sprite === 2 || pose.sprite === 4,
-      pose.depth ?? 0,
+      depth,
       dissolve,
       mark.target === -2,
     );
@@ -1408,8 +1456,13 @@ export function modelStage(
     spirit(overlay);
     const tip = drawing ? sword.path.at(-1) : undefined;
     lighting.gather(overlay, flame ?? tip);
+    const restore: (() => void)[] = [];
     for (const { model, x, y } of active) {
       model.syncPose?.();
+      if (model.fall && model.rig.root.userData.keeper === 0) {
+        const reset = dropKanabo(model.rig, time - model.fall.start, reduced);
+        if (reset) restore.push(reset);
+      }
       lighting.apply(model.shader, x, y);
     }
     lighting.reflect();
@@ -1420,6 +1473,7 @@ export function modelStage(
       if (!actor.visible) scene.remove(actor);
     }
     renderer.render(scene, camera);
+    for (const reset of restore) reset();
     // Keep the actual hand, blade and face legible through the cleave.
     for (const smear of enemyTrails) bladeTrail(smear);
     bladeTrail(sword);
@@ -1574,6 +1628,19 @@ function creature(
         0.31 * opening;
       r.hand.rotation.set(wrist, 0, 0);
       r.offHand.rotation.set(-wrist, 0, 0);
+    }
+    if (kind === 3 && fall) {
+      // The outside wing resists for a beat, then both wrists tuck.
+      for (const s of [1, -1]) {
+        const shoulder = s > 0 ? r.arm : r.offArm;
+        const elbow = s > 0 ? r.elbow : r.offElbow;
+        const wrist = s > 0 ? r.hand : r.offHand;
+        const tuck = clamp((fall - (s > 0 ? 0 : 0.18)) / 0.76);
+        shoulder.rotateY(-s * 1.35 * tuck);
+        shoulder.rotateX(s * 0.55 * tuck);
+        elbow.rotateY(-s * 1.7 * tuck);
+        wrist.rotateY(-s * 1.5 * tuck);
+      }
     }
   }
 }

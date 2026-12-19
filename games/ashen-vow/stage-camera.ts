@@ -1,4 +1,4 @@
-import { clamp, ease, type Mark } from "./combat-fx.ts";
+import { clamp, decisiveContact, ease, mix, type Mark } from "./combat-fx.ts";
 import type { Cast } from "./hero-motion.ts";
 import { fx, gate } from "./sim.ts";
 
@@ -27,6 +27,7 @@ export function cameraMove(
     recoil = 0,
     focus = 0,
     dash = 0,
+    clash = 0,
     strike = 0;
   for (const cast of casts) {
     const age = t - cast.start;
@@ -42,7 +43,11 @@ export function cameraMove(
       finishing = push(age + 0.038, 0.25, 0.42, 0.82);
       focus = push(age + 0.079, 0.132, 0.52, 0.92);
       if (age >= 0) recoil = max(recoil, 1 - ease(age / 0.34));
-    } else if (m.kind === fx.break || m.kind === fx.rout) {
+    } else if (decisiveContact(m)) {
+      // Anchor to arrival, even if the return cut launched several ticks
+      // earlier. A simultaneous seal break shares the same lens move.
+      clash = max(clash, push(age, 0.095, 0.135, 0.46));
+    } else if (m.kind === fx.rout) {
       strike = max(strike, push(age, 0.103, 0.139, 0.48));
       if (age >= 0) recoil = max(recoil, 0.49 * (1 - ease(age / 0.31)));
     } else if (m.kind === fx.fox) {
@@ -66,6 +71,7 @@ export function cameraMove(
     max(
       finishing * (portrait ? 0.243 : 0.349),
       invoking * (portrait ? 0.131 : 0.178),
+      0.074 * clash,
       0.085 * strike,
       0.047 * dash,
     );
@@ -73,6 +79,7 @@ export function cameraMove(
     zoom: reduced ? 1 : zoom,
     // Follow the blade through but keep some space for the hero's rear foot.
     center: 0.38 + 0.165 * finishing + 0.219 * dash - 0.079 * invoking,
+    clash: reduced ? 0 : clash,
     shade:
       (reduced ? 0.42 : 1) * max(0.54 * focus, 0.24 * invoking, 0.14 * strike),
     shake: reduced ? 0 : recoil * (0.047 + 0.017 * press),
@@ -93,10 +100,11 @@ export function framing(
   const left = 0.155 - 0.027 * shot.finishing;
   const span = max(right - hero, 0.41);
   const zoom = max(1, min(shot.zoom, (0.978 - left) / span));
+  const center = mix(shot.center, (hero + right) / 2, shot.clash);
   const shift = max(
     1 - zoom,
     left - hero * zoom,
-    min((1 - zoom) * shot.center, 0.978 - right * zoom),
+    min((1 - zoom) * center, 0.978 - right * zoom),
   );
   const tilt = body * (0.41 + shot.finishing * 0.1);
   return {

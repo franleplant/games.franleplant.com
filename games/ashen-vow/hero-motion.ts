@@ -51,24 +51,27 @@ function smooth(x: number) {
   return f * f * (3 - 2 * f);
 }
 
+export const guardBeat = 2.62;
 // Keep both soles planted. Transfer weight over two breaths, with the
 // sword shoulder rising a little after the belt. Keep the portrait stiller.
 export function readyGuard(time: number, menu: boolean) {
-  const beat = time * 3.25;
+  const beat = time * guardBeat;
   const sway = (menu ? 0.32 : 1) * sin(0.5 * beat - 0.38);
-  const breath = sin(beat);
-  const follow = sin(beat - 0.64);
+  const breath = sin(beat) + 0.14 * sin(2 * beat);
+  const follow = sin(beat - 0.52);
   return {
     right: -0.214,
     left: 0.235,
-    shift: 0.046 + 0.019 * sway,
-    crouch: (menu ? 0.103 : 0.133) - 0.008 * breath + 0.009 * sway,
+    shift: 0.046 + 0.023 * sway,
+    crouch: (menu ? 0.103 : 0.133) - 0.011 * breath + 0.006 * sway,
     yaw: menu ? -0.53 : -0.4,
     pelvis: -0.31 - 0.053 * sway,
     twist: 0.435 + 0.077 * sway + 0.033 * follow,
     bank: 0.083 + 0.023 * breath,
     lean: (menu ? 0.47 : 0.52) - 0.026 * breath + 0.032 * sway,
-    look: 0.085 - 0.014 * breath,
+    look: 0.085 - 0.009 * breath + 0.01 * sway,
+    headTurn: 0.031 * sway - 0.009 * follow,
+    wind: 0.14 + 0.057 * follow,
     arm: (menu ? 0.95 : 0.78) + 0.026 * follow,
     elbow: 0.85 - 0.018 * breath,
     blade: (menu ? 0.47 : 0.39) + 0.018 * follow,
@@ -271,14 +274,31 @@ export function spellPose(kind: number, age: number) {
 
 const contact = 0.036;
 const releaseHold = contact + snap;
+// Expose the first part of each drawing, then traverse the breakdown.
+// Anchor the spacing to each interval so neither end can miss its key.
+export function stepped(fraction: number, drawings: number) {
+  const frame = clamp(fraction) * drawings;
+  const key = Math.floor(frame);
+  return (key + smooth((frame - key - 0.42) / 0.58)) / drawings;
+}
+
+// Accelerate the blade over the last two or three display frames.
+// Keep the arc sampleable between drawings for the 240 Hz ink trail.
+export function releaseCurve(fraction: number) {
+  const f = clamp(fraction);
+  return f * (0.32 + 0.68 * f);
+}
+
+export function checkedTime(age: number, hit: number, resume: number) {
+  if (age <= hit || age >= resume) return age;
+  const hold = hit + snap;
+  if (age <= hold) return hit;
+  return age - snap * (1 - smooth((age - hold) / (resume - hold)));
+}
 // Hold the airborne pose too. Pay back the two frames on the ascent,
 // reaching the existing apex and landing on the simulation clock.
 export function cutFlightTime(age: number) {
-  if (age <= contact || age >= 0.1275) return age;
-  if (age <= releaseHold) return contact;
-  return (
-    age - snap * (1 - smooth((age - releaseHold) / (0.1275 - releaseHold)))
-  );
+  return checkedTime(age, contact, 0.1275);
 }
 
 // The damage socket is fixed at 36 ms. Start the hip turn before the
@@ -288,9 +308,9 @@ export function swordPhase(age: number, fury = false, spin = false) {
   const release = contact - snap;
   const coil = spin ? 0.15 : 0.21;
   const load = spin ? -0.091 : -0.066;
-  const unwind = spin ? -0.076 : -0.045;
+  const unwind = spin ? -0.068 : -0.033;
   const lead = spin ? 0.316 : 0.292;
-  if (t < load) return coil * smooth((t + 0.125) / (load + 0.125));
+  if (t < load) return coil * stepped((t + 0.125) / (load + 0.125), 2);
   if (t < release) {
     // A small pause at maximum compression makes the reversal legible.
     const f = clamp((t - unwind) / (release - unwind));
@@ -302,7 +322,7 @@ export function swordPhase(age: number, fury = false, spin = false) {
   }
   if (t < contact) {
     const f = (t - release) / snap;
-    return mix(lead, 0.42, f * (0.72 + 0.28 * f));
+    return mix(lead, 0.42, releaseCurve(f));
   }
   // The edge runs ahead of the weight. Brake first at the elbow, then
   // let the hips settle over the front foot before rising into guard.
@@ -313,9 +333,9 @@ export function swordPhase(age: number, fury = false, spin = false) {
     const f = (t - releaseHold) / (carry - releaseHold);
     return 0.42 + 0.112 * f * (1.62 - 0.62 * f);
   }
-  if (t < 0.15) return mix(0.532, 0.64, (t - carry) / (0.15 - carry));
-  if (t < 0.19) return mix(0.64, 0.67, (t - 0.15) / 0.04);
-  return 0.67 + 0.33 * smooth((t - 0.19) / 0.147);
+  if (t < 0.15) return mix(0.532, 0.64, smooth((t - carry) / (0.15 - carry)));
+  if (t < 0.19) return mix(0.64, 0.67, stepped((t - 0.15) / 0.04, 1));
+  return 0.67 + 0.33 * smooth(stepped((t - 0.19) / 0.147, 5));
 }
 
 // The next tell spans four ticks. Spend its first third braking the old
@@ -336,12 +356,16 @@ export function dashClipPhase(t: number) {
   if (t < launch - snap) return 0.14 * smooth(t / (launch - snap));
   if (t < launch) {
     const f = 1 - (launch - t) / snap;
-    return 0.14 + 0.15 * f * (0.52 + 0.48 * f);
+    return 0.14 + 0.15 * releaseCurve(f);
   }
   if (t < landing) {
     // Stay long through the crossing. Fold the sword in the last 47 ms.
     const brake = smooth((t - landing + 0.047) / 0.047);
-    return 0.29 + (0.17 * (t - launch)) / traverse + 0.12 * brake;
+    return (
+      0.29 +
+      0.17 * clamp((t - launch - snap) / (traverse - snap)) +
+      0.12 * brake
+    );
   }
   // Keep the blade checked but let the pelvis bottom out under it.
   if (t < landing + snap) return mix(0.58, 0.64, (t - landing) / snap);

@@ -90,12 +90,24 @@ export type Mark = Effect & {
   held?: Enemy;
   flight?: number;
   cause?: number;
+  breaksSeal?: boolean;
   tick: number;
   order: number;
 };
 export type Sprite = HTMLCanvasElement;
 type Gfx = CanvasRenderingContext2D;
 type Source = HTMLCanvasElement | HTMLImageElement;
+
+export function decisiveContact(m: Mark) {
+  return m.kind === fx.break || (m.kind === fx.riposte && m.target !== 0);
+}
+
+// Two presentation frames at 60 Hz, ending before the debris releases.
+export function impactFrame(m: Mark, age: number) {
+  // Subtracting two tick times can round the third frame just below 2/60.
+  return decisiveContact(m) && age >= 0 && age < 2 / 60 - 1e-8;
+}
+
 // The keeper index is shared by every foe in the stage. Only a keeper's
 // own melee contact should throw a boss-sized fan of stone.
 export function impactWeight(m: Mark) {
@@ -802,7 +814,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
   const counterInk = counterEdge(0.106);
   const counterGold = counterEdge(0.081);
   const counterWhite = counterEdge(0.035);
-  function riposte(age: number, x: number, y: number) {
+  function riposte(age: number, x: number, y: number, accent: boolean) {
     const f = age / 0.165;
     if (f >= 1) return;
     c.save();
@@ -846,10 +858,18 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         );
       }
     }
-    star(0, 0, 0.098 * (1 - f), "#fffde6", 0.74);
+    if (!accent) star(0, 0, 0.098 * (1 - f), "#fffde6", 0.74);
     c.restore();
   }
 
+  // A fine white core with a gold keyline. Only the tapered points reach
+  // beyond the wound, leaving the gesture readable through the flash.
+  function contactStar(x: number, y: number) {
+    star(x, y, 0.21, "#49172b", -0.21);
+    star(x, y, 0.19, gold, -0.21);
+    star(x, y, 0.112, gold, 0.63);
+    star(x, y, 0.151, "#fffef1", -0.21);
+  }
   function burst(m: Mark, t: number, x: number, y: number) {
     const age = t - m.start;
     const duration = m.target < 0 ? 0.49 : 0.31;
@@ -857,7 +877,18 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const contact = age / duration;
     const f = aftermath(age, duration);
     const k = m.kind;
-    if (k === fx.riposte) return riposte(age, x, y);
+    const accent = !reduced && impactFrame(m, age);
+    if (k === fx.riposte) {
+      riposte(age, x, y, accent);
+      // When the cut also shatters a seal, the seal draws the core last
+      // so the expanding gold ring cannot cover the white point.
+      if (accent && !m.breaksSeal) contactStar(x, y);
+      return;
+    }
+    if (accent) {
+      contactStar(x, y);
+      return;
+    }
     const counter = k === fx.parry || k === fx.dash;
     // Airborne targets shed sparks at the wound, never stone in midair.
     if (counter && grounded(m.before)) roadBreak(x, m.before.y, age / 0.27, k);

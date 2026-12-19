@@ -116,6 +116,9 @@ function stageUniforms(enemy?: number, keeper?: number) {
     clock: { value: 0 },
     oni: { value: Number(keeper === 0) },
     lord: { value: Number(keeper === 2) },
+    odachiStart: { value: new Vector3() },
+    odachiSpan: { value: new Vector3() },
+    odachiHeat: { value: 0 },
     counter: { value: 0 },
     pixel: { value: 1 / 160 },
     scarfPull: { value: new Vector2() },
@@ -197,7 +200,7 @@ const vertexShader = `
         side /= max(length(side),.0001);
         vec2 section = vec2(dot(side,pose[1].xy),dot(side,pose[2].xy));
         float span = length(section * vec2(1.,.36)) * form.z;
-        float floorPx = 2.65 * smoothstep(0.,.014,form.z);
+        float floorPx = 3.25 * smoothstep(0.,.014,form.z);
         float expand = max(0.,floorPx*px/max(span,.00001)-1.);
         eye.xy += side * dot(section,form.xy) * expand;
       }
@@ -285,6 +288,26 @@ const fragmentShader = `
   uniform vec3 diffuse, emissive, keyDir, sky, sun, paving, skinRim, embers;
   uniform vec3 lampA, lampB, lightA, lightB;
   uniform float roughness, metalness, opacity, organic, porcelain, oni, lord, counter;
+  #ifdef ODACHI
+    uniform vec3 odachiStart, odachiSpan;
+    uniform float odachiHeat;
+    // Closest point on the burning length, in the same view frame as
+    // the posed plate. Scale the falloff with the sword, even in close-up.
+    vec3 fireSpill(vec3 n, float gold, float steel) {
+      vec3 toGuard = (viewMatrix * vec4(odachiStart,1.)).xyz + vViewPosition;
+      vec3 span = mat3(viewMatrix)*odachiSpan;
+      float invLength2 = 1./max(dot(span,span),.0001);
+      float along = clamp(-dot(toGuard,span)*invLength2,.1,.97);
+      vec3 ray = toGuard + along*span;
+      float dist2 = dot(ray,ray)*invLength2;
+      float falloff = 1.-smoothstep(.015,.68,dist2);
+      float facing = dot(n,ray)*inversesqrt(dot(ray,ray)+.0001);
+      float wrap = smoothstep(-.54,.62,facing);
+      vec3 ember = vec3(.28,.044,.006)*(.18+.82*wrap);
+      vec3 hot = vec3(.62,.26,.042)*smoothstep(.31,.87,facing);
+      return odachiHeat*falloff*(ember+hot*(.48+.69*gold+.38*steel));
+    }
+  #endif
   #ifdef FLAME
     uniform float uTime;
     // Rest coordinates keep the current attached to a swinging odachi.
@@ -435,6 +458,10 @@ const fragmentShader = `
       float faceLight = band(dot(vForm.xyz,keyDir),.055);
       vec3 glaze = base*mix(vec3(.53,.61,.84),vec3(1.14,1.07,.96),faceLight);
       glaze += ivory*.105*band(nh,.91)*faceLight;
+      // Recover vermilion coverage where the markings filter into ivory.
+      float paint = smoothstep(.07,.39,base.r-max(base.g,base.b))*small*mask;
+      glaze = mix(glaze,vec3(.74,.009,.018)*(.72+.28*faceLight),paint);
+      ivory *= 1.-paint;
       ink = mix(ink,glaze,mask);
 
       // Broad sky and horizon reflections describe the plate curvature.
@@ -444,7 +471,7 @@ const fragmentShader = `
       // One slanted sky band per posed plate group. At distance use the
       // group field alone, so every bevel can't reflect its own horizon.
       float slope = dot(vForm.xyz,normalize(vec3(.44*keyDir.x,1.,.22)));
-      float skyBand = stripe(slope-.19,.105+.034*small);
+      float skyBand = stripe(slope-.19,.115+.043*small);
       float group = lord*(1.-blade);
       float reflection = mix(panel,skyBand,group*(.79+.21*small));
       float resolve = 1.-small*smoothstep(.13,.66,length(fwidth(n)));
@@ -456,7 +483,7 @@ const fragmentShader = `
       // Reflect the paving after the lacquer trough so downward-facing
       // greaves retain its hue. Let the light fall off before the waist.
       ink += road*paving*(.014+.19*base+.019*(cotton+lacquer))*(1.-blade);
-      float gilt = max(glint,.71*reflection*band(nh,.83));
+      float gilt = mix(max(glint,.71*reflection*band(nh,.83)),.82*reflection,group*small);
       ink += gold*(vec3(1.,.49,.078)*(.17*shoulder+.19*reflection)
         + vec3(1.,.91,.48)*gilt);
       float streak = stripe(vRegion.y-.56-.13*grain,.085)*blade;
@@ -468,11 +495,12 @@ const fragmentShader = `
         .33*panel+.28*bevel*blade+.99*razor+.3*rim+.07*blade);
       // Integrate the two polished rails over the pixel footprint. Leave
       // a blue temper line between them, even on the sunlit side.
-      float spine = stripe(vRegion.y-.87,.105+.045*small);
+      float spine = stripe(vRegion.y-.87,.105+.064*small);
       float edgeSheen = stripe(vRegion.y-.115,.13+.04*small);
       vec3 katana = vec3(.085,.19,.32) + .12*cool*mid;
-      katana += vec3(.85,1.,1.2)*spine + vec3(1.24,1.19,1.05)*edgeSheen;
-      katana += .34*streak*vec3(.8,.94,1.);
+      katana *= 1.-.38*small;
+      katana += vec3(.85+.24*small,1.,1.2)*spine + vec3(1.24,1.19,1.05)*edgeSheen;
+      katana += (.34-.23*small)*streak*vec3(.8,.94,1.);
       ink = mix(ink,katana,step(1.5,vRegion.z));
 
       // Trace only the sunward silhouette, including on mirrored actors.
@@ -484,11 +512,20 @@ const fragmentShader = `
       vec3 spill = lamp(lampA,lightA,n)+lamp(lampB,lightB,n);
       ink += spill*(hard-.45*lacquer*group+.54*skin+.34*cloth+.49*hair+.14*mask*ivory);
       ink *= 1.-lord*body*(.48*lacquer+.28*cotton+.16*gold);
+      #ifdef ODACHI
+        // Keep the fire on the articulated masses, off the mane and train.
+        vec3 plate = mix(n,formNormal,.64+.28*small);
+        ink += fireSpill(plate,gold,steel)*hard*(1.-.56*body);
+        float visor = head*(1.-smoothstep(.012,.024,abs(-vRegion.x-.905)));
+        ink *= 1.-visor*(1.-.8*gold)*(.79+.16*small);
+      #endif
       ink = mix(ink,vec3(.047,.079,.14),hair*rim*(.79-.32*sheen));
       ink += totalEmissiveRadiance;
       #ifdef FLAME
-        // The eyes share this emissive draw with the weapon.
+        // The eyes share this emissive draw with the weapon and brow jewel.
         if (blade > .5) ink = flame(vRest.xy,base)*(1.-.74*counter);
+        else if (head > .5 && -vRegion.x < .93)
+          ink = vec3(1.5,.58,.035) + vec3(.0,.51,.46)*smoothstep(.1,.72,nv);
       #endif
       ink = mix(ink,vec3(.17,.67,1.),frost*(.14+.52*rim));
       // Let the gold lamp define contact. Keep dark lacquer between the
@@ -541,6 +578,7 @@ function cel(
       ...(outline ? { HULL: 1 } : {}),
       ...(mesh.geometry.hasAttribute("form") ? { FORM: 1 } : {}),
       ...(flame && !outline ? { FLAME: 1 } : {}),
+      ...(state.lord.value && !outline && !flame ? { ODACHI: 1 } : {}),
       ...(/scarf|streamer/i.test(title) ? { SCARF: 1 } : {}),
     },
     side: outline ? BackSide : source.side,
@@ -671,6 +709,9 @@ function markRegions(mesh: SkinnedMesh, key?: string) {
     if (joints) {
       joints[i] = bone;
       plates[bone].expandByPoint(point);
+      // Negative X identifies the helmet. Store bind height in its
+      // magnitude so the visor and eyes follow even a deeply bowed head.
+      if (regions[bone][0] === -1) data[i * 4] = -point.y;
     } else if (form && data[i * 4] === -1) {
       // An ellipsoid centered under the brow gives all the disconnected
       // bits of the muzzle, cheeks and painted markings one light field.

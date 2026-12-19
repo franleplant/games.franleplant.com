@@ -51,24 +51,24 @@ function smooth(x: number) {
   return f * f * (3 - 2 * f);
 }
 
-// The near leg trails. With the pelvis turned, the ankles sit 0.180 and
-// 0.152 from their hip sockets. A drop of 0.039 gives 16° and 28° of flexion.
-// Breathe through the ribs and wrists without pumping the planted knees.
+// Keep both soles planted. Transfer weight over two breaths, with the
+// sword shoulder rising a little after the belt. Keep the portrait stiller.
 export function readyGuard(time: number, menu: boolean) {
-  const beat = time * 3.8;
+  const beat = time * 3.25;
+  const sway = (menu ? 0.32 : 1) * sin(0.5 * beat - 0.38);
   const breath = sin(beat);
   const follow = sin(beat - 0.64);
   return {
     right: -0.178,
     left: 0.166,
-    shift: 0.008,
-    crouch: 0.0394 + 0.001 * follow,
+    shift: 0.014 + 0.021 * sway,
+    crouch: (menu ? 0.048 : 0.074) - 0.006 * breath + 0.008 * sway,
     yaw: menu ? -0.56 : -0.4,
-    pelvis: -0.1 - 0.012 * breath,
-    twist: 0.015 + 0.027 * follow,
-    bank: -0.068 + 0.009 * breath,
-    lean: 0.14 + 0.016 * breath,
-    look: 0.04 - 0.012 * breath,
+    pelvis: -0.17 - 0.045 * sway,
+    twist: 0.175 + 0.063 * sway + 0.037 * follow,
+    bank: -0.097 + 0.026 * breath,
+    lean: (menu ? 0.15 : 0.22) - 0.029 * breath + 0.025 * sway,
+    look: 0.012 - 0.017 * breath,
     arm: (menu ? 0.95 : 0.78) + 0.026 * follow,
     elbow: 0.85 - 0.018 * breath,
     blade: (menu ? 0.46 : 0.51) + 0.018 * follow,
@@ -92,10 +92,32 @@ export function stopPhase(age: number) {
 // The block cue starts the intercept. The blade checks for two frames,
 // then the rear hip takes the load and the lead knee catches the riposte.
 export function parryPhase(age: number) {
-  const shock = smooth(age / 0.03) * (1 - smooth((age - 0.03 - snap) / 0.039));
+  const shock =
+    smooth((age + 0.008) * 60) * (1 - smooth((age - 0.048) / 0.041));
   const load = smooth(age / 0.082) * (1 - smooth((age - 0.09) / 0.055));
   const answer = sin(PI * clamp((age - 0.096) / 0.125)) ** 2;
-  return { phase: clamp(age / 0.221), shock, load, answer };
+  // Meet the blow on the first displayed frame. Let the gauntlets
+  // stay vertical for two frames before yielding to the impact.
+  const phase =
+    age < 1 / 60
+      ? mix(0.075, 0.14, smooth(age * 60))
+      : age < 3 / 60
+        ? mix(0.14, 0.29, (age * 60 - 1) / 2)
+        : mix(0.29, 1, clamp((age - 0.05) / 0.171));
+  return { phase, shock, load, answer };
+}
+// The head and weapon trail the ribs. The knee takes the load after
+// the upper body checks, then carries the weight back into guard.
+export function hitPhase(age: number) {
+  const beat = (on: number, peak: number, hold: number, end: number) =>
+    smooth((age - on) / (peak - on)) *
+    (1 - smooth((age - hold) / (end - hold)));
+  return {
+    recoil: beat(-0.017, 0.013, 0.046, 0.139),
+    lag: beat(-0.003, 0.036, 0.068, 0.17),
+    catchStep: beat(0.016, 0.091, 0.115, 0.252),
+    reset: beat(0.104, 0.173, 0.19, 0.27),
+  };
 }
 // Keep the crossing locked to cutTime. Match its velocity with short
 // acceleration and braking ramps whose travel is capped on wide arenas.
@@ -214,27 +236,44 @@ export function spellPose(kind: number, age: number) {
   return -1;
 }
 
+const contact = 0.036;
+const releaseHold = contact + snap;
+// Hold the airborne pose too. Pay back the two frames on the ascent,
+// reaching the existing apex and landing on the simulation clock.
+export function cutFlightTime(age: number) {
+  if (age <= contact || age >= 0.1275) return age;
+  if (age <= releaseHold) return contact;
+  return (
+    age - snap * (1 - smooth((age - releaseHold) / (0.1275 - releaseHold)))
+  );
+}
+
 // The damage socket is fixed at 36 ms. Start the hip turn before the
 // two-frame wrist release, leaving time for a planted hold and a slow catch.
 export function swordPhase(age: number, fury = false, spin = false) {
-  const releaseHold = 0.036 + (spin ? 3 / 60 : snap);
   const t = age + max(0, age - releaseHold) * (fury ? 0.43 : 0);
-  const release = 0.036 - snap;
+  const release = contact - snap;
   const coil = spin ? 0.15 : 0.21;
-  const load = spin ? -0.078 : -0.047;
+  const load = spin ? -0.091 : -0.066;
+  const unwind = spin ? -0.076 : -0.045;
   const lead = spin ? 0.316 : 0.292;
   if (t < load) return coil * smooth((t + 0.125) / (load + 0.125));
   if (t < release) {
-    const f = (t - load) / (release - load);
-    return mix(coil, lead, spin ? f * f : f * (0.34 + 0.66 * f));
+    // A small pause at maximum compression makes the reversal legible.
+    const f = clamp((t - unwind) / (release - unwind));
+    return mix(
+      coil,
+      lead,
+      spin ? f * (0.68 + 0.32 * f) : f * (0.34 + 0.66 * f),
+    );
   }
-  if (t < 0.036) {
+  if (t < contact) {
     const f = (t - release) / snap;
     return mix(lead, 0.42, f * (0.72 + 0.28 * f));
   }
   // The edge runs ahead of the weight. Brake first at the elbow, then
   // let the hips settle over the front foot before rising into guard.
-  // Keep the damage socket fixed for two frames, three on the finisher.
+  // All three contacts check for two frames before the follow-through.
   if (t < releaseHold) return 0.42;
   const carry = spin ? 0.13 : 0.116;
   if (t < carry) {

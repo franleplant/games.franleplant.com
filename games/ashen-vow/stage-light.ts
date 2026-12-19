@@ -1,13 +1,22 @@
 import { Vector3, type ShaderMaterial } from "three";
-import { clamp, ease, mix, type Mark } from "./combat-fx.ts";
+import {
+  clamp,
+  ease,
+  impactWeight,
+  mix,
+  rearImpact,
+  type Mark,
+} from "./combat-fx.ts";
 import { spellFlight, type OverlayFrame } from "./overlays.ts";
+import { posedRig } from "./glb-rig.ts";
+import { groundLane } from "./foes.ts";
+import { soleHeight } from "./rig-motion.ts";
 import { waveFront } from "./hero-motion.ts";
 import { fps, fx, move } from "./sim.ts";
 
 const { max, min, sin, cos, abs, PI } = Math;
 
-// Colors are in the lacquer shader's painted sRGB space. The first swatch
-// grades the fill from the sky and the second colors the sun and rim.
+// Art-directed multipliers for the sky fill and sunset key, by stage.
 export const lanterns = [
   [0xc6d3f2, 0xffb674],
   [0xb5caff, 0xff985e],
@@ -25,17 +34,19 @@ const sunlight = lanterns.map(([sky, sun], area) => {
   const snow = area === 2 || area === 5 || area === 6;
   const low = area === 1 || area === 4 || area >= 7;
   const direction = new Vector3(
-    sunSide(area) * (low ? 0.72 : 0.55),
-    snow ? 0.84 : low ? 0.47 : 0.69,
-    0.51,
+    sunSide(area) * (low ? 0.84 : 0.68),
+    snow ? 0.84 : low ? 0.44 : 0.66,
+    0.44,
   ).normalize();
   const fill = new Vector3();
   const key = new Vector3();
-  setRgb(fill, sky);
-  setRgb(key, sun);
-  const stones = new Vector3(1, 0.7, 0.46)
+  setRgb(fill, sky).lerp(new Vector3(0.43, 0.51, 1), snow ? 0.23 : 0.41);
+  setRgb(key, sun)
+    .lerp(new Vector3(1, 0.68, 0.35), snow ? 0.38 : 0.61)
+    .multiplyScalar(snow ? 1.06 : 1.22);
+  const stones = new Vector3(1, 0.55, 0.22)
     .lerp(key, low ? 0.32 : 0.19)
-    .lerp(fill, snow ? 0.45 : 0.13);
+    .lerp(fill, snow ? 0.67 : 0.08);
   return { direction, fill, key, stones };
 });
 function setRgb(target: Vector3, value: number) {
@@ -130,6 +141,8 @@ export function sunSide(area: number) {
 export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const glints = new Map<number, HTMLCanvasElement>();
   const lamps: Lamp[] = [];
+  const impact = rearImpact(c);
+  let frame: OverlayFrame | undefined;
   function add(
     x: number,
     y: number,
@@ -147,6 +160,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const previous = new WeakMap<ShaderMaterial, number>();
   const color = new Vector3();
   function gather(f: OverlayFrame | undefined, tip: Point | undefined) {
+    frame = f;
     lamps.length = 0;
     area = f ? (f.s.stage - 1) % lanterns.length : 0;
     time = f?.t ?? 0;
@@ -205,7 +219,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       if (e.kind === 2) add(p.x + 0.2, p.y - 0.47, fire, 0.35, 0.84);
       if (e.kind === 6) {
         const hue = guardian[s.bossId];
-        add(p.x + 0.13, p.y - p.size * 0.86, hue, e.open ? 0.26 : 0.74, 1.27);
+        add(p.x + 0.13, p.y - p.size * 0.86, hue, e.open ? 0.19 : 0.41, 1.27);
       }
       if (!e.tell || e.slot) continue;
       const left = e.tell - f.fraction;
@@ -246,7 +260,27 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         ? 1.63 * clamp(1.52 - age * 1.87)
         : (1 - ease(age / 0.285)) *
           (m.damage < 0 || m.target < 0 ? 1.19 : 0.87);
-      if (m.slam) add(m.slam.x, m.slam.y, fire, power * 0.87, 1.04);
+      const { weight, slam, sweep } = impactWeight(m);
+      // Keep a blocked strike jade and a dodge blue. A heavy connection
+      // lights the near planes gold, then decays into a short red bounce.
+      if (
+        weight &&
+        age < 0.15 &&
+        (!incoming || (m.kind === fx.hit && m.damage))
+      ) {
+        const pulse = (1 - age / 0.15) ** 2 * weight * (reduced ? 0.45 : 1);
+        const x = incoming ? (slam ? (m.slam?.x ?? 0.19) : 0.13) : m.x * ratio;
+        const y = slam ? -0.06 : incoming ? -0.53 : m.y;
+        add(
+          x,
+          y,
+          sweep || m.cause === fx.fury ? blood : gold,
+          2.36 * pulse,
+          0.88,
+        );
+        add(x, y + 0.09, blood, 0.74 * pulse * (1 + 8 * age), 1.22);
+      }
+      if (m.slam) add(m.slam.x, m.slam.y, fire, power * 0.66, 1.04);
       const hue = m.kind === fx.hit && !m.damage ? jade : impactHue(m);
       add(
         incoming ? 0 : m.x * ratio,
@@ -269,7 +303,9 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     const u = shader.uniforms;
     const dt = time - (previous.get(shader) ?? -1);
     previous.set(shader, time);
-    const blend = dt >= 0 && dt < 0.2 ? 1 - Math.exp(-dt * 36) : 1;
+    const blend = frame && dt >= 0 && dt < 0.2 ? 1 - Math.exp(-dt * 36) : 1;
+    if (reduced && u.uTime) u.uTime.value = 0;
+    plant(shader, x);
     const { direction, fill, key, stones } = sunlight[area];
     u.keyDir.value.copy(direction);
     u.sky.value.copy(fill);
@@ -307,14 +343,117 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         pos.lerp(center, power.lengthSq() < 0.001 ? 1 : blend);
         tint.multiplyScalar((reduced ? 0.68 : 1.15) / (1 + 0.36 * total));
       }
-      power.lerp(tint, blend);
+      // A flash should register on the contact frame even at high FPS.
+      power.lerp(tint, tint.lengthSq() > power.lengthSq() ? 1 : blend);
     }
   }
+  // The rig already projects heel, toe and limb shadows. Add a soft core
+  // between the feet, weakening and widening it with distance to the road.
+  const contact = document.createElement("canvas");
+  contact.width = 128;
+  contact.height = 32;
+  const brush = contact.getContext("2d")!;
+  brush.scale(64, 16);
+  const shade = brush.createRadialGradient(1, 1, 0, 1, 1, 1);
+  shade.addColorStop(0, "#100a20eb");
+  shade.addColorStop(0.48, "#1a1034a4");
+  shade.addColorStop(1, "#1a103400");
+  brush.fillStyle = shade;
+  brush.fillRect(0, 0, 2, 2);
+  // Match modelStage's 14-degree projection. Sample each half of the sole
+  // after pose sync, so a lifted heel releases its shadow before the toe.
+  const pitch = sin((14 * PI) / 180),
+    rise = cos((14 * PI) / 180);
+  const point = new Vector3();
+  function plant(shader: ShaderMaterial, x: number) {
+    const rig = posedRig(shader);
+    if (!rig || rig.root.userData.enemy === 3) return;
+    const { root, foot, offFoot } = rig;
+    const enemy = root.userData.enemy || root.userData.keeper !== undefined;
+    const actor = enemy && frame?.actors.find(({ p }) => p.x === x);
+    if (frame && enemy && !actor) return;
+    const floor = actor ? (actor.p.depth ?? groundLane(actor.e)) : 0;
+    const size = root.scale.y;
+    const lift = Math.max(
+      0,
+      floor + root.position.y * rise - root.position.z * pitch,
+    );
+    if (lift > size * 0.08) return;
+    const wolf = root.userData.enemy === 2;
+    const soles = wolf
+      ? [foot, offFoot, rig.hand, rig.offHand]
+      : [foot, offFoot];
+    const sole = soleHeight(rig);
+    c.save();
+    for (const ankle of soles) {
+      ankle.updateWorldMatrix(true, false);
+      for (const offset of [-0.014, wolf ? 0.083 : 0.057]) {
+        point.set(offset, -sole, 0).applyMatrix4(ankle.matrixWorld);
+        const height = lift + (point.y - root.position.y) * rise;
+        const pressure = clamp(1 - height / (size * 0.064));
+        if (!pressure) continue;
+        const y = floor + (point.z - root.position.z) * pitch;
+        const w = size * 0.068,
+          h = size * 0.024;
+        c.globalAlpha =
+          0.76 * pressure * pressure * (1 - shader.uniforms.dissolve.value);
+        c.drawImage(contact, point.x - w, y - h, w * 2, h * 2);
+      }
+    }
+    c.restore();
+  }
+  function anchor(
+    x: number,
+    y: number,
+    floor: number,
+    size: number,
+    mass: number,
+  ) {
+    const lift = max(0, floor - y) / size;
+    const pressure = mass / (1 + lift * 6 + lift * lift * 8);
+    if (pressure < 0.025) return;
+    const w = size * (0.28 + 0.14 * mass + 0.17 * lift),
+      h = size * (0.048 + 0.038 * mass + 0.052 * lift);
+    c.globalAlpha = pressure;
+    c.drawImage(contact, x - w, floor - h, w * 2, h * 2);
+  }
+
   // A reflected pool is confined to the paving and breaks up along its
   // horizontal seams. Paint each swatch once, then reuse it for each light.
   function reflect() {
-    if (!lamps.length) return;
     c.save();
+    if (frame) {
+      const { hero, actors, marks, ratio, t } = frame;
+      anchor(hero.x, hero.y, 0, 1, 0.41);
+      for (const { p, e } of actors) {
+        const heavy = e.kind === 6 || e.kind === 4;
+        const landing =
+          heavy &&
+          marks.findLast(
+            (m) =>
+              m.id === e.id &&
+              t >= m.start &&
+              t - m.start < 0.18 &&
+              impactWeight(m).slam,
+          );
+        const compression = landing ? (1 - (t - landing.start) / 0.18) ** 2 : 0;
+        anchor(
+          p.x,
+          p.y,
+          p.depth ?? 0,
+          p.size,
+          heavy ? 0.57 + 0.24 * compression : 0.32,
+        );
+      }
+      c.globalAlpha = 1;
+      if (!reduced)
+        for (const m of marks) {
+          const age = t - m.start;
+          if (age < 0 || age > 0.42 || !m.target) continue;
+          const incoming = m.kind === fx.hit || m.kind === fx.evade;
+          impact(m, age, incoming ? 0 : m.x * ratio, incoming ? -0.53 : m.y);
+        }
+    }
     c.globalCompositeOperation = "screen";
     for (const { x, y, power, rgb, radius } of lamps) {
       const k = power * clamp(1 - abs(y) / (radius * 1.26));

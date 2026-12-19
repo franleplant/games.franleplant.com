@@ -24,6 +24,9 @@ import {
   clothBatch,
   soleHeight,
   roadGait,
+  roadStride,
+  batBeat,
+  diveWings,
   heroStance,
   lordStance,
   lordCutAge,
@@ -35,6 +38,7 @@ import {
   type HeroFrame,
 } from "./rig-motion.ts";
 import { fps, fx, move } from "./sim.ts";
+import { cutFlightTime } from "./hero-motion.ts";
 import { groundLane, waveStep } from "./foes.ts";
 import { spiritRig } from "./spectral.ts";
 import { impactHue, stageLight, sunSide } from "./stage-light.ts";
@@ -57,10 +61,18 @@ type Model = {
   stance?: Stance;
   fall?: Stance;
   smear?: Smear;
+  soles?: Plant[];
   combo?: number;
   tell?: number;
   slamChain?: boolean;
   gait?: { distance: number; phase: number; run: number; clock: number };
+};
+type Plant = {
+  t: number;
+  height: number;
+  clearance: number;
+  x: number;
+  burst?: Point & { start: number; direction: number; strength: number };
 };
 type Sample = {
   x: number;
@@ -68,11 +80,18 @@ type Sample = {
   u: number;
   v: number;
   t: number;
-  depth: number;
 };
 type Socket = Point & { depth: number };
 type Point = { x: number; y: number };
-type Sweep = "kesa" | "rising" | "spin" | "dash" | "slam" | "odachi" | "salute";
+type Sweep =
+  | "kesa"
+  | "rising"
+  | "spin"
+  | "dash"
+  | "slam"
+  | "odachi"
+  | "sickle"
+  | "salute";
 type Smear = {
   path: Sample[];
   kind: Sweep;
@@ -90,10 +109,11 @@ const exposureTime = 2 / 60;
 const releases: Record<Sweep, [number, number, number]> = {
   kesa: [0.025, 0.042, 24],
   rising: [0.025, 0.042, 24],
-  spin: [0.021, 0.042, 24],
+  spin: [0.024, 0.042, 19],
   dash: [0.059, 0.13, 6],
-  slam: [-0.04, 0, 20],
-  odachi: [-0.024, 0.02, 18],
+  slam: [-0.024, 0, 20],
+  odachi: [-0.016, 0.027, 18],
+  sickle: [-0.05, 0.02, 6],
   salute: [0.548, 0.648, 3],
 };
 
@@ -179,17 +199,19 @@ export function modelStage(
   const point = new Vector3();
   const sword = newSmear();
   const enemyTrails: Smear[] = [];
-  const arc: (Point & { u: number; v: number; distance: number })[] = [];
-  const fromBlade = new Vector3(),
-    toBlade = new Vector3(),
-    blade = new Vector3();
-  const turn = new Quaternion(),
-    rotation = new Quaternion();
+  const arc: (Point & {
+    u: number;
+    v: number;
+    distance: number;
+    pressure: number;
+    t: number;
+  })[] = [];
   const contour = Array.from({ length: 65 }, () => ({
     x: 0,
     y: 0,
     u: 0,
     v: 0,
+    pressure: 0,
   }));
   const pack: { model: Model; motion: MonsterFrame }[] = [];
   let marks: Mark[] = [];
@@ -283,6 +305,7 @@ export function modelStage(
       lighting.reset(m.shader);
       cloth.reset(m.rig);
       m.id = id;
+      m.soles = undefined;
       if (m.smear) m.smear.path.length = 0;
       m.stance = undefined;
       m.blockStart = undefined;
@@ -353,6 +376,83 @@ export function modelStage(
     u.split.value = 0;
     if (u.clock) u.clock.value = clock;
   }
+  // Measure the lowest point on the rolling sole after IK. A contact
+  // needs a preceding swing, so a held squat cannot emit another puff.
+  function footfall(
+    model: Model,
+    index: number,
+    at: Point,
+    height: number,
+    size: number,
+    clock: number,
+    scroll: number,
+  ) {
+    const soles = (model.soles ??= []);
+    const x = at.x + scroll;
+    const last = soles[index];
+    if (!last || clock < last.t || clock - last.t > 0.1) {
+      soles[index] = { t: clock, height, clearance: height, x };
+      return;
+    }
+    const heavy = model.rig.root.userData.keeper === 0;
+    if (clock > last.t) {
+      const dt = clock - last.t;
+      const speed = (last.height - height) / dt;
+      if (height <= 0.009) {
+        if (last.clearance > 0.02 && speed > 0.08) {
+          // Eject grit in the direction of the sweep. A vertical landing
+          // splits outward from the two feet, including on mirrored rigs.
+          const dx = (x - last.x) / (size * dt);
+          const facing = Math.sign(model.rig.root.scale.x);
+          const direction =
+            abs(dx) > 0.48 ? Math.sign(dx) : index ? facing : -facing;
+          last.burst = {
+            x,
+            y: at.y,
+            start: clock,
+            direction,
+            strength:
+              (heavy ? 1.15 : 0.84) *
+              (0.45 + 0.55 * clamp(speed / 2.6 + last.clearance)),
+          };
+        }
+        last.clearance = 0;
+      } else last.clearance = max(last.clearance, height);
+      last.t = clock;
+      last.x = x;
+      last.height = height;
+    }
+    const puff = last.burst;
+    if (!puff) return;
+    const u = (clock - puff.start) / (heavy ? 0.185 : 0.135);
+    if (u >= 1) {
+      last.burst = undefined;
+      return;
+    }
+    const spread = 1 - (1 - u) ** 3;
+    const scale = size * puff.strength;
+    c.save();
+    c.translate(puff.x - scroll, puff.y);
+    c.scale(scale * puff.direction, scale);
+    c.globalAlpha *= 0.84 * (1 - u * u);
+    // A flat pressure stroke and two broken tufts. Leave negative space
+    // between the clods and keep their ballistic arcs below the shin.
+    for (let i = 0; i < 3; i++) {
+      const dx = (0.18 + i * 0.076) * spread;
+      const dy = i ? (i === 1 ? 0.098 : 0.057) * (1 - (1 - 1.45 * u) ** 2) : 0;
+      const w = (i ? 0.041 : 0.102) * (1 - u);
+      const h = (i ? 0.027 : 0.013) * (1 - u);
+      c.beginPath();
+      c.moveTo(dx - w, -dy);
+      c.quadraticCurveTo(dx, -dy - h, dx + 0.6 * w, -dy - 1.6 * h);
+      c.lineTo(dx + w, -dy);
+      c.lineTo(dx + 0.14 * w, -dy + 0.35 * h);
+      c.closePath();
+      c.fillStyle = i === 1 ? "#efb477" : "#ffe4ad";
+      c.fill();
+    }
+    c.restore();
+  }
   function footing(
     r: Rig,
     x: number,
@@ -362,26 +462,48 @@ export function modelStage(
     depth: number,
     fade = 0,
     wolf = false,
+    steps?: { model: Model; clock: number; scroll: number },
   ) {
-    const floor = air ? depth : max(y, depth);
+    const floor = depth;
     const lift = max(0, floor - y);
     // Some jumps are animated in the pelvis instead of the stage root.
     const elevation =
       lift + max(0, r.hips.position.y - 0.48) * Math.abs(r.root.scale.y);
-    const f = (1 - fade) / (1 + elevation * 2.2 + elevation * elevation * 2.6);
+    const floating = air || lift > 0.001;
+    const f =
+      (1 - fade) / (1 + elevation * 1.32 + elevation * elevation * 0.68);
+    // Keep the cast within the road lane. A high flyer retains a small
+    // dense core beneath the chest and a longer, offset wing silhouette.
+    const cast = (direction * 0.83) / (1 + 1.48 * elevation);
+    const spread = 0.105 / (1 + 1.76 * elevation);
     // The camera's Z projection already accounts for each foot's lane.
     // Remove the root elevation (including jumps) before casting to stone.
     function project(b: Rig["foot"] | Rig["tip"]) {
       b.getWorldPosition(point);
       const h = max(0, (point.y - r.root.position.y) * rise + lift);
       return {
-        x: point.x + direction * h * 0.83,
-        y: floor + (point.z - r.root.position.z) * pitch + h * 0.105,
+        x: point.x + cast * h,
+        y: floor + (point.z - r.root.position.z) * pitch + h * spread,
       };
     }
     const pelvis = project(r.hips);
     const head = project(r.head);
-    const penumbra = elevation * 0.105;
+    const penumbra = min(size * 0.047, elevation * 0.044);
+    if (floating) {
+      const chest = project(r.torso);
+      const core = { x: mix(x, chest.x, 0.37), y: mix(floor, chest.y, 0.46) };
+      shadow(core, chest, size * 0.066 + penumbra, f * 0.72);
+      if (air) {
+        for (const [shoulder, elbow, wrist] of [
+          [r.arm, r.elbow, r.hand],
+          [r.offArm, r.offElbow, r.offHand],
+        ]) {
+          const joint = project(elbow);
+          shadow(project(shoulder), joint, size * 0.064 + penumbra, f * 0.63);
+          shadow(joint, project(wrist), size * 0.033 + penumbra, f * 0.46);
+        }
+      }
+    }
     shadow(pelvis, head, size * 0.12 + penumbra, f * 0.55);
     shadow({ x, y: floor }, pelvis, size * 0.077 + penumbra, f * 0.27);
     if (air) return;
@@ -402,17 +524,32 @@ export function modelStage(
         point.set(offset, -soleHeight(r), 0).applyMatrix4(ankle.matrixWorld);
         const height = max(0, (point.y - r.root.position.y) * rise + lift);
         return {
-          x: point.x + direction * height * 0.83,
-          y: floor + (point.z - r.root.position.z) * pitch + height * 0.105,
-          pressure: clamp(1 - height / (size * 0.086)),
+          x: point.x + cast * height,
+          y: floor + (point.z - r.root.position.z) * pitch + height * spread,
+          height: height / size,
+          pressure: clamp(1 - height / (size * 0.048)),
         };
       }
       const heel = contact(-0.037),
         arch = contact(0.019),
         toe = contact(wolf ? 0.123 : 0.091);
       shadow(heel, toe, size * 0.041 + penumbra, f * 0.46);
-      shadow(heel, arch, size * 0.021, f * 0.92 * heel.pressure);
-      shadow(arch, toe, size * 0.018, f * 0.88 * toe.pressure);
+      shadow(heel, arch, size * 0.024, f * 0.95 * heel.pressure);
+      shadow(arch, toe, size * 0.02, f * 0.93 * toe.pressure);
+      shadow(heel, toe, size * 0.011, f * 0.83 * arch.pressure);
+      if (steps && !reduced) {
+        const { model, clock, scroll } = steps;
+        const low = heel.height < toe.height ? heel : toe;
+        footfall(
+          model,
+          ankle === r.foot ? 0 : 1,
+          arch,
+          low.height,
+          size,
+          clock,
+          scroll,
+        );
+      }
     }
     if (wolf) return;
     const grip = project(r.hand),
@@ -438,7 +575,7 @@ export function modelStage(
       const dt = max(0, clock - gait.clock);
       const wolf = e.kind === 2;
       if (dt && moving) {
-        const stride = wolf ? wolfStride : 0.92;
+        const stride = wolf ? wolfStride : roadStride(e.kind);
         gait.phase += (distance - gait.distance) / (p.size * stride);
       }
       gait.distance = distance;
@@ -450,7 +587,7 @@ export function modelStage(
         continue;
       }
       const launch = e.tell
-        ? clamp(1 - (e.tell - fraction) / 10)
+        ? clamp(1 - (e.tell - fraction) / (e.move === move.howl ? 15 : 10))
         : 1 - clamp(motion.incoming / 0.19);
       wolfGait(
         model.rig,
@@ -485,6 +622,13 @@ export function modelStage(
     }
     const dash = f.dash >= 0,
       slash = f.cut >= -0.125 && f.cut < 0.35;
+    // The scene supplies the jump as a half sine. Retain its target
+    // height, holding the travelling root together with the sword arm.
+    const flight = cutFlightTime(f.cut);
+    if (flight !== f.cut && f.y < 0 && !dash && !f.spell && !f.block) {
+      const height = sin((PI * flight) / 0.255) / sin((PI * f.cut) / 0.255);
+      f = { ...f, y: f.y * height };
+    }
     // Let the knee finish unloading after the block indicator clears.
     if (f.block) {
       if (m.blockStart === undefined || time - m.blockStart >= 0.148)
@@ -507,8 +651,17 @@ export function modelStage(
       !f.run && m.lastRun !== undefined ? time - m.lastRun : undefined;
     const blockAge =
       m.blockStart === undefined ? undefined : time - m.blockStart;
+    const hitMove =
+      f.stagger < 0.27
+        ? marks.findLast(
+            (mark) =>
+              mark.kind === fx.hit &&
+              mark.damage &&
+              abs(time - mark.start - f.stagger) < 1e-5,
+          )?.attack
+        : undefined;
     const p = heroStance(
-      { ...f, blockAge, stopAge },
+      { ...f, blockAge, stopAge, hitMove },
       reduced ? 0 : time,
       menu,
       cutPitch,
@@ -558,9 +711,19 @@ export function modelStage(
         const ago = (1 - fwd) * dt;
         const cut = f.cut - ago;
         if (cut < -0.018 || cut > 0.056) continue;
-        const sample = heroStance({ ...f, cut }, time - ago, false, cutPitch);
         r.root.position.x = mix(x, f.x, fwd);
         r.root.position.y = mix(y, (-f.y + pitch * 0.57) / rise, fwd);
+        const sample = heroStance(
+          {
+            ...f,
+            cut,
+            x: r.root.position.x,
+            y: pitch * 0.57 - rise * r.root.position.y,
+          },
+          time - ago,
+          false,
+          cutPitch,
+        );
         r.root.rotation.y = sample.yaw;
         applyStance(r, sample, time - ago, cutPitch);
         record(
@@ -577,13 +740,17 @@ export function modelStage(
     damp(
       m,
       p,
-      dash || f.spell || f.block
-        ? 107
-        : slash
-          ? 77
-          : f.run || stopAge !== undefined
-            ? 51
-            : 24,
+      f.stagger < 0.135 ||
+        f.block ||
+        (slash && !dash && !f.spell && f.cut <= 0.19)
+        ? 0
+        : dash || f.spell
+          ? 107
+          : slash
+            ? 77
+            : f.run || stopAge !== undefined
+              ? 51
+              : 24,
       f.run || dash || slash || (stopAge ?? 0) >= 0.055,
     );
     place(
@@ -597,7 +764,19 @@ export function modelStage(
       reduced ? 0 : time,
       clamp(1 - f.stagger * 15) * 0.27,
     );
-    footing(m.rig, f.x, f.y, size, false, 0);
+    footing(
+      m.rig,
+      f.x,
+      f.y,
+      size,
+      false,
+      0,
+      0,
+      false,
+      menu
+        ? undefined
+        : { model: m, clock: time, scroll: f.stride * f.pace * 0.94 },
+    );
     const tip = socket(m.rig.tip);
     const hand = socket(m.rig.hand);
     if (drawing) {
@@ -658,6 +837,61 @@ export function modelStage(
     r.offElbow.quaternion.slerp(upper.invert().multiply(lower), weight);
     r.offHand.quaternion.slerp(lower.invert().multiply(bow), weight);
   }
+  // Sample the release on the same controls as the displayed keeper.
+  // Interpolate only stage travel. Posing between ticks recovers the
+  // wrist lever and the true tip path even across a 30 Hz contact frame.
+  function sampleRelease(
+    m: Model,
+    motion: MonsterFrame,
+    age: number,
+    y: number,
+    kind: "slam" | "odachi",
+  ) {
+    const dt = time - m.lastTime;
+    if (!m.stance || dt <= 1 / 240 || dt > 0.08 || age < -0.085 || age > dt)
+      return;
+    const { e, p, time: clock } = motion;
+    const r = m.rig;
+    const x0 = r.root.position.x;
+    const y0 = r.root.position.y;
+    const y1 = (-y + pitch * r.root.position.z) / rise;
+    const source = kind === "slam" && e.move !== move.slam ? motion.prev : e;
+    if (!source) return;
+    const trail = (m.smear ??= newSmear());
+    const steps = Math.ceil(dt * 240 - 1e-6);
+    for (let i = 1; i < steps; i++) {
+      const f = i / steps;
+      const ago = (1 - f) * dt;
+      const t = age - ago;
+      if (t < -0.085 || t >= 0) continue;
+      const x = mix(x0, p.x, f);
+      const height = mix(y0, y1, f);
+      const tell =
+        source.move === move.wave
+          ? source.tell - motion.fraction + ago * fps
+          : -t * fps;
+      const sample = monsterStance({
+        ...motion,
+        time: clock - ago,
+        fraction: 0,
+        incoming: Infinity,
+        e: { ...source, tell },
+        p: { ...p, x, y: pitch * r.root.position.z - rise * height },
+      });
+      r.root.position.set(x, height, r.root.position.z);
+      r.root.rotation.y = -sample.yaw;
+      applyStance(r, sample, clock - ago, cutPitch);
+      record(
+        trail,
+        kind,
+        time - age,
+        socket(r.tip),
+        socket(r.hand),
+        true,
+        time - ago,
+      );
+    }
+  }
   function foe(motion: MonsterFrame) {
     const { e, p, time: clock, bossId, wound, locked } = motion;
     const m = acquire(e.kind, bossId, e.id);
@@ -704,7 +938,22 @@ export function modelStage(
         !e.tell &&
         motion.incoming <= (e.kind === 6 && bossId === 0 ? 0.45 : 0.15)) ||
       (keeperStep && !e.tell && !e.stun && !e.retreat && !e.open);
-    damp(m, q, locked || odachi ? 0 : hit ? 88 : wound < 0.12 ? 63 : 27, plant);
+    const slam =
+      (e.move === move.slam && e.kind === 6 && bossId === 0) || m.slamChain;
+    const chained = e.move === move.wave && motion.prev?.move === move.slam;
+    const cut = odachi && !chained;
+    const age = chained
+      ? (e.windup - e.tell + motion.fraction) / fps
+      : (cutAge ??
+        (e.tell ? (motion.fraction - e.tell) / fps : motion.incoming));
+    if (!reduced && !locked && (cut || slam))
+      sampleRelease(m, motion, age, y, cut ? "odachi" : "slam");
+    damp(
+      m,
+      q,
+      locked || odachi || slam ? 0 : hit ? 88 : wound < 0.12 ? 63 : 27,
+      plant,
+    );
     const depth = p.depth ?? groundLane(e);
     const z = depth / pitch - (e.kind === 6 ? 0.02 : 0.06);
     place(
@@ -734,11 +983,13 @@ export function modelStage(
       m.rig,
       e.kind,
       bossId,
-      e.kind === 3 && !reduced ? clock + (e.id % 13) * 0.087 : clock,
+      clock,
       e.tell - motion.fraction,
       !!e.tell,
       0,
+      reduced ? 0 : e.id,
     );
+    if (e.kind === 3) diveWings(m.rig, q);
     const air = p.sprite === 2 || p.sprite === 4;
     if (
       !air &&
@@ -753,27 +1004,31 @@ export function modelStage(
       pack.push({ model: m, motion });
     } else {
       m.gait = undefined;
-      footing(m.rig, p.x, y, p.size, air, depth);
+      footing(
+        m.rig,
+        p.x,
+        y,
+        p.size,
+        air,
+        depth,
+        0,
+        false,
+        keeperStep ? { model: m, clock, scroll: 0 } : undefined,
+      );
     }
     const tip = socket(m.rig.tip);
-    if (!reduced && !locked && (e.kind === 6 || e.kind === 4)) {
-      // A chained wave can replace the weapon clip on the contact tick.
-      const previous = e.move === move.wave ? motion.prev?.move : undefined;
-      const chained = previous === move.slam;
-      const cut = odachi && !chained;
-      const age = chained
-        ? (e.windup - e.tell + motion.fraction) / fps
-        : (cutAge ??
-          (e.tell ? (motion.fraction - e.tell) / fps : motion.incoming));
+    const sickle =
+      e.kind === 1 && e.move === move.slash && !(e.leader && e.slot);
+    if (!reduced && !locked && (e.kind === 6 || e.kind === 4 || sickle)) {
       if (
-        (cut || e.move === move.slam || chained) &&
+        (cut || sickle || e.move === move.slam || chained) &&
         age >= (cut ? -0.08 : -0.085) &&
         age <= 1 / fps
       ) {
         const trail = (m.smear ??= newSmear());
         record(
           trail,
-          cut ? "odachi" : "slam",
+          cut ? "odachi" : sickle ? "sickle" : "slam",
           time - age,
           tip,
           socket(m.rig.hand),
@@ -849,7 +1104,16 @@ export function modelStage(
         false,
         clamp((time - mark.start) * 5),
       );
-    footing(rig, x, y, pose.size, false, 0, dissolve, mark.target === -2);
+    footing(
+      rig,
+      x,
+      y,
+      pose.size,
+      pose.sprite === 2 || pose.sprite === 4,
+      pose.depth ?? 0,
+      dissolve,
+      mark.target === -2,
+    );
   }
   function record(
     smear: Smear,
@@ -890,7 +1154,7 @@ export function modelStage(
       const age = at - start;
       const [open, close, speedGate] = releases[kind];
       if (age >= open && age <= close && speed >= speedGate)
-        smear.exposure ??= { at, frame };
+        smear.exposure ??= { at: time, frame };
       // Keep velocity available for the scarf after the ink expires.
       const threshold = kind === "salute" ? 2 : kind === "rising" ? 3 : 5;
       const braking =
@@ -907,12 +1171,10 @@ export function modelStage(
       u: hand.x,
       v: hand.y,
       t: at,
-      depth: tip.depth - hand.depth,
     });
   }
 
-  // Resample the projected blade, including its foreshortening as the
-  // wrist turns. A rotating edge sweeps an arc even between two slow frames.
+  // Work entirely inside the recorded strip between the two sockets.
   function bladeTrail(smear: Smear) {
     const { path, kind, crimson, peak } = smear;
     if (path.length < 2) return;
@@ -937,61 +1199,60 @@ export function modelStage(
     if (!exposed) return;
     if (peak < 0.045) return;
 
-    // Subdivide in camera space before projecting. Even a blade pointing
-    // straight at the lens retains its full length during the turn.
     let count = 0,
       travel = 0;
-    function sample(x: number, y: number, u: number, v: number) {
+    // Measure speed on each short section of the tip path. The brush
+    // thins as the edge stops even if an earlier sample was very fast.
+    const fullSpeed = releases[kind][2] * 3;
+    function sample(x: number, y: number, u: number, v: number, t: number) {
+      let pressure = 0;
       if (count) {
         const last = arc[count - 1];
-        travel += Math.hypot(x - last.x, y - last.y);
+        const step = Math.hypot(x - last.x, y - last.y);
+        const speed = step / max(1e-6, t - last.t);
+        pressure = Math.sqrt(clamp((speed - fullSpeed * 0.065) / fullSpeed));
+        last.pressure = count === 1 ? pressure : (last.pressure + pressure) / 2;
+        travel += step;
       }
-      const p = (arc[count++] ??= { x: 0, y: 0, u: 0, v: 0, distance: 0 });
+      const p = (arc[count++] ??= {
+        x: 0,
+        y: 0,
+        u: 0,
+        v: 0,
+        distance: 0,
+        pressure: 0,
+        t: 0,
+      });
+      p.t = t;
+      p.pressure = pressure;
       p.x = x;
       p.y = y;
       p.u = u - x;
       p.v = v - y;
       p.distance = travel;
     }
-    // Start the spin at the crest of the windup. Its upward pickup
-    // otherwise folds into the descending slash when viewed edge-on.
-    let first = 0;
-    if (spin)
-      for (let i = 1; i < path.length - 1; i++)
-        if (path[i].y < path[first].y) first = i;
     // Confine the graphic silhouette to the fast part of the actual arc.
     // Keep the older pickup out of the rising cut's change of direction.
-    const cutoff = max(time - exposureTime, exposure.at - 0.016);
+    const cutoff = max(
+      time - exposureTime,
+      smear.start + releases[kind][0] - 0.012,
+    );
     if (cutoff >= head.t) return;
-    for (let i = first + 1; i < path.length; i++) {
+    for (let i = 1; i < path.length; i++) {
       const a = path[i - 1],
         b = path[i];
       // Clip the oldest arc continuously instead of shedding whole frames.
       const start = max(0, (cutoff - a.t) / (b.t - a.t));
       if (start >= 1) continue;
-      if (!count && start === 0) sample(a.x, a.y, a.u, a.v);
-      fromBlade.set(a.x - a.u, a.y - a.v, a.depth);
-      toBlade.set(b.x - b.u, b.y - b.v, b.depth);
-      const startLength = fromBlade.length(),
-        endLength = toBlade.length();
-      if (startLength > 0.001 && endLength > 0.001) {
-        turn.setFromUnitVectors(fromBlade.normalize(), toBlade.normalize());
-        // At most 3.75 degrees per step, even across a dropped frame.
-        const angle = 2 * Math.acos(min(1, turn.w));
-        const steps = max(1, Math.ceil(((1 - start) * angle) / (PI / 48)));
-        for (let j = start > 0 ? 0 : 1; j < steps; j++) {
-          const f = mix(start, 1, j / steps);
-          rotation.identity().slerp(turn, f);
-          blade
-            .copy(fromBlade)
-            .applyQuaternion(rotation)
-            .multiplyScalar(mix(startLength, endLength, f));
-          const u = mix(a.u, b.u, f),
-            v = mix(a.v, b.v, f);
-          sample(u + blade.x, v + blade.y, u, v);
-        }
-      }
-      sample(b.x, b.y, b.u, b.v);
+      if (!count)
+        sample(
+          mix(a.x, b.x, start),
+          mix(a.y, b.y, start),
+          mix(a.u, b.u, start),
+          mix(a.v, b.v, start),
+          mix(a.t, b.t, start),
+        );
+      sample(b.x, b.y, b.u, b.v, b.t);
     }
     if (travel < (slam || spin ? 0.28 : 0.075)) return;
 
@@ -1016,6 +1277,7 @@ export function modelStage(
       p.y = mix(a.y, b.y, f);
       p.u = mix(a.u, b.u, f);
       p.v = mix(a.v, b.v, f);
+      p.pressure = mix(a.pressure, b.pressure, f);
     }
     // The outer edge is the sampled point. Cut back along the projected
     // steel so a foreshortened blade also narrows the ink. Only the thrust
@@ -1033,8 +1295,8 @@ export function modelStage(
         p.v = dx * scale;
       } else {
         const scale = min(
-          slam || spin ? 0.104 : kind === "salute" ? 0.058 : 0.084,
-          min(0.067, travel * 0.24) / max(0.001, Math.hypot(p.u, p.v)),
+          slam || spin ? 0.126 : kind === "salute" ? 0.058 : 0.105,
+          min(0.078, travel * 0.21) / max(0.001, Math.hypot(p.u, p.v)),
         );
         p.u *= scale;
         p.v *= scale;
@@ -1056,7 +1318,7 @@ export function modelStage(
         const f = (i - from) / (to - from);
         const p = contour[i];
         const u = i / n;
-        const taper = 1.76 * u * (1 - u ** (slam ? 6 : 4));
+        const taper = p.pressure * 1.76 * u * (1 - u ** (slam ? 6 : 4));
         const edge = (outer + inner) / 2 - (dash ? 0.5 : 0);
         const half =
           (inner - outer) *
@@ -1078,9 +1340,12 @@ export function modelStage(
       decay * decay * peak * (frame === exposure.frame ? 1 : 0.55);
     c.globalCompositeOperation = "source-over";
     const ink = crimson ? "#2a0619" : "#101328";
-    stroke(0, 1, 0, 1, ink);
-    stroke(0.04, 1, 0.065, 0.87, crimson ? "#ef303b" : "#80dafa");
-    stroke(0.15, 1, 0.11, 0.46, "#fffef0");
+    // A split tail leaves a sliver of the road between the bristles.
+    stroke(0, 1, 0, 0.83, ink);
+    stroke(0.04, 0.57, 0.94, 1.08, ink);
+    stroke(0.62, 0.88, 0.89, 0.97, ink);
+    stroke(0.08, 1, 0.075, 0.69, crimson ? "#ef303b" : "#80dafa");
+    stroke(0.23, 1, 0.11, 0.37, "#fffef0");
     c.restore();
   }
   function flush(overlay?: OverlayFrame, flame?: Point) {
@@ -1175,6 +1440,7 @@ export function modelStage(
         lighting.reset(m.shader);
         cloth.reset(m.rig);
         m.stance = m.fall = undefined;
+        m.soles = undefined;
         m.blockStart = undefined;
         m.lastRun = undefined;
         if (m.smear) m.smear.path.length = 0;
@@ -1233,6 +1499,7 @@ function creature(
   left: number,
   attack: boolean,
   fall: number,
+  id = 0,
 ) {
   if (kind === 8)
     r.offHand.quaternion
@@ -1243,7 +1510,7 @@ function creature(
       .multiply(r.offElbow.quaternion)
       .invert();
   if (kind === 3 || kind === 9 || (kind === 6 && bossId === 6)) {
-    const beat = t * (kind === 3 ? 23 : kind === 9 ? 18 : 6);
+    const beat = kind === 3 ? batBeat(t, id) : t * (kind === 9 ? 18 : 6);
     const flap = sin(beat) * (1 - fall);
     const opening = attack ? smoothFold(left) : 0;
     r.arm.rotation.set(0.72 * flap - opening, 0, 0);

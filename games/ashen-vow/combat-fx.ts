@@ -90,6 +90,135 @@ export type Mark = Effect & {
 export type Sprite = HTMLCanvasElement;
 type Gfx = CanvasRenderingContext2D;
 type Source = HTMLCanvasElement | HTMLImageElement;
+// The keeper index is shared by every foe in the stage. Only a keeper's
+// own melee contact should throw a boss-sized fan of stone.
+export function impactWeight(m: Mark) {
+  const incoming = m.kind === fx.hit || m.kind === fx.evade;
+  const boss = incoming && m.target === 6;
+  const sweep =
+    boss &&
+    m.keeper === 2 &&
+    (m.attack === move.rush || m.attack === move.feint);
+  const slam = incoming && (m.attack === move.slam || m.attack === move.wall);
+  let weight = 0;
+  if (slam) weight = boss && m.keeper === 0 ? 1 : 0.66;
+  else if (sweep) weight = 0.85;
+  else if (m.target === -6 || m.kind === fx.break) weight = 1;
+  else if (m.damage < 0 || m.kind === fx.riposte || m.kind === fx.reflect)
+    weight = 0.66;
+  else if (m.kind === fx.finish) weight = 0.48;
+  return { weight, slam, sweep };
+}
+
+function bladeStrike(k: number) {
+  return k === fx.cut || k === fx.finish || k === fx.riposte || k === fx.dash;
+}
+
+// Canvas Y increases downwards. The rear stroke and the hot fragments
+// leave contact along the same tangent, including the Lord's reverse cut.
+function strikeAngle(kind: number, sweep: boolean) {
+  if (sweep) return PI - 0.19;
+  if (kind === fx.dash) return -0.09;
+  if (kind === fx.finish) return 0.48;
+  return -0.55;
+}
+
+function grounded(p: Pose | undefined): p is Pose {
+  return (
+    !!p && p.sprite !== 2 && p.sprite !== 4 && p.y >= (p.depth ?? 0) - 0.12
+  );
+}
+
+function stoneChips(c: Gfx) {
+  const chip = new Path2D("M-1 -.36L-.28 -1L.82 -.58L1 .24L.21 .86L-.78 .55Z");
+  const chipFace = new Path2D("M-1 -.36L-.28 -1L.82 -.58L.32 .12Z");
+  return (f: number, count: number, side: number, seed: number) => {
+    for (let i = 0; i < count; i++) {
+      const j = i + seed;
+      const u = f / (0.76 + 0.23 * cos(j * 5.17));
+      if (u >= 1) continue;
+      const dir = side ? (i % 5 ? side : -side) : i % 2 ? -1 : 1;
+      // Shallow fragments skip along the paving. Chips thrown back
+      // against a horizontal blow carry less of its forward momentum.
+      const skip = i % 3 === 1;
+      const speed = side && side !== dir ? 0.42 : skip ? 1.15 : 0.84;
+      const dx = dir * (0.045 + speed * u * (1 + 0.44 * sin(j * 13.8)));
+      const arc = skip ? (u < 0.6 ? u / 0.6 : (u - 0.6) / 0.4) : u;
+      const height = skip ? (u < 0.6 ? 0.45 : 0.15) : 1.25;
+      const dy =
+        0.046 * sin(j * 9) -
+        arc * (1 - arc) * height * (1 + 0.69 * cos(j * 8.74));
+      const r = (0.029 + 0.014 * sin(j * 8)) * clamp(6 * (1 - u));
+      c.save();
+      c.translate(dx, dy);
+      c.rotate(j + dir * u * 7);
+      c.scale(r, r * (0.71 + 0.22 * cos(j)));
+      c.fillStyle = i % 3 ? "#483749" : "#806869";
+      c.fill(chip);
+      c.strokeStyle = "#2d202a";
+      c.lineWidth = 0.24;
+      c.stroke(chip);
+      c.fillStyle = i % 2 ? "#ffdda6" : "#ceaea0";
+      c.fill(chipFace);
+      c.restore();
+    }
+  };
+}
+
+// Broad strokes and the largest shards are composited before the skinned
+// actors. Only the much finer strike and spark cores cross a silhouette.
+export function rearImpact(c: Gfx) {
+  const stones = stoneChips(c);
+  const sweepInk = new Path2D(
+    "M-1 .24 C-.64 -.23 .15 -.39 1 .03 Q.61 -.09 .32 -.06 L.48 -.1 Q-.34 -.19 -1 .24Z",
+  );
+  const splitTip = new Path2D(
+    "M-.96 .27 Q-.59 -.02 -.18 -.045 Q-.51 -.045 -.96 .27 M.12 -.22 Q.46 -.24 .91 -.04 Q.58 -.22 .12 -.22",
+  );
+  return (m: Mark, age: number, x: number, y: number) => {
+    const { weight, slam, sweep } = impactWeight(m);
+    const f = age / (0.24 + 0.18 * weight);
+    if (f < 0 || f >= 1) return;
+    const cut = bladeStrike(m.kind) && !!m.target;
+    if (slam || sweep || (cut && grounded(m.before) && weight > 0)) {
+      const scale = 0.38 + 0.76 * weight;
+      c.save();
+      c.translate(
+        slam ? (m.slam?.x ?? 0.19) : x,
+        slam
+          ? max(-0.06, min(0.04, m.slam?.y ?? 0))
+          : sweep
+            ? 0
+            : (m.before?.y ?? 0),
+      );
+      c.scale(scale, scale * (sweep ? 0.58 : 1));
+      c.globalAlpha *= clamp((1 - f) * 3);
+      stones(f, Math.round(4 + 12 * weight), slam ? 0 : sweep ? -1 : 1, m.id);
+      c.restore();
+    }
+    const u = age / (sweep ? 0.185 : 0.128);
+    if ((!cut && !sweep) || u >= 1 || m.order > 0) return;
+    const length =
+      (sweep ? 1.04 : 0.39 + 0.27 * weight) * (0.54 + 0.46 * ease(u * 2));
+    c.save();
+    // The odachi passes below the guard and drops during follow-through.
+    c.translate(x, sweep ? y + 0.08 + 0.17 * ease(u * 2) : y);
+    c.rotate(strikeAngle(m.kind, sweep) - (sweep ? PI : 0));
+    c.scale(sweep ? -length : length, (0.38 + 0.33 * weight) * (1 - u));
+    c.globalAlpha *= 0.9 * (1 - u * u);
+    c.fillStyle = "#290e28";
+    c.fill(sweepInk);
+    c.scale(0.98, 0.78);
+    c.fillStyle = sweep || m.cause === fx.fury ? "#ff3740" : "#ffad30";
+    c.fill(sweepInk);
+    c.fill(splitTip);
+    c.scale(0.94, 0.55);
+    c.fillStyle = "#fff5d2";
+    c.fill(sweepInk);
+    c.restore();
+  };
+}
+
 export function canvasArt(c: Gfx, reduced: boolean) {
   function draw(img: Source, x: number, y: number, size: number, anchor = 0.5) {
     const width = (size * img.width) / img.height;
@@ -253,8 +382,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     return { x: px, y: py };
   }
 
-  const chip = new Path2D("M-1 -.36L-.28 -1L.82 -.58L1 .24L.21 .86L-.78 .55Z");
-  const chipFace = new Path2D("M-1 -.36L-.28 -1L.82 -.58L.32 .12Z");
+  const stones = stoneChips(c);
   const dust = new Path2D(
     "M0 0Q.39 -.06 .6 -.49Q.65 -.63 .75 -.49C.86 -1.05 1.29 -.76 .97 -.37Q1.22 -.13 1.46 -.23Q1.14 .15 0 0",
   );
@@ -307,44 +435,26 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         0.024 * cos(i * 3),
       );
       c.scale(
-        side * (0.19 + 0.52 * front),
-        (0.09 + 0.25 * front) * (1 + 0.37 * cos(i * 7)),
+        side * (0.16 + 0.46 * front),
+        (0.065 + 0.17 * front) * (1 + 0.37 * cos(i * 7)),
       );
       c.fillStyle = i % 3 ? "#eec59f" : "#a37355";
       c.fill(dust);
       c.restore();
     }
     // Each piece tumbles on a short ballistic arc, independent of FPS.
-    for (let i = 0; i < (slam ? 14 : 6); i++) {
-      const u = f / (0.76 + 0.23 * cos(i * 5.17));
-      if (u >= 1) continue;
-      const side = slam ? (i % 2 ? -1 : 1) : i % 4 ? 1 : -1;
-      const dx = side * (0.076 + u * (0.78 + 0.43 * sin(i * 13.8)));
-      const dy =
-        0.046 * sin(i * 9) - u * (1 - u) * (1.25 + 0.89 * cos(i * 8.74));
-      const r = (0.029 + 0.014 * sin(i * 8)) * clamp(6 * (1 - u));
-      c.save();
-      c.translate(dx, dy);
-      c.rotate(i + side * u * 7);
-      c.scale(r, r * (0.71 + 0.22 * cos(i)));
-      c.fillStyle = i % 3 ? "#554449" : "#887269";
-      c.fill(chip);
-      line(chip, "#2d202a", 0.24);
-      c.fillStyle = i % 2 ? "#ffdda6" : "#ceaea0";
-      c.fill(chipFace);
-      c.restore();
-    }
+    stones(f, slam ? 7 : 5, slam ? 0 : 1, 0);
     if (slam && f < 0.62) {
       const flash = 1 - f / 0.62;
-      star(0, 0, 0.44 * flash, "#fff0bc", -0.061);
-      for (let i = 0; i < 11; i++) {
-        const angle = -0.14 - 0.28 * i;
+      star(0, 0, 0.25 * flash, "#fff0bc", -0.061);
+      for (let i = 0; i < 8; i++) {
+        const angle = -0.14 - 0.4 * i;
         const distance = (0.24 + front) * (0.66 + 0.35 * sin(i * 11));
         const dx = cos(angle) * distance,
-          dy = sin(angle) * distance * 0.68;
+          dy = sin(angle) * distance * 0.48;
         const tail = 1 - 0.76 * flash;
-        filament(dx * tail, dy * tail, dx, dy, 0.015, 0.036 * flash, hue);
-        filament(dx * tail, dy * tail, dx, dy, 0, 0.015 * flash, "#fff2b5");
+        filament(dx * tail, dy * tail, dx, dy, 0.015, 0.021 * flash, hue);
+        filament(dx * tail, dy * tail, dx, dy, 0, 0.009 * flash, "#fff2b5");
       }
     }
     c.restore();
@@ -609,62 +719,57 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const k = m.kind;
     const counter = k === fx.parry || k === fx.dash;
     // Airborne targets shed sparks at the wound, never stone in midair.
-    if (
-      counter &&
-      m.before &&
-      m.before.sprite !== 2 &&
-      m.before.sprite !== 4 &&
-      m.before.y > -0.2
-    )
+    if (counter && grounded(m.before))
       roadBreak(x, m.before.y, (t - m.start) / 0.27, k);
-    const heavy =
-      m.damage < 0 || m.target === -6 || k === fx.riposte || k === fx.reflect;
+    const { weight, sweep, slam } = impactWeight(m);
+    const heavy = weight > 0;
     const color =
       k === fx.hit && !m.damage ? jade : colors[m.cause ?? k] || gold;
     const rout = k === fx.rout;
-    const blade =
-      k === fx.cut || k === fx.finish || k === fx.dash || k === fx.riposte;
+    const blade = bladeStrike(k);
+    const target = Math.abs(m.target);
+    const armor =
+      sweep ||
+      slam ||
+      k === fx.parry ||
+      (blade && (target === 6 || target === 8 || target === 4));
     const count = reduced
       ? 0
       : m.target === -6
         ? 12
         : heavy || rout || counter
-          ? 8
-          : 5;
+          ? Math.round(6 + 4 * weight)
+          : armor
+            ? 7
+            : 5;
     c.save();
     c.translate(x, y);
     const kick = heavy || rout;
     const axis =
-      k === fx.hit
-        ? -2.63
-        : k === fx.bolt
-          ? -1.39
-          : k === fx.dash
-            ? -0.13
-            : k === fx.tide || k === fx.parry
-              ? -0.91
-              : -0.34 + 0.38 * sin(m.id * 19.7);
+      sweep || blade
+        ? strikeAngle(k, sweep)
+        : slam
+          ? -2.78
+          : k === fx.hit
+            ? -2.63
+            : k === fx.bolt
+              ? -1.39
+              : k === fx.tide || k === fx.parry
+                ? -0.91
+                : -0.34 + 0.38 * sin(m.id * 19.7);
     if (f < 0.44) {
       const flash = 1 - f / 0.44;
-      c.globalAlpha = flash;
-      glow(0, 0, (kick ? 0.33 : 0.19) * (0.59 + flash * 0.41), color);
+      c.globalAlpha *= flash * (reduced ? 0.44 : 0.88);
+      glow(0, 0, (kick ? 0.205 : 0.14) * (0.59 + flash * 0.41), color);
       const size = (kick ? 0.64 : 0.36) * (0.58 + 0.53 * ease(f * 8));
-      if (
-        blade ||
-        (k === fx.hit && (m.attack === move.slam || m.attack === move.wall))
-      ) {
-        star(0, 0, size * 0.41 * flash, "#fffad9", axis);
-        filament(
-          -0.14,
-          0.063,
-          size * 0.66,
-          -0.084,
-          0.043,
-          0.028 * flash,
-          "#fff7d2",
-        );
+      if (blade || armor) {
+        star(0, 0, size * 0.24 * flash, "#fffad9", axis);
+        c.save();
+        c.rotate(axis);
+        filament(-0.085, 0, size * 0.54, 0, 0.021, 0.016 * flash, "#fff7d2");
+        c.restore();
       } else brush(0, 0, axis, size * 0.74, 0.073 * flash, color);
-      if (!reduced && !blade && k !== fx.hit) {
+      if (!reduced && !armor && !blade && k !== fx.hit) {
         const r = size * (0.28 + 0.59 * ease(f * 3));
         crescent(0, 0, axis, r, 0.052 * flash, "#22112a");
         crescent(0, 0, axis, r + 0.012, 0.033 * flash, color);
@@ -677,25 +782,57 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const front = ease(f);
     const water = k === fx.tide;
     const electric = k === fx.bolt;
-    c.globalAlpha = 1 - f * f;
+    const hot =
+      k === fx.hit && !m.damage
+        ? jade
+        : k === fx.parry
+          ? aqua
+          : sweep
+            ? "#ff5236"
+            : "#ffac32";
+    c.globalAlpha = (1 - f * f) * (slam ? 0.72 : 1);
     for (let i = 0; i < count; i++) {
       const bias = sin(i * (counter ? 2.4 : 18.43) + m.id * 2.54);
-      const angle =
-        axis + bias * (counter ? 0.41 : electric ? 1.46 : i % 3 ? 0.67 : 2.72);
-      const distance =
+      const spread =
+        armor || counter || blade ? 0.4 : electric ? 1.46 : i % 3 ? 0.67 : 2.72;
+      const rebound = armor && i % 4 === 3;
+      const angle = axis + (rebound ? PI : 0) + bias * spread;
+      const travel =
         (0.77 + 0.3 * cos(i * 6.61 + m.id)) *
-        (kick || counter ? 1 : 0.59) *
-        front;
+        (kick || counter ? 0.78 + 0.28 * weight : 0.59) *
+        (rebound ? 0.47 : 1);
+      const distance = travel * front;
       const dx = cos(angle),
         dy = sin(angle);
       const px = distance * dx,
         py = distance * dy - 0.39 * f + 0.72 * f * f;
-      const trail =
+      const width = (i % 3 ? 0.009 : 0.016) * (1 - f);
+      if (armor) {
+        // Sample the same trajectory a fraction earlier. The hot streak
+        // bends downward as drag slows the spark and gravity takes over.
+        const past = max(0, f - 0.085 - 0.045 * cos(i * 7));
+        const tail = travel * ease(past);
+        const tx = tail * dx;
+        const ty = tail * dy - 0.39 * past + 0.72 * past * past;
+        filament(tx, ty, px, py, 0, width * 1.85, hot);
+        filament(
+          mix(px, tx, 0.64),
+          mix(py, ty, 0.64),
+          px,
+          py,
+          0,
+          width,
+          "#fffde6",
+        );
+        continue;
+      }
+      const trail = min(
+        distance * 0.87,
         (1 - f) *
-        (0.54 + 0.43 * sin(i * 11 + m.id)) *
-        (kick || counter ? 0.31 : 0.155);
-      const width = (i % 3 ? 0.015 : 0.025) * (1 - f);
-      if (water || (k === fx.parry && i % 2)) {
+          (0.54 + 0.43 * sin(i * 11 + m.id)) *
+          (kick || counter ? 0.31 : 0.155),
+      );
+      if (water) {
         c.fillStyle = i % 2 ? "#dcffff" : "#1dbddd";
         c.beginPath();
         c.moveTo(px + dx * 0.049, py + dy * 0.049);

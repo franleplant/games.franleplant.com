@@ -1,21 +1,25 @@
 # Fusefall
 
-[Play](https://games.franleplant.com/fusefall/) · [Jugar en español](https://games.franleplant.com/fusefall/?lang=es)
+[Play](https://games.franleplant.com/fusefall/) · [Watch the English tutorial](https://games.franleplant.com/fusefall/?watch=1) · [Jugar en español](https://games.franleplant.com/fusefall/?lang=es)
 
 Win two rounds in a four-spirit free-for-all. Pick a spirit and a bot difficulty for a solo match. Each of the twelve combinations gives you a crown to collect. The four spirits have identical abilities. Crowns, records, settings and win streaks stay in this browser. A reload ends your current run.
 
 ## Playing
 
-| Action | Keyboard | Touch and mouse |
-| --- | --- | --- |
-| Move | Arrows or WASD | Hold and drag, or steer with the on-screen stick |
-| Plant | Space or E | Bomb or right-click |
-| Dash | Shift or Q | Dash |
-| Match menu | P or Escape | Pause icon |
+| Action | Keyboard | Touch and mouse | Standard gamepad |
+| --- | --- | --- | --- |
+| Move | Arrows or WASD | Hold and drag, or steer with the on-screen stick | Left stick or D-pad |
+| Plant | Space or E | Bomb or right-click | A |
+| Dash | Shift or Q | Dash | B or X |
+| Match menu | P or Escape | Pause icon | Start |
 
 M toggles sound and F toggles fullscreen where supported. Solo matches pause when hidden. Online play keeps going.
 
-Move two spaces from your corner, plant by the first crate and run back around the corner. Each 2.4-second fuse ends in a cross of fire that sets off other bombs. Crates stop the blast and can drop charms. A flame increases range, a bomb adds capacity, a bolt speeds you up and a shield absorbs one hit. A dash covers two tiles with a three-second cooldown. Dash before the blast, since you are vulnerable during it. At 65 seconds the outer ring falls, then another every four seconds. Red crosses warn you to move. A simultaneous wipe awards no point.
+Use the stick or D-pad in menus, A to select and B to go back. Gamepad labels follow the Xbox layout. Press a button to connect a controller and let the stick return to center. You can tap your next direction during a dash to turn as soon as it ends.
+
+English is the default for new visits and shared invites. For Spanish, select **ES** on the title screen. To see the game in action, choose **How to play** and **Watch tutorial**. The [66-second video](how-to-play.mp4) has [English captions](how-to-play.vtt). It shows a scripted opening against bots in slow motion and the end of a separate bot match. Both sequences use the game engine and renderer. The voice is synthesized with Kokoro and the soundtrack comes from the game.
+
+Move two spaces from your corner, plant by the first crate and run back around the corner. Each 2.4-second fuse ends in a cross of fire that sets off other bombs. Arrows mark the blast path. Red and gold arrows mean a blast is due within 0.8 seconds, including chain reactions. Crates stop the blast and can drop charms. A flame increases range, a bomb adds capacity, a bolt speeds you up and a shield absorbs one hit. A dash covers two tiles with a three-second cooldown. Dash before the blast, since you are vulnerable during it. At 65 seconds the outer ring falls, then another every four seconds. Red crosses warn you to move. A simultaneous wipe awards no point.
 
 For a private match, choose **Play online** and **Create room**. Share the invite link or six-character code. When all connected players choose **Ready**, bots fill open seats. At least two people are needed. The winner gets a point and everyone returns for the next round. After a match, everyone still in the room can vote to play again. Anyone with the code can join before the first countdown. Leaving mid-match gives your seat to a bot.
 

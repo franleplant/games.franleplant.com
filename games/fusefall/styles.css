@@ -75,6 +75,7 @@ button:disabled {
   cursor: default;
   opacity: 0.58;
 }
+.pad-focus:focus,
 button:focus-visible,
 a:focus-visible,
 input:focus-visible {
@@ -342,6 +343,34 @@ dialog {
 dialog[open] {
   animation: open 0.22s ease-out;
 }
+dialog:has(video) {
+  --controls-height: 165px;
+  width: min(
+    1010px,
+    96vw,
+    calc((100dvh - var(--top) - var(--bottom) - var(--controls-height)) * 16 / 9 + 36px)
+  );
+  min-width: min(94vw, 330px);
+  padding: 16px 16px 0;
+}
+dialog video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  background: var(--ink);
+  touch-action: auto;
+}
+.film-actions {
+  display: flex;
+  gap: 14px;
+  margin: auto;
+  max-width: 440px;
+}
+.film-actions button {
+  flex: 1;
+  min-width: 0;
+}
 dialog::backdrop {
   background: #021424a1;
   backdrop-filter: blur(6px);
@@ -512,7 +541,7 @@ small {
   align-items: center;
   font-size: 15px;
 }
-.key {
+.row .key {
   background: #e3f8e9;
   color: #102a39;
   border-radius: 5px;
@@ -1074,6 +1103,9 @@ input {
   }
 }
 @media (max-height: 530px) and (orientation: landscape) {
+  dialog:has(video) {
+    --controls-height: 120px;
+  }
   dialog {
     padding: 15px 30px 18px;
     font-size: 15px;

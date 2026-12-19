@@ -1,8 +1,9 @@
+import { blastForecast } from "./blast.ts";
 import * as T from "three";
 import { W, H, ROCK, CRATE, VOID, RIGHT, LEFT, UP, type Frame } from "./types.ts";
 import { FIRE_TICKS, FUSE_TICKS, WARNING_TICKS } from "./engine.ts";
-import { Batch, seed, stone, tau } from "./world-mesh.ts";
-import { bomb, charm, crate, floor, haze, pillar, weathered, flame } from "./world-props.ts";
+import { Batch, stone, tau } from "./world-mesh.ts";
+import { blastMark, bomb, charm, crate, floor, haze, pillar, weathered, flame } from "./world-props.ts";
 import { garden } from "./world-garden.ts";
 import { victory } from "./world-victory.ts";
 import { createSpirit, type SpiritPose } from "./spirits.ts";
@@ -13,7 +14,6 @@ const count = W * H,
   basic = new T.MeshBasicMaterial();
 const flat = new T.PlaneGeometry().rotateX(-tau / 4);
 const plane = new T.PlaneGeometry().rotateX(-tau / 6);
-const rand = seed(32018);
 const inlay = Array.from({ length: count }, (_, i) => {
   const x = i % W,
     z = Math.floor(i / W);
@@ -27,6 +27,7 @@ type Burst = {
   time: number;
   kind: "wood" | "pickup" | "fall" | "ko" | "smoke" | "boom";
   color: number;
+  icon?: number;
 };
 
 export class View {
@@ -66,6 +67,8 @@ export class View {
     new T.MeshBasicMaterial({ transparent: true, opacity: 0.65, depthWrite: false }),
     160,
   );
+  private reach = new Batch(this.scene, flat, blastMark(false), count);
+  private urgent = new Batch(this.scene, flat, blastMark(true), count);
   private rim = new Batch(this.scene, new T.RingGeometry(0.42, 0.48, 48).rotateX(-tau / 4), basic, 64);
   private glow = new Batch(this.scene, plane, haze(), count * 3);
   private flames = new Batch(this.scene, ...flame(), count * 7);
@@ -219,14 +222,15 @@ export class View {
       return;
     }
     if (prev.tick === frame.tick) return;
-    const add = (x: number, z: number, kind: Burst["kind"], color = 0xffffff) =>
-      this.bursts.push({ x, z, time: this.time, kind, color });
+    const add = (x: number, z: number, kind: Burst["kind"], color = 0xffffff, icon?: number) =>
+      this.bursts.push({ x, z, time: this.time, kind, color, icon });
     for (let i = 0; i < count; i++) {
       const x = i % W,
         z = Math.floor(i / W);
       if (frame.tiles[i] === VOID && prev.tiles[i] !== VOID) add(x, z, "fall", i % 2 ? 0xade1b6 : 0xf3edbf);
       else if (prev.tiles[i] === CRATE && frame.tiles[i] !== CRATE) add(x, z, "wood");
-      else if (prev.items[i] && !frame.items[i]) add(x, z, "pickup", sparkColors[prev.items[i] - 1]);
+      else if (prev.items[i] && !frame.items[i])
+        add(x, z, "pickup", sparkColors[prev.items[i] - 1], prev.items[i] - 1);
       if (prev.fire[i] && !frame.fire[i]) add(x, z, "smoke");
     }
     for (const b of frame.bombs) {
@@ -248,6 +252,7 @@ export class View {
 
   private board(f: Frame) {
     const t = this.time;
+    const { eta, direction } = blastForecast(f);
     for (let i = 0; i < count; i++) {
       const x = i % W,
         z = Math.floor(i / W),
@@ -277,6 +282,23 @@ export class View {
         this.contact.put(x, 0.004, z + 0.03, 2, 1, 2, 0x132b36);
       }
       if (this.celebrationTime > 0.6) continue;
+      if (direction[i] && !f.fire[i]) {
+        const step = direction[i];
+        const yaw = step === W ? 0 : step === -W ? tau / 2 : (Math.sign(step) * tau) / 4;
+        const hot = eta[i] <= 24;
+        const beat = this.reduced ? 0 : Math.cos((eta[i] * tau) / 10);
+        const width = hot ? 0.91 + beat * 0.07 : 0.62;
+        (hot ? this.urgent : this.reach).put(
+          x,
+          kind === CRATE ? 0.7 : 0.015,
+          z,
+          width,
+          1,
+          0.95,
+          0xffffff,
+          yaw,
+        );
+      }
       if (f.fire[i]) this.fire(f, i, x, z);
       else if (f.items[i]) {
         const index = f.items[i] - 1;
@@ -302,8 +324,15 @@ export class View {
     for (const b of f.bombs) {
       const x = b.cell % W,
         z = Math.floor(b.cell / W);
-      const r = 1 - b.fuse / FUSE_TICKS;
-      const pulse = 0.5 + 0.5 * Math.sin(t * (r > 0.72 ? 31 : 14));
+      const fuse = eta[b.cell] || b.fuse;
+      const r = 1 - fuse / FUSE_TICKS;
+      const hot = fuse <= 24 && !!eta[b.cell];
+      const age = FUSE_TICKS - b.fuse;
+      if (age < 9 && !this.reduced) {
+        const radius = 1 + 0.67 * Math.sin(((age / 9) * tau) / 4);
+        this.rim.put(x, 0.031, z, radius, 1, radius, colors[b.owner]);
+      }
+      const pulse = 0.5 + 0.5 * Math.cos((fuse * tau) / (hot ? 10 : 20));
       // Project a covered bomb toward the camera so its silhouette and fuse
       // stay visible at the spirit's feet. The clock stays on the actual cell.
       let cover = 0;
@@ -317,8 +346,8 @@ export class View {
       this.shade.put(x, 0.018, z, 1.19, 1, 1, 0x312132);
       (cover ? this.heldBombs : this.bombs).put(bx, by, bz, s, s, s);
       const radius = 1 + 0.14 * cover;
-      this.rim.put(x, 0.024, z, 0.92 * radius, 1, 0.92 * radius, r > 0.72 ? 0xff391a : 0x412938);
-      const remaining = Math.ceil((24 * b.fuse) / FUSE_TICKS);
+      this.rim.put(x, 0.024, z, 0.92 * radius, 1, 0.92 * radius, hot ? 0xff391a : 0x412938);
+      const remaining = Math.ceil((24 * fuse) / FUSE_TICKS);
       for (let j = 0; j < remaining; j++)
         this.fuses.put(
           x,
@@ -327,35 +356,12 @@ export class View {
           radius,
           1,
           radius,
-          r > 0.72 ? 0xffdf41 : colors[b.owner],
+          hot ? 0xffdf41 : colors[b.owner],
           tau * (0.625 + j / 24),
         );
-      if (r > 0.68) {
+      if (hot) {
         const size = s * (0.6 + pulse * 0.36);
         this.glow.put(bx, by + 0.5 * s, bz + 0.22 * s, size, size, size, 0xff2715);
-        for (const d of [1, -1, W, -W])
-          for (let j = 1; j <= b.range; j++) {
-            const k = b.cell + d * j;
-            if (
-              k < 0 ||
-              k >= count ||
-              (Math.abs(d) === 1 && Math.floor(k / W) !== z) ||
-              f.tiles[k] === ROCK ||
-              f.tiles[k] === VOID
-            )
-              break;
-            if (f.tiles[k] === CRATE) break;
-            this.danger.put(
-              k % W,
-              0.019,
-              Math.floor(k / W),
-              0.13 + 0.11 * pulse,
-              1,
-              0.76,
-              0xff5429,
-              Math.abs(d) === 1 ? tau / 4 : 0,
-            );
-          }
       }
       const fx = bx + s * 0.365,
         fy = by + s,
@@ -479,32 +485,35 @@ export class View {
         this.shields.put(p.x, 0.493, p.z);
         this.bubbleEdge.put(p.x, 0.493, p.z, 1, 1, 1, p.shield ? 0xa3fcff : colors[i]);
       }
-      if (p.dashing) {
-        for (let j = 0; j < 8; j++) {
-          const a = rand();
-          this.sparks.put(
-            p.x - Math.sin(yaw) * a + (rand() - 0.5) * 0.63,
-            0.23 + rand() * 0.32,
-            p.z - Math.cos(yaw) * a + (rand() - 0.5) * 0.54,
-            0.043,
-            0.043,
-            0.48,
-            colors[i],
-            yaw,
-          );
+      if (p.dashing && !this.reduced) {
+        const dx = Math.sin(yaw),
+          dz = Math.cos(yaw);
+        for (let j = -2; j <= 2; j++) {
+          const l = 0.72 + 0.14 * Math.cos(j * 3 + t * 26);
+          const side = j * 0.156;
+          const x = p.x - dx * l + dz * side,
+            z = p.z - dz * l - dx * side;
+          this.sparks.put(x, 0.31, z, 0.074, 0.061, l, colors[i], yaw);
+          this.sparks.put(x, 0.35, z, 0.031, 0.029, l * 0.84, 0xfffce0, yaw);
         }
       }
     });
   }
 
   private effects() {
-    this.bursts = this.bursts.filter(({ x, z, kind, color, time }) => {
+    this.bursts = this.bursts.filter(({ x, z, kind, color, icon, time }) => {
       const u = (this.time - time) / (kind === "fall" ? 0.84 : kind === "smoke" ? 0.34 : 0.62),
         k = 1 - u;
       if (u >= 1) return false;
       if (kind === "fall") {
         this.tiles.put(x, -u * u * 12, z, k, 1, k, color, 0, u * 2, u * 0.33);
         return true;
+      }
+      if (icon !== undefined && !this.reduced) {
+        const size = Math.min(1, k * 3) * 0.64;
+        const y = 1.05 + 1.1 * (1 - k * k);
+        this.badges[icon].put(x, y, z - 0.25, size, size, size);
+        this.glow.put(x, y, z - 0.32, size * 2.2, size * 2.2, 1, color);
       }
       if (kind === "boom") {
         this.rim.put(x, 0.23, z, 4 * u, 1, 4 * u, 0xffdf73);

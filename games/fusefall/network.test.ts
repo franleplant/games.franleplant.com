@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { InputBuffer } from "./controls.ts";
 import { Engine } from "./engine.ts";
 import { advance, Controls, newScore, tally } from "./match.ts";
 import { Prediction } from "./network.ts";
@@ -34,6 +35,35 @@ test("turns after a dash apply next packet, one-shot buttons do not repeat", () 
   assert.deepEqual([...controls.packet(66, 0, false)], [0, 0, 0, 0, UP | DASH | BOMB, 0, 0, 0, 0]);
   assert.equal(controls.packet(133, 0, false)[4], RIGHT);
   assert.equal(controls.packet(1251, 0, false)[4], 0);
+});
+
+test("a turn tapped before the dash acknowledgment survives until movement unlocks", () => {
+  for (const releaseAt of [0, 2, Infinity]) {
+    const input = new InputBuffer(),
+      prediction = new Prediction(module),
+      controls = new Controls(),
+      game = arena();
+    let frame = game.read();
+    input.move("pad", RIGHT);
+    input.press(DASH);
+    input.move("pad", DOWN);
+    // Four render samples for each 15 Hz update from the room.
+    for (let i = 0; i < 24; i++) {
+      const now = (i * 1000) / 60;
+      if (i === releaseAt) input.move("pad", 0);
+      const keys = input.read(prediction.turnLocked(frame.players[0], now));
+      const update = prediction.change(keys, now);
+      if (update) controls.receive(0, update.buffer, now);
+      if (i % 4 !== 3) continue;
+      const before = frame.players[0].z;
+      frame = prediction.commit(game, 0, controls.packet(now, 0, false), now);
+      const player = frame.players[0];
+      if (frame.tick >= 6) assert.equal(player.x, 2);
+      if (frame.tick <= 6) assert.equal(player.z, 0);
+      else if (frame.tick === 8 || i < releaseAt) assert.ok(player.z > before);
+      else assert.equal(player.z, before);
+    }
+  }
 });
 
 test("bad lengths, conflicting directions and unknown buttons cannot replace or refresh an input", () => {

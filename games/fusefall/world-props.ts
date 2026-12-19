@@ -255,3 +255,23 @@ export function flame() {
   g.setAttribute("color", new T.Float32BufferAttribute(ink, 3));
   return [g, new T.MeshBasicMaterial({ vertexColors: true })] as const;
 }
+
+// A narrow chevron while a fuse is long, a full ember trail at the final beat.
+export function blastMark(urgent: boolean) {
+  const map = paint(128, (c) => {
+    const g = c.createLinearGradient(0, 0, 128, 0);
+    g.addColorStop(0, "#ff500000");
+    g.addColorStop(0.5, urgent ? "#ff2300db" : "#ff751068");
+    g.addColorStop(1, "#ff500000");
+    c.fillStyle = g;
+    c.fillRect(0, 0, 128, 128);
+    const arrow = new Path2D("M28 40 L64 61 L100 40 L100 63 L64 87 L28 63 Z");
+    c.lineJoin = "round";
+    c.lineWidth = 9;
+    c.strokeStyle = urgent ? "#ac1a0b" : "#923d1c";
+    c.stroke(arrow);
+    c.fillStyle = urgent ? "#ffef72" : "#ffb72b";
+    c.fill(arrow);
+  });
+  return new T.MeshBasicMaterial({ map, transparent: true, opacity: urgent ? 1 : 0.72, depthWrite: false });
+}

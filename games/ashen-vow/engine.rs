@@ -28,6 +28,8 @@ const ECLIPSE: i32 = 21;
 const CROSSFIRE: i32 = 22;
 const RITUAL: i32 = 23;
 const COOLDOWNS: [i32; 4] = [150, 240, 270, 390];
+const FOX_WINDOW: i32 = 75;
+const FOX_CAST: usize = 7;
 const IMP: i32 = 1;
 const WOLF: i32 = 2;
 const BAT: i32 = 3;
@@ -107,6 +109,8 @@ enum Effect {
     Storm,
     Shatter,
     Star,
+    Fox,
+    Fang,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -148,6 +152,12 @@ struct Run {
     fury: i32,
     frost: i32,
     storm: i32,
+    fox_slot: i32,
+    fox_ticks: i32,
+    fox_combo: i32,
+    fox_form: i32,
+    fox_age: i32,
+    fox_tails: i32,
     foes: [Foe; PACK],
     count: i32,
     events: [Spark; 128],
@@ -170,6 +180,10 @@ struct Run {
     twist_rng: u32,
     borrowed: i32,
     last_skill: usize,
+    fox_hits: [i32; PACK],
+    fox_power: i32,
+    bloom_reward: bool,
+    trial: bool,
 }
 
 impl Run {
@@ -201,6 +215,16 @@ impl Run {
             fury: 0,
             frost: 0,
             storm: 0,
+            fox_slot: -1,
+            fox_ticks: 0,
+            fox_combo: 0,
+            fox_form: -1,
+            fox_age: 0,
+            fox_tails: 0,
+            fox_hits: [0; PACK],
+            fox_power: 0,
+            bloom_reward: false,
+            trial: false,
             foes: [Foe::default(); PACK],
             count: 0,
             events: [Spark::default(); 128],
@@ -530,6 +554,7 @@ impl Run {
         if lead.attack == BARRAGE && self.shield > 0 {
             self.emit(Effect::Hit, lead, 0);
             self.rout(lead, Effect::Reflect);
+            self.reflection();
             return;
         }
         if lead.attack == HOWL && self.dash > 0 {
@@ -598,6 +623,11 @@ impl Run {
         self.distance += speed;
         self.travel = (self.travel + speed).min(GATE);
         if self.ko > 0 {
+            // Hold the arena for the victory flourish. A trial never
+            // advances to another road or grants a gate heal.
+            if self.trial {
+                return;
+            }
             self.ko -= 1;
             if self.ko == 0 {
                 self.stage += 1;
@@ -976,7 +1006,8 @@ impl Run {
         if e.hp <= 0 {
             return;
         }
-        if e.tell > 0 && e.soaked == 0 && e.leader == 0 {
+        let pierce = matches!(source, Effect::Fang) && self.fox_tails == 9;
+        if !pierce && e.tell > 0 && e.soaked == 0 && e.leader == 0 {
             if e.kind == KNIGHT {
                 damage /= 4;
             } else if iron {
@@ -1020,7 +1051,9 @@ impl Run {
         let mut foe = *e;
         if foe.hp <= 0 {
             self.kills += 1;
-            self.xp += [0, 1, 1, 1, 3, 2, 10, 2, 2, 2][foe.kind as usize];
+            if !self.trial {
+                self.xp += [0, 1, 1, 1, 3, 2, 10, 2, 2, 2][foe.kind as usize];
+            }
             self.charge(if self.rule(BLOOD) { 4 } else { 2 });
             if self.rule(REVENANTS) && self.kills % 6 == 0 && self.travel < GATE - 705 {
                 self.add(WOLF, 700);
@@ -1102,6 +1135,132 @@ impl Run {
 
     fn recharge(&mut self, slot: usize, n: i32) {
         self.cooldown[slot] = (self.cooldown[slot] - n).max(0);
+        self.trim_window();
+    }
+
+    fn trim_window(&mut self) {
+        // A refunded skill always regains its ordinary action at zero.
+        // Losing a window to an instant refund preserves the streak.
+        if self.fox_slot >= 0 {
+            self.fox_ticks = self.fox_ticks.min(self.cooldown[self.fox_slot as usize]);
+            if self.fox_ticks == 0 {
+                self.fox_slot = -1;
+            }
+        }
+    }
+
+    fn offer_fox(&mut self, slot: usize) {
+        // Don't move a lit button underneath the player's finger, and
+        // award at most one follow-up for a volley of simultaneous hits.
+        if self.fox_slot < 0 && self.fox_form < 0 && self.cooldown[slot] >= 20 {
+            self.fox_slot = slot as i32;
+            self.fox_ticks = FOX_WINDOW.min(self.cooldown[slot]);
+        }
+    }
+
+    fn reflection(&mut self) {
+        if self.bloom_reward {
+            self.bloom_reward = false;
+            self.offer_fox(3);
+        }
+    }
+
+    fn fox_input(&mut self, skill: usize, power: i32) {
+        if self.fox_ticks == 0 {
+            return;
+        }
+        if skill != FOX_CAST {
+            self.fox_ticks -= 1;
+            if self.fox_ticks == 0 {
+                self.fox_combo = 0;
+                self.fox_slot = -1;
+            }
+            return;
+        }
+        self.fox_form = self.fox_slot;
+        self.fox_slot = -1;
+        self.fox_ticks = 0;
+        self.fox_combo = (self.fox_combo + 1) % 3;
+        self.fox_tails = if self.fox_combo == 0 { 9 } else { 1 };
+        self.fox_hits.fill(0);
+        if self.fox_tails == 9 {
+            self.charge(5);
+        }
+        // All three builds can strengthen the fox. Keep a ceiling on the
+        // bonus so dozens of late perk ranks don't trivialize every pack.
+        let strength = 100
+            + 14 * self.ranks[EDGE].min(9)
+            + 20 * self.ranks[ELEMENTS].min(9)
+            + 10 * self.ranks[EMBER].min(9);
+        let bonus = match self.fox_form {
+            0 => {
+                let pack = self.foes.iter().filter(|e| e.hp > 0 && e.x <= 700).count();
+                150 + 25 * (pack as i32).min(5)
+            }
+            3 => {
+                self.shield = (self.shield + 12).min(60 + 30 * self.talent(3));
+                125
+            }
+            _ => 150,
+        };
+        self.fox_power =
+            power * strength * bonus / 10_000 * if self.fox_tails == 9 { 2 } else { 1 };
+        self.emit(
+            Effect::Fox,
+            Foe {
+                x: self.fox_tails,
+                ..Foe::default()
+            },
+            self.fox_form,
+        );
+    }
+
+    fn hunt(&mut self) {
+        if self.fox_form < 0 {
+            return;
+        }
+        self.fox_age += 1;
+        if self.fox_age > 17 {
+            // Deep in the hunt, Nine Tails draws a pursuer from beyond
+            // the lane. Leave the approach to each gate and the KO clear.
+            if self.fox_tails == 9
+                && self.stage >= 46
+                && self.ko == 0
+                && (self.boss || self.travel < GATE - 705)
+            {
+                self.add([KNIGHT, ARCHER, WOLF, WITCH][self.fox_form as usize], 715);
+                if self.stage >= 73 {
+                    self.add([WITCH, WOLF, ARCHER, KNIGHT][self.fox_form as usize], 929);
+                }
+            }
+            self.fox_form = -1;
+            self.fox_age = 0;
+            self.fox_tails = 0;
+            return;
+        }
+        // Resolve actual contacts on the moving front. A new enemy may
+        // reuse a defeated enemy's array slot during this same dash.
+        let edge = (self.fox_age - 4) * 700 / 13;
+        for i in 0..PACK {
+            let f = self.foes[i];
+            if f.hp <= 0 || f.x > edge || self.fox_hits[i] == f.id || (f.leader != 0 && f.tell == 0)
+            {
+                continue;
+            }
+            self.fox_hits[i] = f.id;
+            if self.fox_form == 1 {
+                if f.tell > 0
+                    && f.kind != LORD
+                    && f.leader == 0
+                    && (f.soaked > 0 || self.fox_tails == 9)
+                {
+                    self.expose(i, true);
+                }
+                self.foes[i].soaked = f.soaked.max(90);
+            }
+            let surge = self.fox_form == 2 && f.soaked > 0;
+            self.hit(i, Effect::Fang, self.fox_power * if surge { 2 } else { 1 });
+        }
     }
 
     // A guarded seal may be chipped down to one point. Don't burn a
@@ -1217,6 +1376,7 @@ impl Run {
                     / if self.rule(BLOOD) { 200 } else { 100 },
             );
             self.shield = 60 + 30 * self.talent(3);
+            self.bloom_reward = true;
             for i in 0..3 {
                 self.recharge(i, 60 * self.talent(11));
             }
@@ -1254,6 +1414,7 @@ impl Run {
                 match (lead.attack, skill) {
                     (CROSSFIRE, 2) if lead.tell <= 24 => {
                         self.rout(lead, Effect::Bolt);
+                        self.offer_fox(2);
                     }
                     (RITUAL, 0) if lead.soaked > 0 => {
                         self.reward_dodge(lead);
@@ -1268,9 +1429,11 @@ impl Run {
                         self.emit(Effect::Parry, lead, 0);
                         self.recharge(2, 60);
                         self.rout(lead, Effect::Tide);
+                        self.offer_fox(1);
                     }
                     (BARRAGE, 2) if lead.soaked > 0 => {
                         self.rout(lead, Effect::Bolt);
+                        self.offer_fox(2);
                     }
                     _ => {}
                 }
@@ -1299,6 +1462,7 @@ impl Run {
                         }
                         if f.tell > 0 {
                             self.charge(5);
+                            self.offer_fox(1);
                             self.emit(Effect::Parry, f, 0);
                             self.recharge(2, 60);
                             self.defend(i, 2);
@@ -1328,6 +1492,9 @@ impl Run {
                             fork = false;
                         }
                         let base = if primary && wet { 12 } else { 6 };
+                        if wet && f.leader == 0 {
+                            self.offer_fox(2);
+                        }
                         let boost = if wet { 30 * self.talent(9) } else { 0 };
                         self.hit(i, Effect::Bolt, power * base * (100 + boost) / 100);
                     }
@@ -1350,6 +1517,7 @@ impl Run {
                 },
             );
             self.heal(self.max_hp * 8 / 100);
+            self.offer_fox(0);
         }
     }
 
@@ -1458,6 +1626,7 @@ impl Run {
                 self.hit(i, Effect::Riposte, power * 3);
             } else if self.shield > 0 && f.shot >= 0 {
                 self.charge(5);
+                self.reflection();
                 self.hit(i, Effect::Reflect, power * 3);
             }
         }
@@ -1503,6 +1672,7 @@ impl Run {
             self.duration[i] = base * (100 - 8 * self.ranks[FOCUS]) / 100;
             self.cooldown[i] = self.cooldown[i].min(self.duration[i]);
         }
+        self.trim_window();
     }
     fn grant(&mut self, slot: usize) {
         if self.bank == 0 || self.hp <= 0 || slot >= 3 || self.choices[slot] < 0 {
@@ -1538,6 +1708,8 @@ impl Run {
         self.march();
         let power = 29 + 3 * (self.level.min(512) - 1);
         let spell = power * (100 + 40 * self.ranks[ELEMENTS]) / 100;
+        self.hunt();
+        self.fox_input(skill, power);
         self.cast(skill, spell);
         self.pulse(spell);
         self.sword(power);
@@ -1589,6 +1761,25 @@ thread_local! {
 pub extern "C" fn reset(seed: u32, talents: i32) -> *const i32 {
     GAME.with_borrow_mut(|g| {
         *g = Run::new(seed, talents);
+        &g.tick as *const i32
+    })
+}
+// A clean attempt with deterministic critical rolls, no road upgrades
+// and exactly 45 ticks of approach before the keeper enters the arena.
+#[no_mangle]
+pub extern "C" fn trial(keeper: i32) -> *const i32 {
+    GAME.with_borrow_mut(|g| {
+        let id = keeper.clamp(0, 8);
+        *g = Run::new(0xa51e_0001 + id as u32, 0);
+        g.trial = true;
+        g.foes.fill(Foe::default());
+        g.stage = id + 1;
+        g.boss_id = id;
+        g.level = 1 + id;
+        g.max_hp = 90 + id * 14;
+        g.hp = g.max_hp;
+        g.travel = GATE - 315;
+        g.charge = 100;
         &g.tick as *const i32
     })
 }

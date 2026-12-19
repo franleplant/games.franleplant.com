@@ -64,6 +64,9 @@
             <button id="openTree" class="skillLink" disabled>
               <svg><use href="#leaf" /></svg> Skill tree <b class="unspent"></b>
             </button>
+            <button class="skillLink" id="openTrials" disabled>
+              <svg><use href="#gate" /></svg>Gate Trials
+            </button>
             <button class="light" id="help" disabled>How to play</button>
           </div>
           <p id="record" hidden></p>
@@ -75,11 +78,19 @@
           <div class="track small"><i id="xp"></i></div>
           <div class="rank">
             <div class="portrait"></div>
+            <div id="rankPips" title="Fox Spirit chain">
+              <i></i><i></i><i></i>
+            </div>
             <div class="rankLabel">Lv <strong id="level"></strong></div>
           </div>
           <div class="counters">
-            <svg><use href="#swords" /></svg><b id="kills"></b
-            ><span id="meters"></span>
+            <svg><use href="#swords" /></svg>
+            <svg id="trialRank" role="img" viewBox="0 0 24 24">
+              <path d="M5 1h5l2 5 2-5h5l-4 8H9z" />
+              <circle cx="12" cy="15" r="7" />
+              <path d="M12 11l3 4-3 4-3-4z" fill="#2d1612" />
+            </svg>
+            <b id="kills"></b><span id="meters"></span>
           </div>
         </div>
         <div id="journey">
@@ -96,6 +107,14 @@
             <i id="clock"></i>
           </div>
           <span id="cue" aria-live="polite"></span>
+        </div>
+        <div id="herald" hidden aria-live="polite">
+          <i class="visor"></i>
+          <div class="legend">
+            <span id="ordinal"></span>
+            <strong id="keeper"></strong>
+            <span id="writ"></span>
+          </div>
         </div>
         <button class="brush" id="upgrade" hidden>
           <svg><use href="#up" /></svg><span id="upgradeLabel"></span>
@@ -121,27 +140,62 @@
           </svg>
         </button>
       </nav>
+      <dialog id="trials" aria-labelledby="trialsTitle">
+        <div class="trialHall">
+          <div class="trialHead">
+            <h2 id="trialsTitle">Gate Trials</h2>
+            <span id="wonTrials"></span>
+            <button id="trialClose" aria-label="Back to title">
+              <svg viewBox="0 0 24 24"><path d="M5 5l14 14M5 19L19 5" /></svg>
+            </button>
+          </div>
+          <div id="trialRoster" role="group" aria-label="Choose a keeper"></div>
+          <div id="trialDetails" aria-live="polite"></div>
+          <button id="challenge" class="brush">
+            Fight <svg><use href="#swords" /></svg>
+          </button>
+        </div>
+      </dialog>
       <dialog id="panel" aria-labelledby="heading">
         <div class="paper">
           <h2 id="heading"></h2>
-          <p id="sub"></p>
-          <div id="actions"></div>
-          <button id="guide" hidden>How to play</button>
-          <div id="training" hidden>
-            <div class="mastery">
-              <strong id="trainingRank"></strong>
-              <div><i id="trainingBar"></i></div>
-              <span id="trainingProgress"></span>
+          <div id="panelScroll" role="region" aria-labelledby="heading">
+            <div id="details">
+              <p id="sub"></p>
+              <div id="panelStats">
+                <div id="summary" hidden>
+                  <div class="chapterTitle">
+                    <span id="gateCount"></span><span id="upNext"></span>
+                  </div>
+                  <div id="roster"></div>
+                  <div id="totals"></div>
+                </div>
+                <div id="actions"></div>
+              </div>
+              <div id="options">
+                <div id="training" hidden>
+                  <div class="mastery">
+                    <strong id="trainingRank"></strong>
+                    <div><i id="trainingBar"></i></div>
+                    <span id="trainingProgress"></span>
+                  </div>
+                  <button id="panelTree" class="skillLink">
+                    <svg><use href="#leaf" /></svg> Skill tree
+                    <b class="unspent"></b>
+                  </button>
+                </div>
+                <button id="guide" hidden>How to play</button>
+                <label id="autoLabel"
+                  ><input type="checkbox" id="auto" />Auto-select
+                  upgrades</label
+                >
+              </div>
             </div>
-            <button id="panelTree" class="skillLink">
-              <svg><use href="#leaf" /></svg> Skill tree <b class="unspent"></b>
-            </button>
           </div>
-          <label id="autoLabel"
-            ><input type="checkbox" id="auto" />Auto-select upgrades</label
-          >
-          <button id="ok" class="brush"></button>
-          <button id="cancel"></button>
+          <div id="panelButtons">
+            <button id="ok" class="brush"></button>
+            <button id="cancel"></button>
+          </div>
         </div>
       </dialog>
     </main>

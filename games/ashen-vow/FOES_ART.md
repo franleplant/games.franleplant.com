@@ -1,5 +1,23 @@
 # Enemy animation art
 
+## Canvas keepers
+
+`keeper-cels.webp` stores the nine original 3D keepers in `bossNames` order.
+For each keeper the 14 poses are guard, two alternating steps, brace, thrust,
+lift, slam, invoke, release, exposed, leap, flinch, fracture and collapse.
+The Canvas path interpolates position and weight transfer with the live combat
+clock. A single scratch canvas holds the last contact flash.
+
+The bake uses the game's WebGL2 `modelStage` in Chromium with its normal
+14° camera, lights and rig poses. Capture the transparent character pass at
+1024 × 864 with a 320 px model unit and the foot pivot at (512, 580).
+Downsample to 144 px per unit, trim transparent bounds with a 2 px gutter and
+pack tallest first into 1912 px rows. Store each crop and its local pivot in
+`keeperCells`, keeping pose order independent of packing. Encode with
+`cwebp -m 6 -q 80 -alpha_q 85`. The original lord sheet remains here for reference.
+
+## Painted sprite sources
+
 The built-in image generator used `games/ashen-vow/horde.webp` as its character reference. Each transparent atlas was encoded with cwebp at quality 90 and alpha quality 93. The renderer clips the gutters, registers the hips and places each weapon tip relative to the swordsman at impact.
 
 ## games/ashen-vow/lord.webp

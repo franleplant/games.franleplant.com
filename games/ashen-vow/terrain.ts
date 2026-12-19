@@ -23,6 +23,9 @@ const atmospheres = [
   ["#ffe59b", "#10494850", "#658e83"],
   ["#ffa3a4", "#5015504d", "#c26381"],
   ["#5fffd7", "#053e726b", "#477ba6"],
+  ["#b6faff", "#359dc078", "#68acbc"],
+  ["#ffe6b6", "#36156d69", "#845494"],
+  ["#ff8f32", "#a52c135c", "#b94811"],
 ];
 
 function surface(w: number, h: number) {
@@ -74,7 +77,7 @@ function air(index: number, menu: boolean) {
   const c = surface(512, 384);
   const g = c.createLinearGradient(0, 0, 0, 384);
   g.addColorStop(0, menu ? "#62231400" : "#03091dc2");
-  g.addColorStop(0.48, menu ? "#24142800" : "#110e2b39");
+  g.addColorStop(0.48, menu || index >= 6 ? "#24142800" : "#110e2b39");
   g.addColorStop(0.77, menu ? "#13213a0d" : "#0a0b2669");
   g.addColorStop(1, menu ? "#0b132c5e" : "#03091cca");
   c.fillStyle = g;
@@ -106,7 +109,7 @@ function air(index: number, menu: boolean) {
     light.addColorStop(0.6, beam);
     light.addColorStop(1, beam + "00");
     c.fillStyle = light;
-    c.globalAlpha = a;
+    c.globalAlpha = index >= 6 ? 0.23 * a : a;
     c.fillRect(x - width, 0, width * 2, 384);
   }
   c.restore();
@@ -150,6 +153,7 @@ export async function terrain() {
       scroll = frame.scroll / body;
     const time = reduced ? 0 : frame.t;
     const taint = Math.min(1, stageIndex / 8);
+    const souls = index >= 6 ? fog : corruption;
     c.fillStyle = "#040a18";
     c.fillRect(0, -0.05, width, bottom + 0.06);
 
@@ -176,7 +180,7 @@ export async function terrain() {
       c.restore();
     }
 
-    const spacing = 2.74;
+    const spacing = index >= 6 ? 3.87 : 2.74;
     const offset = scroll * 0.87;
     const first = Math.floor(offset / spacing);
     function fixture(x: number, n: number, flip: boolean) {
@@ -212,7 +216,14 @@ export async function terrain() {
     } else {
       for (let i = first - 1; i <= first + ceil(width / spacing); i++) {
         const x = 0.68 + i * spacing - offset;
-        const kind = (i + stageIndex) % 4;
+        const kind =
+          index === 6
+            ? 2
+            : index === 7
+              ? i % 2
+              : index === 8
+                ? 0
+                : (i + stageIndex) % 4;
         fixture(x, kind, i % 2 === 1);
       }
     }
@@ -239,7 +250,7 @@ export async function terrain() {
     c.fillRect(0, -0.35, width, bottom + 0.36);
     if (!menu) {
       for (let i = first - 1; i <= first + ceil(width / spacing); i++) {
-        if ((i + stageIndex) % 4 >= 2) continue;
+        if (index === 6 || (index < 6 && (i + stageIndex) % 4 >= 2)) continue;
         const x = 0.68 + i * spacing - offset;
         glow(fire, x, -0.22, 0.55, 0.16, 0.35);
         glow(ember, x, 0.01, 0.15, 0.39, 0.19);
@@ -276,7 +287,7 @@ export async function terrain() {
       // A sickly underglow spreads beneath the roots in later circuits.
       if (taint > 0)
         glow(
-          corruption,
+          souls,
           x + 1.3,
           0.52,
           1.7,
@@ -302,9 +313,10 @@ export async function terrain() {
       const r = 0.009 + 0.005 * (i % 3);
       const a = sin(phase * Math.PI);
       const cursed = i % 5 < 3 * taint;
-      glow(cursed ? corruption : ember, x, y, r * 4, r * 4, 0.34 * a);
+      glow(cursed ? souls : ember, x, y, r * 4, r * 4, 0.34 * a);
       c.globalAlpha = a;
-      c.fillStyle = cursed ? "#ff556a" : i % 3 ? "#ff9835" : "#fff9bc";
+      c.fillStyle =
+        index >= 6 ? beam : cursed ? "#ff556a" : i % 3 ? "#ff9835" : "#fff9bc";
       c.fillRect(x, y, r, r * 1.9);
     }
     c.restore();

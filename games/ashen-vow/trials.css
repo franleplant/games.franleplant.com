@@ -1,0 +1,416 @@
+/* Gate Trials. The portrait plate is shared by the gallery and the herald. */
+#title .extras {
+  gap: clamp(9px, 3.6vw, 25px);
+}
+#title #help::before {
+  display: none;
+}
+#openTrials {
+  color: #ffdf9e;
+  position: relative;
+  padding: 0 12px;
+}
+#openTrials::before,
+#openTrials::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 17px;
+  transform: skew(-11deg);
+  background: #eabe7788;
+}
+#openTrials::after {
+  left: 100%;
+}
+@media (max-width: 540px), (max-height: 550px) and (orientation: landscape) {
+  #title .extras {
+    gap: clamp(7px, 2.5vw, 12px);
+  }
+  #title .extras button {
+    font-size: clamp(12px, 3.6vw, 15px);
+    gap: 4px;
+    letter-spacing: 0.01em;
+  }
+  #title .extras svg {
+    width: 1.2em;
+    height: 1.2em;
+  }
+  #title #openTrials {
+    padding: 0 9px;
+  }
+  #title .unspent {
+    min-width: 18px;
+    height: 18px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 365px), (max-width: 585px) and (orientation: landscape) {
+  #title #openTree svg {
+    display: none;
+  }
+}
+#hud.trial .rankLabel,
+#hud.trial .counters svg:first-child,
+#hud:not(.trial) #trialRank {
+  display: none;
+}
+#hud.trial .counters #trialRank {
+  width: 1.3em;
+  height: 1.3em;
+  color: #ffc14a;
+  fill: currentColor;
+  stroke-width: 1;
+  stroke: #512b16;
+}
+#hud.trial .counters #trialRank[data-grade="Silver"] {
+  color: #d1e2ff;
+}
+#hud.trial .counters #trialRank[data-grade="Bronze"] {
+  color: #e8824a;
+}
+#hud.trial #xp {
+  transition: none;
+}
+#hud.trial .counters {
+  font-size: calc(var(--type) + 1px);
+  font-variant-numeric: tabular-nums;
+  color: var(--gold);
+}
+#hud.trial #kills {
+  font-weight: 900;
+  color: #fff;
+}
+@media (max-width: 359px), (orientation: landscape) and (max-width: 640px) {
+  #hud.trial .counters {
+    gap: 2px;
+    padding-right: 0;
+  }
+  #hud.trial #meters {
+    padding-left: 4px;
+    margin-left: 2px;
+  }
+}
+#hud.trial #skills[inert] {
+  opacity: 0.45;
+}
+#hud.trial #skills {
+  transition: opacity 0.2s;
+}
+
+#trials {
+  width: min(94vw, 450px);
+  background:
+    radial-gradient(ellipse at top, #67291c55, transparent 63%),
+    linear-gradient(120deg, #261d20, #110e14 41%, #141217);
+  border: 1px solid #c68e49;
+}
+.trialHall {
+  display: grid;
+  padding: 14px 17px 19px;
+  gap: clamp(10px, 1.8vh, 22px);
+  text-align: center;
+  box-shadow:
+    inset 0 0 0 3px #10090d,
+    inset 0 0 0 4px #ba80465e,
+    inset 0 -8px 34px #060305cc;
+  grid-template-areas: "trialHead" "trialRoster" "trialDetails" "fight";
+  align-items: center;
+}
+.trialHead {
+  grid-area: trialHead;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  position: relative;
+}
+#trialsTitle {
+  font-size: clamp(22px, 6.6vw, 32px);
+  line-height: 1;
+  color: #ffdfa2;
+  letter-spacing: -0.03em;
+  text-shadow: 0 2px 4px #060404;
+}
+#wonTrials {
+  color: #fbdfab;
+  font-weight: 900;
+  padding: 3px 8px;
+  border-left: 1px solid var(--brass);
+  white-space: nowrap;
+}
+#trialClose {
+  margin-left: auto;
+  color: #ffdaa8;
+  width: 44px;
+  min-height: 44px;
+  background: radial-gradient(closest-side, #ad886c33, transparent);
+}
+#trialRoster {
+  grid-area: trialRoster;
+  display: grid;
+  gap: clamp(6px, 1.2vh, 12px);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+}
+#trialRoster button {
+  position: relative;
+  display: grid;
+  align-items: end;
+  justify-items: center;
+  height: clamp(66px, min(27vw, 16vh), 128px);
+  border: 1px solid #715442;
+  border-radius: 3px;
+  background: #231f23;
+  color: #fff0d0;
+  text-shadow: 0 1px 2px #000;
+  text-transform: none;
+  font:
+    900 clamp(12px, 3.2vw, 15px) / 1.1 Barlow,
+    sans-serif;
+  letter-spacing: 0;
+}
+#trialRoster button::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: linear-gradient(
+    transparent 50%,
+    #100c0f77 68%,
+    #10090cea 87%,
+    #10090c
+  );
+  box-shadow: inset 0 0 0 2px #160c08a3;
+}
+.trialIcon {
+  display: block;
+  background: var(--keepers) var(--face) / 300%;
+}
+#trialRoster .trialIcon {
+  position: absolute;
+  inset: 0;
+  /* Keep a true square crop for all cells, even on very short screens. */
+  height: auto;
+  width: auto;
+  overflow: hidden;
+  background: none;
+}
+#trialRoster .trialIcon::before {
+  content: "";
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  position: absolute;
+  top: 41%;
+  left: 0;
+  transform: translateY(-42%);
+  background: var(--keepers) var(--face) / 300%;
+  filter: brightness(0.85);
+}
+#trialRoster [aria-pressed="true"] {
+  border-color: #fff3b3;
+  box-shadow:
+    0 0 0 2px #c97321,
+    0 0 17px #ffaf4180;
+  color: #ffe099;
+}
+#trialRoster [aria-pressed="true"] .trialIcon::before {
+  filter: brightness(1.22);
+}
+#trialRoster button[aria-pressed="true"]::after {
+  box-shadow: inset 0 0 12px #ffba3f85;
+  background: linear-gradient(
+    transparent 50%,
+    #3c120666 67%,
+    #401606e3 86%,
+    #290910
+  );
+}
+.trialName {
+  z-index: 1;
+  padding: 0 1px 7px;
+  white-space: nowrap;
+}
+#trialRoster button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.trialMedal {
+  display: inline-grid;
+  place-items: center;
+  color: #ffc14a;
+  filter: drop-shadow(0 1px 2px #000);
+}
+.trialMedal.m2 {
+  color: #d1e2ff;
+}
+.trialMedal.m1 {
+  color: #e8824a;
+}
+.trialMedal svg {
+  fill: currentColor;
+  stroke: #512b16;
+  stroke-width: 1.2;
+}
+#trialRoster .trialMedal {
+  position: absolute;
+  left: 3px;
+  top: 0;
+  z-index: 2;
+  font-size: 20px;
+  border-radius: 0 0 10px 10px;
+  padding: 2px 0;
+  background: linear-gradient(#110d12f0, #110d129e);
+}
+#trialDetails {
+  grid-area: trialDetails;
+  display: grid;
+  gap: 7px;
+  justify-items: center;
+}
+#trialDetails h3 {
+  color: var(--gold);
+  font: bold clamp(21px, 3.6vh, 32px) / 1.1 var(--display);
+  margin: 0;
+}
+.trialTip {
+  line-height: 1.25;
+  text-wrap: balance;
+  font-size: clamp(14px, 2.1vh, 17px);
+}
+#trialDetails .trialTip {
+  min-height: 2.5em;
+}
+.trialGoal {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #ffd570;
+  font-weight: 900;
+}
+.trialBest {
+  color: #edc89a;
+  font-size: 14px;
+}
+#challenge {
+  grid-area: fight;
+  justify-self: center;
+  height: clamp(48px, 7.5vh, 64px);
+  width: min(100%, 224px);
+}
+.trialResult {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 14px;
+  justify-content: center;
+  padding: 12px 6px;
+  border-block: 1px solid #c4925270;
+  background: linear-gradient(90deg, transparent, #60351f4a, transparent);
+}
+.trialResult .trialIcon {
+  height: 72px;
+  aspect-ratio: 1;
+  border: 2px solid #a87d4a;
+  box-shadow:
+    0 0 0 2px #0b0910,
+    0 0 0 3px #86502d;
+  border-radius: 50%;
+}
+.trialResult strong {
+  font: bold 20px var(--display);
+  color: var(--gold);
+}
+.trialResult p {
+  font-size: 15px;
+}
+.trialResult .trialMedal {
+  font-size: 31px;
+}
+@media (max-height: 700px) {
+  .trialHall {
+    padding: 5px 13px 12px;
+    gap: 9px;
+  }
+  #trialDetails {
+    gap: 4px;
+  }
+  .trialGoal {
+    font-size: 15px;
+  }
+}
+@media (min-width: 700px), (orientation: landscape) {
+  #trials {
+    width: min(94vw, 825px);
+  }
+  .trialHall {
+    padding: 16px 23px 26px;
+    grid-template-areas: "trialHead trialHead" "trialRoster trialDetails" "trialRoster fight";
+    grid-template-columns: 1.2fr 1fr;
+    grid-template-rows: auto 1fr auto;
+    gap: 18px 24px;
+  }
+  .trialHead {
+    border-bottom: 1px solid #bd7d457d;
+    padding-bottom: 10px;
+  }
+  #trialRoster button {
+    height: min(13.2vw, 21vh, 128px);
+    font-size: clamp(12px, 1.6vw, 16px);
+  }
+  .trialIllustration {
+    width: min(16vh, 10vw);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    margin-bottom: 7px;
+    background: var(--keepers) var(--face) / 300%;
+    box-shadow:
+      0 0 0 1px #ecd2a6,
+      0 0 0 4px #421d10,
+      0 0 0 5px #b0793b,
+      0 2px 30px #bc70236b;
+  }
+  #trialDetails {
+    gap: 11px;
+  }
+  #trialDetails h3 {
+    font-size: clamp(20px, 3vw, 32px);
+  }
+}
+@media (orientation: landscape) and (max-height: 550px) {
+  .trialHall {
+    gap: 6px 16px;
+    padding: 5px 14px 13px;
+  }
+  .trialIllustration {
+    display: none;
+  }
+  .trialHead {
+    padding-bottom: 1px;
+  }
+  #trialsTitle {
+    font-size: 23px;
+  }
+  #trialDetails {
+    gap: 5px;
+  }
+  #trialRoster {
+    gap: 6px;
+  }
+  #trialRoster button {
+    height: clamp(58px, 23vh, 95px);
+    font-size: clamp(11px, 1.8vw, 14px);
+  }
+  #trialDetails .trialTip {
+    font-size: 14px;
+  }
+  .trialName {
+    padding-bottom: 4px;
+  }
+  .trialResult .trialIcon {
+    height: 52px;
+  }
+  #panel[data-page="result"] .paper {
+    gap: 4px;
+    padding: 12px;
+  }
+}

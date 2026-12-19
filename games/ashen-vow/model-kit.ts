@@ -311,6 +311,15 @@ function lacquer() {
       flash: { value: 0 },
       dissolve: { value: 0 },
       frost: { value: 0 },
+      sky: { value: new Vector3(1, 1, 1) },
+      sun: { value: new Vector3(1, 0.68, 0.36) },
+      lampA: { value: new Vector3() },
+      lampB: { value: new Vector3() },
+      lightA: { value: new Vector3() },
+      lightB: { value: new Vector3() },
+      embers: { value: new Vector3(1, 0.46, 0.11) },
+      fracture: { value: 0 },
+      split: { value: 0 },
     },
     vertexShader: `
       #include <skinning_pars_vertex>
@@ -320,6 +329,7 @@ function lacquer() {
       varying vec4 tone;
       varying vec3 N;
       varying vec3 point;
+      varying vec2 stage;
       varying float cavity;
       void main(){
         mat4 skin=bindMatrixInverse*getBoneMatrix(skinIndex.x)*bindMatrix;
@@ -338,7 +348,9 @@ function lacquer() {
           posed.y+=heat*sin(t)*.39;
           posed.x+=heat*cos(t*1.44)*.16;
         }
-        gl_Position=projectionMatrix*modelViewMatrix*skin*vec4(posed,1.);
+        vec4 eye=modelViewMatrix*skin*vec4(posed,1.);
+        gl_Position=projectionMatrix*eye;
+        stage=eye.xy;
         N=normalMatrix*mat3(skin)*normal;
         tone=dye;
         if(tone.a>3.9)tone.a-=4.;
@@ -347,12 +359,25 @@ function lacquer() {
       }
     `,
     fragmentShader: `
-      uniform float flash,dissolve,frost;
+      uniform float flash,dissolve,frost,fracture,split;
+      uniform vec3 sky,sun,embers;
+      uniform vec3 lampA,lightA,lampB,lightB;
       float salt(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
       varying vec4 tone;
       varying vec3 N;
       varying vec3 point;
+      varying vec2 stage;
       varying float cavity;
+      // Each light's XY and the fragment are in the same camera plane.
+      // Z stores the inverse squared falloff radius in hero heights.
+      vec3 illuminate(vec3 lamp,vec3 color,vec3 n,float metal){
+        vec2 d=lamp.xy-stage;
+        float w=max(0.,1.-dot(d,d)*lamp.z);
+        vec3 beam=normalize(vec3(d,.225));
+        float facing=max(0.,dot(n,beam));
+        float spec=dot(n,normalize(beam+vec3(0.,0.,1.)));
+        return color*w*w*(.087+facing*.35+metal*.34*smoothstep(.8,1.,spec));
+      }
       void main(){
         vec3 n=normalize(N);
         float light=dot(n,vec3(.435,.752,.495));
@@ -370,15 +395,32 @@ function lacquer() {
         ink+=vec3(.76,.54,.28)*metal*smoothstep(.78,1.,grain)*.21;
         ink+=vec3(.66,.89,1.)*pow(max(0.,dot(n,vec3(-.63,.65,.42))),11.)*(.14+metal*.44);
         float rim=smoothstep(.55,.94,1.-abs(n.z));
-        ink+=vec3(.99,.65,.47)*rim*.34*smoothstep(-.38,.7,n.y-n.x);
+        ink*=mix(sky,vec3(1.),.28*max(light,0.));
+        ink+=sun*rim*.59*smoothstep(-.52,.64,n.y-n.x);
+        ink+=sun*vec3(.23,.205,.18)*smoothstep(.66,1.,n.y)*(1.-cavity);
+        ink+=sky*vec3(.052,.069,.12)*rim*max(0.,n.x);
         if(tone.a>1.5)ink=tone.rgb;
         if(tone.a<2.5)ink+=vec3(.13,.16,.22)*smoothstep(.48,.95,-n.x)*max(n.y,0.);
+        if(tone.a<1.5){
+          vec3 light=illuminate(lampA,lightA,n,metal)+illuminate(lampB,lightB,n,metal);
+          ink+=light*(1.-cavity)*(.82+rim*.52);
+        }
         ink=mix(ink,vec3(.34,.82,1.),frost*(.33+.62*rim));
-        ink=mix(ink,vec3(1.,.9,.72),flash);
-        if(dissolve>0.){
-          float heat=point.y+salt(floor(point*63.))*.105+dissolve*(-1.52);
+        ink=mix(ink,mix(vec3(1.,.95,.89),embers,.24),flash);
+        if(dissolve>0. || split>0.){
+          vec2 loc=point.xy-vec2(0.,.48);
+          float cut=loc.y+loc.x*fracture;
+          // Break the moving armor along an elemental cleave. A coarse
+          // fractured mosaic lets the hot edges crumble into smaller chips.
+          vec2 q=mat2(14.,-7.,3.,15.)*loc;
+          float chip=salt(vec3(floor(q),step(1.,fract(q.x)+fract(q.y))));
+          float jagged=chip*.049+grain*.013;
+          float heat=abs(cut)+jagged-dissolve*(.89+abs(fracture)*.62);
           if(heat<0.)discard;
-          ink=mix(vec3(1.,.54,.06),ink,smoothstep(.008,.052,heat));
+          float fire=max(split,dissolve);
+          ink+=embers*fire*(.93-smoothstep(.05,.27,heat))*.66;
+          ink=mix(ink,embers*1.17+.09,fire*(1.-smoothstep(.037,.091,heat)));
+          ink+=vec3(.86,.83,.77)*fire*(1.-smoothstep(.028,.047,heat));
         }
         gl_FragColor=vec4(pow(max(ink,vec3(0.)),vec3(2.2)),1.);
         #include <colorspace_fragment>

@@ -20,8 +20,11 @@ import {
   type MonsterFrame,
   type HeroFrame,
 } from "./rig-motion.ts";
-import { move } from "./sim.ts";
+import { fx, move } from "./sim.ts";
 import { groundLane } from "./foes.ts";
+import { spiritRig } from "./spectral.ts";
+import { impactHue, stageLight } from "./stage-light.ts";
+import type { OverlayFrame } from "./overlays.ts";
 
 const { min, max, exp, sin, cos, PI, abs } = Math;
 const elevation = (14 * PI) / 180,
@@ -76,6 +79,9 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
   });
   renderer.setClearColor(0, 0);
   const scene = new Scene();
+  const spirit = spiritRig(scene, pitch, rise, reduced);
+  const lighting = stageLight(c, reduced);
+  const active: { shader: ShaderMaterial; x: number; y: number }[] = [];
   const camera = new OrthographicCamera(-1, 4, 3, -0.5, 0.1, 45);
   camera.position.set(0, pitch * 20, rise * 20);
   camera.rotation.x = -elevation;
@@ -118,6 +124,7 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
   ) {
     frame++;
     time = t;
+    active.length = 0;
     for (const actor of scene.children) actor.visible = false;
     const from = -origin / body;
     const distance = width / body;
@@ -212,10 +219,12 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     r.root.rotation.y = p.yaw * dir;
     r.root.position.set(x, (-y + pitch * z) / rise, z);
     applyStance(r, p, clock);
+    active.push({ shader: m.shader, x, y: y - size * 0.53 });
     const u = m.shader.uniforms;
     u.flash.value = flash;
     u.dissolve.value = fade;
     u.frost.value = ice ? 1 : 0;
+    u.split.value = 0;
     if (u.clock) u.clock.value = clock;
   }
   function footing(
@@ -270,10 +279,12 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     blood = f.fury;
     const cutting =
       slash && !f.spell && !f.block && f.cut < (blood ? 0.116 : 0.16);
+    const salute =
+      f.victory !== undefined && f.victory > 0.521 && f.victory < 0.712;
     if (
       !reduced &&
       !menu &&
-      (dash ? f.dash >= 0.055 && f.dash < 0.205 : cutting)
+      (dash ? f.dash >= 0.055 && f.dash < 0.205 : cutting || salute)
     ) {
       const tip = socket(m.rig.tip),
         hand = socket(m.rig.hand);
@@ -354,6 +365,24 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     const { p, x, y, flash, dissolve } = impact;
     if (dissolve >= 1) return;
     place(m, p, x, y, -0.29, pose.size, true, time, flash * 0.88, dissolve);
+    const u = m.shader.uniforms;
+    const rgb = impactHue(mark);
+    u.embers.value.set(
+      (rgb >> 16) / 255,
+      ((rgb >> 8) & 255) / 255,
+      (rgb & 255) / 255,
+    );
+    const cause = mark.cause ?? mark.kind;
+    u.fracture.value =
+      cause === fx.shatter || cause === fx.bolt || cause === fx.star
+        ? 1.79
+        : cause === fx.dash
+          ? 0.11
+          : mark.id % 2
+            ? -0.68
+            : 0.68;
+    u.split.value =
+      mark.kind === fx.banish ? 0 : clamp((time - mark.start) * 8.6);
     creature(
       rig,
       -mark.target,
@@ -417,7 +446,12 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     stroke(0.013, -0.18, "#ffeabdac", 0.046);
     c.restore();
   }
-  function flush() {
+  function flush(overlay?: OverlayFrame) {
+    spirit(overlay);
+    const tip = streak.at(-1);
+    lighting.gather(overlay, tip && time - tip.t < 0.051 ? tip : undefined);
+    for (const a of active) lighting.apply(a.shader, a.x, a.y);
+    lighting.reflect();
     // Drop inactive rigs from Three's matrix traversal. Active actors stay
     // attached between frames and geometry remains cached by species.
     for (let i = scene.children.length - 1; i >= 0; i--) {

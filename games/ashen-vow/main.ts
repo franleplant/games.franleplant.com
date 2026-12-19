@@ -3,6 +3,8 @@ import { checkpoint } from "../../src/checkpoint.ts";
 import {
   battle,
   canCast,
+  canFox,
+  foxWindow,
   canTarget,
   fps,
   fx,
@@ -24,6 +26,16 @@ import {
 import { talents } from "./talents.ts";
 import { scene } from "./scene.ts";
 import * as sound from "./audio.ts";
+import { herald, portrait, type Entrance } from "./herald.ts";
+import {
+  attempt,
+  award,
+  seconds,
+  targets,
+  trials,
+  medals,
+  type Trial,
+} from "./trials.ts";
 
 const spells = [
   [
@@ -88,7 +100,17 @@ function perkDetail(id: number, rank: number) {
   if (id === 8 && rank > 1) return "Stronger spirit attacks";
   return upgrades[id][1];
 }
-const areas = ["Maple Pass", "Lantern Ford", "Snow Keep"];
+const areas = [
+  "Maple Pass",
+  "Lantern Ford",
+  "Snow Keep",
+  "Maple Pass",
+  "Lantern Ford",
+  "Snow Keep",
+  "Rime Peak",
+  "Mirror Lake",
+  "Sunfall",
+];
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const btn = (id: string) => el<HTMLButtonElement>(id);
@@ -104,7 +126,31 @@ let s = sim.read();
 const base = s.duration;
 let view: Awaited<ReturnType<typeof scene>>;
 const auto = el<HTMLInputElement>("auto"),
-  panel = el<HTMLDialogElement>("panel");
+  panel = el<HTMLDialogElement>("panel"),
+  panelScroll = el("panelScroll");
+
+// Menus refill in place on every page change and on rotation. Only add a
+// scrolling tab stop and the bottom cue while there is content to reach.
+function updatePanelScroll() {
+  const range = panelScroll.scrollHeight - panelScroll.clientHeight;
+  const more = range - panelScroll.scrollTop > 1;
+  panelScroll.classList.toggle("more", more);
+  panelScroll.tabIndex = range > 1 ? 0 : -1;
+}
+const panelSize = new ResizeObserver(updatePanelScroll);
+panelSize.observe(panelScroll);
+panelSize.observe(el("details"));
+panelScroll.addEventListener("scroll", updatePanelScroll);
+el("panelButtons").addEventListener("keydown", (event) => {
+  if (
+    panelScroll.tabIndex === 0 &&
+    ["ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(
+      event.key,
+    )
+  ) {
+    panelScroll.focus({ preventScroll: true });
+  }
+});
 type Screen =
   | "loading"
   | "title"
@@ -114,6 +160,7 @@ type Screen =
   | "guide"
   | "upgrade"
   | "dead"
+  | "result"
   | "quit";
 let screen: Screen = "loading",
   last = 0,
@@ -122,8 +169,10 @@ let screen: Screen = "loading",
   best = 0,
   muted = false;
 const queue: number[] = [];
+let trial: Trial | undefined;
+const hall = trials((next) => start(false, next));
 const saved = checkpoint<Run>("ashen-vow-road", () =>
-  screen === "loading"
+  screen === "loading" || trial
     ? undefined
     : screen === "title" || screen === "learn" || screen === "dead"
       ? null
@@ -171,25 +220,48 @@ function icon(i: number) {
     '"><b></b></span>'
   );
 }
+let lastDenied = -20;
+function refused(i: number, reason: string) {
+  if (s.tick - lastDenied < 6) return;
+  lastDenied = s.tick;
+  buttons.forEach(({ b }) => b.classList.remove("refused"));
+  const button = buttons[i].b;
+  button.dataset.reason = reason;
+  button.classList.add("refused");
+  sound.denied();
+}
 // Buffer the last few ticks of a cooldown. Never carry a cast across an
 // empty stretch of road, even if another spell cleared its target this frame.
 function cast(i: number) {
-  if (screen !== "playing" || queue.includes(i)) return;
-  if (i >= 4) {
-    if (canCast(s, i) && !queue.some((slot) => slot >= 4)) queue.push(i);
+  if (screen !== "playing") return;
+  if (trial && (trial.victory || s.travel < gate)) return;
+  if (i < 4 && s.foxSlot === i && canFox(s)) {
+    if (!queue.includes(7)) queue.unshift(7);
     return;
   }
-  if (s.cooldown[i] > 5) return;
+  if (queue.includes(i)) return;
+  if (i >= 4) {
+    if (canCast(s, i) && !queue.some((slot) => slot >= 4 && slot < 7))
+      queue.push(i);
+    else refused(i, s.fury || s.frost || s.storm ? "Active" : s.charge + "%");
+    return;
+  }
+  if (s.cooldown[i] > 5) return refused(i, "Wait");
   const needsTarget = i === 1 || i === 2;
   // Parrying on a shield's last point can make a queued Bolt legal.
   const afterTide = i === 2 && queue.includes(1);
   if (needsTarget && !afterTide && !s.enemies.some((e) => canTarget(e, i)))
-    return;
+    return refused(i, "No target");
   queue.push(i);
 }
 function nextCast() {
   for (let j = 0; j < queue.length; ) {
     const id = queue[j];
+    if (id === 7) {
+      queue.splice(j, 1);
+      if (canFox(s)) return id;
+      continue;
+    }
     // If both presses were buffered, keep Bolt behind Tide.
     if (
       s.cooldown[id] > 1 ||
@@ -246,7 +318,66 @@ function notice(msg: string, length = 1.65) {
   until = s.tick + fps * length;
 }
 const meters = () => Math.floor(s.distance / 20);
-const region = () => (s.stage - 1) % 3;
+const region = () => (s.stage - 1) % areas.length;
+let banner: Entrance | undefined;
+const titles = [
+  "Warden of the mountain",
+  "Voice of the flood",
+  "Heir to the embers",
+  "Queen of the briars",
+  "Blade of twilight",
+  "Bearer of the last bell",
+  "Terror of the peaks",
+  "Dancer of mirrors",
+  "Devourer of light",
+];
+function announce(boss?: Enemy) {
+  const next = herald(
+    s,
+    banner,
+    !boss?.tell && !boss?.open,
+    !boss && s.travel === gate,
+  );
+  if (next === banner) return;
+  banner = next;
+  const card = el("herald");
+  card.hidden = !next;
+  el("journey").classList.toggle("quiet", !!next);
+  if (!next) return;
+  card.classList.toggle("victory", next.victory);
+  card.classList.toggle("longName", bossNames[next.keeper].length >= 11);
+  card.style.setProperty("--keeper", portrait(next.keeper));
+  card.style.setProperty(
+    "--tone",
+    [
+      "#eb3e1d",
+      "#29c9c4",
+      "#bd64e4",
+      "#dd307c",
+      "#7b65ee",
+      "#e68939",
+      "#46c1ff",
+      "#e34147",
+      "#ed5417",
+    ][next.keeper],
+  );
+  write(
+    "ordinal",
+    (trial ? "Trial " : "Gate ") +
+      next.stage +
+      (next.victory ? " cleared" : ""),
+  );
+  write("keeper", bossNames[next.keeper]);
+  write(
+    "writ",
+    next.victory
+      ? trial
+        ? medals[trial.medal] + " · " + seconds(trial.time)
+        : "+30 Mastery XP  ·  +25% HP"
+      : titles[next.keeper],
+  );
+  if (!next.victory) sound.challenge(next.keeper);
+}
 let opening = 0,
   cancelUntil = 0,
   cancelAt = 0;
@@ -283,21 +414,34 @@ function encounterCue(boss: Enemy | undefined, cue: Cue, broken: boolean) {
 function hud() {
   write("level", String(s.level));
   write("hp", s.hp + " / " + s.maxHp);
-  write("meters", meters() + " m");
-  write("kills", String(s.kills));
+  write(
+    "meters",
+    trial
+      ? trial.hits + (trial.hits === 1 ? " hit" : " hits")
+      : meters() + " m",
+  );
+  if (trial) {
+    write("kills", seconds(trial.time) + " / " + targets[trial.id] + "s");
+    const grade = medals[award(trial.id, trial.time, trial.hits)];
+    const medal = el("trialRank");
+    if (medal.dataset.grade !== grade) {
+      medal.dataset.grade = grade;
+      medal.setAttribute("aria-label", grade + " pace");
+    }
+  } else write("kills", String(s.kills));
   const live = encounter(s.enemies);
   const { boss, broken, pending } = view.bossState(
     live?.kind === 6 ? live : undefined,
     s.tick,
   );
   const lead = boss ?? live;
+  announce(lead);
   const r = region();
   el("hud").classList.toggle("low", s.hp < s.maxHp * 0.27);
   const atGate = s.travel === gate;
+  if (trial) el("skills").inert = !atGate || !!trial.victory;
   el("journey").classList.toggle("boss", atGate);
-  if (atGate)
-    el("enemyFace").style.backgroundPosition =
-      (s.bossId % 3) * 50 + "% " + Math.floor(s.bossId / 3) * 50 + "%";
+  if (atGate) el("enemyFace").style.backgroundPosition = portrait(s.bossId);
   write("area", atGate ? bossNames[s.bossId] : s.stage + " · " + areas[r]);
   el("rules").hidden = !s.rule;
   if (s.rule)
@@ -310,7 +454,12 @@ function hud() {
     );
   for (const [key, v] of [
     ["life", s.hp / s.maxHp],
-    ["xp", s.xp / s.goal],
+    [
+      "xp",
+      trial
+        ? Math.max(0, 1 - trial.time / (targets[trial.id] * fps))
+        : s.xp / s.goal,
+    ],
     ["progress", boss ? boss.hp / boss.maxHp : atGate ? 0 : s.travel / gate],
   ] as const) {
     el(key).style.transform = "scaleX(" + v + ")";
@@ -327,7 +476,15 @@ function hud() {
     : promptFor(s, lead);
   encounterCue(lead, cue, broken);
   el("cue").hidden = atGate || !!lead;
-  if (s.tick >= until) write("cue", "");
+  const foxReady = canFox(s);
+  if (foxReady) {
+    const prefix =
+      s.foxCombo === 2
+        ? "Nine Tails"
+        : ["Perfect dodge", "Parry", "Combo", "Reflected"][s.foxSlot];
+    write("cue", prefix + " · Tap " + spells[s.foxSlot][0] + " again");
+    until = s.tick + 1;
+  } else if (s.tick >= until) write("cue", "");
   btn("upgrade").hidden = !s.bank;
   if (s.bank)
     write("upgradeLabel", "Upgrade" + (s.bank > 1 ? " ×" + s.bank : ""));
@@ -355,7 +512,12 @@ function hud() {
     "scaleX(" +
     (signature >= 0 ? time / signatureTicks[signature] : s.charge / 100) +
     ")";
+  const pips = el("rankPips");
+  if (pips.dataset.count !== String(s.foxCombo))
+    pips.dataset.count = String(s.foxCombo);
+  pips.classList.toggle("lit", foxReady);
   buttons.forEach(({ b, timer, hint }, i) => {
+    if (s.tick - lastDenied > 15) b.classList.remove("refused");
     if (i >= 4) {
       const running = signature === i - 4;
       b.classList.toggle("active", running);
@@ -371,6 +533,27 @@ function hud() {
         b.setAttribute("aria-disabled", String(!full));
       return;
     }
+    const fox = foxReady && s.foxSlot === i;
+    const foxName = s.foxCombo === 2 ? "Nine Tails" : "Fox Spirit";
+    const label = fox ? foxName : spells[i][0];
+    const caption = b.querySelector(".spellLabel")!;
+    if (caption.textContent !== label) {
+      caption.textContent = label;
+      b.setAttribute("aria-label", label);
+    }
+    b.classList.toggle("fox", fox);
+    b.classList.toggle("nine", fox && s.foxCombo === 2);
+    if (fox) {
+      b.style.setProperty("--remain", (360 * s.foxTicks) / foxWindow + "deg");
+      b.classList.remove("refused", "cool", "dormant", "ready", "prompt");
+      if (b.getAttribute("aria-disabled") !== "false")
+        b.setAttribute("aria-disabled", "false");
+      const tip = "Tap again for a free " + label;
+      if (b.title !== tip) b.title = tip;
+      if (hint.textContent !== "Tap again") hint.textContent = "Tap again";
+      if (timer.textContent) timer.textContent = "";
+      return;
+    }
     const cd = s.cooldown[i],
       display = cd
         ? cd < fps
@@ -378,17 +561,15 @@ function hud() {
           : String(Math.ceil(cd / fps))
         : "";
     const available = canCast(s, i);
-    if (timer.textContent !== display) {
-      b.classList.toggle("cool", !!cd);
-      b.classList.toggle("ready", available);
-      timer.textContent = display;
-    }
+    b.classList.toggle("cool", !!cd);
+    b.classList.toggle("ready", available);
+    if (timer.textContent !== display) timer.textContent = display;
     const inactive = !cd && !available;
     b.classList.toggle("dormant", inactive);
-    if (b.getAttribute("aria-disabled") !== String(!available)) {
+    if (b.getAttribute("aria-disabled") !== String(!available))
       b.setAttribute("aria-disabled", String(!available));
-      b.title = inactive ? "No target in range" : spells[i][1];
-    }
+    const title = inactive ? "No target in range" : spells[i][1];
+    if (b.title !== title) b.title = title;
     const text = available && cue.slot === i ? (cue.action ?? "") : "";
     if (hint.textContent !== text) hint.textContent = text;
     b.classList.toggle("prompt", !!text);
@@ -424,25 +605,28 @@ function dialog(
   sound.enable(false);
   write("heading", heading);
   write("sub", sub);
-  el("training").hidden = !(screen === "pause" || screen === "dead");
+  el("training").hidden = !!trial || !(screen === "pause" || screen === "dead");
   btn("guide").hidden = screen !== "pause";
   panel.dataset.page = page;
-  if (!el("training").hidden) training();
+  el("summary").hidden = el("training").hidden;
+  if (!el("training").hidden) {
+    training();
+    summary();
+  }
   el("actions").replaceChildren();
-  el("autoLabel").hidden = !(
-    screen === "pause" ||
-    screen === "learn" ||
-    screen === "upgrade"
-  );
+  el("autoLabel").hidden =
+    !!trial ||
+    !(screen === "pause" || screen === "learn" || screen === "upgrade");
   btn("ok").hidden = !ok;
   write("ok", ok);
   write("cancel", cancel);
   if (!panel.open) panel.showModal();
-  panel.scrollTop = 0;
+  panelScroll.scrollTop = 0;
   if (ok) btn("ok").focus({ preventScroll: true });
   saved.save();
 }
 function showTitle() {
+  trial = undefined;
   screen = "title";
   sound.enable(false);
   panel.close();
@@ -458,11 +642,17 @@ function help() {
   dialog(
     paused ? "guide" : "learn",
     "How to play",
-    "Your hero runs and attacks automatically. Follow the prompts to scatter packs for +4 XP. Match ×2 to cancel both hits and break one seal per opening.",
+    trial
+      ? "Break three seals. Follow each warning to counter, then strike during the opening. Your first signature is ready."
+      : "Your hero runs and attacks automatically. Follow the prompts to scatter packs for +4 XP. Match ×2 to cancel both hits and break one seal per opening.",
     paused ? "Resume" : "Start run",
     paused ? "Back to pause" : "Back",
   );
-  const ranks = paused ? sim.save().talents : tree.stats().ranks;
+  const ranks = trial
+    ? new Array<number>(12).fill(0)
+    : paused
+      ? sim.save().talents
+      : tree.stats().ranks;
   const rows = spells.map(
     ([name, desc], i) =>
       '<div class="row">' +
@@ -491,37 +681,86 @@ function help() {
   el("actions").innerHTML =
     rows.slice(0, 4).join("") +
     chapter(
+      "Fox Spirit",
+      "Dodge at the last instant, parry with Tide, hit a soaked foe with Bolt, reflect with Bloom or scatter a formation. Tap the glowing fox on that same skill before the ring runs out. Your cooldown keeps ticking. Three calls in a row unleash Nine Tails for double damage. Miss a call and the chain resets.",
+    ) +
+    chapter(
       "Signatures",
       "Hits, kills and counters fill one shared meter. At 100%, tap one of the three to cast. Any signature breaks a dark ritual. Charge resumes when the effect ends.",
     ) +
     rows.slice(4).join("") +
+    (!trial
+      ? chapter(
+          "Gate rules",
+          "From gate 10, each road has a special rule. Two apply from gate 37. Pause to check their effects.",
+        )
+      : "") +
     chapter(
-      "Gate rules",
-      "From gate 10, each road has a special rule. Two apply from gate 37. Pause to check their effects.",
+      "Gate Trials",
+      "Choose a keeper from the title screen for a timed duel with fixed gear. Win for bronze. Finish on time or without taking a hit for silver. Do both for gold. Trials save medals and times separately from road progress.",
     ) +
     chapter(
       "Controls",
-      "Tap a skill or press 1–7. Use U to upgrade and 1–3 to choose. Press P to pause.",
+      trial
+        ? "Tap a skill or press 1–7. Press P to pause. Reloading ends the trial."
+        : "Tap a skill or press 1–7. Use U to upgrade and 1–3 to choose. Press P to pause.",
     );
 }
-function stats() {
-  return (
-    meters() +
-    " m · " +
-    s.kills +
-    " slain · Run Lv " +
-    s.level +
-    " · +" +
-    tree.runXP(s) +
-    " Mastery XP"
+function summary() {
+  const cleared = s.stage - 1;
+  write(
+    "gateCount",
+    cleared + (cleared === 1 ? " gate cleared" : " gates cleared"),
   );
+  write("upNext", "Gate " + s.stage + " · " + bossNames[s.bossId]);
+  el("roster").innerHTML = bossNames
+    .map((name, id) => {
+      const active = id === s.bossId,
+        beaten = id < cleared;
+      return (
+        '<div class="seal' +
+        (beaten ? " beaten" : "") +
+        (active ? " current" : "") +
+        '" title="' +
+        name +
+        '" style="background-position:' +
+        portrait(id) +
+        '"></div>'
+      );
+    })
+    .join("");
+  el("totals").innerHTML = [
+    [meters() + " m", "Distance"],
+    [s.kills, "Slain"],
+    [s.level, "Run level"],
+    ["+" + tree.runXP(s), "Mastery XP"],
+  ]
+    .map(([v, k]) => "<span><strong>" + v + "</strong>" + k + "</span>")
+    .join("");
 }
 function pause() {
   if (screen !== "playing" && screen !== "quit" && screen !== "guide") return;
+  if (trial) {
+    dialog("pause", "Trial paused", "", "Resume", "Choose keeper");
+    el("actions").innerHTML = hall.summary(trial);
+    return;
+  }
   const build = upgrades.flatMap(([name], i) =>
-    s.ranks[i] ? [name + " " + s.ranks[i]] : [],
+    s.ranks[i]
+      ? [
+          '<span><i class="perk" style="background-position:' +
+            (i % 3) * 50 +
+            "% " +
+            Math.floor(i / 3) * 50 +
+            '%"></i>' +
+            name +
+            " <b>" +
+            s.ranks[i] +
+            "</b></span>",
+        ]
+      : [],
   );
-  dialog("pause", "Paused", stats(), "Resume", "End run");
+  dialog("pause", "Paused", "", "Resume", "End run");
   for (const n of [s.rule, s.secondRule])
     if (n) {
       const rule = document.createElement("div");
@@ -531,7 +770,11 @@ function pause() {
       rule.append(title, ruleDescriptions[n]);
       el("actions").append(rule);
     }
-  if (build.length) el("actions").append(build.join(" · "));
+  if (build.length)
+    el("actions").insertAdjacentHTML(
+      "beforeend",
+      '<div class="build">' + build.join("") + "</div>",
+    );
 }
 function apply(i: number) {
   const name = upgrades[s.choices[i]][0];
@@ -552,21 +795,31 @@ function resume() {
   hud();
   saved.save();
 }
-function start(restore = false) {
-  if (!restore) {
+function start(restore = false, challenge?: Trial) {
+  trial = challenge;
+  el("hud").classList.toggle("trial", !!trial);
+  el("skills").inert = false;
+  if (trial) sim.startTrial(trial.id);
+  else if (!restore) {
     tree.sync();
     seed = Math.floor(Math.random() * 0x100000000);
     sim.reset(seed, tree.stats().ranks);
   } else seed = sim.save().seed;
   hitStop = 0;
   opening = cancelUntil = cancelAt = 0;
+  banner = undefined;
+  lastDenied = -20;
+  el("herald").hidden = true;
+  el("journey").classList.remove("quiet");
   s = sim.read();
-  tree.earn(s, seed);
+  if (!trial) tree.earn(s, seed);
   queue.length = 0;
   until = 0;
   view.reset();
   el("title").hidden = true;
   el("hud").hidden = btn("pause").hidden = false;
+  // The trial herald and its gong play on this first HUD update.
+  if (trial) sound.enable(!muted);
   hud();
   view.paint(s, 0, 0);
   if (restore) {
@@ -574,7 +827,7 @@ function start(restore = false) {
     pause();
   } else {
     resume();
-    sound.chime();
+    if (!trial) sound.chime();
   }
 }
 function pick(i: number) {
@@ -621,6 +874,19 @@ function choose() {
   });
   el("actions").querySelector("button")!.focus({ preventScroll: true });
 }
+function finishTrial(run: Trial) {
+  const won = !!run.victory;
+  dialog(
+    "result",
+    won ? medals[run.medal] + " medal" : "Trial failed",
+    "",
+    "Retry",
+    "Choose keeper",
+  );
+  el("actions").innerHTML = hall.summary(run);
+  sound.enable(!muted);
+  sound.chime(won);
+}
 function finish() {
   const record = meters() > best;
   best = Math.max(best, meters());
@@ -628,7 +894,7 @@ function finish() {
   dialog(
     "dead",
     record ? "New record" : "Run ended",
-    stats(),
+    "",
     "Run again",
     "Main menu",
   );
@@ -649,17 +915,22 @@ function back() {
       break;
     case "learn":
     case "dead":
+    case "result":
       showTitle();
       break;
   }
 }
 function confirm() {
+  if (screen === "result" && trial) return start(false, attempt(trial.id));
   if (screen === "pause" || screen === "quit" || screen === "guide") resume();
   else if (screen === "title" || screen === "dead" || screen === "learn")
     start();
 }
 btn("cancel").onclick = () => {
-  if (screen === "pause")
+  if (trial && (screen === "pause" || screen === "result")) {
+    showTitle();
+    hall.open();
+  } else if (screen === "pause")
     dialog(
       "quit",
       "End this run?",
@@ -672,6 +943,7 @@ btn("cancel").onclick = () => {
   else showTitle();
 };
 btn("panelTree").onclick = btn("openTree").onclick = openTree;
+btn("openTrials").onclick = hall.open;
 btn("audio").onclick = mute;
 btn("ok").onclick = btn("begin").onclick = confirm;
 btn("pause").onclick = pause;
@@ -682,7 +954,15 @@ panel.oncancel = (e) => {
   back();
 };
 window.addEventListener("keydown", (e) => {
-  if (tree.isOpen() || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (
+    tree.isOpen() ||
+    hall.isOpen() ||
+    e.repeat ||
+    e.metaKey ||
+    e.ctrlKey ||
+    e.altKey
+  )
+    return;
   const key = e.key.toLowerCase();
   if (key === "p" || key === "escape") {
     e.preventDefault();
@@ -690,7 +970,11 @@ window.addEventListener("keydown", (e) => {
   }
   if (key === "m") mute();
   if (key === "u") choose();
-  if (key === "enter" && !document.activeElement?.matches("button,a,input"))
+  if (
+    key === "enter" &&
+    !panel.open &&
+    !document.activeElement?.matches("button,a,input")
+  )
     confirm();
   if (/^[1-7]$/.test(key)) {
     const i = Number(key) - 1;
@@ -720,15 +1004,6 @@ function tick() {
   const delays = view.update(s, previous);
   if (!reduced.matches) hitStop = Math.max(hitStop, view.contactStop(s));
   sound.score(s, delays);
-  if (skill !== undefined && skill < 4 && !s.cooldown[skill])
-    notice(
-      s.enemies.some((e) => e.kind === 6 && !e.open)
-        ? "Guarded · Wait for an opening"
-        : "No target in range",
-      0.8,
-    );
-  if (s.effects.some((e) => e.kind === fx.gate))
-    notice("Gate cleared  ·  +25% HP");
   const chain = previous.enemies.find((e) => e.kind === 6)?.chain;
   if (chain && chainStopped(chain, s.effects, s.dash)) {
     const counter = s.effects.findIndex((e) =>
@@ -737,6 +1012,35 @@ function tick() {
     cancelAt = s.tick + Math.round(delays[counter] * fps);
     cancelUntil = cancelAt + fps;
   }
+  if (trial) {
+    trial.step(s);
+    if (trial.victory === s.tick) {
+      queue.length = 0;
+      hall.record(trial.id, { time: trial.time, medal: trial.medal });
+    }
+    // The victory banner starts on the visible impact. Long-range hits
+    // can land a few frames after the timer freezes in the simulation.
+    if (banner?.victory && s.tick >= banner.end) {
+      finishTrial(trial);
+      return;
+    }
+    hud();
+    if (!s.hp) finishTrial(trial);
+    return;
+  }
+  if (skill !== undefined && skill < 4 && !s.cooldown[skill])
+    notice(
+      s.enemies.some((e) => e.kind === 6 && !e.open)
+        ? "Guarded · Wait for an opening"
+        : "No target in range",
+      0.8,
+    );
+  if (s.effects.some((e) => e.kind === fx.fox))
+    notice(
+      s.foxCombo === 0
+        ? "Nine Tails · Double damage"
+        : "Fox Spirit · " + s.foxCombo + " / 3",
+    );
   if (s.effects.some((e) => e.kind === fx.evade))
     notice(
       [s.rule, s.secondRule].includes(4)
@@ -783,6 +1087,7 @@ scene(el("world"))
   .then((renderer) => {
     view = renderer;
     btn("openTree").disabled =
+      btn("openTrials").disabled =
       btn("begin").disabled =
       btn("help").disabled =
         false;

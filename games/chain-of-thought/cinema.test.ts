@@ -85,6 +85,12 @@ test("the portrait camera separates an aligned duel and holds still for marking"
   const hero = new Vector3(f.hero.x, 2, f.hero.z).project(camera);
   const mask = new Vector3(boss.x, 4.3, boss.z).project(camera);
   assert.ok(Math.abs(hero.x - mask.x) > 0.15);
+  // On a flanking cut the Ronin already has a clear profile. Orbiting
+  // behind the Architect here puts his backplate in front of the hat.
+  f.hero.x = boss.x - 2.6;
+  f.hero.z = boss.z;
+  for (let i = 0; i < 30; i++) frame();
+  assert.ok(Math.abs(camera.position.x - aim.x) < 1);
   // Both flank targets must already be reachable when the summon lands.
   for (let i = 40; i >= 0; i--) {
     f.bossTimer = i / 60;

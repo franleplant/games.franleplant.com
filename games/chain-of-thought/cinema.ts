@@ -266,12 +266,16 @@ export class BossCamera {
         dragon ? 0 : f.units.length > 1 ? 1 : 1 - smooth(f.bossTimer / (0.42 + portrait * 0.22));
       const focus = (1 - edge * 0.44) * close * width * (1 - spread * 0.78);
       // Step to one shoulder on a narrow roof when the pair is in line.
-      // Pull back to a straight view before the mirrors or a wide sweep.
+      // Ease back to a straight view once a flank attack separates them.
+      // Otherwise the Architect's wheel can hide the Ronin from the lens.
+      const flank =
+        smooth((1 - camera.aspect) / 0.3) * smooth((Math.abs(h.x - boss.x) - 0.5) / 1.5);
       const shoulder =
         dragon || f.judgement?.red
           ? 0
           : portrait *
             (1 - spread) *
+            (1 - flank) *
             (1 - smooth((Math.hypot(h.x - boss.x, h.z - boss.z) - 3.5) / 3));
       const framing = 0.13 + 0.72 * focus;
       // Lead the turn a little so the far hand's extended sword stays in view.

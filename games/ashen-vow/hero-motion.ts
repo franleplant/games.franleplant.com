@@ -134,7 +134,7 @@ export function dashPhase(t: number) {
   const hop = clamp((t - returnStart) / (returnEnd - returnStart));
   // Leave the road steeply, then turn over the crest. The mask is the
   // lowest point of the somersault through the middle of the crossing.
-  const vault = 1 - Math.abs(2 * hop - 1) ** 2.4;
+  const vault = 1 - Math.abs(2 * hop - 1) ** 2.85;
   return {
     vault,
     drive: smooth((t - launch + snap) / snap),
@@ -149,7 +149,8 @@ export function dashPhase(t: number) {
       (1 - smooth((t - landing - 0.044) / 0.028)),
     // The trailing silk overtakes the body after the sole has stopped.
     whip:
-      smooth((t - landing) / 0.032) * (1 - smooth((t - returnStart) / 0.065)),
+      smooth((t - landing) / 0.032) * (1 - smooth((t - returnStart) / 0.055)) +
+      0.46 * sin(PI * clamp((t - returnEnd + 0.034) / 0.069)) ** 2,
     hop: smooth(hop),
     recoil: sin(PI * hop) ** 2,
     settle: sin(PI * clamp((t - returnEnd + 0.016) / 0.051)) ** 2,
@@ -184,7 +185,7 @@ export function dashFootTravel(t: number, x: number) {
 export function duelDashOffset(t: number, x: number, ratio: number) {
   // Rush and feint recover to x=260. Allow for the recoil and backward
   // tuck on wide stages, keeping the lead boot inside the phone frame.
-  const span = max(2.41, 260 * ratio + 1.2);
+  const span = max(2.65, 260 * ratio + 1.38);
   if (t <= launch) return 0;
   if (t < landing) {
     const f = (t - launch) / traverse;
@@ -237,7 +238,7 @@ export function dashPose(cast: Cast, age: number, reduced: boolean): Step {
   return {
     frame: age < returnEnd ? 3 : 0,
     x: mix(end + distance, 0, hop),
-    y: reduced ? -0.27 * recoil : -1.17 * vault,
+    y: reduced ? -0.27 * recoil : -1.31 * vault,
     turn: reduced ? 0 : -0.73 * recoil + 0.07 * settle,
   };
 }

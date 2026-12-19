@@ -132,8 +132,7 @@ function bladeStrike(k: number) {
   return k === fx.cut || k === fx.finish || k === fx.riposte || k === fx.dash;
 }
 
-// Canvas Y increases downwards. The rear stroke and the hot fragments
-// leave contact along the same tangent, including the Lord's reverse cut.
+// Canvas Y increases downwards. Send sparks along the contact tangent.
 function strikeAngle(kind: number, sweep: boolean) {
   if (sweep) return PI - 0.19;
   if (kind === fx.dash) return -0.09;
@@ -209,34 +208,104 @@ export function bloodShock(
   c.restore();
 }
 
-// Broad strokes and the largest shards are composited before the skinned
-// actors. Only the much finer strike and spark cores cross a silhouette.
+type Stroke =
+  | "kesa"
+  | "rising"
+  | "spin"
+  | "dash"
+  | "counter"
+  | "odachi"
+  | "slam";
+type Socket = { x: number; y: number };
+
+// One exposure per weapon, independent of how many targets it crosses.
+// The origin is the live cutting tip. Local -X trails the swing and +Y
+// curls back toward the wrist. Leave gaps between the secondary strokes.
+export function releaseSmear(c: Gfx) {
+  const arc = new Path2D("M-1 .62 Q-.67 -.08 0 0 Q-.53 .09 -1 .62Z");
+  const edge = new Path2D("M-.79 .32 Q-.48 -.072 0 0 Q-.42 .028 -.79 .32Z");
+  const split = new Path2D(
+    "M-1.05 .58 Q-.78 .12 -.45 .052 Q-.81 .19 -1.05 .58 M-.78 .42 Q-.51 .19 -.32 .146 Q-.53 .22 -.78 .42",
+  );
+  const tongues = new Path2D(
+    "M-.96 .56 L-1.1 .58 Q-.89 .4 -.78 .16 L-.81 .34 Q-.7 .11 -.48 .057 L-.67 .061 Q-.45 -.036 -.22 .008 L-.34 -.046 L-.06 0 L-.48 .16 L-.72 .34Z",
+  );
+  const club = new Path2D(
+    "M-1 .66 Q-.7 -.09 -.09 -.035 L0 0 L-.21 .105 Q-.53 .14 -.83 .54 L-.64 .26Z",
+  );
+  const splinters = new Path2D(
+    "M-.87 .3 L-.54 .033 L-.71 .19Z M-.56 .22 L-.18 .104 L-.32 .127Z M-.55 .04 L-.25 -.067 L-.42 -.03Z",
+  );
+  function fill(path: Path2D, color: string) {
+    c.fillStyle = color;
+    c.fill(path);
+  }
+  let last = -Infinity;
+  let frames = 0;
+  return (
+    kind: Stroke,
+    time: number,
+    age: number,
+    tip: Socket,
+    hand: Socket,
+  ) => {
+    if (age < 0 || age >= debrisDelay) return;
+    const start = time - age;
+    if (Math.abs(start - last) > 0.001) {
+      last = start;
+      frames = 0;
+    }
+    if (++frames > 3) return;
+    const u = age / debrisDelay;
+    const fire = kind === "odachi";
+    const slam = kind === "slam";
+    const dash = kind === "dash";
+    const counter = kind === "counter";
+    const reverse = fire || slam || kind === "rising";
+    const dx = tip.x - hand.x,
+      dy = tip.y - hand.y;
+    const radius = min(1.16, max(0.54, Math.hypot(dx, dy)));
+    const sweep = fire ? 0.94 : slam || kind === "spin" ? 1.45 : 1.17;
+    const span = dash ? 1.58 : counter ? 1.08 : radius * sweep;
+    c.save();
+    c.translate(tip.x, tip.y);
+    // A flat thrust needs the tail above the reaching arm. Give the
+    // standing return a shorter diagonal so it clears the paving.
+    const tangent = Math.atan2(dy, dx) + PI * 0.5;
+    c.rotate(dash ? 0.22 : counter ? -0.41 : slam ? tangent - 0.22 : tangent);
+    c.scale(
+      span * (0.8 + 0.2 * ease(u * 2)) * (reverse ? -1 : 1),
+      span * (dash ? 0.58 : counter ? 0.56 : slam ? 1.17 : 1) * (1 - 0.26 * u),
+    );
+    c.globalAlpha *= 1 - 0.62 * u * u;
+    if (slam) {
+      fill(club, "#410e23");
+      fill(arc, "#99162a");
+      fill(splinters, "#510b23");
+      fill(edge, "#fff1cf");
+    } else {
+      fill(split, fire ? "#ff4b0b" : "#cb1439");
+      if (fire) fill(tongues, "#d61b22");
+      fill(arc, fire ? "#ff6e09" : "#d51b42");
+      c.scale(0.87, 0.76);
+      fill(
+        arc,
+        fire
+          ? "#ffba15"
+          : dash || counter || kind === "spin"
+            ? "#ffc52a"
+            : "#24ddff",
+      );
+      fill(edge, fire ? "#fff395" : "#fffff5");
+    }
+    c.restore();
+  };
+}
+
+// Stone and shock rings start after the release drawing clears.
 export function rearImpact(c: Gfx) {
   const stones = stoneChips(c);
-  // Nested profiles share the same two cusps and inside curve. Vary
-  // only the outer control points to keep a continuous cutting edge.
-  function ribbon(width: number) {
-    const path = new Path2D();
-    path.moveTo(-1, 0.66);
-    path.bezierCurveTo(-0.52, -0.12 - width, 0.47, -0.14 - width, 1, 0.28);
-    path.bezierCurveTo(0.47, -0.14, -0.52, -0.12, -1, 0.66);
-    path.closePath();
-    return path;
-  }
-  const silhouette = ribbon(0.34);
-  const smear = ribbon(0.29);
-  const goldEdge = ribbon(0.16);
-  const hotEdge = ribbon(0.072);
-  const splitTip = new Path2D(
-    "M-1.08 .65 Q-.63 -.1 -.19 -.24 Q-.71 -.025 -1.08 .65 M.19 -.27 Q.64 -.21 .94 .16 Q.62 -.16 .19 -.27",
-  );
-  return (
-    m: Mark,
-    age: number,
-    x: number,
-    y: number,
-    tip?: { x: number; y: number },
-  ) => {
+  return (m: Mark, age: number, x: number, y: number) => {
     // The counter owns a single foreground edge at the wound. A second
     // tip-following ribbon and debris fan would obscure its contact.
     if (m.kind === fx.riposte) return;
@@ -267,35 +336,6 @@ export function rearImpact(c: Gfx) {
       stones(f, Math.round(4 + 12 * weight), slam ? 0 : sweep ? -1 : 1, m.id);
       c.restore();
     }
-    const u = age / (sweep ? 0.185 : 0.128);
-    if ((!cut && !sweep) || u >= 1 || m.order > 0) return;
-    const length =
-      (sweep ? 1.08 : 0.78 + 0.28 * weight) * (0.81 + 0.19 * ease(u * 2));
-    c.save();
-    // The odachi passes below the guard and drops during follow-through.
-    // Pull the belly of the hero's stroke towards the live blade, then
-    // release it at the wound before the recovery can drag it backwards.
-    if (tip && cut && m.kind !== fx.dash) {
-      const follow = 0.48 * (1 - ease(u));
-      x += max(-0.38, min(0.38, tip.x - x)) * follow;
-      y += max(-0.38, min(0.38, tip.y - y)) * follow;
-    }
-    c.translate(sweep ? x : x - 0.1, sweep ? y + 0.08 + 0.17 * ease(u * 2) : y);
-    c.rotate(strikeAngle(m.kind, sweep) - (sweep ? PI : 0));
-    if (!sweep && m.kind === fx.cut) c.rotate(0.22);
-    c.scale(sweep ? -length : length, (0.51 + 0.34 * weight) * (1 - 0.52 * u));
-    c.globalAlpha *= 1 - u * u;
-    const crimson = sweep || m.cause === fx.fury;
-    c.fillStyle = crimson ? "#430b27" : "#40152a";
-    c.fill(silhouette);
-    c.fillStyle = crimson ? "#ff1038" : "#ff6715";
-    c.fill(smear);
-    c.fill(splitTip);
-    c.fillStyle = crimson ? "#ff7334" : "#ffcb32";
-    c.fill(goldEdge);
-    c.fillStyle = "#ffffed";
-    c.fill(hotEdge);
-    c.restore();
   };
 }
 
@@ -821,15 +861,18 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.translate(x, y);
     c.rotate(strikeAngle(fx.riposte, false));
     c.globalAlpha *= (1 - f * f) * (reduced ? 0.62 : 1);
-    c.save();
-    c.scale(reduced ? 0.65 : 0.76 + 0.24 * ease(f * 3), 1 - 0.54 * f);
-    c.fillStyle = "#361326";
-    c.fill(counterInk);
-    c.fillStyle = gold;
-    c.fill(counterGold);
-    c.fillStyle = "#ffffe9";
-    c.fill(counterWhite);
-    c.restore();
+    if (age < debrisDelay) {
+      const u = age / debrisDelay;
+      c.save();
+      c.scale(reduced ? 0.65 : 0.76 + 0.24 * ease(u), 1 - 0.54 * u);
+      c.fillStyle = "#361326";
+      c.fill(counterInk);
+      c.fillStyle = gold;
+      c.fill(counterGold);
+      c.fillStyle = "#ffffe9";
+      c.fill(counterWhite);
+      c.restore();
+    }
     const sparks = aftermath(age, 0.165);
     if (!reduced && sparks >= 0) {
       const travel = ease(sparks);

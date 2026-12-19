@@ -223,12 +223,8 @@ const vertexShader = `
       float pressure = mix(.09,1.,detail) * mix(.06,1.,profile);
       pressure *= region.w * (1.08 - .49*vKey);
       // Keep a slate contour even at the sunlit tips of the white locks.
-      #ifdef FORM
-        vMane = step(.5,region.x);
-        pressure = max(pressure,vMane*profile*(.41+.23*detail));
-      #else
-        vMane = 0.;
-      #endif
+      vMane = step(.5,region.x);
+      pressure = max(pressure,vMane*profile*(.59+.27*detail));
       // The weapon's cutting edge has a subpixel curvature radius.
       // Keep the ink independent of both that radius and sky exposure.
       if (region.z > 1.5) {
@@ -287,7 +283,7 @@ const fragmentShader = `
   #endif
   uniform vec3 diffuse, emissive, keyDir, sky, sun, paving, skinRim, embers;
   uniform vec3 lampA, lampB, lightA, lightB;
-  uniform float roughness, metalness, opacity, organic, porcelain, oni, lord, counter;
+  uniform float roughness, metalness, opacity, organic, oni, lord, counter;
   #ifdef ODACHI
     uniform vec3 odachiStart, odachiSpan;
     uniform float odachiHeat;
@@ -305,7 +301,8 @@ const fragmentShader = `
       float wrap = smoothstep(-.54,.62,facing);
       vec3 ember = vec3(.28,.044,.006)*(.18+.82*wrap);
       vec3 hot = vec3(.62,.26,.042)*smoothstep(.31,.87,facing);
-      return odachiHeat*falloff*(ember+hot*(.48+.69*gold+.38*steel));
+      float receive = mix(.32,1.55,wrap);
+      return odachiHeat*falloff*(ember*mix(receive,1.,gold+steel)+hot*(.68+.49*gold+.18*steel));
     }
   #endif
   #ifdef FLAME
@@ -348,7 +345,7 @@ const fragmentShader = `
     #include <alphatest_fragment>
     #ifdef HULL
       vec3 ink = mix(vec3(.004,.002,.012),mix(vec3(.14,.035,.026),sun*.11,.35),vKey);
-      ink = mix(ink,vec3(.023,.041,.082),vMane);
+      ink = mix(ink,vec3(.014,.022,.064),vMane);
     #else
       #include <normal_fragment_begin>
       #include <normal_fragment_maps>
@@ -366,28 +363,39 @@ const fragmentShader = `
       float head = step(vRegion.x,-.5);
       // The hero's ivory and ash share a material. Preserve the painted
       // brow and muzzle even where the roughness atlas is minified.
-      float mask = porcelain*head*float(base.r >= base.b*.99 || rough < .616);
+      float mask = 0.;
+      #ifdef PORCELAIN
+        mask = head*float(base.r >= base.b*.99 || rough < .616);
+      #endif
       float pale = smoothstep(.06,.22,base.b)*step(base.r*.88,base.b);
-      float hair = (1.-mask)*pale*max(mane,head*float(rough < .65 && metal < .2));
+      float hair = (1.-mask)*max(mane*step(metal,.2),
+        pale*head*float(rough < .65 && metal < .2));
       float hard = (1.-mask-hair)*float(metal > .27 || rough < .39);
       float gold = hard*float(metal > .48 && base.r > base.g*1.18 && base.g > base.b*1.4);
       float steel = (hard-gold)*float(metal > .32 && (base.g > .19 ||
         (blade > .5 && metal > .48)));
       float lacquer = hard-gold-steel;
       float soft = 1.-hard-mask-hair;
-      float flesh = float(base.r > .13 && base.g > base.b && base.r > base.g*1.3);
+      // Vermilion on the Oni's shared atlas crosses from orange into
+      // crimson. The blue channel overtakes green in the darker swatches.
+      float flesh = float(base.r > .13 && base.r > max(base.g,base.b)*1.65);
       float skin = soft*float(organic > .5 || (oni*flesh > .5 && rough > .62) ||
-        (vRegion.y < -.5 && flesh > .5 && rough > .72));
+        (vRegion.y < -.5 && flesh > .5 && base.g > base.b && rough > .72));
       float cloth = soft-skin;
       // The Lord's embroidered train has higher roughness than his armor
       // ties. Use the drape joints as well as the hero's red silk swatch.
       float silk = cloth*float(vRegion.z < -.5 || (rough < .58 && base.r > base.b*2.));
       float cotton = cloth-silk;
 
-      // The painted face turns with the head. Never let the triangulated
-      // nose or a lamp redraw the shadow boundary across its markings.
-      vec3 formNormal = vForm.xyz / max(.001,length(vForm.xyz));
-      vec3 n = mix(normal,formNormal,mask);
+      // Reconstruct the visible hemisphere per fragment from the posed
+      // brow center. The muzzle and inset paint share the same projected
+      // XY; neither their depth nor their triangle normals break the arc.
+      vec3 n = normal;
+      #ifdef PORCELAIN
+        vec2 face = vForm.xy;
+        vec3 sphere = normalize(vec3(face,sqrt(max(.001,1.-dot(face,face)))));
+        n = mix(normal,sphere,mask);
+      #endif
       float small = vForm.w;
       vec3 view = isOrthographic ? vec3(0.,0.,1.) : normalize(vViewPosition);
       vec3 halfDir = normalize(keyDir+view);
@@ -400,13 +408,13 @@ const fragmentShader = `
       vec3 amber = mix(vec3(1.,.46,.12),sun,.33);
       float up = smoothstep(-.35,.68,n.y);
       float low = 1.-smoothstep(.07,.58,-vViewPosition.y);
-      float road = low * smoothstep(-.12,.71,-n.y);
+      float road = low * (.19+.81*smoothstep(-.26,.67,-n.y));
 
       // Four planes in linear light. Leave the midtone wide enough for
       // the front of a plate, with a narrow key across its turning edge.
       float incidence = nl + .05*hair;
       float terminator = .16;
-      float w = clamp(.52*fwidth(incidence),.012,.10)+.032*cotton+.072*skin;
+      float w = clamp(.52*fwidth(incidence),.012,.10)+.046*skin;
       float fill = smoothstep(-.38-w,-.38+w,incidence);
       float mid = smoothstep(terminator-w,terminator+w,incidence);
       float lit = smoothstep(.66-w,.66+w,incidence);
@@ -416,25 +424,25 @@ const fragmentShader = `
       vec3 light = mix(mix(shade,vec3(.83,.77,.86),mid),key,lit);
       // Lift dark dyes without turning the mask apertures or gold grey.
       vec3 lift = cool*(.005+.009*fill+.023*mid+.043*lit);
-      vec3 ink = base*light + lift*(.12*cloth+.28*cotton+.63*lacquer);
-      // Narrow transmitted light on the shadow side of the terminator.
-      float scatter = 1.-smoothstep(.03,.29,abs(nl-terminator+.07));
-      vec3 fleshShadow = mix(vec3(.27,.045,.095),vec3(.63,.19,.18),fill);
-      vec3 fleshLight = mix(vec3(1.12,.67,.48),key,lit);
-      vec3 rouge = base*mix(fleshShadow,fleshLight,mid) +
-        vec3(.17,.025,.003)*scatter + vec3(.026,.001,.006)*(1.-mid);
+      vec3 ink = base*light + lift*(.12*cloth+.63*lacquer);
+      // Color the shadow independently of the red albedo. A diffuse
+      // transmission lobe sits just inside the unlit side of the cut.
+      float scatter = 1.-smoothstep(.01,.31,abs(nl-terminator+.09));
+      vec3 plum = mix(vec3(.045,.003,.029),vec3(.21,.009,.037),fill);
+      vec3 coral = mix(vec3(.78,.064,.037),vec3(1.16,.215,.108),lit);
+      vec3 rouge = mix(plum,coral,mid)*(.38+.76*base.r)
+        + base*vec3(.18,.45,.28) + vec3(.23,.029,.004)*scatter;
       ink = mix(ink,rouge,skin);
-      ink += cotton*cool*.013*smoothstep(.68,.99,nh);
 
-      // Region Y on the body carries the bind-pose tailoring or cavity
-      // weight. Keep the indigo fill off the darkest folds and bright trim.
       float body = max(0.,vRegion.y)*(1.-mane)*(1.-blade);
-      float weave = body*(1.-lord)*cotton*(1.-smoothstep(.05,.17,base.g))
-        *smoothstep(0.,.015,base.b-base.r);
-      float turn = smoothstep(.06,.46,nv)*(1.-smoothstep(.46,.77,nv));
-      float plane = smoothstep(-.53,.34,nl+.32*n.y)*(1.-.69*lit);
-      ink += weave*(vec3(.015,.011,.032)*plane*(1.+.32*small)
-        + vec3(.033,.027,.062)*turn*up);
+      #ifdef LINEN
+        // Include the trouser legs, where torso tailoring weight is zero.
+        float weave = cotton*(1.-blade)*(1.-smoothstep(.05,.17,base.g))
+          *smoothstep(.003,.018,base.b-base.r);
+        vec3 navy = vec3(.003,.005,.021)+base*vec3(.19,.22,.41);
+        vec3 indigo = vec3(.021,.028,.086)+base*vec3(.67,.75,.92);
+        ink = mix(ink,mix(navy,indigo,band(nl,.12)),weave);
+      #endif
 
       // Satin reflects along turning folds. The normals follow the posed
       // train, while a wide, tinted highlight keeps its embroidery visible.
@@ -449,13 +457,15 @@ const fragmentShader = `
       // normals shade the mass but cannot split or displace the ribbon.
       float along = dot(halfDir,axis);
       float halo = vRegion.x-1.41 + .095*along + .36*vRegion.y*vRegion.y;
-      float sheen = stripe(halo,.084+.019*small)*mane;
-      vec3 ash = base*(vec3(.14,.17,.36)+.16*fill+.29*mid+.23*lit);
-      ash += .032*up*cool;
-      ash = mix(ash,vec3(1.,.96,.84),sheen*(.64+.14*along));
+      float sheen = stripe(halo,.091+.021*small)*mane;
+      float stepLight = stripe(halo+.019,.046+.009*small)*mane;
+      vec3 ash = base*(vec3(.09,.12,.28)+.14*fill+.26*mid+.18*lit);
+      ash += .018*up*cool;
+      vec3 pearl = mix(vec3(.21,.24,.47),vec3(1.1,1.04,.97),pale);
+      ash = mix(ash,pearl,sheen*.62+.38*stepLight);
       ink = mix(ink,ash,hair);
       float ivory = smoothstep(.28,.70,base.g);
-      float faceLight = band(dot(vForm.xyz,keyDir),.055);
+      float faceLight = band(nl,.075);
       vec3 glaze = base*mix(vec3(.53,.61,.84),vec3(1.14,1.07,.96),faceLight);
       glaze += ivory*.105*band(nh,.91)*faceLight;
       // Recover vermilion coverage where the markings filter into ivory.
@@ -468,21 +478,23 @@ const fragmentShader = `
       float horizon = reflected.y+.19*keyDir.x*reflected.x;
       float trough = band(horizon,-.4)*(1.-band(horizon,.04));
       float panel = stripe(horizon-.39,.235)*smoothstep(-.43,.47,nl);
-      // One slanted sky band per posed plate group. At distance use the
-      // group field alone, so every bevel can't reflect its own horizon.
+      // One slanted sky band per articulated mass, shared across bevels.
       float slope = dot(vForm.xyz,normalize(vec3(.44*keyDir.x,1.,.22)));
-      float skyBand = stripe(slope-.19,.115+.043*small);
+      float skyBand = stripe(slope-.17,.061+.022*small);
       float group = lord*(1.-blade);
-      float reflection = mix(panel,skyBand,group*(.79+.21*small));
+      float reflection = mix(panel,skyBand,group);
       float resolve = 1.-small*smoothstep(.13,.66,length(fwidth(n)));
       float glint = band(nh,.994-.014*rough)*resolve;
       float shoulder = band(nh,.92-.08*rough);
-      vec3 core = mix(vec3(.48*trough),vec3(.72,.67,.48)*(1.-reflection),group);
-      ink *= 1.-lacquer*core;
-      ink += lacquer*mix(cool,vec3(1.,.9,.72),.23)*(.31+.09*group)*reflection;
+      ink *= 1.-lacquer*.48*trough;
+      vec3 obsidian = vec3(.002,.003,.009)+base*(.084+.19*mid);
+      ink = mix(ink,obsidian,group*lacquer);
+      vec3 gloss = mix(cool,vec3(1.,.9,.72),.23);
+      float lip = stripe(slope-.125,.015+.009*small);
+      ink += lacquer*(gloss*(.31+.26*group)*reflection + group*.49*lip);
       // Reflect the paving after the lacquer trough so downward-facing
       // greaves retain its hue. Let the light fall off before the waist.
-      ink += road*paving*(.014+.19*base+.019*(cotton+lacquer))*(1.-blade);
+      ink += road*paving*(.009+.22*base+.017*cotton+.011*lacquer)*(1.-blade);
       float gilt = mix(max(glint,.71*reflection*band(nh,.83)),.82*reflection,group*small);
       ink += gold*(vec3(1.,.49,.078)*(.17*shoulder+.19*reflection)
         + vec3(1.,.91,.48)*gilt);
@@ -506,20 +518,23 @@ const fragmentShader = `
       // Trace only the sunward silhouette, including on mirrored actors.
       float edge = smoothstep(.12,.74,nl)*(1.-band(nv,.39));
       float hardRim = hard*(.38+.62*resolve)*(1.-.66*lacquer*group-.55*blade);
-      ink += edge*amber*(.55*skin+.43*hair+.68*hardRim+.08*mask*ivory+.44*cloth);
-      ink += rim*(.16*cool*smoothstep(.21,.82,-nl)*(cloth+hardRim+hair)
-        + .46*skin*skinRim + bloodRim*vec3(.85,.018,.036));
+      ink += edge*amber*(.24*hair+.68*hardRim+.08*mask*ivory+.44*silk);
+      ink += rim*(.16*cool*smoothstep(.21,.82,-nl)*(silk+hardRim+hair)
+        + bloodRim*vec3(.85,.018,.036));
+      ink += .054*skin*skinRim*up*(1.-mid);
       vec3 spill = lamp(lampA,lightA,n)+lamp(lampB,lightB,n);
-      ink += spill*(hard-.45*lacquer*group+.54*skin+.34*cloth+.49*hair+.14*mask*ivory);
+      ink += spill*(hard-.82*lacquer*group+.34*silk+.19*hair+.09*mask*ivory
+        + cotton*(base+.045) + skin*vec3(.45,.19,.12));
       ink *= 1.-lord*body*(.48*lacquer+.28*cotton+.16*gold);
       #ifdef ODACHI
         // Keep the fire on the articulated masses, off the mane and train.
+        vec3 formNormal = vForm.xyz / max(.001,length(vForm.xyz));
         vec3 plate = mix(n,formNormal,.64+.28*small);
         ink += fireSpill(plate,gold,steel)*hard*(1.-.56*body);
         float visor = head*(1.-smoothstep(.012,.024,abs(-vRegion.x-.905)));
         ink *= 1.-visor*(1.-.8*gold)*(.79+.16*small);
       #endif
-      ink = mix(ink,vec3(.047,.079,.14),hair*rim*(.79-.32*sheen));
+      ink = mix(ink,vec3(.024,.037,.094),hair*rim*(.92-.18*sheen));
       ink += totalEmissiveRadiance;
       #ifdef FLAME
         // The eyes share this emissive draw with the weapon and brow jewel.
@@ -577,6 +592,8 @@ function cel(
     defines: {
       ...(outline ? { HULL: 1 } : {}),
       ...(mesh.geometry.hasAttribute("form") ? { FORM: 1 } : {}),
+      ...(/porcelain/i.test(title) && !outline ? { PORCELAIN: 1 } : {}),
+      ...(/linen/i.test(title) && !outline ? { LINEN: 1 } : {}),
       ...(flame && !outline ? { FLAME: 1 } : {}),
       ...(state.lord.value && !outline && !flame ? { ODACHI: 1 } : {}),
       ...(/scarf|streamer/i.test(title) ? { SCARF: 1 } : {}),
@@ -601,7 +618,6 @@ function cel(
           restFrame.clone().invert(),
         ),
       },
-      porcelain: { value: Number(/porcelain/i.test(title)) },
       organic: {
         value: Number(/skin|face|flesh|organic|muscle/i.test(title)),
       },
@@ -713,10 +729,9 @@ function markRegions(mesh: SkinnedMesh, key?: string) {
       // magnitude so the visor and eyes follow even a deeply bowed head.
       if (regions[bone][0] === -1) data[i * 4] = -point.y;
     } else if (form && data[i * 4] === -1) {
-      // An ellipsoid centered under the brow gives all the disconnected
-      // bits of the muzzle, cheeks and painted markings one light field.
+      // A common sphere under the brow, in bind-space head units.
       form.set(
-        [(point.x - 0.018) / 0.079, (point.y - 0.9) / 0.078, point.z / 0.067],
+        [(point.x - 0.018) / 0.083, (point.y - 0.9) / 0.083, point.z / 0.083],
         i * 3,
       );
     }

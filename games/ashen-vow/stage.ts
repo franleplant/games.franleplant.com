@@ -1,7 +1,68 @@
+import type { Rig } from "./model-kit.ts";
 import type { OverlayFrame } from "./overlays.ts";
 
 export function snowStage(area: number) {
   return area === 2 || area === 5 || area === 6;
+}
+
+// Match modelStage's orthographic view for both casts and sole contacts.
+export const pitch = Math.sin((14 * Math.PI) / 180);
+export const rise = Math.cos((14 * Math.PI) / 180);
+
+// The soft shadow is already on the road. Fill the articulated umbra
+// once so crossed limbs and the sword never double-darken a paving seam.
+export function castShadow(
+  c: CanvasRenderingContext2D,
+  rig: Rig,
+  floor: number,
+  lift: number,
+  cast: number,
+  opacity: number,
+  snow: boolean,
+) {
+  const { root, hips, head, foot, offFoot, hand, offHand } = rig;
+  const size = root.scale.y;
+  const height = lift / size;
+  const strength = opacity * Math.max(0, 1 - height * 2.8);
+  if (strength < 0.03) return;
+  const wolf = root.userData.enemy === 2;
+  // Only refresh the controls. The visual skeleton is a sibling.
+  hips.updateWorldMatrix(true, true);
+  function project(joint: Rig["tip"]) {
+    const m = joint.matrixWorld.elements;
+    const h = Math.max(0, (m[13] - root.position.y) * rise + lift);
+    return {
+      x: m[12] + (cast * h) / (1 + 1.48 * lift),
+      y: m[14] - root.position.z + (h * 0.105) / (pitch * (1 + 1.76 * lift)),
+    };
+  }
+  type Point = ReturnType<typeof project>;
+  function limb(a: Point, b: Point, r: number) {
+    const angle = Math.atan2(b.y - a.y, b.x - a.x) - Math.PI / 2;
+    const radius = size * r;
+    c.moveTo(b.x + radius * Math.cos(angle), b.y + radius * Math.sin(angle));
+    c.arc(b.x, b.y, radius, angle, angle + Math.PI);
+    c.arc(a.x, a.y, radius, angle + Math.PI, angle + 2 * Math.PI);
+    c.closePath();
+  }
+  const pelvis = project(hips),
+    crown = project(head);
+  const grip = project(hand);
+  c.save();
+  c.translate(0, floor);
+  c.scale(1, pitch);
+  c.beginPath();
+  limb(pelvis, crown, 0.131);
+  limb(pelvis, project(foot), 0.078);
+  limb(pelvis, project(offFoot), 0.078);
+  limb(crown, grip, 0.056);
+  limb(crown, project(offHand), 0.056);
+  if (!wolf)
+    limb(grip, project(rig.tip), root.userData.keeper === 0 ? 0.064 : 0.022);
+  c.fillStyle = snow ? "#101a39" : "#190f29";
+  c.globalAlpha *= strength * (snow ? 0.33 : 0.39);
+  c.fill();
+  c.restore();
 }
 
 // Draw into the scenery before the WebGL layer. Keep the contact clear
@@ -38,7 +99,7 @@ function halo(shoulder: string, road: string) {
   const c = canvas.getContext("2d")!;
   const depth = c.createLinearGradient(0, 0, 0, canvas.height);
   depth.addColorStop(0.15, shoulder);
-  depth.addColorStop(0.65, road);
+  depth.addColorStop(0.72, road);
   c.fillStyle = depth;
   c.fillRect(0, 0, 96, 96);
   const falloff = c.createRadialGradient(48, 48, 0, 48, 48, 48);
@@ -53,9 +114,9 @@ function halo(shoulder: string, road: string) {
 }
 
 export function combatAtmosphere(c: CanvasRenderingContext2D) {
-  const amber = halo("#695e73", "#cba479");
-  const blue = halo("#5b6781", "#a0b3c4");
-  const snow = halo("#405478", "#88b9db");
+  const amber = halo("#695e73", "#b38b6e");
+  const blue = halo("#5b6781", "#8793ad");
+  const snow = halo("#405478", "#80a3c5");
   // Composite the pack once at low resolution. Even fully overlapping
   // silhouettes can only pull the painting 23% toward the mist color.
   const layer = document.createElement("canvas");

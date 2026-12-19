@@ -713,6 +713,22 @@ export function modelStage(
               abs(time - mark.start - f.stagger) < 1e-5,
           )?.attack
         : undefined;
+    // The returning cut launches before its damage mark arrives. Match
+    // the swing by launch time, including the sub-frame trail samples.
+    if (
+      slash &&
+      !dash &&
+      !f.block &&
+      !f.spell &&
+      !f.y &&
+      marks.some(
+        (mark) =>
+          mark.kind === fx.riposte &&
+          mark.flight !== undefined &&
+          abs(time - f.cut - mark.flight) < 1e-5,
+      )
+    )
+      f = { ...f, riposte: true };
     const p = heroStance(
       { ...f, blockAge, stopAge, hitMove },
       reduced ? 0 : time,

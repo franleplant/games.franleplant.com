@@ -7,14 +7,22 @@ import {
   impactWeight,
   mix,
   rearImpact,
+  releaseSmear,
   type Mark,
 } from "./combat-fx.ts";
 import { moonRadius, spellFlight, type OverlayFrame } from "./overlays.ts";
 import { posedRig } from "./glb-rig.ts";
-import { combatAtmosphere, impactVignette, snowStage } from "./stage.ts";
+import {
+  castShadow,
+  combatAtmosphere,
+  impactVignette,
+  pitch,
+  rise,
+  snowStage,
+} from "./stage.ts";
 import type { Rig } from "./model-kit.ts";
 import { groundLane } from "./foes.ts";
-import { soleHeight } from "./rig-motion.ts";
+import { soleHeight, type HeroFrame } from "./rig-motion.ts";
 import { waveFront } from "./hero-motion.ts";
 import { fps, fx, move } from "./sim.ts";
 
@@ -48,8 +56,13 @@ const sunlight = lanterns.map(([sky, sun, stone], area) => {
   setRgb(key, sun)
     .lerp(new Vector3(1, 0.68, 0.35), snow ? 0.38 : 0.61)
     .multiplyScalar(snow ? 1.06 : 1.22);
-  const stones = setRgb(new Vector3(), stone).lerp(snow ? fill : key, 0.14);
-  return { direction, fill, key, stones };
+  // Filter the key through the local stone and sky. Low sun lengthens
+  // the hard cast within the existing soft penumbra.
+  const stones = setRgb(new Vector3(), stone)
+    .lerp(fill, snow ? 0.39 : 0.23)
+    .lerp(key, 0.08);
+  const cast = -sunSide(area) * (low ? 0.94 : snow ? 0.73 : 0.83);
+  return { direction, fill, key, stones, cast };
 });
 function setRgb(target: Vector3, value: number) {
   return target
@@ -144,6 +157,8 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const glints = new Map<number, HTMLCanvasElement>();
   const lamps: Lamp[] = [];
   const impact = rearImpact(c);
+  const katanaStroke = releaseSmear(c);
+  const keeperStroke = releaseSmear(c);
   const atmosphere = combatAtmosphere(c);
   // A short value dip behind the clash leaves the models and HUD untouched.
   const shadeBrush = document.createElement("canvas");
@@ -536,7 +551,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     const clock = u.clock.value;
     const flicker = reduced
       ? 1
-      : 1 + 0.09 * sin(clock * 17) + 0.05 * sin(clock * 29);
+      : 1 + 0.14 * sin(clock * 17) + 0.075 * sin(clock * 29);
     // The bloom and the armor share one pulse. Preserve the full segment
     // in 3D even when its projection collapses to a point.
     u.odachiStart.value.copy(hilt);
@@ -575,18 +590,93 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const soleInk = soleBrush.getContext("2d")!;
   soleInk.scale(48, 16);
   const core = soleInk.createRadialGradient(1, 1, 0, 1, 1, 1);
-  core.addColorStop(0, "#050314");
-  core.addColorStop(0.59, "#080419fc");
-  core.addColorStop(0.78, "#10081faa");
+  core.addColorStop(0, "#03020b");
+  core.addColorStop(0.68, "#060413ff");
+  core.addColorStop(0.82, "#0a0619bb");
   core.addColorStop(1, "#1a103400");
   soleInk.fillStyle = core;
   soleInk.fillRect(0, 0, 2, 2);
-  // Match modelStage's 14-degree projection. Sample each half of the sole
-  // after pose sync, so a lifted heel releases its shadow before the toe.
-  const pitch = sin((14 * PI) / 180),
-    rise = cos((14 * PI) / 180);
   const point = new Vector3();
   const heel = new Vector3();
+  // Use the motion clock carried by the runner. Damage can be delayed
+  // several ticks, especially for a travelling counter or a multi-kill.
+  function release(f: OverlayFrame) {
+    const hero: Partial<HeroFrame> = f.hero;
+    if (!f.sockets || hero.block || hero.spell || (hero.stagger ?? 1) < 0.135)
+      return;
+    const { tip, hand } = f.sockets;
+    const dash = hero.dash ?? -1;
+    const returning = f.marks.findLast(
+      (m) =>
+        m.kind === fx.riposte &&
+        m.flight !== undefined &&
+        f.t >= m.flight &&
+        f.t - m.flight < 0.1,
+    );
+    if (dash >= 0) {
+      const age =
+        returning?.flight === undefined ? dash - 0.059 : f.t - returning.flight;
+      katanaStroke("dash", f.t, age, tip, hand);
+    } else if (hero.cut !== undefined) {
+      const stroke = returning
+        ? "counter"
+        : hero.combo === 3
+          ? "spin"
+          : hero.combo === 2
+            ? "rising"
+            : "kesa";
+      katanaStroke(stroke, f.t, hero.cut - 0.022, tip, hand);
+    }
+  }
+  function cleave(f: OverlayFrame) {
+    const lord = f.s.bossId === 2;
+    if (f.s.frost || (!lord && f.s.bossId !== 0)) return;
+    const boss = f.actors.find((a) => a.e.kind === 6);
+    if (!boss) return;
+    const { e } = boss;
+    const landed = f.marks.findLast(
+      (m) =>
+        m.id === e.id &&
+        m.target === 6 &&
+        (m.kind === fx.hit || m.kind === fx.evade) &&
+        f.t >= m.start &&
+        f.t - m.start < 0.04,
+    );
+    const attack = landed?.attack ?? e.move;
+    const wave = lord && attack === move.wave && !landed;
+    if (
+      lord
+        ? !(wave || attack === move.rush || attack === move.feint)
+        : attack !== move.slam
+    )
+      return;
+    if (!landed && !e.tell) return;
+    // The travelling wave leaves the odachi 21 ticks before damage.
+    const age = landed
+      ? f.t - landed.start
+      : (f.fraction - e.tell + (wave ? 21 : 0)) / fps;
+    if (Math.abs(age) > 0.025) return;
+    const rig = contacts
+      .map(posedRig)
+      .find(
+        (r) =>
+          r?.root.userData.keeper === f.s.bossId &&
+          r.root.position.x === boss.p.x,
+      );
+    if (!rig) return;
+    rig.weapon.getWorldPosition(hilt);
+    rig.tip.getWorldPosition(point);
+    c.save();
+    c.globalAlpha *= sweepGain;
+    keeperStroke(
+      lord ? "odachi" : "slam",
+      f.t,
+      age + 0.021,
+      { x: point.x, y: point.z * pitch - point.y * rise },
+      { x: hilt.x, y: hilt.z * pitch - hilt.y * rise },
+    );
+    c.restore();
+  }
   // The long cast shadow already follows the sun. Project only the low
   // portion of a sword straight onto the road, fading back toward the hilt.
   function bladeContact(
@@ -632,6 +722,15 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       floor + root.position.y * rise - root.position.z * pitch,
     );
     const opacity = 1 - shader.uniforms.dissolve.value;
+    castShadow(
+      c,
+      rig,
+      floor,
+      lift,
+      sunlight[area].cast,
+      opacity,
+      snowStage(area),
+    );
     if (!enemy || root.userData.keeper === 2 || root.userData.enemy === 1)
       bladeContact(rig, floor, lift, opacity);
     if (lift > size * 0.08) return;
@@ -658,13 +757,17 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       const center = front / (rear + front);
       const w =
         size * 0.045 + (0.5 * Math.hypot(dx, dy) * min(front, rear)) / load;
-      const h = size * (0.017 + 0.014 * (1 - load));
+      const h = size * (0.019 + 0.012 * (1 - load));
       c.save();
       c.translate(
         heel.x + dx * center,
         floor + (heel.z - root.position.z) * pitch + dy * center,
       );
       c.rotate(Math.atan2(dy, dx));
+      // Soft occlusion extends a few pixels beyond the loaded half of
+      // the foot. Keep the near-black core directly against the sole.
+      c.globalAlpha = 0.56 * load * opacity;
+      c.drawImage(contact, -w * 1.32, -h * 2.3, w * 2.64, h * 4.6);
       c.globalAlpha = load * opacity;
       c.drawImage(soleBrush, -w, -h, w * 2, h * 2);
       c.restore();
@@ -709,7 +812,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           );
         }
       }
-      anchor(hero.x, hero.y, 0, 1, 0.41);
+      anchor(hero.x, hero.y, 0, 1, 0.46);
       for (const { p, e } of actors) {
         const heavy = e.kind === 6 || e.kind === 4;
         const landing =
@@ -725,7 +828,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         anchor(
           p.x,
           p.y,
-          p.depth ?? 0,
+          p.depth ?? groundLane(e),
           p.size,
           heavy ? 0.57 + 0.24 * compression : 0.32,
         );
@@ -738,13 +841,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           const incoming = m.kind === fx.hit || m.kind === fx.evade;
           c.globalAlpha = trailOpacity(m);
           if (!c.globalAlpha) continue;
-          impact(
-            m,
-            age,
-            incoming ? 0 : m.x * ratio,
-            incoming ? -0.53 : m.y,
-            frame.sockets?.tip,
-          );
+          impact(m, age, incoming ? 0 : m.x * ratio, incoming ? -0.53 : m.y);
         }
     }
     c.globalCompositeOperation = "screen";
@@ -786,6 +883,10 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     }
     c.restore();
     for (const shader of contacts) plant(shader);
+    if (frame && !reduced) {
+      cleave(frame);
+      release(frame);
+    }
   }
   return {
     gather,

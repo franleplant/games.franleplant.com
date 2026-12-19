@@ -11,9 +11,11 @@ const ink = 0x0c0a13,
   red = 0xb52436;
 
 export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
-  const { fox, hero, trim, god, mirror, shell } = c;
-  const base = fox ? ivory : god ? gold : hero ? 0x19171d : 0x282737;
-  const edge = fox ? red : gold;
+  const { fox, trim, god, mirror, shell } = c;
+  const hero = c.hero && !fox,
+    foxfire = c.hero && fox;
+  const base = foxfire ? 0x280f21 : fox ? ivory : god ? gold : hero ? 0x19171d : 0x282737;
+  const edge = foxfire ? gold : fox ? red : gold;
   const width = fox ? 0.204 : 0.173;
   form(
     locks,
@@ -69,7 +71,7 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
     );
     line(
       l,
-      fox ? 0xff8643 : trim,
+      fox && !foxfire ? 0xff8643 : trim,
       [
         [0.025, 0.008, 0.211, 0.004],
         [0.077, 0.026, 0.213, 0.014],
@@ -79,7 +81,7 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
       s,
       5,
     );
-    stud(l, 0xfff3c5, s * 0.083, 0.028, 0.232, 0.006, 0.012, 0.004);
+    stud(l, 0xfff3c5, s * 0.083, 0.028, foxfire ? 0.218 : 0.232, 0.006, 0.012, 0.004);
     line(
       p,
       base,
@@ -127,10 +129,10 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
       5,
     );
     if (fox) {
-      // White porcelain ears with bruised red inlay and black tips.
+      // Sweep the ear cups back from the temples.
       line(
         p,
-        ivory,
+        base,
         [
           [0.136, 0.071, 0.015, 0.086, 0.081],
           [0.194, 0.175, 0.012, 0.079, 0.071],
@@ -142,7 +144,7 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
       );
       line(
         p,
-        red,
+        foxfire ? 0xd22048 : red,
         [
           [0.154, 0.11, 0.094, 0],
           [0.201, 0.174, 0.088, 0.047, 0.021],
@@ -154,7 +156,7 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
       );
       line(
         p,
-        ink,
+        foxfire ? gold : ink,
         [
           [0.26, 0.337, -0.046, 0.033],
           [0.292, 0.414, -0.074, 0.009],
@@ -165,7 +167,7 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
       );
       line(
         p,
-        ivory,
+        base,
         [
           [0.081, -0.129, 0.187, 0.026],
           [0.17, -0.051, 0.173, 0.043],
@@ -175,7 +177,7 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
       );
       line(
         p,
-        red,
+        edge,
         [
           [0.095, -0.092, 0.236, 0.003],
           [0.138, -0.06, 0.208, 0.012],
@@ -185,7 +187,7 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
       );
       line(
         p,
-        red,
+        edge,
         [
           [0.018, 0.077, 0.203, 0.003],
           [0.057, 0.108, 0.184, 0.013],
@@ -339,6 +341,7 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
     }
   }
   if (fox) {
+    if (foxfire) diadem(p, l);
     form(
       p,
       ink,
@@ -352,7 +355,7 @@ export function face(p: Parts, l: Parts, c: Suit, locks: Parts) {
     );
     line(
       p,
-      red,
+      edge,
       [
         [-0.072, -0.124, 0.22, 0],
         [-0.036, -0.135, 0.22, 0.004],
@@ -615,4 +618,276 @@ export function kasa(p: Parts, l: Parts, style: number, c: Suit) {
       }
       stud(l, trim, 0, 0.322, 0.38, 0.073, 0.113, 0.051);
     }
+}
+
+// The player's mask has a black enamel ground, a split flame crown, and a
+// strand of bells on each cheek. Keep its silhouette clear of the long ears.
+function diadem(p: Parts, l: Parts) {
+  stud(p, bronze, 0, 0.161, 0.151, 0.049, 0.087, 0.03);
+  stud(p, gold, 0, 0.164, 0.166, 0.034, 0.071, 0.027);
+  stud(l, 0xff2757, 0, 0.156, 0.189, 0.018, 0.05, 0.012);
+  for (const s of sides) {
+    line(
+      p,
+      gold,
+      [
+        [0.006, 0.094, 0.199, 0.007],
+        [0.06, 0.165, 0.156, 0.025],
+        [0.089, 0.241, 0.089, 0.023],
+        [0.054, 0.294, 0.018, 0.015],
+        [0.076, 0.377, -0.026, 0],
+      ],
+      s,
+      7,
+    );
+    line(
+      l,
+      0xffaf4c,
+      [
+        [0.012, 0.11, 0.202, 0.004],
+        [0.062, 0.171, 0.178, 0.007],
+        [0.081, 0.238, 0.113, 0.005],
+        [0.054, 0.307, 0.025, 0],
+      ],
+      s,
+      5,
+    );
+    line(
+      p,
+      gold,
+      [
+        [0.044, 0.081, 0.197, 0.004],
+        [0.152, 0.104, 0.151, 0.014],
+        [0.209, 0.217, 0.083, 0.012],
+        [0.248, 0.306, 0.005, 0.006],
+        [0.29, 0.385, -0.048, 0],
+      ],
+      s,
+      5,
+    );
+    line(
+      l,
+      0xff3469,
+      [
+        [0.082, 0.079, 0.195, 0.005],
+        [0.152, 0.118, 0.15, 0.008],
+        [0.202, 0.19, 0.103, 0.009],
+        [0.252, 0.313, 0.009, 0],
+      ],
+      s,
+      5,
+    );
+    line(
+      p,
+      gold,
+      [
+        [0.044, -0.145, 0.211, 0.007],
+        [0.145, -0.088, 0.189, 0.014],
+        [0.227, -0.027, 0.144, 0.016],
+        [0.307, 0.038, 0.024, 0.014],
+        [0.369, 0.142, -0.101, 0],
+      ],
+      s,
+      6,
+    );
+    line(
+      l,
+      0xff4474,
+      [
+        [0.027, -0.066, 0.237, 0.003],
+        [0.112, -0.029, 0.211, 0.005],
+        [0.187, -0.018, 0.164, 0.007],
+        [0.274, 0.049, 0.075, 0],
+      ],
+      s,
+      5,
+    );
+    line(
+      p,
+      gold,
+      [
+        [0.003, 0.065, 0.194, 0.009],
+        [0.002, -0.002, 0.219, 0.004],
+        [0.001, -0.055, 0.31, 0.007],
+      ],
+      s,
+      5,
+    );
+    for (let i = 0; i < 3; i++) {
+      stud(
+        p,
+        i === 1 ? 0xc81747 : gold,
+        s * (0.228 + 0.012 * i),
+        -0.093 - 0.032 * i,
+        0.12 - 0.015 * i,
+        0.019,
+        0.025,
+        0.017,
+      );
+    }
+    stud(p, gold, 0.246 * s, -0.206, 0.087, 0.033, 0.038, 0.033);
+    loop(p, gold, 0.246 * s, -0.207, 0.087, 0.033, 0.004, Math.PI / 2);
+    line(
+      p,
+      0xc41d4a,
+      [
+        [0.248, -0.231, 0.083, 0.013],
+        [0.266, -0.27, 0.081, 0.019],
+        [0.287, -0.334, 0.063, 0],
+      ],
+      s,
+      5,
+    );
+  }
+}
+
+// A snow-white stole wrapping down into a knotted fire brooch. Each tapered
+// tuft follows a different fold of the silk underneath.
+export function pelt(p: Parts, l: Parts) {
+  for (const s of sides) {
+    for (let i = 0; i < 13; i++) {
+      const t = i / 12,
+        a = t * 2.32 + 0.14;
+      const x = Math.sin(a),
+        z = Math.cos(a);
+      const height = 0.606 + 0.067 * t + 0.011 * Math.sin(i * 3.89);
+      const tuft = 0.127 + 0.042 * Math.cos(i * 7.13);
+      const bib = Math.max(0, 1 - 1.72 * t);
+      line(
+        p,
+        [0xf2ddbf, 0xfff4df, 0xe6d5c0][i % 3],
+        [
+          [0.183 * x, 0.563, 0.144 * z, 0.058],
+          [0.278 * x, height, 0.249 * z, 0.075, 0.052],
+          [0.386 * x, height - 0.053 + 0.072 * t, 0.279 * z - 0.039 + 0.036 * bib, 0.069, 0.053],
+          [
+            (0.386 + tuft * 0.71 - 0.112 * bib) * x,
+            height - 0.114 + 0.179 * t,
+            0.284 * z - 0.097 + 0.134 * bib,
+            0.039,
+            0.038,
+          ],
+          [
+            (0.431 + tuft * 1.21 - 0.341 * bib) * x,
+            height - 0.204 + 0.324 * t + 0.024 * sin(i * 2.04),
+            0.321 * z - 0.184 + 0.228 * bib,
+            0,
+          ],
+        ],
+        s,
+        7,
+        2,
+      );
+      if (i % 2)
+        line(
+          p,
+          0xfff7e7,
+          [
+            [0.211 * x, height + 0.037, 0.225 * z, 0.016],
+            [0.314 * x, height + 0.042, 0.258 * z, 0.022],
+            [0.398 * x, height - 0.018 + 0.134 * t, 0.267 * z + 0.054 * bib, 0.021],
+            [
+              (0.528 - 0.275 * bib) * x,
+              height - 0.124 + 0.259 * t,
+              0.314 * z - 0.072 + 0.099 * bib,
+              0,
+            ],
+          ],
+          s,
+          5,
+        );
+    }
+    line(
+      p,
+      bronze,
+      [
+        [0.017, 0.439, 0.271, 0.019],
+        [0.116, 0.412, 0.276, 0.018],
+        [0.257, 0.534, 0.211, 0.019],
+        [0.349, 0.567, 0.134, 0.012],
+      ],
+      s,
+      6,
+    );
+    for (let i = 0; i < 6; i++) {
+      const x = 0.065 + i * 0.033;
+      stud(
+        p,
+        i === 2 ? 0xa51643 : gold,
+        s * x,
+        0.417 + 0.008 * i * (i - 2),
+        0.283 - i * i * 0.0016,
+        0.021,
+      );
+    }
+    line(
+      p,
+      0xb50c48,
+      [
+        [0.03, 0.403, 0.293, 0.018],
+        [0.071, 0.324, 0.268, 0.019],
+        [0.054, 0.212, 0.269, 0.022],
+        [0.096, 0.125, 0.259, 0],
+      ],
+      s,
+      5,
+    );
+  }
+  loop(p, gold, 0, 0.425, 0.281, 0.074, 0.014);
+  stud(p, 0x7f143d, 0, 0.425, 0.284, 0.069, 0.079, 0.03);
+  stud(l, 0xff3565, 0, 0.425, 0.307, 0.038, 0.063, 0.017);
+  stud(l, 0xffd08a, 0, 0.435, 0.32, 0.019, 0.031, 0.009);
+}
+
+// Three articulated locks turn from deep carmine to lit embers at the ends.
+export function torch(p: Parts, l: Parts, s: number) {
+  const side = s || 1;
+  for (let i = -1; i <= 1; i++) {
+    const dx = i * 0.046;
+    const h = (s ? 0.102 : 0.205) + 0.061 * Math.sin(i * 2.09 + s);
+    const reach = (s ? 0.97 : 1.34) + dx * 2;
+    const x = s * 0.27 + dx;
+    line(
+      p,
+      i === 0 ? 0x76133e : 0x450d34,
+      [
+        [0, 0, 0, 0.081],
+        [s * 0.106 + dx, 0.124, -0.177, 0.106, 0.089],
+        [s * 0.205 + dx, h + 0.025, -0.347, 0.101, 0.088],
+        [x, h - 0.058, -0.539, 0.093, 0.071],
+        [x + side * 0.03, h - 0.12, -0.683, 0.061, 0.046],
+        [x + side * 0.082, h - 0.038, -0.851, 0],
+      ],
+      1,
+      8,
+      3,
+    );
+    line(
+      p,
+      i === 1 ? 0xf63743 : 0xc91345,
+      [
+        [s * 0.196 + dx, h + 0.131, -0.347, 0.002],
+        [x, h + 0.026, -0.541, 0.039, 0.036],
+        [x + side * 0.03, h - 0.081, -0.701, 0.07, 0.043],
+        [x + side * 0.084, h - 0.028, -reach * 0.861, 0.055, 0.035],
+        [x + side * 0.045, h + 0.087, -reach, 0],
+      ],
+      1,
+      6,
+    );
+    line(
+      l,
+      i === 0 ? 0xff9e50 : 0xff3862,
+      [
+        [x, h + 0.04, -0.54, 0],
+        [x + side * 0.03, h - 0.042, -0.701, 0.016],
+        [x + side * 0.088, h + 0.007, -reach * 0.861, 0.028, 0.017],
+        [x + side * 0.059, h + 0.106, -reach, 0.014],
+        [x + side * 0.015, h + 0.184, -reach - 0.077, 0],
+      ],
+      1,
+      5,
+    );
+  }
+  loop(p, gold, s * 0.095, 0.129, -0.169, 0.13, 0.015, 0.43, s * -0.26);
 }

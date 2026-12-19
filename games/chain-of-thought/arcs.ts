@@ -1,12 +1,16 @@
 import * as T from "three";
 import type { Effect } from "./combat.ts";
 
-// Share geometry, hue and phase are the only parameters that change between
-// frames. The spine and two loose edge strands travel at different speeds.
+// One shared strip. A cut sweeps around one side of the target, a shockwave
+// unfurls in three curling crests over the floor. The blade trail is separate.
 const ribbon = new T.PlaneGeometry(1, 1, 88, 7);
 function crescent() {
   const material = new T.ShaderMaterial({
-    uniforms: { phase: { value: 0 }, hue: { value: new T.Color() }, slash: { value: 1 } },
+    uniforms: {
+      phase: { value: 0 },
+      hue: { value: new T.Color() },
+      slash: { value: 1 },
+    },
     side: T.DoubleSide,
     blending: T.AdditiveBlending,
     transparent: true,
@@ -20,11 +24,15 @@ function crescent() {
         float t=uv.x;
         float line=uv.y;
         float taper=sin(t*3.141593);
-        float spin=6.283185-slash*(1.87+.92*phase);
-        float a=t*spin+slash*(phase*1.7-1.16);
+        float spin=mix(6.283185,3.68-1.23*phase,slash);
+        float a=t*spin+phase*(.31+1.38*slash)-1.09*slash;
         float scale=mix(1.,taper,slash);
-        float r=1.-(1.-line)*(.14+.21*slash)*scale;
-        vec3 p=vec3(cos(a)*r,slash*(t-.5)*.295,sin(a)*r);
+        float lift=.5+.5*sin(18.84956*t-phase*2.1);
+        float crest=(1.-slash)*lift*lift;
+        float r=1.-(1.-line)*(.23+.12*crest+.14*slash)*scale;
+        r+=.024*crest*(1.-phase);
+        float rise=crest*(1.-line)*line*(1.-phase)*.31;
+        vec3 p=vec3(cos(a)*r,slash*(t-.5)*.32+rise,sin(a)*r);
         gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
       }`,
     fragmentShader: `
@@ -33,12 +41,20 @@ function crescent() {
       uniform vec3 hue;
       void main(){
         float s=thread.x,y=thread.y;
-        float mask=mix(.53+.27*sin(s*18.85),smoothstep(0.,.19,s)*smoothstep(0.,.33,1.-s),slash);
-        float edge=smoothstep(.78,.93,y);
-        float sparks=pow(.5+.5*sin(y*52.+s*13.+phase*7.),6.);
-        float silk=smoothstep(.18,.26,y)*(1.-smoothstep(.26,.32,y));
-        float a=pow(y,2.8)+.21*sparks+.22*silk;
-        gl_FragColor=vec4(mix(hue,vec3(1.,.91,.69),edge),a*mask*(1.-phase)*(1.-phase)*1.32);
+        float lift=.5+.5*sin(s*18.84956-phase*2.1);
+        float mask=mix(.28+.72*lift,smoothstep(0.,.27,s)*smoothstep(0.,.24,1.-s),slash);
+        float core=abs(y-.875);
+        float line=1.-smoothstep(.016,.059+.32*fwidth(y),core);
+        float feather=exp(-core*5.2);
+        float curl=s*18.84956-phase*2.1;
+        float tress=abs(y-.57+.153*sin(curl));
+        float hair=exp(-tress*57.)+.53*exp(-abs(y-.24+.11*cos(curl))*89.);
+        float ink=sin(81.*y+curl)+sin(134.*y-curl*2.);
+        float flecks=smoothstep(.92,1.8,ink)*smoothstep(.17,.8,y);
+        float power=1.-phase;
+        float alpha=(.58*feather+.79*line+.59*hair+.31*flecks)*mask*power*power;
+        vec3 color=mix(hue,vec3(1.,.94,.75),.65*line+.23*hair);
+        gl_FragColor=vec4(color,alpha*(1.12-.21*slash));
       }`,
   });
   return new T.Mesh(ribbon, material);
@@ -65,8 +81,15 @@ export class Arcs {
     const slot = this.slots[this.next++ % this.slots.length];
     const { mesh } = slot;
     slot.age = 0;
-    slot.radius = pulse ? Math.min(19, e.size) : attack ? Math.min(e.size * 2.78, 4.6) : 1.38;
-    slot.duration = pulse ? 0.51 : attack ? 0.245 : 0.35;
+    const short = e.kind === "armor" || e.kind === "clash";
+    slot.radius = short
+      ? 1.53
+      : pulse
+        ? Math.min(19, e.size)
+        : attack
+          ? Math.min(e.size * 2.32, 3.9)
+          : 1.38;
+    slot.duration = short ? 0.21 : pulse ? 0.53 : attack ? 0.228 : 0.35;
     slot.cut = attack;
     mesh.position.set(e.x, attack ? 1.31 : 0.098, e.z);
     mesh.rotation.set(
@@ -75,7 +98,7 @@ export class Arcs {
       attack ? (this.next % 2 ? 0.31 : -0.36) : 0,
       "YXZ",
     );
-    mesh.material.uniforms.hue.value.setHex(color);
+    mesh.material.uniforms.hue.value.setHex(e.kind === "armor" ? 0xffad59 : color);
     mesh.material.uniforms.slash.value = Number(attack);
     mesh.visible = true;
   }
@@ -88,7 +111,7 @@ export class Arcs {
         mesh.visible = false;
         continue;
       }
-      mesh.scale.setScalar(slot.radius * (1 - (slot.cut ? 0.59 : 0.91) * (1 - t) ** 3));
+      mesh.scale.setScalar(slot.radius * (1 - (slot.cut ? 0.57 : 0.75) * (1 - t) ** 3));
       mesh.material.uniforms.phase.value = t;
     }
   }

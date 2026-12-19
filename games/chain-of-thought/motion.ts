@@ -1,19 +1,22 @@
 import * as T from "three";
 import type { Model } from "./models.ts";
 import { bladeHand } from "./poses.ts";
+import { twinSlash } from "./flow.ts";
 
 const links = 26;
 const folds = 6;
 const { sin, cos, min, max } = Math;
 const anchor = new T.Vector3(),
   root = new T.Vector3(),
+  wind = new T.Vector3(),
   back = new T.Vector3();
 const normal = new T.Vector3(),
   tangent = new T.Vector3(),
   across = new T.Vector3();
 const next = new T.Vector3(),
   projected = new T.Vector3(),
-  airflow = new T.Vector3();
+  airflow = new T.Vector3(),
+  center = new T.Vector3();
 
 function silk(short: boolean) {
   const geometry = new T.PlaneGeometry(1, 1, folds, links - 1);
@@ -21,7 +24,7 @@ function silk(short: boolean) {
   for (let i = 0; i < links; i++) {
     for (let j = 0; j <= folds; j++) {
       const edge = j === 0 || j === folds;
-      const sheen = (edge ? 0.63 : j % 2 === 0 ? 0.9 : 1.13) * (1 - (0.16 * i) / links);
+      const sheen = (edge ? 0.5 : j % 2 === 0 ? 0.86 : 1.17) * (1 - (0.21 * i) / links);
       colors.push(sheen, sheen, sheen);
     }
   }
@@ -33,13 +36,44 @@ function silk(short: boolean) {
       color: short ? 0xb21519 : 0xee2017,
       side: T.DoubleSide,
       vertexColors: true,
-      shininess: 23,
+      shininess: 32,
       specular: 0xa6453a,
       emissive: 0x300000,
     }),
   );
+  // Thin woven selvage and a brighter thread along each edge. Keep this
+  // in the silk material so the trim follows every fold and outfit color.
+  mesh.material.onBeforeCompile = (shader) => {
+    shader.defines = { ...shader.defines, USE_UV: 1 };
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <color_fragment>",
+      `
+      #include <color_fragment>
+      float seam = min(vUv.x, 1. - vUv.x);
+      float thread = 1. - smoothstep(.011,.011 + max(.008,fwidth(seam)),abs(seam-.064));
+      float glint = .53 + .32*sin(23.*vUv.y) + .15*sin(79.*vUv.y);
+      diffuseColor.rgb += (.26*diffuseColor.rgb + vec3(.19,.112,.059))*thread*glint;
+      diffuseColor.rgb *= .86+.14*smoothstep(.08,.22,seam);
+    `,
+    );
+  };
   mesh.frustumCulled = false;
   return { mesh, nodes: [] as T.Vector3[], previous: [] as T.Vector3[] };
+}
+
+// Project the next segment away from the face. This also runs on a frozen
+// simulation frame if a parry or a new target turns the fighter around.
+function drape(p: T.Vector3, a: T.Vector3, i: number, spacing: number) {
+  const behind = (a.x - anchor.x) * back.x + (a.z - anchor.z) * back.z;
+  const minimum = min(0.68, (min(i * spacing * 0.68, 0.72) - behind) / spacing);
+  const heading = p.dot(back);
+  if (heading < minimum) {
+    p.addScaledVector(back, -heading);
+    if (p.lengthSq() < 0.0001) p.set(0, -1, 0);
+    p.setLength(Math.sqrt(1 - minimum * minimum)).addScaledVector(back, minimum);
+  }
+  p.setLength(spacing).add(a);
+  p.y = max(0.045, p.y);
 }
 
 // Advect two silk tails through the wind. Only the first point is pinned.
@@ -55,7 +89,13 @@ export class Scarf {
   }
   update(rig: Model, time: number, dt: number) {
     rig.knot.getWorldPosition(anchor);
-    back.set(0, 0, -1).transformDirection(rig.knot.matrixWorld);
+    // Use the planted heading. The transverse axis stays level through
+    // a somersault, so the wind won't reverse when the head dips under.
+    back.set(1, 0, 0).transformDirection(rig.root.matrixWorld);
+    back.set(back.z, 0, -back.x).normalize();
+    wind.copy(back);
+    wind.x -= 0.97 * Math.abs(back.z);
+    wind.normalize();
     // Keep inertial displacements on a fixed clock even at 120 Hz.
     const h = 1 / 100;
     this.lag += min(0.09, dt);
@@ -65,10 +105,9 @@ export class Scarf {
       const spacing = k ? 0.094 : 0.136;
       if (!nodes.length) {
         for (let i = 0; i < links; i++) {
-          const p = anchor.clone().addScaledVector(back, min(i, 3) * spacing * 0.62);
-          p.x -= i * spacing * 0.92;
+          const p = anchor.clone().addScaledVector(wind, i * spacing);
           p.y += sin(i * 0.23) * 0.116 - k * i * 0.007;
-          p.z -= i * spacing * (k ? 0.52 : 0.17);
+          p.z -= i * spacing * (k ? 0.27 : 0.06);
           nodes.push(p);
           previous.push(p.clone());
         }
@@ -88,8 +127,8 @@ export class Scarf {
           next.subVectors(p, old).multiplyScalar(0.688).clampLength(0, 0.125);
           old.copy(p);
           p.add(next);
-          p.x -= h * h * (49 + 8 * sin(t * 1.7));
-          p.z += h * h * (22 * sin(phase) - k * 24 + 6);
+          p.addScaledVector(wind, h * h * (49 + 8 * sin(t * 1.7)));
+          p.z += h * h * (22 * sin(phase) - k * 19 + 6);
           p.y +=
             h *
             h *
@@ -99,14 +138,19 @@ export class Scarf {
             p.addScaledVector(back, 0.009 * (5 - i));
           }
           airflow.set(
-            -1,
-            0.39 * sin(phase) - 0.137 * k + 0.144 * cos(phase * 1.48),
-            0.28 * sin(phase + 0.74) - k * 0.44 - 0.082,
+            wind.x,
+            0.35 * sin(phase) - 0.137 * k + 0.133 * cos(phase * 1.48) - 0.116 * (1 - q),
+            wind.z + 0.28 * sin(phase + 0.74) - k * 0.38 - 0.082,
           );
           p.sub(a).normalize();
-          if (i >= 2) p.lerp(projected.subVectors(a, nodes[i - 2]).normalize(), 0.215);
-          p.lerp(airflow, breeze).setLength(spacing).add(a);
-          p.y = max(0.045, p.y);
+          if (i >= 2) {
+            projected.subVectors(a, nodes[i - 2]).normalize();
+            // Limit buckling when a stop compresses several links at once.
+            const bend = projected.dot(p);
+            p.lerp(projected, 0.21 + 0.45 * max(0, 0.65 - bend));
+          }
+          p.lerp(airflow, breeze).normalize();
+          drape(p, a, i, spacing);
         }
       }
       if (!steps) {
@@ -117,31 +161,43 @@ export class Scarf {
           const p = nodes[i],
             a = nodes[i - 1];
           projected.copy(p);
-          p.sub(a).setLength(spacing).add(a);
+          p.sub(a).normalize();
+          drape(p, a, i, spacing);
           previous[i].add(next.subVectors(p, projected));
         }
       }
       const attr = mesh.geometry.attributes.position;
+      across.set(0, 1, 0);
       for (let i = 0; i < links; i++) {
         const p = nodes[i],
           q = i / (links - 1),
           phase = time * 7.7 - 8 * q + k;
         tangent.subVectors(nodes[min(i + 1, links - 1)], nodes[max(0, i - 1)]).normalize();
-        across.set(0, 1, 0);
-        if (Math.abs(tangent.y) > 0.97) across.set(0, 0, 1);
+        center.copy(p);
+        if (i && i < links - 1)
+          center
+            .multiplyScalar(0.56)
+            .addScaledVector(nodes[i - 1], 0.22)
+            .addScaledVector(nodes[i + 1], 0.22);
+        // Parallel transport avoids sudden half turns when a fold points up.
+        if (Math.abs(tangent.dot(across)) > 0.998) across.set(0, 0, 1);
         across.addScaledVector(tangent, -across.dot(tangent)).normalize();
         normal.crossVectors(tangent, across);
         const roll = sin(phase * 0.73) * 0.7 + cos(phase * 1.37) * 0.22 + k * 0.32;
-        const width = (k ? 0.087 : 0.147) * (1 - 0.34 * q) * (i === links - 1 ? 0.48 : 1);
+        const width = (k ? 0.093 : 0.16) * (1 - 0.32 * q) * (i === links - 1 ? 0.76 : 1);
         for (let j = 0; j <= folds; j++) {
           const x = (2 * j) / folds - 1;
           const pleat =
             (1 - x * x) * (0.28 * sin(phase + x * 4.6) + 0.16 * cos(phase * 1.46 + x * 2.7));
           next
-            .copy(p)
+            .copy(center)
             .addScaledVector(across, width * (x * cos(roll) - pleat * sin(roll)))
             .addScaledVector(normal, width * (x * sin(roll) + pleat * cos(roll)));
-          if (i === links - 1) next.addScaledVector(tangent, width * (k ? -x : x) * 0.92);
+          if (i === links - 1)
+            next.addScaledVector(
+              tangent,
+              width * (0.98 * Math.abs(x) + (k ? -x : x) * 0.51 - 0.25),
+            );
           attr.setXYZ(i * (folds + 1) + j, next.x, next.y, next.z);
         }
       }
@@ -189,19 +245,23 @@ function ribbon(hue: T.Color) {
       varying vec2 v;uniform vec3 hue;
       void main(){
         float width=v.x, age=1.-v.y;
-        float ink=sin(width*78. + 8.*age) + sin(width*187. - 13.*age);
-        float bristle=smoothstep(.91,1.84,ink);
+        float ink=sin(width*78. + 6.*age) + sin(width*169. - 9.*age);
+        float bristle=smoothstep(.75,1.78,ink);
         float outer=smoothstep(.83,.94,width) * (1.-smoothstep(.95,1.,width));
-        float opacity=smoothstep(.035,.92,v.y + .12*bristle);
-        float grain=.049+.21*bristle;
+        float opacity=smoothstep(.045,.91,v.y + (.08+.15*age)*bristle);
+        float grain=.038+.28*bristle;
         float edge=exp(-abs(width-.924)*105.);
-        vec3 color=mix(.035*hue,hue,smoothstep(.23,.94,width));
-        color=mix(color,vec3(1.,.965,.827),edge+.22*outer);
-        gl_FragColor=vec4(color,opacity*(.29*width+grain*width+.47*outer+.49*edge));
+        float dry=smoothstep(.39,.82,width) * (1.-smoothstep(.86,.95,width));
+        float filaments=exp(-abs(width-.795+.015*age)*94.)
+                     +.7*exp(-abs(width-.62-.041*age)*117.);
+        vec3 color=mix(.018*hue,hue,smoothstep(.18,.87,width));
+        color=mix(color,vec3(1.,.965,.827),edge+.22*outer+.37*filaments);
+        gl_FragColor=vec4(color,opacity*(.24*width+grain*dry+.47*outer+.52*edge+.49*filaments));
       }`,
     }),
   );
   mesh.frustumCulled = false;
+  mesh.material.forceSinglePass = true;
   mesh.renderOrder = 1;
   const bloom = new T.Mesh(
     g,
@@ -216,15 +276,16 @@ function ribbon(hue: T.Color) {
       varying vec2 v;uniform vec3 hue;
       void main(){
         float edge=abs(v.x-.925);
-        float shine=exp(-edge*21.)+.38*exp(-abs(v.x-.784)*130.);
-        float frame=sin(v.x*144.+v.y*9.);
-        float motes=pow(max(0.,frame),8.);
+        float shine=exp(-edge*21.)+.26*exp(-abs(v.x-.795+.015*(1.-v.y))*95.);
+        float frame=sin(v.x*116.+v.y*8.);
+        float motes=pow(max(0.,frame),7.)*smoothstep(.53,.95,sin(v.x*31.+v.y*44.));
         gl_FragColor=vec4(hue+vec3(.46,.33,.21)*shine,
-          v.y*v.y*(shine+.13*motes)*smoothstep(0.,.34,v.x));
+          v.y*v.y*(shine+.48*motes)*smoothstep(0.,.34,v.x));
       }`,
     }),
   );
   bloom.frustumCulled = false;
+  bloom.material.forceSinglePass = true;
   bloom.renderOrder = 2;
   mesh.add(bloom);
   return mesh;
@@ -235,14 +296,36 @@ export class SwordTrail {
   mesh = ribbon(this.color);
   history: RecordFrame[] = [];
   private previousHand?: T.Group;
+  private secondary?: { mesh: ReturnType<typeof ribbon>; history: RecordFrame[] };
   update(rig: Model, dt: number, active: boolean) {
-    const frames = this.history;
+    const hand = bladeHand(rig);
+    if (active && hand !== this.previousHand) this.history.length = 0;
+    if (active) this.previousHand = hand;
+    const both = active && twinSlash(rig);
+    // The second ribbon is only allocated for the Fox's airborne slam.
+    // Render both hands independently through impact and the afterglow.
+    if (both && !this.secondary) {
+      this.secondary = { mesh: ribbon(new T.Color(0xec66fd)), history: [] };
+      this.mesh.add(this.secondary.mesh);
+    }
+    if (this.secondary) {
+      const { history, mesh } = this.secondary;
+      if (!this.history.length) history.length = 0;
+      this.sweep(rig, rig.arms[1].hand, dt, both, mesh, history);
+    }
+    this.sweep(rig, hand, dt, active, this.mesh, this.history);
+  }
+  private sweep(
+    rig: Model,
+    hand: T.Group,
+    dt: number,
+    active: boolean,
+    mesh: ReturnType<typeof ribbon>,
+    frames: RecordFrame[],
+  ) {
     for (const f of frames) f.age += dt;
     while (frames.length && frames.at(-1)!.age >= lifetime) frames.pop();
     if (active) {
-      const hand = bladeHand(rig);
-      if (hand !== this.previousHand) frames.length = 0;
-      this.previousHand = hand;
       // Both blades have identical fittings. Transform those socket offsets
       // through the current wrist so a backhand never spans the two swords.
       hand.updateWorldMatrix(true, false);
@@ -256,9 +339,9 @@ export class SwordTrail {
       }
     }
     const n = min(samples, frames.length);
-    this.mesh.visible = n >= 2;
+    mesh.visible = n >= 2;
     if (n < 2) return;
-    const { position, uv } = this.mesh.geometry.attributes;
+    const { position, uv } = mesh.geometry.attributes;
     for (let i = 0; i < samples; i++) {
       const index = ((n - 1) * i) / (samples - 1),
         k = min(n - 2, Math.floor(index)),

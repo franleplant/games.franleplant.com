@@ -2,6 +2,7 @@ import * as T from "three";
 import grove from "./grove.jpg";
 import realms from "./realms.jpg";
 import skyline from "./skyline.jpg";
+import shadow from "./eclipse.jpg";
 import { Temple } from "./temple.ts";
 import type { Bounds } from "./combat.ts";
 
@@ -11,6 +12,54 @@ const loader = new T.TextureLoader();
 const original = loader.load(skyline),
   atlas = loader.load(realms);
 original.colorSpace = atlas.colorSpace = T.SRGBColorSpace;
+
+// Spread the eclipse from the centre of the painted sun along an uneven ink front.
+// This plane is drawn behind the roof and excluded from its reflection pass.
+function evening() {
+  const night = loader.load(shadow);
+  night.colorSpace = T.SRGBColorSpace;
+  const sky = new T.Mesh(
+    new T.PlaneGeometry(2, 2),
+    new T.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        day: { value: original },
+        night: { value: night },
+        shift: { value: original.offset },
+        crop: { value: original.repeat },
+        amount: { value: 0 },
+      },
+      vertexShader: `
+    varying vec2 screen;
+    void main(){ screen=uv; gl_Position=vec4(position.xy,1.,1.); }
+    `,
+      fragmentShader: `
+    varying vec2 screen;
+    uniform vec2 shift,crop;
+    uniform float amount;
+    uniform sampler2D day, night;
+    void main(){
+      vec2 p=screen*crop+shift;
+      vec2 d=(p-vec2(.5,.868))*vec2(1.778,1.);
+      float r=length(d);
+      float a=atan(d.y,d.x+.00001);
+      float wave=.035*sin(a*9.+r*26.)+.023*sin(a*35.-r*9.);
+      float edge=1.8*amount-.18-r+wave;
+      vec3 light=texture2D(day,p).rgb, dark=texture2D(night,p).rgb;
+      vec3 col=mix(light,dark,smoothstep(-.07,.08,edge));
+      col+=vec3(.49,.017,.105)*exp(-abs(edge)*53.);
+      gl_FragColor=vec4(col,1.);
+      #include <colorspace_fragment>
+    }
+    `,
+    }),
+  );
+  sky.frustumCulled = false;
+  sky.visible = false;
+  sky.renderOrder = -1000;
+  return sky;
+}
 
 // Build the temple's inlaid crest once. Mipmaps keep the brushwork clean at
 // a grazing angle, without any overdraw on the fighting surface.
@@ -125,16 +174,42 @@ void main(){
   #include <colorspace_fragment>
 }`;
 export class Roof {
+  private dusk?: ReturnType<typeof evening>;
+  private fill = new T.DirectionalLight(0xd1eeff, 2.15);
+  private magenta = new T.Color(0xff216a);
+  private moonlight = new T.Color(0x9abfff);
+  eclipse(dt: number, reduce: boolean) {
+    if (!this.dusk) {
+      this.dusk = evening();
+      this.scene.add(this.dusk);
+    }
+    const u = this.dusk.material.uniforms;
+    if (!u.night.value.image) return;
+    this.dusk.visible = true;
+    const t = (u.amount.value = reduce ? 1 : Math.min(1, u.amount.value + dt * 1.35));
+    this.rim.color.setHex(0xff8847).lerp(this.magenta, t);
+    this.rim.intensity = 3.7 + t * 1.65;
+    this.fill.color.setHex(0xd1eeff).lerp(this.moonlight, t);
+    this.material.uniforms.tint.value.setHex(0xff4818).lerp(this.magenta, t);
+    if (t > 0.37) this.material.uniforms.sky.value = u.night.value;
+  }
   grove?: T.Texture;
   sky = original;
   stage = 0;
   region(stage: number, b: Bounds, aspect: number) {
+    this.fill.color.setHex(0xd1eeff);
+    if (this.dusk) {
+      this.dusk.visible = false;
+      this.dusk.material.uniforms.amount.value = 0;
+    }
     this.stage = stage === -1 ? 5 : stage % 5;
     this.sky =
       this.stage === 5 ? (this.grove ??= loader.load(grove)) : this.stage ? atlas : original;
     this.sky.colorSpace = T.SRGBColorSpace;
     this.material.uniforms.sky.value = this.sky;
-    this.rim.color.setHex([0xff8847, 0x76dfff, 0xff72ed, 0xff6314, 0xffd976, 0xffc683][this.stage]);
+    this.rim.color.setHex(
+      [0xff8847, 0x76dfff, 0xff72ed, 0xff6314, 0xffd976, 0xffc683][this.stage],
+    );
     this.rim.intensity = this.stage === 4 ? 4.8 : 3.7;
     this.resize(b, aspect);
   }
@@ -167,13 +242,12 @@ export class Roof {
   constructor() {
     this.floor.rotation.x = -Math.PI / 2;
     this.rim.position.set(1, 4, -5);
-    const fill = new T.DirectionalLight(0xd1eeff, 2.15);
-    fill.position.set(-4, 7, 3);
+    this.fill.position.set(-4, 7, 3);
     this.scene.add(
       this.floor,
       this.frame,
       this.rim,
-      fill,
+      this.fill,
       new T.HemisphereLight(0xb0d5fa, 0x8d6068, 1.61),
     );
   }
@@ -238,6 +312,8 @@ export class Roof {
     mirror.position.y *= -1;
     mirror.lookAt(aim.x, -aim.y, aim.z);
     this.floor.visible = false;
+    const night = !!this.dusk?.visible;
+    if (this.dusk) this.dusk.visible = false;
     this.frame.reflecting(true);
     this.scene.background = null;
     renderer.setRenderTarget(this.mirror);
@@ -245,6 +321,7 @@ export class Roof {
     renderer.setRenderTarget(null);
     this.frame.reflecting(false);
     this.floor.visible = true;
+    if (this.dusk) this.dusk.visible = night;
     this.scene.background = this.sky;
     renderer.render(this.scene, camera);
   }

@@ -49,11 +49,19 @@ export const armor = [
     region: 1,
     goal: "Defeat Stormcoil in Boss Duel.",
   },
+  {
+    name: "Foxfire",
+    shell: 0xe9dfc4,
+    trim: 0xff477b,
+    silk: 0xa40647,
+    region: 0,
+    goal: "Defeat the Fox in Boss Duel.",
+  },
 ] as const;
 
 export function award(j: Journey) {
   if (j.memory) return 4;
-  if (j.duel) return j.stage === 1 ? 5 : 3;
+  if (j.duel) return j.stage === 0 ? 6 : j.stage === 1 ? 5 : 3;
   if (j.endless) return 0;
   return j.stage === 4 ? 2 : j.stage === 0 ? 1 : 0;
 }
@@ -68,6 +76,8 @@ export class Armory {
         this.unlocked.add(3);
       if (localStorage.getItem("cot:storm:standard") || localStorage.getItem("cot:storm:story"))
         this.unlocked.add(5);
+      if (localStorage.getItem("cot:fox:standard") || localStorage.getItem("cot:fox:story"))
+        this.unlocked.add(6);
       const data = JSON.parse(localStorage.getItem("cot:armory") || "null");
       if (Array.isArray(data?.earned))
         for (const n of data.earned) if (Number.isInteger(n) && armor[n]) this.unlocked.add(n);

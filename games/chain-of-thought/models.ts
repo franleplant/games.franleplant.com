@@ -1,6 +1,6 @@
 import { sash, mantle, bracer, boot, glove, katana, leg, shin, shoulder } from "./lacquer.ts";
 import { line, loop, surface, tau, stud, sides, lacquered, type P3 } from "./forge.ts";
-import { face, kasa, plume } from "./masks.ts";
+import { face, kasa, plume, pelt, torch } from "./masks.ts";
 import { armor } from "./armor.ts";
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -18,7 +18,10 @@ const metal = new T.MeshPhongMaterial({
   specular: 0x373b40,
   side: T.DoubleSide,
 });
-const light = new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide });
+const light = new T.MeshBasicMaterial({
+  vertexColors: true,
+  side: T.DoubleSide,
+});
 // Bake the layers of an armor assembly into one mesh per articulated joint.
 export class Parts {
   pieces: T.BufferGeometry[] = [];
@@ -179,6 +182,7 @@ function joint(parent: T.Group, name: string, x = 0, y = 0, z = 0) {
 function warrior(kind: Role, style: number) {
   const fox = kind === "duelist",
     hero = kind === "hero",
+    foxfire = hero && style === 6,
     god = kind === "god",
     guard = kind === "guard",
     mirror = kind === "mirror";
@@ -255,12 +259,13 @@ function warrior(kind: Role, style: number) {
   sash(p, suit);
   flush(hips);
   mantle(p, l, suit);
+  if (foxfire) pelt(p, l);
   flush(body);
   joint(body, "knot", -0.123, 0.669, -0.179);
   const head = joint(body, "head", 0, 0.92);
-  const hair = hero ? new Parts() : p;
-  face(p, l, suit, hair);
-  if (hero) {
+  const hair = hero && !foxfire ? new Parts() : p;
+  face(p, l, foxfire ? { ...suit, fox: true } : suit, hair);
+  if (hero && !foxfire) {
     flush(head);
     p.pieces.push(...hair.pieces);
     kasa(p, l, style, suit);
@@ -268,12 +273,20 @@ function warrior(kind: Role, style: number) {
     flush(hat);
   }
   for (const s of sides)
-    flare(head, 0.085 * s, 0.032, 0.232, fox ? 0xf65225 : trim, fox ? 0.193 : hero ? 0.31 : 0.396);
+    flare(
+      head,
+      0.085 * s,
+      0.032,
+      0.232,
+      fox ? 0xf65225 : trim,
+      fox || foxfire ? 0.193 : hero ? 0.31 : 0.396,
+    );
   flush(head);
-  if (fox) {
+  if (fox || foxfire) {
     for (const i of [-1, 0, 1]) {
       const lock = joint(head, "lock" + i, i * 0.067, 0.118, -0.087);
-      plume(p, i);
+      if (foxfire) torch(p, l, i);
+      else plume(p, i);
       flush(lock);
     }
   }
@@ -374,13 +387,22 @@ export function model(kind: Role, style = 0) {
   const arms = sides.flatMap((s) =>
     Array.from({ length: kind === "god" ? 3 : 1 }, (_, k) => {
       const id = s + "_" + k;
-      return { s, k, arm: bone("arm" + id), elbow: bone("elbow" + id), hand: bone("hand" + id) };
+      return {
+        s,
+        k,
+        arm: bone("arm" + id),
+        elbow: bone("elbow" + id),
+        hand: bone("hand" + id),
+      };
     }),
   );
   return {
     root,
     kind,
-    tails: kind === "duelist" ? [-1, 0, 1].map((i) => bone("lock" + i)).filter(Boolean) : [],
+    tails:
+      kind === "duelist" || style === 6
+        ? [-1, 0, 1].map((i) => bone("lock" + i)).filter(Boolean)
+        : [],
     legs,
     arms,
     hips: bone("pelvis"),

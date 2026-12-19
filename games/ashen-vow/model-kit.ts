@@ -1,5 +1,6 @@
 import {
   Bone,
+  BufferAttribute,
   BufferGeometry,
   Float32BufferAttribute,
   Group,
@@ -9,8 +10,11 @@ import {
   SkinnedMesh,
   Sphere,
   Uint8BufferAttribute,
+  Vector2,
   Vector3,
 } from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { bone, type RigEngine } from "./wasm-rig.ts";
 
 export type Point = [number, number, number];
 export type Section = [number, number, number, number, number?];
@@ -24,19 +28,23 @@ function joint(parent: Object3D, x: number, y: number, z: number) {
 
 // Rest pose is right-facing. The near arm and leg occupy positive Z.
 // A rig stands one unit tall, with feet either side of its local origin.
-export function makeRig() {
+// Pass { heroic: engine.bind } for the 6.8-head human. Keep the original
+// sockets and limb lengths for creatures and the legacy stance solver.
+export function makeRig(proportions?: { heroic: RigEngine["bind"] }) {
   const root = new Group();
   const hips = joint(root, 0, 0.47, 0);
-  const torso = joint(hips, 0, 0.08, 0);
-  const head = joint(torso, 0.015, 0.224, 0);
-  const hair = joint(head, -0.045, 0.123, 0);
-  const scarf = joint(torso, -0.036, 0.201, 0);
+  const lumbar = proportions ? joint(hips, 0, 0, 0) : undefined;
+  const torso = joint(lumbar ?? hips, 0, 0.08, 0);
+  const neck = proportions ? joint(torso, 0, 0, 0) : undefined;
+  const head = joint(neck ?? torso, 0.015, 0.224, 0);
+  const hair = joint(head, -0.045, proportions ? 0.103 : 0.123, 0);
+  const scarf = joint(neck ?? torso, -0.036, proportions ? -0.008 : 0.201, 0);
   const tail = joint(hips, -0.058, 0.035, 0);
   const arm = joint(torso, -0.026, 0.188, 0.092);
   const elbow = joint(arm, 0, -0.155, 0);
   const hand = joint(elbow, 0, -0.15, 0);
   const weapon = joint(hand, 0, 0, 0);
-  const tip = new Object3D();
+  const tip = proportions ? new Bone() : new Object3D();
   tip.position.set(0.57, 0.025, 0);
   weapon.add(tip);
   const offArm = joint(torso, 0.026, 0.188, -0.092);
@@ -70,10 +78,27 @@ export function makeRig() {
     offThigh,
     offKnee,
     offFoot,
+    ...(lumbar && neck ? { lumbar, neck } : {}),
     height: 1,
   };
+  if (proportions) {
+    // Rust exports absolute positions. Convert once to local offsets so
+    // Three's inverse binds and the sculpt share exactly the same pivots.
+    const bind = proportions.heroic;
+    const palette = wasmBones(rig);
+    if (bind.length !== palette.length * 3 || !bind.every(Number.isFinite))
+      throw new RangeError("Invalid heroic bind pose");
+    palette.forEach((node, i) => {
+      const parent =
+        node.parent instanceof Bone ? palette.indexOf(node.parent) : -1;
+      node.position.fromArray(bind, i * 3);
+      if (parent >= 0)
+        node.position.sub(new Vector3().fromArray(bind, parent * 3));
+    });
+  }
   const builder: Assembly = {
     bones: [],
+    meshes: [],
     pos: [],
     tone: [],
     surface: [],
@@ -94,6 +119,7 @@ export type Rig = ReturnType<typeof makeRig>;
 
 type Assembly = {
   bones: Bone[];
+  meshes: BufferGeometry[];
   pos: number[];
   tone: number[];
   surface: number[];
@@ -103,6 +129,205 @@ type Assembly = {
   tri: number[];
 };
 const skins = new WeakMap<Bone, Assembly>();
+
+// Rust's chest is the existing torso control. Older skeletons have no
+// lumbar or neck, so their parent takes the influence on those segments.
+function wasmBones(r: Rig) {
+  const nodes = {
+    ...r,
+    chest: r.torso,
+    lumbar: r.lumbar ?? r.hips,
+    neck: r.neck ?? r.torso,
+    tip: r.tip instanceof Bone ? r.tip : r.weapon,
+  };
+  const palette: Bone[] = [];
+  for (const name of Object.keys(bone) as (keyof typeof bone)[])
+    palette[bone[name]] = nodes[name];
+  return palette;
+}
+
+/** Append engine.beginMesh()…finishMesh() in actor bind space before finishRig.
+ * Supply overrides for strand IDs or custom joints. Copy the transient Wasm
+ * views immediately, since the next beginMesh reuses the same storage. */
+export function appendWasmMesh(
+  r: Rig,
+  geometry: BufferGeometry,
+  bindings: Readonly<Record<number, Bone>> = {},
+) {
+  const model = skins.get(r.hips);
+  if (!model) throw new Error("Expected an unfinished rig");
+  const palette = wasmBones(r);
+  for (const [id, node] of Object.entries(bindings)) palette[Number(id)] = node;
+  const indices = palette.map((b) => model.bones.indexOf(b));
+  const position = geometry.getAttribute("position");
+  const normal = geometry.getAttribute("normal");
+  const color = geometry.getAttribute("color");
+  const surface = geometry.getAttribute("ao_gloss_mat");
+  const joints = geometry.getAttribute("skinIndex");
+  const weights = geometry.getAttribute("skinWeight");
+  if (
+    !geometry.index ||
+    !position ||
+    !normal ||
+    !color ||
+    !surface ||
+    !joints ||
+    !weights
+  )
+    throw new Error("Expected indexed Wasm bind geometry");
+  const n = position.count;
+  const dye = new Float32BufferAttribute(n * 4, 4);
+  const cover = new Float32BufferAttribute(n, 1);
+  const surfaceId = new Uint8BufferAttribute(n, 1);
+  const fiber = new Float32BufferAttribute(n * 3, 3);
+  const skinIndex = new Uint8BufferAttribute(n * 4, 4);
+  const skinWeight = new Uint8BufferAttribute(n * 4, 4, true);
+  for (let i = 0; i < n; i++) {
+    const material = surface.getZ(i);
+    dye.setXYZW(
+      i,
+      color.getX(i),
+      color.getY(i),
+      color.getZ(i),
+      surface.getY(i),
+    );
+    cover.setX(i, 1 - surface.getX(i));
+    surfaceId.setX(i, material);
+    // Round cumulative weights so every quartet sums to exactly 255 and
+    // can share a vertex format with the existing drapery and armor.
+    let sum = 0;
+    for (let k = 0; k < 4; k++) {
+      const w = weights.getComponent(i, k);
+      if (!w) continue;
+      const id = joints.getComponent(i, k);
+      const index = indices[id];
+      if (index === undefined || index < 0)
+        throw new RangeError(`Unmapped Wasm bone ${id}`);
+      skinIndex.setComponent(i, k, index);
+      const before = Math.round(sum * 255);
+      sum += w;
+      skinWeight.array[4 * i + k] = Math.round(sum * 255) - before;
+    }
+  }
+  // Rust emits each swept quad as (a,b,c), (c,b,d). The first edge
+  // follows the path between rings, including on curved blades and locks.
+  const triangles = geometry.index.array;
+  const tangent = new Vector3();
+  const start = new Vector3();
+  function along(a: number, b: number) {
+    tangent
+      .fromBufferAttribute(position, b)
+      .sub(start.fromBufferAttribute(position, a))
+      .normalize();
+    fiber.setXYZ(a, tangent.x, tangent.y, tangent.z);
+    fiber.setXYZ(b, tangent.x, tangent.y, tangent.z);
+  }
+  for (let j = 0; j + 5 < triangles.length; j += 3) {
+    const a = triangles[j],
+      b = triangles[j + 1],
+      c = triangles[j + 2];
+    if (triangles[j + 3] !== c || triangles[j + 4] !== b) continue;
+    const d = triangles[j + 5];
+    j += 3;
+    const material = surfaceId.getX(a);
+    if (
+      material !== materials.steel &&
+      material !== materials.brass &&
+      material !== materials.hair &&
+      material !== materials.fur
+    )
+      continue;
+    along(a, b);
+    along(c, d);
+  }
+  const part = new BufferGeometry();
+  part.setIndex(geometry.index.clone());
+  part.setAttribute("position", position.clone());
+  part.setAttribute("normal", normal.clone());
+  part.setAttribute("dye", dye);
+  part.setAttribute("cover", cover);
+  part.setAttribute("surfaceId", surfaceId);
+  part.setAttribute("fiber", fiber);
+  part.setAttribute("skinIndex", skinIndex);
+  part.setAttribute("skinWeight", skinWeight);
+  model.meshes.push(part);
+  // Road mobs use the shader's grazing line alone to stay under 10k tris.
+  if (r.root.userData.enemy === undefined) {
+    const contour =
+      geometry.getAttribute("contourIndex") ?? panelContours(part);
+    const remap = new Int32Array(n).fill(-1);
+    const vertices: number[] = [],
+      faces: number[] = [];
+    for (let j = triangles.length - 1; j >= 0; j--) {
+      const i = contour.getX(triangles[j]);
+      if (i === 0xffffffff) continue; // entire sweep omitted by the kernel
+      if (remap[i] < 0) remap[i] = vertices.push(i) - 1;
+      faces.push(remap[i]);
+    }
+    if (faces.length) {
+      // Weld normal splits before extrusion, including sculpted mask rims.
+      // Reversed faces give inward normals, as on the legacy ink pieces.
+      const hull = new BufferGeometry();
+      const count = vertices.length;
+      for (const name of ["position", "skinIndex", "skinWeight", "surfaceId"]) {
+        const src = part.getAttribute(name);
+        const ArrayType =
+          src.array instanceof Float32Array ? Float32Array : Uint8Array;
+        const dst = new ArrayType(count * src.itemSize);
+        const attr = new BufferAttribute(dst, src.itemSize, src.normalized);
+        vertices.forEach((v, i) => {
+          for (let k = 0; k < src.itemSize; k++)
+            dst[i * src.itemSize + k] = src.array[v * src.itemSize + k];
+        });
+        hull.setAttribute(name, attr);
+      }
+      const dye = new Float32BufferAttribute(4 * count, 4);
+      for (let i = 0; i < count; i++) dye.setW(i, 3);
+      hull.setAttribute("dye", dye);
+      hull.setAttribute("cover", new Float32BufferAttribute(count, 1));
+      hull.setAttribute("fiber", new Float32BufferAttribute(count * 3, 3));
+      hull.setIndex(faces);
+      hull.computeVertexNormals();
+      model.meshes.push(hull);
+    }
+  }
+  return r;
+}
+
+// Hand-built panels have no Rust smoothing groups. Weld their shared
+// edges for the silhouette only, keeping back-to-back silk faces apart.
+function panelContours(part: BufferGeometry) {
+  const p = part.getAttribute("position"),
+    normal = part.getAttribute("normal");
+  const joint = part.getAttribute("skinIndex"),
+    weights = part.getAttribute("skinWeight");
+  const map = new Map<string, number[]>();
+  const ids = new Uint32Array(p.count);
+  const n = new Vector3(),
+    other = new Vector3();
+  for (let i = 0; i < p.count; i++) {
+    const key = [
+      p.getX(i),
+      p.getY(i),
+      p.getZ(i),
+      joint.getX(i),
+      joint.getY(i),
+      weights.getY(i),
+    ].join();
+    const group = map.get(key) ?? [];
+    n.fromBufferAttribute(normal, i);
+    const v = group.find(
+      (j) => other.fromBufferAttribute(normal, j).dot(n) > -0.8,
+    );
+    ids[i] = v ?? i;
+    if (v === undefined) {
+      group.push(i);
+      map.set(key, group);
+    }
+  }
+  return new BufferAttribute(ids, 1);
+}
+
 // Add joints before finishRig. Their local transforms are part of the bind pose.
 export function secondaryJoint(parent: Bone, name: string, at: Point) {
   const model = skins.get(parent);
@@ -267,6 +492,10 @@ export function sweep(
 ) {
   // Narrow piping and small whiskers read better as the pigment itself.
   ink = ink && sections.some((s) => s[3] > 0.012);
+  // The Oni's legacy muscle strokes are swept as cloth on top of the
+  // sculpt. Treat that pigment as a fine skin shadow, leaving scars alone.
+  const muscleInk =
+    rgb === 0x33152a && options?.material === "cloth" && !!options.blend;
   const axes: Vector3[] = [];
   const pos: Vector3[] = [],
     indices: number[] = [];
@@ -288,7 +517,7 @@ export function sweep(
       );
     const radial = new Vector3().crossVectors(depth, tangent).normalize();
     depth = new Vector3().crossVectors(tangent, radial);
-    const a = Math.max(0.0001, sections[i][3]),
+    const a = Math.max(0.0001, sections[i][3] * (muscleInk ? 0.42 : 1)),
       h = Math.max(0.0001, sections[i][4] ?? a);
     for (let j = 0; j < sides; j++) {
       const angle = (2 * Math.PI * j) / sides;
@@ -331,13 +560,13 @@ export function sweep(
     b,
     pos,
     indices,
-    rgb,
+    muscleInk ? 0x9f292d : rgb,
     gloss,
     ink,
     axes,
     blend,
     sides,
-    options?.material,
+    muscleInk ? "skin" : options?.material,
   );
 }
 // Insert a Catmull-Rom midpoint between each pair of cross sections for
@@ -477,9 +706,9 @@ function ambientOcclusion(positions: number[]) {
   return new Float32BufferAttribute(occ, 1);
 }
 
-// Rigid vertices need one bone lookup. Only blended seams need a second. The
+// Rigid vertices need one bone lookup. Blended seams use up to four. The
 // palette is in sRGB so that the shade bands match the painted landscape.
-function lacquer() {
+function lacquer(hairIndex: number, tailIndex: number) {
   return new ShaderMaterial({
     defines: Object.fromEntries(
       Object.entries(materials).map(([name, id]) => ["MAT_" + name, id + ".0"]),
@@ -487,6 +716,7 @@ function lacquer() {
     uniforms: {
       clock: { value: 0 },
       pixel: { value: 1 / 160 },
+      scarfPull: { value: new Vector2() },
       keyDir: { value: new Vector3(-0.46, 0.72, 0.52).normalize() },
       flash: { value: 0 },
       dissolve: { value: 0 },
@@ -512,6 +742,7 @@ function lacquer() {
       attribute vec3 fiber;
       varying vec3 strand;
       uniform float pixel;
+      uniform vec2 scarfPull;
       uniform float clock;
       attribute float cover;
       varying vec4 tone;
@@ -519,16 +750,64 @@ function lacquer() {
       varying vec3 point;
       varying vec2 stage;
       varying float cavity;
+      mat4 actorBone(float id){
+        // Cancel the stage scale and left-facing reflection before testing
+        // rigidity. Both are restored by modelViewMatrix after deformation.
+        return bindMatrixInverse*getBoneMatrix(id)*bindMatrix;
+      }
+      bool rigid(mat3 m){
+        mat3 d=transpose(m)*m-mat3(1.);
+        return dot(d[0],d[0])+dot(d[1],d[1])+dot(d[2],d[2])<1.e-6
+            && determinant(m)>0.;
+      }
+      vec4 rotationOf(mat3 m){
+        // Choose a large component even at half turns.
+        float x=m[0].x,y=m[1].y,z=m[2].z;
+        vec3 s=vec3(m[1].z-m[2].y,m[2].x-m[0].z,m[0].y-m[1].x);
+        if(x+y+z>0.)return normalize(vec4(s,1.+x+y+z));
+        float xy=m[0].y+m[1].x,xz=m[0].z+m[2].x,yz=m[1].z+m[2].y;
+        if(x>y&&x>z)return normalize(vec4(1.+x-y-z,xy,xz,s.x));
+        if(y>z)return normalize(vec4(xy,1.-x+y-z,yz,s.y));
+        return normalize(vec4(xz,yz,1.-x-y+z,s.z));
+      }
+      vec4 dual(vec3 t,vec4 q){
+        return vec4(q.w*t+cross(t,q.xyz),-dot(t,q.xyz));
+      }
+      mat4 deform(){
+        mat4 a=actorBone(skinIndex.x);
+        if(skinWeight.y+skinWeight.z+skinWeight.w==0.)return a;
+        mat4 b=actorBone(skinIndex.y);
+        if(skinWeight.y==1.)return b;
+        // All authored joint zones have two influences. Preserve affine
+        // scaling and support externally supplied four-weight meshes.
+        if(skinWeight.z+skinWeight.w>0. || !rigid(mat3(a)) || !rigid(mat3(b))){
+          mat4 m=a*skinWeight.x+b*skinWeight.y;
+          if(skinWeight.z>0.)m+=actorBone(skinIndex.z)*skinWeight.z;
+          if(skinWeight.w>0.)m+=actorBone(skinIndex.w)*skinWeight.w;
+          return m;
+        }
+        vec4 r=rotationOf(mat3(a)),s=rotationOf(mat3(b));
+        float w=dot(r,s)<0.?-skinWeight.y:skinWeight.y;
+        vec4 q=r*skinWeight.x+s*w;
+        vec4 d=dual(a[3].xyz,r)*skinWeight.x+dual(b[3].xyz,s)*w;
+        float inv=inversesqrt(dot(q,q));
+        q*=inv;
+        vec3 t=(q.w*d.xyz-d.w*q.xyz+cross(q.xyz,d.xyz))*inv;
+        mat3 k=mat3(0.,q.z,-q.y,-q.z,0.,q.x,q.y,-q.x,0.);
+        mat4 m=mat4(mat3(1.)+2.*k*(q.w*mat3(1.)+k));
+        m[3].xyz=t;
+        return m;
+      }
       void main(){
         surface=surfaceId;
-        mat4 bone=getBoneMatrix(skinIndex.x);
-        if(skinWeight.y>0.) bone=bone*skinWeight.x+getBoneMatrix(skinIndex.y)*skinWeight.y;
-        mat4 skin=bindMatrixInverse*bone*bindMatrix;
+        mat4 skin=deform();
         vec3 posed=position;
-        if(skinIndex.x==3. || skinIndex.x==5.){
+        vec4 loose=vec4(equal(skinIndex,vec4(${hairIndex}.)))+vec4(equal(skinIndex,vec4(${tailIndex}.)));
+        float wind=dot(loose,skinWeight);
+        if(wind>0.){
           // Waves grow away from the anchor. Neighboring strands oscillate
           // out of phase, while their extruded contours travel with them.
-          float w=max(0.,-position.x-.076);
+          float w=max(0.,-position.x-.076)*wind;
           float phase=position.x*12.+position.z*8.+clock*12.;
           posed.y+=sin(phase)*w*.082;
           posed.z+=cos(phase*1.11)*w*.073;
@@ -540,19 +819,31 @@ function lacquer() {
           posed.x+=heat*cos(t*1.44)*.16;
         }
         vec4 eye=modelViewMatrix*skin*vec4(posed,1.);
-        mat3 poseNormal=normalMatrix*mat3(skin);
-        N=poseNormal*normal;
-        strand=poseNormal*fiber;
+        // The hero's two streamers trail the cut. Pin the cowl and apply
+        // identical displacement to both sides of the silk and its hull.
+        if(surface==MAT_cloth && position.y>.61)
+          eye.xy+=scarfPull*smoothstep(.15,.52,-position.x);
+        mat3 basis=mat3(skin);
+        mat3 poseNormal=abs(determinant(basis))>.00001 ? transpose(inverse(basis)) : basis;
+        N=normalMatrix*poseNormal*normal;
+        strand=mat3(modelViewMatrix)*basis*fiber;
         // Hull triangles have reversed winding. Press harder on the shadow
         // edge and keep the line legible on distant faces and small screens.
         if(dye.w==3.){
           vec2 outward=-N.xy/max(length(N),.0001);
           float size=length(modelViewMatrix[0].xyz);
-          float width=clamp(.0043*size,pixel*.64,pixel*1.76);
+          float width=clamp(.0041*size,pixel*.92,pixel*2.35);
           float lit=smoothstep(-.5,.65,dot(outward,keyDir.xy));
-          float pressure=mix(1.22,.19,lit)*(.96-.17*outward.y-.36*cover);
-          if(surface==MAT_membrane || surface==MAT_brass || surface==MAT_hair)pressure*=.61;
-          eye.xy+=outward*(width*pressure-.0024*size);
+          float pressure=mix(1.16,.68,lit)*(1.-.11*outward.y);
+          if(surface==MAT_membrane || surface==MAT_brass || surface==MAT_hair || surface==MAT_mask)pressure*=.76;
+          // Legacy hulls already include a physical offset.
+          float offset=dye.r>0. ? .0024*size : 0.;
+          eye.xy+=outward*(width*pressure-offset);
+          // With an orthographic camera depth never changes line width.
+          // Put soft contours behind the full thickness of the body so
+          // overlapping muscles and folded fabric mask each other's hulls.
+          bool soft=surface==MAT_skin || surface==MAT_cloth || surface==MAT_membrane;
+          eye.z-=max((soft ? .58 : .009)*size,width*1.7);
         }
         gl_Position=projectionMatrix*eye;
         stage=eye.xy;
@@ -577,17 +868,22 @@ function lacquer() {
       varying float cavity;
       // Each light's XY and the fragment are in the same camera plane.
       // Z stores the inverse squared falloff radius in hero heights.
-      vec3 illuminate(vec3 lamp,vec3 color,vec3 n,float metal){
+      vec3 illuminate(vec3 lamp,vec3 color,vec3 n,float polish){
         vec2 d=lamp.xy-stage;
         float w=max(0.,1.-dot(d,d)*lamp.z);
         vec3 beam=normalize(vec3(d,.225));
         float facing=max(0.,dot(n,beam));
         float spec=dot(n,normalize(beam+vec3(0.,0.,1.)));
-        return color*w*w*(.087+facing*.35+metal*.34*smoothstep(.8,1.,spec));
+        // The same pool painted on the stones returns light to the lower
+        // planes of a sleeve, jaw or blade, even when facing away.
+        float pool=max(0.,1.-(d.x*d.x+lamp.y*lamp.y+stage.y*stage.y)*lamp.z);
+        float bounce=pool*pool*(.025+.15*max(0.,-n.y));
+        float direct=w*w*(.04+facing*.43+polish*.38*smoothstep(.93,.998,spec));
+        return color*(direct+bounce*paving);
       }
       // Anti-aliased paint boundaries, even on a subpixel blade bevel.
       float band(float x,float edge,float feather){
-        float w=max(feather,min(.11,.42*fwidth(x)));
+        float w=max(feather,min(.085,.48*fwidth(x)));
         return smoothstep(edge-w,edge+w,x);
       }
       // Continuous bind-space pigment. Filter out details smaller than two
@@ -605,6 +901,15 @@ function lacquer() {
       }
       void main(){
         vec3 n=N/max(length(N),.0001);
+        vec3 soot=vec3(.032,.019,.061);
+        float back=smoothstep(-.41,.62,dot(n.xy,keyDir.xy));
+        float scaleDetail=detail(point.xy*32.);
+        if(tone.a>2.5 && dissolve<=0. && split<=0.){
+          vec3 line=soot+vec3(.031,.017,.028)*back;
+          gl_FragColor=vec4(pow(line,vec3(2.2)),1.);
+          #include <colorspace_fragment>
+          return;
+        }
         vec3 T=strand/max(length(strand),.0001);
         vec3 base=tone.rgb;
         float cloth=float(surface==MAT_cloth), skin=float(surface==MAT_skin);
@@ -615,90 +920,129 @@ function lacquer() {
         float web=float(surface==MAT_membrane), metal=brass+steel;
         float pile=hair+fur;
         vec2 uv=vec2(point.x+.47*point.z,point.y-.63*point.z);
-        float hammer=wash(uv*37.);
-        float daub=wash(uv*vec2(14.,24.)+hammer*.31);
+        float daub=wash(uv*vec2(14.,24.));
         vec2 dragged=vec2(uv.x+.26*uv.y,uv.y-.24*uv.x);
-        // At 150 px per body these tilted strokes span roughly 24 x 9 px.
-        // Keep the paint in bind space and let finer daubs nick its edges.
-        float stroke=wash(dragged*vec2(6.,16.)+.24*daub);
-        float paint=stroke+.24*(band(stroke+.19*daub,.075,.071)-.4);
-        float bristle=wash(dragged*vec2(19.,92.)+daub*.65);
-        vec2 loom=dragged*vec2(34.,43.);
+        float stroke=wash(dragged*vec2(6.,16.)+.14*daub);
+        // Fine cross weave only resolves in close-ups. Keep it out of the
+        // normals so the diffuse shadow line follows the actual fold.
+        vec2 loom=dragged*vec2(113.,138.);
         float thread=sin(loom.x*6.283)*sin(loom.y*6.283)*detail(loom);
-        vec2 fold=vec2(uv.x,uv.y+.008*sin(uv.x*56.)+.011*daub)*vec2(9.,32.);
+        vec2 fold=vec2(uv.x,uv.y+.006*sin(uv.x*56.)+.004*daub)*vec2(9.,32.);
         float layers=sin(fold.y*6.283)*detail(fold);
-        float tooth=bristle+thread*cloth*.34+layers*(.33*steel+.21*horn);
-        float grain=daub*.63+tooth*.42+hammer*(.19+.64*metal);
-        vec3 bump=vec3(tooth,hammer+daub*.6,0.);
-        n+=bump*(.092+.16*metal+.067*cloth+.08*horn);
-        n/=max(length(n),.0001);
-        // Umber tarnish, iron oxide reds and warm ivory on bone.
-        base=mix(base,vec3(.83,.605,.323)+daub*.13,brass*.66);
+        float grain=.62*stroke+.38*daub;
+        base=mix(base,vec3(.83,.605,.323)+daub*.06,brass*.48);
         base=mix(base,vec3(.82,.635,.429),horn*.68+bone*.18);
         float red=smoothstep(.21,.61,base.r-max(base.g,base.b));
-        base=mix(base,base*vec3(.81,.87,.89)+vec3(.02,.026,.033),red);
-        base*=1.+grain*(.19+.11*metal+.08*cloth)+.082*thread*cloth;
-        float pigment=paint*(.19*coat+.39*skin+.31*cloth+.29*pile+.13*metal);
-        base+=pigment*(base*vec3(.91,.78,.62)+vec3(.19,.13,.074));
-        float nl=dot(n,keyDir)+.17*grain+.38*pigment;
+        // Keep the Oni's lit reds in the earth palette. Modulate across
+        // broad planes in bind space, never with screen-space noise.
+        float flush=skin*red;
+        base=mix(base,base*vec3(.83,.86,.78)+vec3(.024,.055,.039),flush);
+        base*=1.+grain*(.04*coat+.04*skin+.11*cloth+.08*pile+.08*horn)+.03*thread*cloth;
+        float nl=dot(n,keyDir);
         float nv=clamp(abs(n.z),0.,1.);
         float grazing=1.-nv;
-        float rim=smoothstep(.54,.96,grazing);
-        float wrap=.16*cloth+.21*skin+.13*pile+.27*web+.09*bone;
-        float diffuse=nl+wrap*(1.-nl);
-        float shade=band(diffuse,-.11,.079+wrap*.44);
-        float day=band(diffuse,.34,.094+wrap*.36);
-        float peak=band(diffuse,.77,.102);
-        float ao=clamp(1.-1.49*cavity-.12*max(0.,-n.y),.38,1.);
-        vec3 cool=mix(vec3(.76,.78,.88),sky,.52);
-        vec3 key=mix(vec3(1.,.953,.916),sun,.19);
-        vec3 umbra=mix(vec3(.48,.48,.57),vec3(.55,.36,.38),red);
-        umbra=mix(umbra,vec3(.51,.34,.36),brass+horn*.56);
-        vec3 ramp=mix(umbra,cool*.82,shade);
-        ramp=mix(ramp,key,day)+key*.084*peak;
+        float rim=band(grazing,.68,.018);
+        // Two painted boundaries. Recesses stay in the shadow group while
+        // the light slides across the cheek, chest or a raised pleat.
+        float soft=skin+cloth+web;
+        float recess=cavity*(1.-.38*soft);
+        float brow=smoothstep(.82,.94,point.y);
+        float diffuse=nl+.08*pile+.19*web-.47*recess
+                     +skin*(.06+.08*brow+.049*stroke)+mask*.09*brow;
+        float shade=band(diffuse,-.19+.07*skin,.012+.032*soft);
+        float day=band(diffuse,.25+.095*skin-.13*mask+.055*coat,.009+.021*soft);
+        float peak=band(diffuse,.79,.015);
+        float ao=clamp(1.-(1.03-.42*mask)*recess,.44,1.);
+        vec3 cool=mix(vec3(.72,.76,.9),sky,.63);
+        vec3 key=mix(vec3(1.,.968,.934),sun,.21);
+        vec3 umbra=mix(vec3(.31,.32,.51),vec3(.43,.23,.38),red);
+        umbra=mix(umbra,vec3(.46,.26,.28),brass+horn*.56);
+        umbra=mix(umbra,vec3(.41,.26,.34),skin);
+        vec3 halfTone=mix(cool*.69,vec3(.74,.48,.51),skin);
+        halfTone=mix(halfTone,vec3(.57,.62,.78),cloth*(1.-red));
+        vec3 ramp=mix(mix(umbra,halfTone,shade),key,day);
+        vec3 ceramic=mix(vec3(.52,.49,.64),vec3(.74,.73,.85),shade);
+        ramp=mix(ramp,mix(ceramic,vec3(.96,.947,.936),day),mask);
+        // Silver hair keeps a violet half-tone even under the warm sun.
+        float silver=hair*smoothstep(.53,.92,base.b);
+        ramp=mix(ramp,ramp*vec3(.81,.79,.84)+vec3(.05,.023,.041),silver);
         // The road is at eye-space y=0. Its soft return reaches upright
         // hems near the ground and favors downward bevels higher up.
         float low=1.-smoothstep(.02,.91,stage.y);
-        float road=(.064*low+(.115+.104*low)*max(0.,-n.y))*(1.-.53*day);
-        vec3 ink=base*(ramp+.11*nl)*ao;
-        ink+=cool*(.036+.048*max(n.y,0.)+.054*(1.-day))*ao;
-        ink+=paving*road*ao*(1.+.26*metal);
-        ink+=vec3(.052,.035,.041)*(1.-ao);
+        float road=(.037*low+(.11+.123*low)*max(0.,-n.y))*(1.-.64*day);
+        float skyView=.5+.5*n.y;
+        vec3 ink=base*ramp*ao;
+        ink+=cool*skyView*(.019+.021*(1.-day))*ao;
+        ink+=paving*road*ao*(.32+.53*metal+.11*base);
+        ink+=vec3(.037,.023,.043)*(1.-ao);
         vec3 H=normalize(keyDir+vec3(0.,0.,1.));
         float nh=max(0.,dot(n,H));
         vec3 along=T-n*dot(T,n);
         float ht=dot(H,along)/max(length(along),.001);
-        float back=smoothstep(-.41,.62,dot(n.xy,keyDir.xy));
         // Break reflections into a cool horizon, a narrow warm return
         // and a directional glint whose width follows the worked surface.
-        float rough=clamp(.43-.15*metal-.091*coat+.08*brass+.19*grain-.11*tone.a,.12,.53);
+        float rough=clamp(.36-.08*metal-.053*coat-.12*tone.a,.12,.46);
         float a2=rough*rough;
-        float denom=max(a2,1.-nh*nh*(1.-a2)-steel*ht*ht*.76);
+        // Stretch the half-vector lobe along the blade's skinned tangent.
+        // The transverse reflection stays narrow as the wrist rolls.
+        float denom=max(a2,1.-nh*nh*(1.-a2)-metal*ht*ht*.92);
         float lobe=a2*a2/(denom*denom);
-        float spec=.19*band(lobe,.12,.059)+.45*band(lobe,.58,.11);
+        float spec=.18*band(lobe,.12,.013)+.68*band(lobe,.56,.015);
         vec3 alloy=mix(vec3(.65,.81,.94),vec3(1.,.76,.45),brass);
-        float horizon=2.*nv*n.y+grain*.26;
+        float horizon=2.*nv*n.y;
         float fresnel=grazing*grazing*grazing;
-        ink+=ao*metal*alloy*(spec+.105*band(horizon,.22,.08)+.32*fresnel);
-        ink+=ao*steel*cool*(.16+.066*layers)*(1.-band(abs(horizon-.14),.16,.047));
-        ink+=ao*(coat*(key*spec*.54+cool*.19*fresnel)
-               +mask*(vec3(.055,.04,.025)*day+key*.12*spec)
+        float reflection=band(horizon,.22,.012);
+        ink*=1.-metal*(.32-.21*reflection);
+        float streak=(1.-band(abs(horizon-.135),.056,.005))*scaleDetail;
+        ink+=ao*metal*alloy*(spec+.14*reflection+.34*fresnel+streak*(.46+.03*layers));
+        float glaze=.074*band(nh,.959,.003)+.21*band(nh,.988,.001);
+        // Bow the reflected sky across the shoulder, with a smaller warm
+        // core. Blade bevels retain their directional steel highlight.
+        float arc=abs(horizon-.58+.38*n.x*n.x);
+        float stripe=(1.-band(arc,.185,.022))*band(nh,.72,.034);
+        float pearl=band(grazing,.49,.036)*(1.-band(grazing,.91,.023));
+        ink+=ao*(coat*(key*(stripe*.19+spec*.115)+cool*.14*fresnel)
+               +metal*stripe*.105*alloy
+               +mask*(key*glaze+cool*(.057*fresnel+.133*pearl*(.51+.49*back)))
                +(horn+bone)*cool*(.066*peak+.072*fresnel));
-        float sheen=1.-smoothstep(.036,.29,abs(dot(H,T)-.13+.18*tooth+.23*stroke));
-        ink+=pile*(key*sheen*(.085+.113*hair+.041*day)+sun*back*sqrt(grazing)*.22);
-        ink+=cloth*cool*.107*grazing*grazing;
-        ink+=skin*vec3(.11,.034,.014)*(1.-day)*(.65+.65*shade+.42*grazing);
+        float sheen=1.-band(abs(dot(H,T)-.13+.072*stroke),.118,.014);
+        // One curved ribbon of light across neighboring locks. The strand
+        // tangent only breaks its lower edge, so the band moves as a group.
+        float lock=point.y-.974+.43*point.z*point.z-.105*point.x;
+        float ribbon=1.-band(abs(lock+.006*sheen),.016,.003);
+        float accent=(1.-band(abs(lock+.037),.004,.002))*scaleDetail*sheen;
+        ink+=ao*(hair*mix(cool,key,.45)*(.22*ribbon+.12*accent)*(.32+.68*shade)
+                +fur*key*sheen*(.058+.023*day)
+                +pile*sun*back*sqrt(grazing)*.093);
+        ink+=ao*cloth*cool*.028*rim;
+        float terminator=shade*(1.-day);
+        ink+=ao*skin*(vec3(.059,.021,.022)*terminator
+                      +vec3(.033,.063,.037)*peak
+                      +red*(vec3(.055,.014,.038)*(1.-shade)
+                           +vec3(.026,.052,.041)*day));
         ink+=web*mix(vec3(.052,.015,.066),sun*.23,back*(1.-nv*.61));
-        ink+=sun*rim*back*(.23+.09*coat+.14*metal);
-        vec3 spell=illuminate(lampA,lightA,n,metal)+illuminate(lampB,lightB,n,metal);
-        ink+=spell*ao*(.52+rim*.45);
+        ink+=ao*sun*rim*back*(.18+.09*coat+.14*metal-.075*cloth);
+        float polish=metal+.47*coat+.32*mask;
+        vec3 spell=illuminate(lampA,lightA,n,polish)+illuminate(lampB,lightB,n,polish);
+        ink+=spell*ao*(.59+rim*.37);
         // Crimson in the forged facets leaves the emissive cutting edge white.
         ink=mix(ink,vec3(.98,.065,.12),bloodRim*steel*.42);
         ink+=bloodRim*vec3(1.,.076,.115)*(.48*rim+.19*steel*peak+.14*coat*fresnel);
-        ink*=1.-.23*smoothstep(.87,.995,grazing);
-        if(surface==MAT_emissive)ink=tone.rgb*(1.+.14*grain)+.09*sun;
+        // Use signed curvature so convex highlights stay clean. Baked AO
+        // carries sharp folds where split normals have zero derivative.
+        float valley=max(0.,-dFdx(n.x)-dFdy(n.y));
+        float armor=coat+metal;
+        float crease=band(cavity,.34-.064*armor,.036);
+        float foldInk=crease*(.47+.31*armor)
+                     +scaleDetail*smoothstep(.08,.36,valley)*smoothstep(.045,.24,cavity)*.46;
+        foldInk*=1.-.94*soft-.58*mask-.36*pile;
+        float contour=clamp(1.06*fwidth(nv),.055,.26);
+        float edge=(1.-smoothstep(.48*contour,1.32*contour,nv))*(1.-.28*back);
+        float line=edge*(.91-.34*metal-.55*mask-.67*soft);
+        ink=mix(ink,soot,max(line,min(foldInk,.81)));
+        if(surface==MAT_emissive)ink=tone.rgb*(1.+.065*grain)+.09*sun;
         if(tone.a>2.5){
-          ink=mix(vec3(.083,.057,.121),sun*.32+base*.12,back*.68);
+          ink=soot+vec3(.031,.017,.028)*back;
         }else{
           ink=mix(ink,vec3(.34,.82,1.),frost*(.14+.54*rim));
           ink=mix(ink,vec3(1.,.92,.79),flash*(.38+.36*rim));
@@ -725,9 +1069,7 @@ function lacquer() {
     `,
   });
 }
-export function finishRig(r: Rig) {
-  const model = skins.get(r.hips)!;
-  r.root.updateMatrixWorld(true);
+function assemblePieces(model: Assembly) {
   model.bones.forEach((b, i) => {
     const piece = fragments.get(b);
     fragments.delete(b);
@@ -749,6 +1091,7 @@ export function finishRig(r: Rig) {
     for (const c of piece.tone) model.tone.push(c);
     for (const j of piece.tri) model.tri.push(j + offset);
   });
+  if (!model.pos.length && model.meshes.length) return;
   const mesh = new BufferGeometry();
   mesh.setAttribute("position", new Float32BufferAttribute(model.pos, 3));
   mesh.setAttribute("surfaceId", new Uint8BufferAttribute(model.surface, 1));
@@ -762,7 +1105,21 @@ export function finishRig(r: Rig) {
   mesh.setAttribute("cover", ambientOcclusion(model.pos));
   mesh.setIndex(model.tri);
   mesh.computeVertexNormals();
-  const actor = new SkinnedMesh(mesh, lacquer());
+  model.meshes.push(mesh);
+}
+export function finishRig(r: Rig) {
+  const model = skins.get(r.hips)!;
+  r.root.updateMatrixWorld(true);
+  // Only legacy pieces need generated normals and horizon occlusion.
+  // Preserve the Wasm crease splits and baked cavities across the merge.
+  assemblePieces(model);
+  const mesh =
+    model.meshes.length === 1 ? model.meshes[0] : mergeGeometries(model.meshes);
+  const material = lacquer(
+    model.bones.indexOf(r.hair),
+    model.bones.indexOf(r.tail),
+  );
+  const actor = new SkinnedMesh(mesh, material);
   actor.boundingSphere = new Sphere(new Vector3(0, 0.5, 0), 2);
   r.root.add(actor);
   actor.bind(new Skeleton(model.bones));

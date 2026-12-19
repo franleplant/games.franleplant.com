@@ -1,0 +1,1129 @@
+// Character coordinates are in standing heights. X faces forward, Y up, Z near.
+// All buffers have fixed addresses. No allocator or host callbacks on the frame path.
+use std::{
+    cell::RefCell,
+    f32::consts::TAU,
+    ops::{Add, Mul, Sub},
+};
+
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct V(f32, f32, f32);
+const ZERO: V = V(0., 0., 0.);
+const X: V = V(1., 0., 0.);
+const Y: V = V(0., 1., 0.);
+const Z: V = V(0., 0., 1.);
+impl Add for V {
+    type Output = Self;
+    fn add(self, b: Self) -> Self {
+        V(self.0 + b.0, self.1 + b.1, self.2 + b.2)
+    }
+}
+impl Sub for V {
+    type Output = Self;
+    fn sub(self, b: Self) -> Self {
+        V(self.0 - b.0, self.1 - b.1, self.2 - b.2)
+    }
+}
+impl Mul<f32> for V {
+    type Output = Self;
+    fn mul(self, b: f32) -> Self {
+        V(self.0 * b, self.1 * b, self.2 * b)
+    }
+}
+impl V {
+    fn dot(self, b: V) -> f32 {
+        self.0 * b.0 + self.1 * b.1 + self.2 * b.2
+    }
+    fn cross(self, b: V) -> V {
+        V(
+            self.1 * b.2 - self.2 * b.1,
+            self.2 * b.0 - self.0 * b.2,
+            self.0 * b.1 - self.1 * b.0,
+        )
+    }
+    fn len(self) -> f32 {
+        self.dot(self).sqrt()
+    }
+    fn unit(self, fallback: V) -> V {
+        let n = self.len();
+        if n > 1e-8 {
+            self * (1. / n)
+        } else {
+            fallback
+        }
+    }
+    fn perp(self) -> V {
+        self.cross(if self.2.abs() < 0.9 { Z } else { X }).unit(Y)
+    }
+    fn mix(self, b: V, t: f32) -> V {
+        self + (b - self) * t
+    }
+}
+fn ease(t: f32) -> f32 {
+    let x = t.clamp(0., 1.);
+    x * x * (3. - 2. * x)
+}
+
+// One scratch mesh per module. A retained Three geometry may be cloned before
+// beginning the next mesh. Keep each attribute planar for direct GPU upload.
+const N: usize = 65536;
+const M: usize = N * 6;
+const CONTROLS: usize = 32;
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Section {
+    center: V,
+    width: f32,
+    depth: f32,
+    skew: f32,
+}
+const EMPTY: Section = Section {
+    center: ZERO,
+    width: 0.,
+    depth: 0.,
+    skew: 0.,
+};
+#[repr(C)]
+struct Command {
+    axis: V,
+    color: V,
+    gloss: f32,
+    material: f32,
+    crease: f32,
+    thickness: f32,
+    arc: f32,
+    pleats: f32,
+    amplitude: f32,
+    bevel: f32,
+    bone: f32,
+    // [start fraction, end fraction, next bone] in increasing path order
+    zones: [[f32; 3]; 8],
+    controls: [Section; CONTROLS],
+}
+struct Mesh {
+    count: usize,
+    used: usize,
+    command: Command,
+    pos: [V; N],
+    normal: [V; N],
+    color: [V; N],
+    surface: [V; N],
+    bones: [[u8; 4]; N],
+    weights: [[f32; 4]; N],
+    indices: [u32; M],
+    next: [u32; N],
+    // Smoothing splits keep their original vertex for AO and contour welding.
+    source: [u32; N],
+    bent: [V; N],
+    bent_normal: [V; N],
+}
+thread_local! {
+    static MESH:RefCell<Mesh>=const {RefCell::new(Mesh{
+        count:0,used:0,command:Command{axis:ZERO,color:ZERO,gloss:0.,material:0.,crease:0.,thickness:0.,
+        arc:0.,pleats:0.,amplitude:0.,bevel:0.,bone:0.,zones:[[0.;3];8],controls:[EMPTY;CONTROLS]},
+        pos:[ZERO;N],normal:[ZERO;N],color:[ZERO;N],surface:[ZERO;N],
+        bones:[[0;4];N],weights:[[0.;4];N],indices:[0;M],next:[0;N],source:[0;N],bent:[ZERO;N],bent_normal:[ZERO;N]
+    })};
+}
+#[no_mangle]
+pub extern "C" fn mesh_buffer(id: u32) -> usize {
+    MESH.with_borrow(|m| match id {
+        0 => &m.command as *const Command as usize,
+        1 => m.pos.as_ptr() as usize,
+        2 => m.normal.as_ptr() as usize,
+        3 => m.color.as_ptr() as usize,
+        4 => m.surface.as_ptr() as usize,
+        5 => m.bones.as_ptr() as usize,
+        6 => m.weights.as_ptr() as usize,
+        7 => m.indices.as_ptr() as usize,
+        8 => m.bent.as_ptr() as usize,
+        9 => m.bent_normal.as_ptr() as usize,
+        10 => m.next.as_ptr() as usize,
+        _ => 0,
+    })
+}
+#[no_mangle]
+pub extern "C" fn begin_mesh() {
+    MESH.with_borrow_mut(|m| {
+        m.count = 0;
+        m.used = 0;
+    })
+}
+
+fn cubic(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
+    b + 0.5 * t * ((c - a) + t * ((2. * a - 5. * b + 4. * c - d) + t * (3. * (b - c) + d - a)))
+}
+impl Command {
+    fn sample(&self, n: usize, u: f32) -> Section {
+        let f = u.clamp(0., 1.) * (n - 1) as f32;
+        let i = (f as usize).min(n - 2);
+        let curve = |get: fn(Section) -> f32| {
+            let p = |j: usize| get(self.controls[j.min(n - 1)]);
+            cubic(
+                p(i.saturating_sub(1)),
+                p(i),
+                p(i + 1),
+                p(i + 2),
+                f - i as f32,
+            )
+        };
+        Section {
+            center: V(
+                curve(|p| p.center.0),
+                curve(|p| p.center.1),
+                curve(|p| p.center.2),
+            ),
+            width: curve(|p| p.width).max(1e-6),
+            depth: curve(|p| p.depth).max(1e-6),
+            skew: curve(|p| p.skew),
+        }
+    }
+    fn skin(&self, t: f32) -> ([u8; 4], [f32; 4]) {
+        let mut a = self.bone as u8;
+        for [start, end, b] in self.zones {
+            if end <= start || t < start {
+                break;
+            }
+            if t < end {
+                let w = ease((t - start) / (end - start));
+                return ([a, b as u8, 0, 0], [1. - w, w, 0., 0.]);
+            }
+            a = b as u8;
+        }
+        ([a, 0, 0, 0], [1., 0., 0., 0.])
+    }
+}
+#[derive(PartialEq, Clone, Copy)]
+enum Shape {
+    Loft,
+    Shell,
+    Ribbon,
+    Blade,
+}
+
+// Preserve peak and valley amplitudes while sharpening the return
+// between neighbouring pleats into a fabric fold.
+fn pleat(phase: f32) -> f32 {
+    let turns = phase / TAU;
+    let triangle = 4. * (turns - turns.floor() - 0.5).abs() - 1.;
+    0.32 * phase.cos() + 0.68 * triangle
+}
+
+impl Mesh {
+    fn vertex(&mut self, p: V, t: f32) {
+        let i = self.count;
+        self.pos[i] = p;
+        self.normal[i] = ZERO;
+        self.next[i] = 0;
+        self.source[i] = i as u32;
+        self.color[i] = self.command.color;
+        self.surface[i] = V(1., self.command.gloss, self.command.material);
+        (self.bones[i], self.weights[i]) = self.command.skin(t);
+        self.count += 1;
+    }
+    // Split only where a face departs from the accumulated smoothing group.
+    // Keep coincident points identically weighted, including rims and caps.
+    fn corner(&mut self, mut i: usize, face: V, angle: f32) -> Option<u32> {
+        while self.normal[i].unit(face).dot(face) < self.command.crease {
+            if self.next[i] == 0 {
+                let j = self.count;
+                if j == N {
+                    return None;
+                }
+                self.count += 1;
+                self.next[i] = j as u32;
+                self.next[j] = 0;
+                self.source[j] = self.source[i];
+                self.pos[j] = self.pos[i];
+                self.normal[j] = ZERO;
+                self.color[j] = self.color[i];
+                self.surface[j] = self.surface[i];
+                self.bones[j] = self.bones[i];
+                self.weights[j] = self.weights[i];
+            }
+            i = self.next[i] as usize;
+        }
+        self.normal[i] = self.normal[i] + face * angle;
+        Some(i as u32)
+    }
+    fn triangle(&mut self, a: usize, b: usize, c: usize) -> Option<()> {
+        let f = (self.pos[b] - self.pos[a])
+            .cross(self.pos[c] - self.pos[a])
+            .unit(ZERO);
+        if f.dot(f) == 0. {
+            return Some(());
+        }
+        if self.used + 3 > M {
+            return None;
+        }
+        // Angle weighting prevents long narrow triangles and the arbitrary
+        // diagonal of each quad from tilting the shading of a broad plane.
+        let ab = (self.pos[b] - self.pos[a]).unit(X);
+        let ac = (self.pos[c] - self.pos[a]).unit(Y);
+        let bc = (self.pos[c] - self.pos[b]).unit(Z);
+        let alpha = ab.dot(ac).clamp(-1., 1.).acos();
+        let beta = (-ab.dot(bc)).clamp(-1., 1.).acos();
+        for (v, angle) in [(a, alpha), (b, beta), (c, TAU * 0.5 - alpha - beta)] {
+            self.indices[self.used] = self.corner(v, f, angle.max(1e-5))?;
+            self.used += 1;
+        }
+        Some(())
+    }
+    fn sweep(&mut self, shape: Shape, n: usize, steps: usize, sides: usize) -> Option<()> {
+        if !(2..=CONTROLS).contains(&n) || !(1..=32).contains(&steps) || !(3..=128).contains(&sides)
+        {
+            return None;
+        }
+        let rows = (n - 1) * steps + 1;
+        let sheet = matches!(shape, Shape::Shell | Shape::Ribbon);
+        let cols = if sheet {
+            2 * (sides + 1)
+        } else if shape == Shape::Blade {
+            7
+        } else {
+            sides
+        };
+        let base = self.count;
+        if base + rows * cols + 2 > N {
+            return None;
+        }
+        let mut right = self.command.axis;
+        for r in 0..rows {
+            let t = r as f32 / (rows - 1) as f32;
+            let s = self.command.sample(n, t);
+            let tangent = (self.command.sample(n, t + 0.0005).center
+                - self.command.sample(n, t - 0.0005).center)
+                .unit(Y);
+            // Transport the section frame instead of rebuilding it from world up.
+            right = (right - tangent * tangent.dot(right)).unit(tangent.perp());
+            let front = tangent.cross(right);
+            for j in 0..cols {
+                let cmd = &self.command;
+                let (x, y) = if sheet {
+                    let inner = j > sides;
+                    let u = if inner { cols - 1 - j } else { j } as f32 / sides as f32;
+                    let angle = (u - 0.5) * cmd.arc;
+                    let (x, y) = if shape == Shape::Shell {
+                        (angle.sin(), angle.cos())
+                    } else {
+                        (2. * u - 1., 1. - (2. * u - 1.).powi(2))
+                    };
+                    let fold = cmd.amplitude * pleat(TAU * cmd.pleats * u + s.skew);
+                    let inset = if inner { cmd.thickness } else { 0. };
+                    (
+                        x * (s.width - if shape == Shape::Shell { inset } else { 0. }),
+                        y * s.depth + fold - inset * if shape == Shape::Shell { y } else { 1. },
+                    )
+                } else if shape == Shape::Blade {
+                    // Cutting edge, bevel shoulders, shinogi and flat spine.
+                    let (x, y) = [
+                        (-1., 0.),
+                        (-0.46, 0.64),
+                        (0.57, 1.),
+                        (1., 0.68),
+                        (1., -0.68),
+                        (0.57, -1.),
+                        (-0.46, -0.64),
+                    ][j];
+                    (s.width * x, s.depth * y)
+                } else {
+                    let a = TAU * j as f32 / cols as f32;
+                    // Broad flats converge on eight ridges. Keep the four
+                    // authored radii exact, even on heavily bevelled plates.
+                    let power = 1. - cmd.bevel * 0.75;
+                    let shape = |v: f32| {
+                        if v.abs() < 1e-6 {
+                            0.
+                        } else {
+                            v.signum() * v.abs().powf(power)
+                        }
+                    };
+                    let (sin, cos) = a.sin_cos();
+                    let x = shape(sin);
+                    let y = shape(cos);
+                    let (u, v) = (x.abs().max(y.abs()), x.abs().min(y.abs()));
+                    let diagonal = 2_f32.powf(power * 0.5) - 1.;
+                    let plane = 1. / (u + diagonal * v);
+                    let flat = cmd.bevel.sqrt().min(0.84);
+                    let fold =
+                        (1. + cmd.amplitude * pleat(cmd.pleats * a)) * (1. + flat * (plane - 1.));
+                    (s.width * x * fold, s.depth * y * fold * (1. + s.skew * sin))
+                };
+                self.vertex(s.center + right * x + front * y, t);
+            }
+        }
+        // The perimeter runs clockwise viewed down the positive tangent.
+        for r in 1..rows {
+            let row = base + (r - 1) * cols;
+            for j in 0..cols {
+                let a = row + j;
+                let b = row + (j + 1) % cols;
+                self.triangle(a, a + cols, b)?;
+                self.triangle(b, a + cols, b + cols)?;
+            }
+        }
+        for end in [false, true] {
+            let row = if end { base + (rows - 1) * cols } else { base };
+            // A boundary fan crosses the valleys of a pleated hakama.
+            // Radiate from the section center to keep the cap inside its rim.
+            let center = self.count;
+            if !sheet {
+                if center == N {
+                    return None;
+                }
+                let control = if end { n - 1 } else { 0 };
+                self.vertex(
+                    self.command.controls[control].center,
+                    if end { 1. } else { 0. },
+                );
+            }
+            let mut cap = |a, b, c| {
+                if end {
+                    self.triangle(a, c, b)
+                } else {
+                    self.triangle(a, b, c)
+                }
+            };
+            if sheet {
+                for i in 0..sides {
+                    let a = row + i;
+                    let b = row + cols - 1 - i;
+                    cap(a, a + 1, b)?;
+                    cap(b, a + 1, b - 1)?;
+                }
+            } else {
+                for i in 0..cols {
+                    cap(center, row + i, row + (i + 1) % cols)?;
+                }
+            }
+        }
+        // No more faces can join these smoothing groups. Repurpose their
+        // links as a welded hull index, omitting piping, paint and glints.
+        let ink = shape != Shape::Blade
+            && self.command.material != 10.
+            && self.command.controls[..n]
+                .iter()
+                .any(|s| s.width.max(s.depth) > 0.014);
+        if ink {
+            self.next[base..self.count].copy_from_slice(&self.source[base..self.count]);
+        } else {
+            self.next[base..self.count].fill(u32::MAX);
+        }
+        Some(())
+    }
+    fn finish(&mut self) {
+        // Use the continuous ring normal to see across sharp smoothing
+        // splits, keeping the split face normals intact for lighting.
+        self.bent_normal[..self.count].fill(ZERO);
+        for i in 0..self.count {
+            let root = self.source[i] as usize;
+            self.bent_normal[root] = self.bent_normal[root] + self.normal[i];
+            self.normal[i] = self.normal[i].unit(Y);
+            self.surface[i].0 = 1.;
+        }
+        for i in 0..self.count {
+            if self.source[i] as usize == i {
+                self.bent_normal[i] = self.bent_normal[i].unit(self.normal[i]);
+            }
+        }
+        // Only edges climbing above the tangent plane occlude light.
+        // Reject shallow changes on almost-flat surfaces.
+        for tri in self.indices[..self.used].chunks_exact(3) {
+            for j in 0..3 {
+                let i = self.source[tri[j] as usize] as usize;
+                let edge = (self.pos[tri[(j + 1) % 3] as usize] - self.pos[i]).unit(ZERO);
+                let horizon = self.bent_normal[i].dot(edge);
+                let cover = 0.36 * horizon.max(0.) + 0.38 * ease((horizon - 0.06) / 0.55);
+                self.surface[i].0 = self.surface[i].0.min(1. - cover);
+            }
+        }
+        for i in 0..self.count {
+            self.surface[i].0 = self.surface[self.source[i] as usize].0;
+        }
+    }
+}
+fn add(shape: Shape, n: usize, steps: usize, sides: usize) -> bool {
+    MESH.with_borrow_mut(|m| {
+        let before = (m.count, m.used);
+        if m.sweep(shape, n, steps, sides).is_some() {
+            true
+        } else {
+            (m.count, m.used) = before;
+            false
+        }
+    })
+}
+#[no_mangle]
+pub extern "C" fn add_loft(n: usize, steps: usize, sides: usize) -> bool {
+    add(Shape::Loft, n, steps, sides)
+}
+#[no_mangle]
+pub extern "C" fn add_shell(n: usize, steps: usize, sides: usize) -> bool {
+    add(Shape::Shell, n, steps, sides)
+}
+#[no_mangle]
+pub extern "C" fn add_ribbon(n: usize, steps: usize, sides: usize) -> bool {
+    add(Shape::Ribbon, n, steps, sides)
+}
+#[no_mangle]
+pub extern "C" fn add_blade(n: usize, steps: usize) -> bool {
+    add(Shape::Blade, n, steps, 7)
+}
+#[no_mangle]
+pub extern "C" fn smooth_normals_and_ao() {
+    MESH.with_borrow_mut(Mesh::finish)
+}
+#[no_mangle]
+pub extern "C" fn finish_mesh() -> usize {
+    smooth_normals_and_ao();
+    MESH.with_borrow(|m| m.count)
+}
+#[no_mangle]
+pub extern "C" fn index_count() -> usize {
+    MESH.with_borrow(|m| m.used)
+}
+
+// Bone frames are global, relative to the actor's road-space origin. In bind
+// space limbs hang along -Y and the sword extends along +X from the palm.
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Q(V, f32);
+const ID: Q = Q(ZERO, 1.);
+impl Q {
+    fn axis(axis: V, a: f32) -> Self {
+        let (s, c) = (0.5 * a).sin_cos();
+        Q(axis * s, c)
+    }
+    fn arc(a: V, b: V) -> Self {
+        let d = (1. + a.dot(b)).max(0.);
+        let axis = a.cross(b);
+        let n = (axis.dot(axis) + d * d).sqrt();
+        if n < 1e-7 {
+            return Q(a.perp(), 0.);
+        }
+        Q(axis * (1. / n), d / n)
+    }
+    fn rotate(self, p: V) -> V {
+        let u = self.0.cross(p) * 2.;
+        p + u * self.1 + self.0.cross(u)
+    }
+    fn then(self, b: Self) -> Self {
+        Q(
+            b.0 * self.1 + self.0 * b.1 + b.0.cross(self.0),
+            self.1 * b.1 - self.0.dot(b.0),
+        )
+    }
+}
+const JOINTS: usize = 19;
+const HIP: f32 = 0.53;
+const CHIN: f32 = 1. - 1. / 6.8;
+const THIGH: f32 = 0.25;
+const SHIN: f32 = 0.24;
+const ANKLE: f32 = HIP - THIGH - SHIN;
+const UPPER: f32 = 0.18;
+const LOWER: f32 = 0.16;
+const BLADE: f32 = 0.57;
+const BIND: [V; JOINTS] = [
+    V(0., HIP, 0.),
+    V(0., 0.60, 0.),
+    V(0., 0.695, 0.),
+    V(0., 0.815, 0.),
+    V(0., CHIN, 0.),
+    V(0., HIP, 0.056),
+    V(0., HIP - THIGH, 0.056),
+    V(0., ANKLE, 0.056),
+    V(0., HIP, -0.056),
+    V(0., HIP - THIGH, -0.056),
+    V(0., ANKLE, -0.056),
+    V(0., 0.78, 0.117),
+    V(0., 0.78 - UPPER, 0.117),
+    V(0., 0.78 - UPPER - LOWER, 0.117),
+    V(0., 0.78, -0.117),
+    V(0., 0.78 - UPPER, -0.117),
+    V(0., 0.78 - UPPER - LOWER, -0.117),
+    V(0., 0.78 - UPPER - LOWER, 0.117),
+    V(BLADE, 0.78 - UPPER - LOWER, 0.117),
+];
+#[no_mangle]
+pub extern "C" fn bind_pose() -> usize {
+    BIND.as_ptr() as usize
+}
+
+// Law of cosines in the root-target-pole plane. Project the previous
+// bend into the new plane if the pole passes through the target axis.
+fn ik(root: V, target: V, pole: V, a: f32, b: f32, previous: &mut V) -> (V, V) {
+    let delta = target - root;
+    let d = delta.len().clamp((a - b).abs() + 1e-6, a + b - 1e-6);
+    let u = delta.unit(Y * (-1.));
+    let plane = |v: V| v - u * u.dot(v);
+    let v = plane(pole - root).unit(plane(*previous).unit(u.perp()));
+    *previous = v;
+    let x = (a * a - b * b + d * d) / (2. * d);
+    (
+        root + u * x + v * (a * a - x * x).max(0.).sqrt(),
+        root + u * d,
+    )
+}
+
+// Phase, hip advance/drop, spine lean, pelvic and rib yaw, dominant
+// wrist target (shoulder-relative), edge pitch/sweep, free wrist target.
+// Angles are deliberately unwrapped so a full turn survives interpolation.
+type Key = [f32; 13];
+const READY: Key = [
+    0., 0., 0.05, 0.10, -0.12, 0.12, 0.18, -0.19, 0.02, 0.94, 0.05, 0.14, -0.20,
+];
+const END: Key = {
+    let mut k = READY;
+    k[0] = 1.;
+    k
+};
+// Load the back foot, lead with the hips, then release the wrist through
+// the shared .42 hit frame. Brake the blade before recovering the torso.
+#[rustfmt::skip]
+const KESA: [Key; 10] = [
+    READY,
+    [0.11, -0.052, 0.128,  0.24, -0.46, -0.48,  0.08,  0.04,  0.13,  1.79, -0.41,  0.235, -0.10],
+    [0.21, -0.104, 0.166, -0.30, -0.64, -1.04, -0.13,  0.29,  0.08,  2.82, -0.22,  0.296,  0.06],
+    [0.29,  0.013, 0.103, -0.21,  0.18, -0.76, -0.01,  0.31,  0.11,  2.58, -0.27,  0.25,  -0.08],
+    [0.34,  0.064, 0.046,  0.13,  0.28, -0.35,  0.21,  0.23,  0.08,  1.61, -0.44,  0.16,  -0.14],
+    [0.42,  0.119, 0.111,  0.54,  0.43,  0.21,  0.336,-0.026, 0.01, -0.21,  0.18, -0.264, -0.092],
+    [0.49,  0.151, 0.161,  0.70,  0.56,  0.73,  0.271,-0.139,-0.08, -0.76,  0.19, -0.26,  -0.11],
+    [0.62,  0.132, 0.176,  0.73,  0.52,  0.99,  0.185,-0.169,-0.15, -0.68,  0.21, -0.19,  -0.19],
+    [0.80,  0.054, 0.111,  0.32,  0.09,  0.51,  0.18, -0.214,-0.09, -0.24,  0.18, -0.02,  -0.23],
+    END,
+];
+#[rustfmt::skip]
+const RISING: [Key; 10] = [
+    READY,
+    [0.12, -0.025, 0.12,   0.31,  0.23,  0.39,  0.13, -0.24,  0.13, -0.11,  0.74,  0.19, -0.09],
+    [0.22, -0.093, 0.216,  0.72,  0.57,  0.91, -0.083,-0.139, 0.125,-0.53, -0.24,  0.279, 0.114],
+    [0.31,  0.024, 0.182,  0.66, -0.12,  0.68,  0.129,-0.191, 0.09, -0.61, -0.14,  0.21, -0.03],
+    [0.36,  0.083, 0.118,  0.43, -0.31,  0.36,  0.261,-0.175, 0.07, -0.61,  0.06,  0.12, -0.12],
+    [0.42,  0.096, 0.031,  0.04, -0.38, -0.12,  0.332, 0.029, 0.035, 0.29, -0.24, -0.25, -0.152],
+    [0.53,  0.043, 0.008, -0.34, -0.42, -0.69,  0.237, 0.229, 0.04,  1.52, -0.63, -0.23, -0.11],
+    [0.64,  0.007, 0.011, -0.26, -0.37, -0.79,  0.097, 0.313, 0.02,  2.22, -0.78, -0.22, -0.19],
+    [0.79, -0.042, 0.084, -0.08, -0.28, -0.52,  0.18,  0.134, 0.11,  1.93, -0.34,  0.04, -0.26],
+    END,
+];
+#[rustfmt::skip]
+const SPIN: [Key; 10] = [
+    READY,
+    [0.15, -0.105, 0.197,  0.42, -0.84, -1.23, -0.274, 0.035, 0.164, 2.94, -0.93,  0.24, -0.12],
+    [0.22, -0.062, 0.129, -0.07,  1.15,  0.16, -0.198, 0.15,  0.19,  2.86, -1.21,  0.19,  0.07],
+    [0.28, -0.015, 0.062, -0.28,  3.42,  2.53,  0.027, 0.257, 0.21,  2.78, -1.36,  0.12,  0.07],
+    [0.36,  0.097, 0.089,  0.15,  5.97,  5.13,  0.189, 0.261, 0.089, 1.74, -0.87,  0.29,  0.02],
+    [0.42,  0.213, 0.213,  0.91,  6.68,  6.51,  0.336, 0.041, 0.,   -0.49,  0.06, -0.319, 0.041],
+    [0.49,  0.225, 0.229,  0.99,  6.78,  7.09,  0.301,-0.028,-0.062,-0.73,  0.42, -0.27, -0.09],
+    [0.65,  0.166, 0.211,  0.89,  6.91,  7.65,  0.22, -0.061,-0.14, -0.66,  1.59, -0.23, -0.16],
+    [0.81,  0.068, 0.15,   0.46,  6.45,  7.08,  0.169,-0.152,-0.11, -0.36,  0.47, -0.06, -0.24],
+    { let mut k = END; k[4] += TAU; k[5] += TAU; k },
+];
+#[rustfmt::skip]
+const DASH: [Key; 9] = [
+    READY,
+    [0.14, -0.083, 0.183, 0.65, -0.54, -0.97, -0.176,-0.19, 0.08,  3.08,-1.27,  0.255,-0.08],
+    [0.22,  0.028, 0.161, 0.81,  0.28, -0.54,  0.056,-0.21, 0.15,  1.63,-0.84,  0.084,-0.18],
+    [0.29,  0.164, 0.141, 0.99,  0.38,  0.26,  0.337, 0.02, 0.02,  0.03, 0.09, -0.31, -0.055],
+    [0.46,  0.148, 0.108, 1.05,  0.24,  0.39,  0.328, 0.07, 0.04, -0.04, 0.29, -0.313, 0.042],
+    [0.58,  0.108, 0.178, 0.69,  0.49,  0.83,  0.236,-0.09, 0.16, -0.32, 0.19, -0.16, -0.22],
+    [0.64,  0.042, 0.204, 0.48,  0.29,  1.02,  0.146,-0.14, 0.19, -0.27, 0.32,  0.073,-0.25],
+    [0.76, -0.071, 0.115,-0.23, -0.33,  0.58, -0.074,-0.21, 0.11,  0.37, 0.76,  0.241,-0.11],
+    END,
+];
+#[rustfmt::skip]
+const GUARD: [Key; 3] = [
+    READY,
+    [0.13,  0.027, 0.098, 0.16, -0.12,  0.24, 0.284, 0.01,-0.037, 1.53,-0.28, 0.186,-0.06],
+    [0.26, -0.068, 0.157, 0.39, -0.46, -0.17, 0.239,-0.04,-0.072, 1.24,-0.29, 0.194,-0.14],
+];
+// Chamber the long blade with the pommel leading. Keep the edge down
+// while the knees fold, then lever the weight back towards the body.
+#[rustfmt::skip]
+const ODACHI: [Key; 10] = [
+    READY,
+    [0.11, -0.072, 0.163, 0.26,-0.42,-0.65, 0.184,-0.047,-0.08, 0.96, 0.18, 0.15,-0.16],
+    [0.22, -0.101, 0.106,-0.24,-0.52,-0.81, 0.141, 0.263,-0.09, 2.49, 0.94, 0.16, 0.17],
+    [0.31, -0.023, 0.033,-0.37, 0.14,-0.44, 0.138, 0.294,-0.09, 2.69, 0.76, 0.21, 0.19],
+    [0.37,  0.062, 0.072, 0.16, 0.39, 0.09, 0.239, 0.167,-0.09, 1.82, 0.16, 0.24, 0.03],
+    [0.42,  0.127, 0.126, 0.56, 0.41, 0.31, 0.311,-0.078,-0.09,-0.25, 0.19, 0.18,-0.06],
+    [0.53,  0.166, 0.209, 0.82, 0.52, 0.61, 0.271,-0.129,-0.12,-0.54, 0.29, 0.16,-0.09],
+    [0.65,  0.125, 0.194, 0.71, 0.39, 0.78, 0.223,-0.138,-0.13,-0.51, 0.41, 0.13,-0.10],
+    [0.81, -0.012, 0.133, 0.33, 0.09, 0.35, 0.174,-0.175,-0.08,-0.19, 0.18, 0.09,-0.14],
+    END,
+];
+const SPELL: [Key; 5] = [
+    READY,
+    [
+        0.28, -0.07, 0.115, -0.23, -0.37, -0.64, 0.09, 0.24, 0.03, 2.26, 0.37, 0.06, 0.29,
+    ],
+    [
+        0.49, 0.068, 0.061, 0.32, 0.12, 0.63, -0.12, -0.15, 0.14, 2.84, 0.84, 0.336, 0.03,
+    ],
+    [
+        0.68, 0.025, 0.086, 0.22, 0.06, 0.41, -0.14, -0.14, 0.04, 3.03, 0.68, 0.27, 0.07,
+    ],
+    END,
+];
+// Hold the club behind the head as the pelvis starts falling. The road
+// lock in pose() takes over from .56 through the compression and rebound.
+#[rustfmt::skip]
+const SLAM: [Key; 13] = [
+    READY,
+    [0.16, -0.115, 0.228,  0.81, -0.65, -1.03, -0.268,-0.138, 0.12, 3.28,  0.98, 0.303, 0.036],
+    [0.29, -0.067, 0.092, -0.21, -0.31, -0.74, -0.298, 0.124, 0.08, 3.34,  0.82, 0.23,  0.18],
+    [0.38, -0.046, 0.009, -0.56,  0.09, -0.51, -0.139, 0.301, 0.04, 2.46,  0.46, 0.21,  0.24],
+    [0.44,  0.012, 0.043, -0.39,  0.29, -0.37, -0.087, 0.321, 0.03, 2.63,  0.36, 0.22,  0.21],
+    [0.48,  0.078, 0.077,  0.12,  0.28,  0.01,  0.237, 0.224, 0.01, 1.97,  0.02, 0.21,  0.17],
+    [0.515, 0.109, 0.093,  0.52,  0.32,  0.14,  0.329, 0.068, 0.01, 0.86,  0.09, 0.19,  0.01],
+    [0.56,  0.127, 0.109,  0.81,  0.34,  0.24,  0.31, -0.062, 0.01,-1.15,  0.08, 0.26, -0.04],
+    [0.64,  0.155, 0.239,  1.08,  0.47,  0.41,  0.29, -0.086, 0.01,-1.,    0.08, 0.23, -0.07],
+    [0.73,  0.134, 0.195,  0.92,  0.31,  0.37,  0.29, -0.08,  0.01,-0.94,  0.08, 0.23, -0.07],
+    [0.79,  0.106, 0.184,  0.84,  0.24,  0.29,  0.29, -0.08,  0.01,-0.83,  0.08, 0.23, -0.07],
+    [0.9,   0.016, 0.121,  0.46,  0.04,  0.12,  0.211,-0.179, 0.05,-0.29,  0.19, 0.12, -0.17],
+    END,
+];
+fn sample(clip: u32, t: f32) -> Key {
+    let keys: &[Key] = match clip {
+        1 => &KESA,
+        2 => &RISING,
+        3 => &SPIN,
+        4 => &DASH,
+        5 => &GUARD,
+        6 => &SPELL,
+        7 => &SLAM,
+        8 => &ODACHI,
+        _ => return READY,
+    };
+    for (index, pair) in keys.windows(2).enumerate() {
+        let (a, b) = (pair[0], pair[1]);
+        if t <= b[0] {
+            let span = b[0] - a[0];
+            let u = ((t - a[0]) / span).clamp(0., 1.);
+            // Monotone Hermite tangents carry velocity through the strike
+            // without overshooting a reversal or rounding off a hold.
+            return std::array::from_fn(|i| {
+                let tangent = |j: usize| {
+                    if j == 0 || j + 1 == keys.len() {
+                        return 0.;
+                    }
+                    let speed =
+                        |k: usize| (keys[k + 1][i] - keys[k][i]) / (keys[k + 1][0] - keys[k][0]);
+                    let (l, r) = (speed(j - 1), speed(j));
+                    if l * r > 0. {
+                        2. * l * r / (l + r)
+                    } else {
+                        0.
+                    }
+                };
+                a[i] + (b[i] - a[i]) * ease(u)
+                    + span * u * (1. - u) * ((1. - u) * tangent(index) - u * tangent(index + 1))
+            });
+        }
+    }
+    *keys.last().unwrap()
+}
+
+const STRANDS: usize = 12;
+const LINKS: usize = 4;
+const BONES: usize = JOINTS + LINKS * STRANDS;
+const H: f32 = 1. / 120.;
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Strand {
+    parent: f32,
+    offset: V,
+    direction: V,
+    length: f32,
+    limit: f32,
+    drag: f32,
+    stiffness: f32,
+}
+#[derive(Clone, Copy)]
+struct Chain {
+    points: [V; 5],
+    old: [V; 5],
+    velocity: V,
+    initialized: bool,
+}
+const CHAIN: Chain = Chain {
+    points: [ZERO; 5],
+    old: [ZERO; 5],
+    velocity: ZERO,
+    initialized: false,
+};
+impl Chain {
+    fn advance(&mut self, s: Strand, pin: V, axis: V, wind: V, integrate: bool) {
+        let length = s.length * 0.25;
+        if !self.initialized {
+            self.points = std::array::from_fn(|i| pin + axis * (length * i as f32));
+            self.old = self.points;
+            self.velocity = ZERO;
+            self.initialized = true;
+        }
+        if integrate {
+            let (sin, cos) = s.limit.sin_cos();
+            let dx = pin - self.points[0];
+            let impulse = dx - self.velocity;
+            self.velocity = dx;
+            self.points[0] = pin;
+            let mut parent_dir = axis;
+            for i in 1..=LINKS {
+                let p = self.points[i];
+                let accel = (wind - Y * 9.81) * (H * H);
+                let inertia = (p - self.old[i]) * (1. - s.drag);
+                let whip = dx * 0.035 + impulse * 0.32;
+                let next = p + inertia + accel - whip * (i as f32 * 0.25);
+                self.old[i] = p;
+                // Project from the pin outward. Each projection preserves
+                // all preceding distances and clamps the local bend cone.
+                let prev = self.points[i - 1];
+                let mut dir = (next - prev)
+                    .mix(axis * length, s.stiffness)
+                    .unit(parent_dir);
+                let dot = dir.dot(parent_dir);
+                if dot < cos {
+                    let side = (dir - parent_dir * dot).unit(parent_dir.perp());
+                    dir = parent_dir * cos + side * sin;
+                }
+                self.points[i] = prev + dir * length;
+                parent_dir = dir;
+            }
+        }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Frame {
+    clip: f32,
+    phase: f32,
+    root: V,
+    wind: V,
+    feet: [V; 2],
+}
+const INITIAL: Frame = Frame {
+    clip: 0.,
+    phase: 0.,
+    root: ZERO,
+    wind: ZERO,
+    feet: [ZERO; 2],
+};
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Input {
+    frame: Frame,
+    strands: [Strand; STRANDS],
+}
+#[derive(Clone, Copy)]
+struct Rig {
+    input: Input,
+    previous: Frame,
+    joints: [V; BONES],
+    rotations: [Q; BONES],
+    bind: [V; BONES],
+    poles: [V; 4],
+    chains: [Chain; STRANDS],
+    carry: f64,
+    active: bool,
+}
+const NEW: Rig = Rig {
+    previous: INITIAL,
+    input: Input {
+        frame: INITIAL,
+        strands: [Strand {
+            parent: 0.,
+            offset: ZERO,
+            direction: ZERO,
+            length: 0.,
+            limit: 0.,
+            drag: 0.,
+            stiffness: 0.,
+        }; STRANDS],
+    },
+    joints: [ZERO; BONES],
+    rotations: [Q(ZERO, 0.); BONES],
+    bind: [ZERO; BONES],
+    poles: [ZERO; 4],
+    chains: [CHAIN; STRANDS],
+    carry: 0.,
+    active: false,
+};
+impl Rig {
+    fn limb(&mut self, j: usize, root: V, target: V, pole: V, end: Q) {
+        let (a, b) = if j < 11 {
+            (THIGH, SHIN)
+        } else {
+            (UPPER, LOWER)
+        };
+        let (mid, tip) = ik(root, target, pole, a, b, &mut self.poles[(j - 5) / 3]);
+        let down = Y * (-1.);
+        self.joints[j..j + 3].copy_from_slice(&[root, mid, tip]);
+        self.rotations[j] = Q::arc(down, (mid - root).unit(down));
+        self.rotations[j + 1] = Q::arc(down, (tip - mid).unit(down));
+        self.rotations[j + 2] = end;
+    }
+    fn pose(&mut self, input: Frame) {
+        let k = sample(input.clip as u32, input.phase);
+        let pelvis = Q::axis(Y, k[4]);
+        let spine = Q::axis(Y, (k[4] + k[5]) * 0.5).then(Q::axis(Z, -0.48 * k[3]));
+        let chest = Q::axis(Y, k[5]).then(Q::axis(Z, -k[3]));
+        // Track the opponent in the coil and spot the exit of the turn.
+        let gaze = k[5] - 0.63 * k[5].sin();
+        let head = Q::axis(Z, -0.23 * k[3]).then(Q::axis(Y, gaze));
+        let feet = input.feet.map(|p| p + Y * ANKLE);
+        let offsets = [5, 8].map(|j| pelvis.rotate(BIND[j] - BIND[0]));
+        let mut hips = input.root + V(k[1], HIP - k[2], 0.);
+        // Constrain horizontal travel first, then lower the pelvis to the
+        // intersection of both reach spheres. Targets remain in road space.
+        let reach = THIGH + SHIN - 1e-5;
+        for i in 0..2 {
+            let d = hips + offsets[i] - feet[i];
+            let horizontal = V(d.0, 0., d.2);
+            let excess = horizontal.len() - 0.45;
+            if excess > 0. {
+                hips = hips - horizontal.unit(X) * excess;
+            }
+        }
+        for i in 0..2 {
+            let d = hips + offsets[i] - feet[i];
+            hips.1 = hips
+                .1
+                .min(feet[i].1 + (reach * reach - d.0 * d.0 - d.2 * d.2).max(0.).sqrt());
+        }
+        self.joints[0] = hips;
+        self.rotations[..5].copy_from_slice(&[pelvis, spine, chest, head, head]);
+        for j in 1..5 {
+            self.joints[j] =
+                self.joints[j - 1] + self.rotations[j - 1].rotate(BIND[j] - BIND[j - 1]);
+        }
+        for i in 0..2 {
+            let root = hips + offsets[i];
+            self.limb(
+                5 + 3 * i,
+                root,
+                feet[i],
+                root + X + Z * (if i == 0 { 0.22 } else { -0.22 }),
+                ID,
+            );
+        }
+        let shoulder = |j: usize| chest.rotate(BIND[j] - BIND[2]);
+        let near = self.joints[2] + shoulder(11);
+        let far = self.joints[2] + shoulder(14);
+        let yaw = Q::axis(Y, k[5]);
+        let mut target = near + yaw.rotate(V(k[6], k[7], k[8]));
+        let mut sweep = k[10] + k[5];
+        let mut pitch = k[9];
+        let slam = input.clip == 7.;
+        if slam && (0.48..=1.).contains(&input.phase) {
+            let t = input.phase;
+            let lock = ease((t - 0.48) / 0.08) * (1. - ease((t - 0.79) / 0.21));
+            let pin = V(input.root.0 + 0.68, 0., input.root.2);
+            let aim = (pin - target).unit(X);
+            target = target.mix(pin - aim * BLADE, lock);
+            pitch += (aim.1.clamp(-1., 1.).asin() - pitch) * lock;
+            sweep += ((-aim.2).atan2(aim.0) - sweep) * lock;
+        }
+        let grip = Q::axis(Z, pitch).then(Q::axis(Y, sweep));
+        self.limb(
+            11,
+            near,
+            target,
+            near + yaw.rotate(V(-0.48, -0.31, 0.94)),
+            grip,
+        );
+        self.joints[17] = self.joints[13];
+        self.rotations[17] = grip;
+        self.rotations[18] = grip;
+        self.joints[18] = self.joints[17] + grip.rotate(X * BLADE);
+        // Bring the free fist inside the guard without crossing the edge.
+        let brace = if input.clip == 5. {
+            ease(input.phase / 0.26)
+        } else {
+            0.
+        };
+        let free = far + yaw.rotate(V(k[11], k[12], -0.055 + 0.18 * brace));
+        // Keep the heel of the free palm in line with the forearm.
+        self.limb(14, far, free, far + yaw.rotate(V(-0.3, -0.8, -0.52)), ID);
+        self.rotations[16] = Q::axis(X, -0.24)
+            .then(Q::axis(Z, -0.16))
+            .then(self.rotations[15]);
+    }
+    fn update(&mut self, dt: f64) {
+        let current = self.input.frame;
+        let prev = self.previous;
+        self.previous = current;
+        if !self.input.strands.iter().any(|s| s.length > 0.) {
+            self.pose(current);
+            return;
+        }
+        let ticks = self.carry + dt * 120.;
+        let steps = (ticks + 1e-9).floor() as usize;
+        // Sample the authored curve at each fixed tick. Interpolating only
+        // the two end positions cuts corners during a rapid turn.
+        for k in 1..=steps {
+            let f = ((k as f64 - self.carry) / (dt * 120.)) as f32;
+            let mut frame = current;
+            if f < 1. {
+                if prev.clip == current.clip {
+                    frame.phase = prev.phase + (current.phase - prev.phase) * f;
+                }
+                frame.root = prev.root.mix(current.root, f);
+                frame.feet = std::array::from_fn(|i| prev.feet[i].mix(current.feet[i], f));
+            }
+            self.pose(frame);
+            self.cloth(current.wind, true);
+        }
+        self.carry = (ticks - steps as f64).max(0.);
+        if steps == 0 || self.carry > 1e-9 {
+            self.pose(current);
+            self.cloth(current.wind, false);
+        }
+    }
+    fn cloth(&mut self, wind: V, integrate: bool) {
+        for (i, s) in self.input.strands.iter().copied().enumerate() {
+            if s.length <= 0. {
+                continue;
+            }
+            let j = (s.parent as usize).min(JOINTS - 1);
+            let root = self.joints[j] + self.rotations[j].rotate(s.offset);
+            let dir = s.direction.unit(Y * (-1.));
+            let rest = self.rotations[j].rotate(dir);
+            let strand = &mut self.chains[i];
+            strand.advance(s, root, rest, wind, integrate);
+            for l in 0..LINKS {
+                let b = JOINTS + i * LINKS + l;
+                self.bind[b] = BIND[j] + s.offset + dir * (s.length * 0.25 * l as f32);
+                self.joints[b] = strand.points[l];
+                self.rotations[b] =
+                    Q::arc(dir, (strand.points[l + 1] - strand.points[l]).unit(rest));
+            }
+        }
+    }
+    // Dual-quaternion skinning. Blend rigid transforms in the same hemisphere
+    // to avoid the radial collapse of linearly blended matrices on deep bends.
+    fn deform(&self, m: &mut Mesh) {
+        for i in 0..m.count {
+            let [a, b, _, _] = m.bones[i].map(|x| x as usize);
+            let [wa, wb, _, _] = m.weights[i];
+            let pair = |j: usize| {
+                let r = self.rotations[j];
+                let d = self.joints[j] - r.rotate(self.bind[j]);
+                (r, r.then(Q(d, 0.)))
+            };
+            let (r, d) = pair(a);
+            let (s, e) = pair(b);
+            let w = if r.0.dot(s.0) + r.1 * s.1 < 0. {
+                -wb
+            } else {
+                wb
+            };
+            let v = r.0 * wa + s.0 * w;
+            let f = r.1 * wa + s.1 * w;
+            let inv = 1. / (v.dot(v) + f * f).sqrt();
+            let q = Q(v * inv, f * inv);
+            let dual = Q(d.0 * wa + e.0 * w, d.1 * wa + e.1 * w);
+            let offset = Q(q.0 * (-1.), q.1).then(dual).0 * inv;
+            m.bent[i] = q.rotate(m.pos[i]) + offset;
+            m.bent_normal[i] = q.rotate(m.normal[i]);
+        }
+    }
+}
+
+const CAP: usize = 64;
+thread_local! {
+    static RIGS:RefCell<[Rig;CAP]>=const {RefCell::new([NEW;CAP])};
+}
+#[no_mangle]
+pub extern "C" fn rig_alloc() -> usize {
+    RIGS.with_borrow_mut(|pool| {
+        let Some(i) = pool.iter().position(|r| !r.active) else {
+            return 0;
+        };
+        pool[i] = NEW;
+        pool[i].active = true;
+        pool[i].input.frame.feet = [V(-0.135, 0., 0.079), V(0.164, 0., -0.079)];
+        pool[i].rotations.fill(ID);
+        pool[i].bind[..JOINTS].copy_from_slice(&BIND);
+        pool[i].update(0.);
+        i + 1
+    })
+}
+fn with_rig(h: usize, op: impl FnOnce(&mut Rig) -> usize) -> usize {
+    RIGS.with_borrow_mut(|pool| {
+        pool.get_mut(h.wrapping_sub(1))
+            .filter(|r| r.active)
+            .map(op)
+            .unwrap_or(0)
+    })
+}
+#[no_mangle]
+pub extern "C" fn rig_free(h: usize) {
+    with_rig(h, |r| {
+        r.active = false;
+        0
+    });
+}
+#[no_mangle]
+pub extern "C" fn rig_reset(h: usize) {
+    with_rig(h, |r| {
+        r.chains = [CHAIN; STRANDS];
+        r.carry = 0.;
+        r.poles = [ZERO; 4];
+        r.update(0.);
+        0
+    });
+}
+#[no_mangle]
+pub extern "C" fn rig_buffer(h: usize, id: usize) -> usize {
+    with_rig(h, |r| match id {
+        0 => &r.input as *const Input as usize,
+        1 => r.joints.as_ptr() as usize,
+        2 => r.rotations.as_ptr() as usize,
+        3..=14 => r.chains[id - 3].points.as_ptr() as usize,
+        _ => 0,
+    })
+}
+#[no_mangle]
+pub extern "C" fn rig_update_batch(dt: f64) {
+    if !(0.0..=1.0).contains(&dt) {
+        return;
+    }
+    RIGS.with_borrow_mut(|pool| {
+        for r in pool.iter_mut().filter(|r| r.active) {
+            r.update(dt)
+        }
+    });
+}
+#[no_mangle]
+pub extern "C" fn rig_skin(h: usize) -> bool {
+    with_rig(h, |r| {
+        MESH.with_borrow_mut(|m| {
+            if m.bones[..m.count]
+                .iter()
+                .any(|ids| ids.iter().any(|&j| j as usize >= BONES))
+            {
+                return 0;
+            }
+            r.deform(m);
+            1
+        })
+    }) != 0
+}
+
+// Standalone IK workspace for custom skeletons. The last vector caches
+// the bend plane across calls and may be seeded by the caller.
+thread_local! {
+    static LIMB:RefCell<[V;6]>=const {RefCell::new([ZERO;6])};
+}
+#[no_mangle]
+pub extern "C" fn limb_buffer() -> usize {
+    LIMB.with_borrow(|p| p.as_ptr() as usize)
+}
+#[no_mangle]
+pub extern "C" fn solve_ik(a: f32, b: f32) {
+    LIMB.with_borrow_mut(|p| {
+        let (mid, end) = ik(p[0], p[1], p[2], a, b, &mut p[5]);
+        p[3] = mid;
+        p[4] = end;
+    })
+}

@@ -7,7 +7,7 @@ import { fps, fx, move } from "./sim.ts";
 const { max, min, sin, cos, abs, PI } = Math;
 
 // Colors are in the lacquer shader's painted sRGB space. The first swatch
-// grades the fill from the sky and the second is the directional rim light.
+// grades the fill from the sky and the second colors the sun and rim.
 export const lanterns = [
   [0xc6d3f2, 0xffb674],
   [0xb5caff, 0xff985e],
@@ -19,6 +19,30 @@ export const lanterns = [
   [0xd2c6ff, 0xff958f],
   [0xf1ada6, 0xff6c19],
 ] as const;
+// Low light at the ford and at sunset rakes across the armor. The snowy
+// stages have a steeper key and more diffuse light off the paving.
+const sunlight = lanterns.map(([sky, sun], area) => {
+  const snow = area === 2 || area === 5 || area === 6;
+  const low = area === 1 || area === 4 || area >= 7;
+  const direction = new Vector3(
+    sunSide(area) * (low ? 0.72 : 0.55),
+    snow ? 0.84 : low ? 0.47 : 0.69,
+    0.51,
+  ).normalize();
+  const fill = new Vector3();
+  const key = new Vector3();
+  setRgb(fill, sky);
+  setRgb(key, sun);
+  const stones = new Vector3(1, 0.7, 0.46)
+    .lerp(key, low ? 0.32 : 0.19)
+    .lerp(fill, snow ? 0.45 : 0.13);
+  return { direction, fill, key, stones };
+});
+function setRgb(target: Vector3, value: number) {
+  return target
+    .set(value >> 16, (value >> 8) & 255, value & 255)
+    .multiplyScalar(1 / 255);
+}
 const fire = 0xff5515,
   katana = 0xffcf85,
   blood = 0xf21a39,
@@ -115,27 +139,19 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   ) {
     if (power > 0.025) lamps.push({ x, y, rgb, power, radius });
   }
-  let sky: number,
-    sun: number,
-    heroX: number | undefined,
+  let heroX: number | undefined,
     area = 0,
     time = 0,
     eclipse = 0,
     accent = 0;
   const previous = new WeakMap<ShaderMaterial, number>();
   const color = new Vector3();
-  function rgb(value: number) {
-    return color
-      .set(value >> 16, (value >> 8) & 255, value & 255)
-      .multiplyScalar(1 / 255);
-  }
   function gather(f: OverlayFrame | undefined, tip: Point | undefined) {
     lamps.length = 0;
     area = f ? (f.s.stage - 1) % lanterns.length : 0;
     time = f?.t ?? 0;
     eclipse = 0;
     heroX = f?.s.fury ? f.hero.x : undefined;
-    [sky, sun] = lanterns[area];
     if (!f) {
       if (tip) add(tip.x, tip.y, fire, 0.63, 1.13);
       return;
@@ -254,13 +270,18 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     const dt = time - (previous.get(shader) ?? -1);
     previous.set(shader, time);
     const blend = dt >= 0 && dt < 0.2 ? 1 - Math.exp(-dt * 36) : 1;
-    u.keyDir.value.set(sunSide(area) * 0.57, 0.66, 0.49).normalize();
-    u.sky.value.copy(rgb(sky));
-    // Keep a sandstone base even in the blue valleys. The local sun
-    // grades the reflected light independently of spell and hit flashes.
-    u.paving.value.copy(rgb(0xffba7c)).lerp(rgb(sun), 0.23);
-    u.sun.value.copy(rgb(sun));
-    if (heroX === undefined) u.sun.value.lerp(rgb(accent), eclipse * 0.46);
+    const { direction, fill, key, stones } = sunlight[area];
+    u.keyDir.value.copy(direction);
+    u.sky.value.copy(fill);
+    u.paving.value.copy(stones);
+    u.sun.value.copy(key);
+    if (eclipse > 0) {
+      const hue = setRgb(color, accent);
+      const strength = eclipse * (reduced ? 0.56 : 1);
+      u.sky.value.lerp(hue, strength * 0.22);
+      u.paving.value.lerp(hue, strength * 0.29);
+      if (heroX === undefined) u.sun.value.lerp(hue, strength * 0.46);
+    }
     u.bloodRim.value = x === heroX ? eclipse * (reduced ? 0.56 : 1) : 0;
     for (const { side, center, tint } of lobes) {
       center.set(0, 0, 0);
@@ -276,7 +297,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         center.x += weight * l.x;
         center.y -= weight * l.y;
         center.z += weight * inv;
-        tint.addScaledVector(rgb(l.rgb), weight);
+        tint.addScaledVector(setRgb(color, l.rgb), weight);
         total += weight;
       }
       const pos = u[side < 0 ? "lampA" : "lampB"].value;

@@ -159,3 +159,43 @@ export function spellPose(kind: number, age: number) {
   if (kind === fx.tide) return age < 0.075 ? 0 : age < 0.232 ? 1 : 5;
   return -1;
 }
+
+// Authored phase .42 meets the first painted contact. Keep the next
+// simulation tick inside the cutting arc even during Blood Moon.
+export function swordPhase(age: number, fury = false, spin = false) {
+  const t = age + max(0, age - 0.067) * (fury ? 0.43 : 0);
+  // Start the full turn during anticipation so the back silhouette gets
+  // screen time. All three wrists still cross the target at 36 ms.
+  if (spin && t < 0.036) {
+    if (t < -0.071) return 0.15 * smooth((t + 0.125) / 0.054);
+    const f = (t + 0.071) / 0.107;
+    return 0.15 + 0.27 * f * (0.68 + 0.32 * f);
+  }
+  // Arrive early in the coil. Let the hips turn under the held blade,
+  // then spend the last 24 ms on extension through the contact key.
+  if (t < -0.02) return 0.21 * smooth((t + 0.125) / 0.105);
+  if (t < 0.036) {
+    const f = (t + 0.02) / 0.056;
+    return 0.21 + 0.21 * f * (0.58 + 0.42 * f);
+  }
+  if (t < 0.16) {
+    const f = (t - 0.036) / 0.124;
+    return 0.42 + 0.22 * f * (1.58 - 0.58 * f);
+  }
+  return 0.64 + 0.36 * clamp((t - 0.16) / 0.177);
+}
+
+// The dash clip extends its arm at launch, brakes at the far edge and
+// recovers during the return hop. Travel and hit times stay in dashPose.
+export function dashClipPhase(t: number) {
+  if (t < launch) {
+    const f = clamp(t / launch);
+    return 0.29 * f * (0.68 + 0.32 * f);
+  }
+  if (t < landing) {
+    // Stay long through the crossing. Fold the sword in the last 47 ms.
+    const brake = smooth((t - landing + 0.047) / 0.047);
+    return 0.29 + (0.17 * (t - launch)) / traverse + 0.12 * brake;
+  }
+  return 0.58 + 0.42 * clamp((t - landing) / (0.5 - landing));
+}

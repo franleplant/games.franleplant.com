@@ -1,4 +1,5 @@
 import bytes from "./engine.wasm";
+import rigBytes from "./rig.wasm";
 import { checkpoint } from "../../src/checkpoint.ts";
 import {
   battle,
@@ -1190,7 +1191,7 @@ function frame(ms: number) {
   } else if (screen === "title" || screen === "learn") view.title(ms / 1000);
   requestAnimationFrame(frame);
 }
-scene(el("world"))
+scene(el("world"), rigBytes)
   .then((renderer) => {
     view = renderer;
     btn("openTree").disabled =

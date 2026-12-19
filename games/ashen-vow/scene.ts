@@ -331,13 +331,16 @@ async function painted(c: CanvasRenderingContext2D) {
   };
 }
 
-export async function scene(canvas: HTMLCanvasElement) {
+export async function scene(
+  canvas: HTMLCanvasElement,
+  rigBytes: Uint8Array<ArrayBuffer>,
+) {
   const c = canvas.getContext("2d", { alpha: false })!;
   const v = canvasArt(c, reduced);
   const mist = battleMist(c);
   const layers = overlays(c, v, reduced);
   const spirit = spectral(c, v, reduced);
-  const models = modelStage(c, reduced);
+  const models = modelStage(c, reduced, rigBytes);
   function rendererMode() {
     const active = models?.available() ?? false;
     const mode = active ? "webgl" : "canvas";

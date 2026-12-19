@@ -1,5 +1,6 @@
 import {
   OrthographicCamera,
+  Quaternion,
   Scene,
   SkinnedMesh,
   Vector3,
@@ -8,14 +9,18 @@ import {
 } from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { createHero } from "./hero-model.ts";
-import { createEnemy } from "./enemy-models.ts";
+import { bowDraw, createEnemy } from "./enemy-models.ts";
 import { createKeeper } from "./keeper-models.ts";
 import type { Rig } from "./model-kit.ts";
 import { clamp, mix, type Mark } from "./combat-fx.ts";
 import {
   applyStance,
-  resetMotion,
+  createCutPitch,
+  clothBatch,
+  soleHeight,
+  roadGait,
   heroStance,
+  lordStance,
   monsterStance,
   wolfGait,
   wolfStride,
@@ -23,7 +28,7 @@ import {
   type MonsterFrame,
   type HeroFrame,
 } from "./rig-motion.ts";
-import { fx, move } from "./sim.ts";
+import { fps, fx, move } from "./sim.ts";
 import { groundLane } from "./foes.ts";
 import { spiritRig } from "./spectral.ts";
 import { impactHue, stageLight, sunSide } from "./stage-light.ts";
@@ -42,10 +47,35 @@ type Model = {
   lastTime: number;
   stance?: Stance;
   fall?: Stance;
-  wolf?: { distance: number; phase: number; run: number; clock: number };
+  smear?: Smear;
+  combo?: number;
+  tell?: number;
+  gait?: { distance: number; phase: number; run: number; clock: number };
 };
-type Sample = { x: number; y: number; u: number; v: number; t: number };
+type Sample = {
+  x: number;
+  y: number;
+  u: number;
+  v: number;
+  t: number;
+  depth: number;
+};
+type Socket = Point & { depth: number };
 type Point = { x: number; y: number };
+type Sweep = "kesa" | "rising" | "spin" | "dash" | "slam" | "salute";
+type Smear = {
+  path: Sample[];
+  kind: Sweep;
+  crimson: boolean;
+  start: number;
+  peak: number;
+};
+function newSmear(): Smear {
+  return { path: [], kind: "kesa", crimson: false, start: 0, peak: 0 };
+}
+function trailLifetime(kind: Sweep) {
+  return kind === "dash" ? 0.046 : kind === "slam" ? 0.093 : 0.072;
+}
 
 // A pack uses one set of vertex/index buffers. SkeletonUtils remaps the
 // bones for each actor, whose shader uniforms and animation stay independent.
@@ -92,7 +122,11 @@ export function roadShadow(c: CanvasRenderingContext2D) {
 
 // The same camera and height units drive both the 3D pass and all painted
 // effects. Only the vertical strip containing combat is rasterized by WebGL.
-export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
+export function modelStage(
+  c: CanvasRenderingContext2D,
+  reduced: boolean,
+  rigBytes: Uint8Array<ArrayBuffer>,
+) {
   const layer = document.createElement("canvas");
   // High-density displays already sample several pixels per CSS pixel.
   // Multisampling there makes the resolve into the 2D canvas expensive.
@@ -104,6 +138,8 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     premultipliedAlpha: true,
   });
   if (!context) return;
+  const cutPitch = createCutPitch(rigBytes);
+  const cloth = clothBatch(cutPitch.engine);
   const renderer = new WebGLRenderer({
     canvas: layer,
     context,
@@ -120,13 +156,23 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
   camera.rotation.x = -elevation;
   const models = new Map<number, Model[]>();
   const point = new Vector3();
-  const streak: Sample[] = [];
+  const sword = newSmear();
+  const slams: Smear[] = [];
+  const arc: (Point & { u: number; v: number; distance: number })[] = [];
+  const fromBlade = new Vector3(),
+    toBlade = new Vector3(),
+    blade = new Vector3();
+  const turn = new Quaternion(),
+    rotation = new Quaternion();
+  const contour = Array.from({ length: 41 }, () => ({
+    x: 0,
+    y: 0,
+    u: 0,
+    v: 0,
+  }));
   const pack: { model: Model; motion: MonsterFrame }[] = [];
   let marks: Mark[] = [];
-  let blood = false,
-    finisher = false,
-    drawing = false,
-    trailStart = 0,
+  let drawing = false,
     frame = 0,
     time = 0;
   const shadow = roadShadow(c);
@@ -144,6 +190,7 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     frame++;
     time = t;
     active.length = 0;
+    slams.length = 0;
     pack.length = 0;
     for (const actor of scene.children) actor.visible = false;
     const from = -origin / body;
@@ -173,10 +220,10 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       const rig: Rig = pool.length
         ? copyRig(pool[0].rig)
         : kind === 0
-          ? createHero()
+          ? createHero(cutPitch.engine)
           : kind === 6
-            ? createKeeper(bossId)
-            : createEnemy(kind);
+            ? createKeeper(bossId, cutPitch.engine)
+            : createEnemy(kind, cutPitch.engine);
       const model = rig.root.children.find(
         (item) => item instanceof SkinnedMesh,
       ) as SkinnedMesh;
@@ -191,11 +238,13 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     }
     if (m.id !== id || m.seen < frame - 1 || m.lastTime > time) {
       lighting.reset(m.shader);
-      resetMotion(m.rig);
+      cloth.reset(m.rig);
       m.id = id;
+      if (m.smear) m.smear.path.length = 0;
       m.stance = undefined;
       m.fall = undefined;
-      m.wolf = undefined;
+      m.gait = undefined;
+      m.combo = m.tell = undefined;
     }
     m.seen = frame;
     return m;
@@ -217,9 +266,13 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     m.lastTime = time;
     m.stance = p;
   }
-  function socket(b: Rig["foot"] | Rig["tip"]): Point {
+  function socket(b: Rig["foot"] | Rig["tip"]): Socket {
     b.getWorldPosition(point);
-    return { x: point.x, y: point.z * pitch - point.y * rise };
+    return {
+      x: point.x,
+      y: point.z * pitch - point.y * rise,
+      depth: point.y * pitch + point.z * rise,
+    };
   }
   function place(
     m: Model,
@@ -242,7 +295,8 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     r.root.scale.set(dir * scale, scale, scale);
     r.root.rotation.y = p.yaw * dir;
     r.root.position.set(x, (-y + pitch * z) / rise, z);
-    applyStance(r, p, clock);
+    applyStance(r, p, clock, cutPitch);
+    cloth.queue(r, p, clock);
     active.push({ shader: m.shader, x, y: y - size * 0.53 });
     const u = m.shader.uniforms;
     u.pixel.value = (camera.right - camera.left) / layer.width;
@@ -299,7 +353,7 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       // Transform the sole in ankle space so rolling onto the toe releases
       // the heel independently, including on mirrored and turning rigs.
       function contact(offset: number) {
-        point.set(offset, -0.067, 0).applyMatrix4(ankle.matrixWorld);
+        point.set(offset, -soleHeight(r), 0).applyMatrix4(ankle.matrixWorld);
         const height = max(0, (point.y - r.root.position.y) * rise + lift);
         return {
           x: point.x + direction * height * 0.83,
@@ -321,30 +375,45 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       shadow(grip, tip, size * 0.034, f * 0.28);
   }
   // The runner supplies the interpolated road position after the foes
-  // have been queued. Use that same sample for all four paw contacts.
-  function gallop(f: HeroFrame) {
+  // have been queued. Use that sample for both biped and wolf contacts.
+  function plantFeet(f: HeroFrame) {
     const scroll = f.stride * f.pace * 0.94;
     for (const { model, motion } of pack) {
       const { p, e, prev, time: clock, fraction } = motion;
       const distance = -p.x - scroll;
       const moving =
         !e.tell && !e.stun && !e.retreat && !e.open && (!prev || prev.x > e.x);
-      const gait = (model.wolf ??= {
+      const gait = (model.gait ??= {
         phase: (e.id * 0.381966) % 1,
         distance,
         clock,
         run: Number(moving),
       });
       const dt = max(0, clock - gait.clock);
+      const wolf = e.kind === 2;
       if (dt && moving)
-        gait.phase += (distance - gait.distance) / (p.size * wolfStride);
+        gait.phase +=
+          (distance - gait.distance) / (p.size * (wolf ? wolfStride : 0.92));
       gait.distance = distance;
       gait.clock = clock;
       gait.run = mix(gait.run, Number(moving), 1 - exp(-dt * 24));
+      if (!wolf) {
+        roadGait(model.rig, model.stance!, gait.phase, cutPitch.engine);
+        footing(model.rig, p.x, p.y, p.size, false, p.depth ?? groundLane(e));
+        continue;
+      }
       const launch = e.tell
         ? clamp(1 - (e.tell - fraction) / 10)
         : 1 - clamp(motion.incoming / 0.19);
-      wolfGait(model.rig, model.stance!, gait.phase, gait.run, launch, 0);
+      wolfGait(
+        model.rig,
+        model.stance!,
+        gait.phase,
+        gait.run,
+        launch,
+        0,
+        cutPitch.engine,
+      );
       footing(
         model.rig,
         p.x,
@@ -358,9 +427,9 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     }
   }
   function hero(f: HeroFrame, size = 1, menu = false) {
-    gallop(f);
+    plantFeet(f);
     const m = acquire(0, 0, -1);
-    const p = heroStance(f, reduced ? 0 : time, menu);
+    const p = heroStance(f, reduced ? 0 : time, menu, cutPitch);
     const dash = f.dash >= 0,
       slash = f.cut >= -0.038 && f.cut < 0.27;
     damp(m, p, dash ? 107 : slash ? 77 : f.run ? 51 : 24, f.run || dash);
@@ -381,53 +450,83 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       !f.spell &&
       !f.block &&
       f.stagger >= 0.135 &&
-      f.cut < (f.fury ? 0.116 : 0.16);
+      // Finish the ink before the blade doubles back towards the body.
+      f.cut >= -0.018 &&
+      f.cut < (f.combo === 2 ? 0.091 : 0.068);
     const salute =
       f.victory !== undefined && f.victory > 0.521 && f.victory < 0.712;
     const tip = socket(m.rig.tip);
     const hand = socket(m.rig.hand);
-    const sweeping = dash
-      ? f.dash >= 0.055 && f.dash < 0.248
-      : cutting || salute;
-    const wasDrawing = drawing;
-    drawing = !reduced && !menu && sweeping;
+    drawing =
+      !reduced &&
+      !menu &&
+      (dash ? f.dash >= 0.031 && f.dash <= 0.246 : cutting || salute);
     if (drawing) {
-      const start = time - (dash ? f.dash : salute ? f.victory! : f.cut);
-      if (!wasDrawing || abs(start - trailStart) > 0.001) streak.length = 0;
-      trailStart = start;
-      blood = f.fury;
-      finisher = cutting && !dash && f.combo === 3;
-      const last = streak.at(-1);
-      if (last && (time < last.t || time - last.t > 0.075)) streak.length = 0;
-      if (last?.t === time) streak.pop();
-      while (streak.length > 1 && streak[0].t < time - (dash ? 0.06 : 0.102))
-        streak.shift();
-      // A thrust can travel parallel to the blade. Keep a small normal
-      // component in that case so the two edges don't collapse to a line.
-      const prev = streak.at(-1);
-      let u = hand.x,
-        v = hand.y;
-      if (prev) {
-        const dx = tip.x - prev.x,
-          dy = tip.y - prev.y;
-        const length = Math.hypot(dx, dy);
-        if (length > 0.001) {
-          const normal = ((v - tip.y) * dx - (u - tip.x) * dy) / length;
-          const side = dash || normal >= 0 ? 1 : -1;
-          const spread = side * max(0, 0.31 - side * normal);
-          u -= (dy * spread) / length;
-          v += (dx * spread) / length;
-        }
-      }
-      const sample = { ...tip, u, v, t: time };
-      streak.push(sample);
-    } else if (
-      menu ||
-      time < (streak.at(-1)?.t ?? 0) ||
-      time - (streak.at(-1)?.t ?? 0) >= 0.105
-    )
-      streak.length = 0;
+      const kind = dash
+        ? "dash"
+        : salute
+          ? "salute"
+          : f.combo === 3
+            ? "spin"
+            : f.combo === 2
+              ? "rising"
+              : "kesa";
+      record(
+        sword,
+        kind,
+        time - (dash ? f.dash : salute ? f.victory! : f.cut),
+        tip,
+        hand,
+        f.fury,
+      );
+    } else if (menu || f.block || f.stagger < 0.135) sword.path.length = 0;
+    const pull = m.shader.uniforms.scarfPull.value;
+    const prev = sword.path.at(-2),
+      head = sword.path.at(-1);
+    if (prev && head && head.t <= time) {
+      const dt = head.t - prev.t;
+      // Convert screen Y to eye Y and let the silk settle through recovery.
+      pull
+        .set(prev.x - head.x, head.y - prev.y)
+        .multiplyScalar(0.002 / dt)
+        .clampLength(0, 0.059 * size)
+        .multiplyScalar(sword.peak * exp(-42 * (time - head.t)));
+    } else pull.set(0, 0);
     return { tip, hand, palm: socket(m.rig.offHand) };
+  }
+  // Solve in chest space after the final bow rotation. Leave space for
+  // the curled fingertips between the wrist and the nock.
+  const down = new Vector3(0, -1, 0),
+    wrist = new Vector3(),
+    elbow = new Vector3();
+  const bow = new Quaternion(),
+    upper = new Quaternion(),
+    lower = new Quaternion();
+  function drawString(r: Rig, weight: number) {
+    bow
+      .copy(r.arm.quaternion)
+      .multiply(r.elbow.quaternion)
+      .multiply(r.hand.quaternion)
+      .multiply(r.weapon.quaternion);
+    wrist.set(-bowDraw - 0.033, 0, -0.026);
+    r.torso.worldToLocal(r.weapon.localToWorld(wrist));
+    const origin = r.offArm.position;
+    const solve = cutPitch.engine.solveIK(
+      origin.toArray(),
+      wrist.toArray(),
+      [-0.36, 0.12, -0.32],
+      r.offElbow.position.length(),
+      r.offHand.position.length(),
+    );
+    elbow.fromArray(solve.mid);
+    lower.setFromUnitVectors(
+      down,
+      wrist.fromArray(solve.end).sub(elbow).normalize(),
+    );
+    upper.setFromUnitVectors(down, elbow.sub(origin).normalize());
+    r.offArm.quaternion.slerp(upper, weight);
+    r.offElbow.quaternion.slerp(upper.invert().multiply(lower), weight);
+    r.offHand.quaternion.slerp(lower.invert().multiply(bow), weight);
   }
   function foe(motion: MonsterFrame) {
     const { e, p, time: clock, bossId, wound, locked } = motion;
@@ -445,11 +544,14 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
               abs(time - a.start - wound) < 1e-5,
           )
         : undefined;
-    const q = monsterStance(mark ? { ...motion, hit: mark } : motion);
+    // A chain value belongs to the counter system and clears on impact.
+    // Count visual windups per actor so the clip survives that transition.
+    if (e.tell > (m.tell ?? 0)) m.combo = ((m.combo ?? 0) % 3) + 1;
+    m.tell = e.tell;
+    const q = monsterStance({ ...motion, hit: mark, combo: m.combo });
     const hit =
       (e.tell && e.tell - motion.fraction < 7) || motion.incoming < 0.15;
-    const plant =
-      e.kind === 6 && e.move === move.slam && !e.tell && motion.incoming < 0.12;
+    const plant = e.move === move.slam && !e.tell && motion.incoming <= 0.15;
     damp(m, q, locked ? 0 : hit ? 88 : wound < 0.12 ? 63 : 27, plant);
     const depth = p.depth ?? groundLane(e);
     const z = depth / pitch - (e.kind === 6 ? 0.02 : 0.06);
@@ -470,6 +572,12 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       pack.push({ model: m, motion });
       return socket(m.rig.head);
     }
+    if (e.kind === 7 && !e.stun && !e.retreat) {
+      const grip = e.tell
+        ? clamp((e.tell - motion.fraction) / 2)
+        : clamp((motion.incoming - 0.15) / 0.18);
+      if (grip > 0) drawString(m.rig, grip);
+    }
     creature(
       m.rig,
       e.kind,
@@ -479,8 +587,41 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       !!e.tell,
       0,
     );
-    footing(m.rig, p.x, p.y, p.size, p.sprite === 2 || p.sprite === 4, depth);
-    return socket(m.rig.tip);
+    const air = p.sprite === 2 || p.sprite === 4;
+    if (
+      !air &&
+      !e.tell &&
+      !e.stun &&
+      !e.retreat &&
+      !e.open &&
+      motion.incoming >= 0.31 &&
+      (!motion.prev || motion.prev.x > e.x)
+    ) {
+      pack.push({ model: m, motion });
+    } else {
+      m.gait = undefined;
+      footing(m.rig, p.x, p.y, p.size, air, depth);
+    }
+    const tip = socket(m.rig.tip);
+    if (!reduced && !locked && (e.kind === 6 || e.kind === 4)) {
+      // A chained wave replaces the slam on the impact tick.
+      const chained = e.move === move.wave && motion.prev?.move === move.slam;
+      const age = chained
+        ? (e.windup - e.tell + motion.fraction) / fps
+        : e.tell
+          ? (motion.fraction - e.tell) / fps
+          : motion.incoming;
+      if (
+        (e.move === move.slam || chained) &&
+        age >= -0.138 &&
+        age <= 1 / fps
+      ) {
+        const trail = (m.smear ??= newSmear());
+        record(trail, "slam", time - age, tip, socket(m.rig.hand), true);
+      }
+      if (m.smear?.path.length) slams.push(m.smear);
+    }
+    return tip;
   }
   function defeated(mark: Mark, clock: number, locked: boolean) {
     const pose = mark.pose!;
@@ -531,10 +672,11 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       wolfGait(
         rig,
         p,
-        m.wolf?.phase ?? 0,
-        (m.wolf?.run ?? 0) * (1 - dissolve),
+        m.gait?.phase ?? 0,
+        (m.gait?.run ?? 0) * (1 - dissolve),
         0,
         clamp((time - mark.start) * 5),
+        cutPitch.engine,
       );
     else
       creature(
@@ -548,125 +690,241 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       );
     footing(rig, x, y, pose.size, false, 0, dissolve, mark.target === -2);
   }
-  // Brush filaments follow the projected cutting edge. Quadratic joins
-  // keep the curve continuous even when frames are far apart.
-  function bladeTrail(hand?: Point) {
-    if (streak.length < 2) return;
-    const head = streak.at(-1)!;
-    const tail = streak[0];
-    const decay = clamp(1 - (time - head.t) / (finisher ? 0.105 : 0.091));
-    const gain =
-      decay ** 2 * clamp(Math.hypot(head.x - tail.x, head.y - tail.y) * 4.4);
-    if (gain <= 0) return;
-    // A two-frame sweep needs an interior station for the brush belly.
-    // Interpolate between real sockets only, including on slow frames.
-    const path =
-      streak.length === 2
-        ? [
-            tail,
-            {
-              x: (tail.x + head.x) / 2,
-              y: (tail.y + head.y) / 2,
-              u: (tail.u + head.u) / 2,
-              v: (tail.v + head.v) / 2,
-              t: (tail.t + head.t) / 2,
-            },
-            head,
-          ]
-        : streak;
-    const n = path.length;
-    c.save();
-    c.globalAlpha *= gain;
-    c.globalCompositeOperation = "source-over";
-    const ink = c.createLinearGradient(tail.x, tail.y, head.x, head.y);
-    ink.addColorStop(0, blood ? "#a4073200" : "#ffbc6000");
-    ink.addColorStop(0.46, blood ? "#bd003b9e" : "#f07c2866");
-    ink.addColorStop(0.82, blood ? "#fa123ec7" : "#ffb83f98");
-    ink.addColorStop(1, blood ? "#ff697de6" : "#ffe6a6ce");
-    function stroke(
-      width: number,
-      offset: number,
-      color: string | CanvasGradient,
-      wisp: number,
+  function record(
+    smear: Smear,
+    kind: Sweep,
+    start: number,
+    tip: Socket,
+    hand: Socket,
+    crimson: boolean,
+  ) {
+    const path = smear.path;
+    const last = path.at(-1);
+    const span = trailLifetime(kind);
+    if (
+      !last ||
+      kind !== smear.kind ||
+      time < last.t ||
+      time - last.t > 0.08 ||
+      abs(start - smear.start) > 0.018
     ) {
-      c.beginPath();
-      let px = tail.x,
-        py = tail.y;
-      c.moveTo(px, py);
-      for (const side of [-1, 1]) {
-        for (let i = 0; i < n; i++) {
-          const p = path[side < 0 ? i : n - 1 - i];
-          const f = (p.t - tail.t) / (head.t - tail.t);
-          const taper = Math.sqrt(f) * (1 - 0.83 * f ** 4);
-          const bristle =
-            wisp *
-            (sin(107 * p.t + offset * 19) +
-              0.48 * sin(173 * p.t - offset * 83)) *
-            (1 - f);
-          const d = (offset + side * width + bristle) * taper;
-          const x = mix(p.x, p.u, d),
-            y = mix(p.y, p.v, d);
-          c.quadraticCurveTo(px, py, (px + x) * 0.5, (py + y) * 0.5);
-          px = x;
-          py = y;
+      path.length = 0;
+      smear.peak = 0;
+    } else if (time === last.t) path.pop();
+    smear.kind = kind;
+    smear.start = start;
+    smear.crimson = crimson;
+    while (path.length > 1 && (path[1].t <= time - span || path.length >= 24))
+      path.shift();
+    const prev = path.at(-1);
+    const step = prev ? Math.hypot(tip.x - prev.x, tip.y - prev.y) : 0;
+    if (prev) {
+      const speed = step / (time - prev.t);
+      // Hold the ink through hit stop, then peel it off as the wrist slows.
+      const threshold = kind === "salute" ? 2 : kind === "rising" ? 3 : 5;
+      const braking =
+        (kind === "spin" || kind === "kesa") &&
+        prev.t - start >= 0.036 &&
+        tip.x < prev.x;
+      smear.peak = max(
+        braking ? 0 : clamp((speed - threshold) / (threshold * 1.7)),
+        smear.peak * exp((braking ? -80 : -27) * (time - prev.t)),
+      );
+    }
+    path.push({
+      ...tip,
+      u: hand.x,
+      v: hand.y,
+      t: time,
+      depth: tip.depth - hand.depth,
+    });
+  }
+
+  // Resample the projected blade, including its foreshortening as the
+  // wrist turns. A rotating edge sweeps an arc even between two slow frames.
+  function bladeTrail(smear: Smear) {
+    const { path, kind, crimson, peak } = smear;
+    if (path.length < 2) return;
+    const head = path.at(-1)!;
+    const spin = kind === "spin",
+      slam = kind === "slam",
+      dash = kind === "dash";
+    const decay = 1 - (time - head.t) / (slam || spin ? 0.088 : 0.064);
+    if (decay <= 0 || time < head.t) {
+      path.length = 0;
+      return;
+    }
+    if (peak < 0.045) return;
+
+    // Subdivide in camera space before projecting. Even a blade pointing
+    // straight at the lens retains its full length during the turn.
+    let count = 0,
+      travel = 0;
+    function sample(x: number, y: number, u: number, v: number) {
+      if (count) {
+        const last = arc[count - 1];
+        travel += Math.hypot(x - last.x, y - last.y);
+      }
+      const p = (arc[count++] ??= { x: 0, y: 0, u: 0, v: 0, distance: 0 });
+      p.x = x;
+      p.y = y;
+      p.u = u - x;
+      p.v = v - y;
+      p.distance = travel;
+    }
+    // Start the spin at the crest of the windup. Its upward pickup
+    // otherwise folds into the descending slash when viewed edge-on.
+    let first = 0;
+    if (spin)
+      for (let i = 1; i < path.length - 1; i++)
+        if (path[i].y < path[first].y) first = i;
+    const cutoff = head.t - trailLifetime(kind);
+    for (let i = first + 1; i < path.length; i++) {
+      const a = path[i - 1],
+        b = path[i];
+      // Clip the oldest arc continuously instead of shedding whole frames.
+      const start = max(0, (cutoff - a.t) / (b.t - a.t));
+      if (i === first + 1 && start === 0) sample(a.x, a.y, a.u, a.v);
+      fromBlade.set(a.x - a.u, a.y - a.v, a.depth);
+      toBlade.set(b.x - b.u, b.y - b.v, b.depth);
+      const startLength = fromBlade.length(),
+        endLength = toBlade.length();
+      if (startLength > 0.001 && endLength > 0.001) {
+        turn.setFromUnitVectors(fromBlade.normalize(), toBlade.normalize());
+        // At most 7.5 degrees per step, bounded at 24 for a half turn.
+        const angle = 2 * Math.acos(min(1, turn.w));
+        const steps = max(1, Math.ceil(((1 - start) * angle) / (PI / 24)));
+        for (let j = start > 0 ? 0 : 1; j < steps; j++) {
+          const f = mix(start, 1, j / steps);
+          rotation.identity().slerp(turn, f);
+          blade
+            .copy(fromBlade)
+            .applyQuaternion(rotation)
+            .multiplyScalar(mix(startLength, endLength, f));
+          const u = mix(a.u, b.u, f),
+            v = mix(a.v, b.v, f);
+          sample(u + blade.x, v + blade.y, u, v);
         }
-        c.lineTo(px, py);
+      }
+      sample(b.x, b.y, b.u, b.v);
+    }
+    if (travel < 0.04) return;
+
+    // Space the brush by distance, keeping its inner edge aimed at the
+    // moving grip. A thrust needs a transverse wake.
+    const n = contour.length - 1;
+    let j = 1;
+    for (let i = 0; i <= n; i++) {
+      const d = (travel * i) / n;
+      while (j < count - 1 && arc[j].distance < d) j++;
+      const a = arc[j - 1],
+        b = arc[j];
+      const f =
+        i === n
+          ? 1
+          : clamp((d - a.distance) / max(1e-6, b.distance - a.distance));
+      const p = contour[i];
+      p.x = mix(a.x, b.x, f);
+      p.y = mix(a.y, b.y, f);
+      p.u = mix(a.u, b.u, f);
+      p.v = mix(a.v, b.v, f);
+    }
+    // Round joins between measured poses without moving the live blade tip.
+    for (let pass = 0; pass < 5; pass++) {
+      let x = contour[0].x,
+        y = contour[0].y;
+      for (let i = 1; i < n; i++) {
+        const p = contour[i],
+          next = contour[i + 1];
+        const px = p.x,
+          py = p.y;
+        p.x = (x + 2 * px + next.x) * 0.25;
+        p.y = (y + 2 * py + next.y) * 0.25;
+        x = px;
+        y = py;
+      }
+    }
+    const sign = slam || kind === "rising" ? -1 : 1;
+    for (let i = 0; i <= n; i++) {
+      const a = contour[max(0, i - 2)],
+        b = contour[min(n, i + 2)],
+        p = contour[i];
+      const dx = b.x - a.x,
+        dy = b.y - a.y;
+      const inv = sign / max(0.001, Math.hypot(dx, dy));
+      const radius = max(0.001, Math.hypot(p.u, p.v));
+      const width = min(
+        dash ? 1 : min(radius, slam ? 0.95 : 0.66),
+        travel * 0.82,
+      );
+      // Ease into the perpendicular at the tail, where the wrist can
+      // reverse direction and otherwise fold the first stroke over itself.
+      const cross = dash ? 1 : 0.68 * (1 - clamp(i / (n * 0.32)));
+      p.u = width * mix(p.u / radius, -dy * inv, cross);
+      p.v = width * mix(p.v / radius, dx * inv, cross);
+    }
+    const width = dash
+      ? 0.126
+      : spin
+        ? 0.37
+        : slam
+          ? 0.33
+          : kind === "rising"
+            ? 0.29
+            : kind === "salute"
+              ? 0.16
+              : 0.31;
+    // Each closed stroke has a needle tail, a forward-weighted belly and
+    // a short chisel point. Offsetting the ends leaves slits of negative space.
+    function stroke(
+      from: number,
+      to: number,
+      center: number,
+      half: number,
+      color: string,
+    ) {
+      from = Math.round(from * n);
+      to = Math.round(to * n);
+      c.beginPath();
+      for (let k = from; k <= 2 * to - from; k++) {
+        const i = k <= to ? k : 2 * to - k;
+        const f = (i - from) / (to - from);
+        const p = contour[i];
+        const taper = Math.sqrt(f) * (1 - f ** (slam ? 6 : 4));
+        const d =
+          width *
+          taper *
+          ((dash ? center - 0.44 : center) + (k <= to ? half : -half));
+        const x = p.x + p.u * d,
+          y = p.y + p.v * d;
+        if (k === from) c.moveTo(x, y);
+        else c.lineTo(x, y);
       }
       c.closePath();
       c.fillStyle = color;
       c.fill();
     }
-    const belly = finisher ? 0.213 : 0.167;
-    stroke(belly, belly - 0.012, ink, 0.023);
-    stroke(0.011, 2 * belly + 0.019, blood ? "#cf003dba" : "#ffbf629a", 0.052);
-    stroke(0.017, belly, blood ? "#8d082da3" : "#78304968", 0.026);
-    // Dark hairline keeps the hot edge visible over pale sky and armor.
-    stroke(0.035, 0.001, blood ? "#8f0423d9" : "#672441b0", 0);
-    c.globalCompositeOperation = "screen";
-    stroke(0.055, 0.043, blood ? "#ff3854d9" : "#ffbc54c4", 0.005);
-    stroke(0.017, 0.004, "#fffef3", 0);
-    stroke(0.007, 0.117, blood ? "#ff9aabca" : "#fff1c5bd", 0.019);
-    if (finisher) stroke(0.009, 0.269, "#fff0d6cf", 0.022);
-    if (!drawing) {
-      c.restore();
-      return;
-    }
-    // The live blade closes the sweep. Light its length from the guard
-    // to the exact last sample, leaving the steel visible over the glow.
-    c.beginPath();
-    c.moveTo(
-      mix(hand?.x ?? head.u, head.x, 0.16),
-      mix(hand?.y ?? head.v, head.y, 0.16),
-    );
-    c.lineTo(head.x, head.y);
-    c.strokeStyle = blood ? "#ff557e88" : "#ffe29e98";
-    c.lineWidth = finisher ? 0.053 : 0.036;
-    c.stroke();
-    if (finisher) {
-      const flash = clamp(1 - abs(time - trailStart - 0.044) / 0.047);
-      const radius = 0.135 * flash;
-      if (radius > 0) {
-        const flare = c.createRadialGradient(
-          head.x,
-          head.y,
-          0,
-          head.x,
-          head.y,
-          radius,
-        );
-        flare.addColorStop(0, "#fffdf4");
-        flare.addColorStop(0.32, blood ? "#ff254dbb" : "#ffb635bb");
-        flare.addColorStop(1, "#ff6a2200");
-        c.fillStyle = flare;
-        c.fillRect(head.x - radius, head.y - radius, 2 * radius, 2 * radius);
-      }
+    c.save();
+    c.globalAlpha *= decay * decay * peak;
+    c.globalCompositeOperation = "source-over";
+    const ink = crimson ? "#2a0619" : "#101328";
+    stroke(0, 1, 0.42, 0.93, ink);
+    stroke(0.1, 1, 0.42, 0.78, crimson ? "#df103b" : "#80dafa");
+    stroke(0.2, 1, 0.31, 0.48, crimson ? "#ff5960" : "#d4f6ff");
+    stroke(0.3, 1, 0.24, 0.32, "#fffef0");
+    stroke(0, 0.7, -0.41, 0.092, ink);
+    stroke(0.25, 0.9, 1.19, 0.095, ink);
+    if (spin || slam) {
+      stroke(0.05, 0.85, 1.57, 0.16, ink);
+      stroke(0.2, 0.85, 1.55, 0.074, crimson ? "#ff5e53" : "#ebffff");
     }
     c.restore();
   }
   function flush(overlay?: OverlayFrame, flame?: Point) {
+    cloth.flush(time);
     marks = overlay?.marks ?? [];
     spirit(overlay);
-    const tip = drawing ? streak.at(-1) : undefined;
+    const tip = drawing ? sword.path.at(-1) : undefined;
     lighting.gather(overlay, flame ?? tip);
     for (const a of active) lighting.apply(a.shader, a.x, a.y);
     lighting.reflect();
@@ -677,6 +935,9 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       if (!actor.visible) scene.remove(actor);
     }
     renderer.render(scene, camera);
+    // Keep the actual hand, blade and face legible through the cleave.
+    for (const smear of slams) bladeTrail(smear);
+    bladeTrail(sword);
     c.drawImage(
       layer,
       camera.left,
@@ -684,8 +945,6 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       camera.right - camera.left,
       camera.top - camera.bottom,
     );
-    // Composite the tapered stroke over crowded silhouettes.
-    bladeTrail(overlay?.sockets?.hand);
   }
   // Queue shader compilation and the first skinned draw while the painted
   // landscape decodes. No transfer or readback on the loading path.
@@ -715,22 +974,22 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     const king = acquire(6, 2, -2),
       bat = acquire(3, 0, -3);
     const clock = reduced ? 0 : t;
-    const lord = heroStance(idle, clock);
-    lord.lean = 0.147;
-    lord.arm = 0.55;
-    lord.yaw = -0.62;
-    lord.blade = 0.51 + 0.061 * sin(clock * 3);
+    const lord = lordStance(clock);
     const kx = (0.759 * width - x) / size;
     place(king, lord, kx, 0, -0.14, foeSize / size, true, clock);
     footing(king.rig, kx, 0, foeSize / size, false, 0);
     // Keep the full wing span in the negative space between the fighters.
-    const bx = (width * (width / height < 1.3 ? 0.439 : 0.472) - x) / size;
-    const span = batSize / size;
+    const narrow = clamp((1.76 - width / height) / 0.44);
+    const bx = (width * (0.486 + 0.083 * narrow) - x) / size;
+    const span = (batSize / size) * (1 - 0.26 * narrow);
+    // Where the blades cross, pass above the flames. The scene already
+    // raises the bat on portrait screens to clear both weapons.
+    const by = -batHeight / size - (width >= height ? 0.37 * narrow : 0);
     const flight = heroStance(idle, clock);
-    flight.yaw = -0.85;
-    place(bat, flight, bx, -batHeight / size, -0.22, span, true, clock);
+    flight.yaw = -1.06;
+    place(bat, flight, bx, by, -0.22, span, true, clock);
     creature(bat.rig, 3, 0, clock, 0, false, 0);
-    footing(bat.rig, bx, -batHeight / size, span, true, 0);
+    footing(bat.rig, bx, by, span, true, 0);
     const tip = socket(king.rig.tip),
       hilt = socket(king.rig.hand);
     flush(undefined, {
@@ -743,13 +1002,15 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     drawing = false;
     marks = [];
     pack.length = 0;
-    streak.length = 0;
+    sword.path.length = slams.length = 0;
     for (const list of models.values())
       for (const m of list) {
         lighting.reset(m.shader);
-        resetMotion(m.rig);
+        cloth.reset(m.rig);
         m.stance = m.fall = undefined;
-        m.wolf = undefined;
+        if (m.smear) m.smear.path.length = 0;
+        m.gait = undefined;
+        m.combo = m.tell = undefined;
       }
   }
   return {
@@ -804,18 +1065,30 @@ function creature(
   fall: number,
 ) {
   if (kind === 8)
-    r.offHand.rotation.z = -(
-      r.offArm.rotation.z +
-      r.offElbow.rotation.z +
-      r.torso.rotation.z
-    );
+    r.offHand.quaternion
+      .copy(r.hips.quaternion)
+      .multiply(r.lumbar!.quaternion)
+      .multiply(r.torso.quaternion)
+      .multiply(r.offArm.quaternion)
+      .multiply(r.offElbow.quaternion)
+      .invert();
   if (kind === 3 || kind === 9 || (kind === 6 && bossId === 6)) {
-    const flap = sin(t * (kind === 3 ? 23 : kind === 9 ? 18 : 6)) * (1 - fall);
+    const beat = t * (kind === 3 ? 23 : kind === 9 ? 18 : 6);
+    const flap = sin(beat) * (1 - fall);
     const opening = attack ? smoothFold(left) : 0;
     r.arm.rotation.set(0.72 * flap - opening, 0, 0);
     r.offArm.rotation.set(-r.arm.rotation.x, 0, 0);
-    r.elbow.rotation.z = r.offElbow.rotation.z = 0;
-    r.tail.rotation.y = 0.41 * sin(t * 4);
+    const fold =
+      kind === 6
+        ? -0.34 * cos(t * 18)
+        : (0.32 * sin(beat - 1.27) + 0.24 * max(0, flap)) * (1 - fall);
+    r.elbow.rotation.set(fold, 0, 0);
+    r.offElbow.rotation.set(-fold, 0, 0);
+    if (kind !== 6) {
+      const wrist = 0.47 * sin(beat - 1.94) * (1 - fall) - 0.31 * opening;
+      r.hand.rotation.set(wrist, 0, 0);
+      r.offHand.rotation.set(-wrist, 0, 0);
+    }
   }
 }
 function smoothFold(left: number) {

@@ -1,4 +1,5 @@
 import * as T from "three";
+import { Swordplay } from "./swordplay.ts";
 import { Footwork } from "./footwork.ts";
 import type { Model } from "./models.ts";
 
@@ -21,6 +22,7 @@ export type Motion = {
   charged?: boolean;
   draw?: number;
   finisher?: boolean;
+  targetHeight?: number;
   clash?: number;
   leap?: number;
   retreat?: number;
@@ -67,6 +69,7 @@ const states = new WeakMap<Model, Flow>();
 class Flow {
   arms: Arm[];
   stance?: Footwork;
+  sword?: Swordplay;
   response = 0;
   wind = 0;
   windSide = 1;
@@ -94,7 +97,10 @@ class Flow {
   private previousAttack = 0;
   private previousBind = 0;
   constructor(m: Model) {
-    if (m.kind === "hero" || m.kind === "duelist") this.stance = new Footwork();
+    if (m.kind === "hero" || m.kind === "duelist") {
+      this.stance = new Footwork();
+      this.sword = new Swordplay();
+    }
     this.arms = m.arms.map(() => new Arm());
   }
   update({

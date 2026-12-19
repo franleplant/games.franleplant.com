@@ -13,6 +13,7 @@ import * as T from "three";
 import { Fight, clamp, nearLine, type Point, type Unit, type Effect } from "./combat.ts";
 import { glow, model, type Model } from "./models.ts";
 import { pose } from "./poses.ts";
+import { cutPoint } from "./swordplay.ts";
 import { Roof } from "./rooftop.ts";
 import { drawWarnings } from "./warnings.ts";
 
@@ -80,6 +81,8 @@ export class View {
   private armed = false;
   private pass = new T.Vector3();
   private spark?: Effect;
+  private cuts: { event: Effect; arc: T.Mesh; start: number; end: number }[] = [];
+  private seenCut = 0;
   style = 0;
   suits = new Map([[0, this.hero]]);
   outfit(n: number) {
@@ -122,6 +125,7 @@ export class View {
     this.shadows.start();
     this.shadows.cast(this.hero.rig);
     this.trail.mesh.visible = false;
+    this.flash.material.opacity = 0;
     this.fx(0);
     this.shards.update(0);
     this.roof.render(this.renderer, this.camera, this.aim, time);
@@ -245,6 +249,8 @@ export class View {
     if (this.dragon) this.dragon.root.visible = false;
     this.ink.reset();
     this.spark = undefined;
+    this.cuts.length = 0;
+    this.seenCut = 0;
     this.clock = new FightClock();
     this.opening = 1;
     this.finalCut.time = 1;
@@ -431,14 +437,19 @@ export class View {
       this.impact = pulse ? 1.5 : 1;
       this.flash.position.set(x, 1, z);
     }
-    if (attack || pulse || kind === "dodge")
-      this.arcs.add(e, attack, pulse, attack ? armor[this.style].trim : col);
+    const n = attack ? 57 : pulse ? 123 : 22;
+    if (attack || pulse || kind === "dodge") {
+      const arc = this.arcs.add(e, attack, pulse, attack ? armor[this.style].trim : col);
+      if (kind === "impact" || kind === "kill" || kind === "finisher" || kind === "shatter") {
+        const start = this.sparks.length;
+        this.cuts.push({ event: e, arc, start, end: start + n });
+      }
+    }
     if (attack || pulse || kind === "hurt") {
       this.flash.material.color.setHex(col);
       this.flash.position.y = kind === "parry" || kind === "clash" ? 1.5 : 1.24;
     }
     const clash = kind === "clash" || kind === "parry";
-    const n = attack ? 57 : pulse ? 123 : 22;
     for (let i = 0; i < n; i++) {
       const theta = Math.random() * PI * 2,
         v = (pulse ? 21 : spawn ? 1.6 : 10) * Math.random();
@@ -455,7 +466,35 @@ export class View {
       });
     }
   }
+  // Events arrive before posing. Wait for this frame's wrist, then place
+  // only the sparks from the confirmed sweep. Bursts, echoes and guarded
+  // strikes share the same effect pool. Never move an earlier impact.
+  private placeCut(f: Fight) {
+    if (f.lastCut === this.seenCut) return;
+    this.seenCut = f.lastCut;
+    const mark = f.trail.at(-1);
+    const blade = this.trail.history[0];
+    if (!mark || !blade || f.storm || !this.cuts.length) return;
+    const point = cutPoint(blade, mark);
+    if (!point) return;
+    for (const { event, arc, start, end } of this.cuts) {
+      if (event.x !== mark.x || event.z !== mark.z) continue;
+      if (event.kind === "impact" || event.kind === "kill") {
+        arc.position.y = point.y;
+        this.flash.position.copy(point);
+      }
+      const cut = this.ink.cuts.find((c) => c.event === event);
+      if (cut) cut.contact = point;
+      for (let i = start; i < end; i++) {
+        const s = this.sparks[i];
+        s.x = point.x + (s.x - event.x) * 0.32;
+        s.z = point.z + (s.z - event.z) * 0.32;
+        s.y = point.y;
+      }
+    }
+  }
   fx(dt: number) {
+    this.cuts.length = 0;
     this.arcs.update(dt);
     this.sparks = this.sparks.filter((s) => s.age < s.life && s.y > 0).slice(-600);
     let j = 0;
@@ -476,8 +515,6 @@ export class View {
     this.streak.setDrawRange(0, j / 3);
     this.streak.attributes.position.needsUpdate = true;
     this.streak.attributes.color.needsUpdate = true;
-    this.flash.material.opacity = Math.min(0.62, this.impact * 0.57);
-    this.impact = Math.max(0, this.impact - dt * 6);
   }
   draw(f: Fight, real: number, pointer?: Point, finish = 0) {
     const h = f.hero;
@@ -492,7 +529,8 @@ export class View {
       this.spark = undefined;
     }
     this.ink.tick(real);
-    this.fx(dt);
+    this.flash.material.opacity = Math.min(0.62, this.impact * 0.57);
+    this.impact = Math.max(0, this.impact - dt * 6);
     this.shards.update(dt);
     this.zoom += ((f.focus ? 0.34 : f.dash ? 0.82 : 0) - this.zoom) * Math.min(1, real * 11);
     this.shake *= Math.exp(-18 * real);
@@ -657,6 +695,12 @@ export class View {
       run: this.walk,
       wind: active ? 0 : this.wind,
       finisher: this.armed && (active || (f.combo === 3 && h.cut > 0)),
+      // The Architect hovers. His last rendered waist is a stable sight
+      // line for the cut, including while the spell is breaking.
+      targetHeight:
+        active && boss && boss.id === f.dash?.id
+          ? (this.actors.get(boss.id)?.rig.hips.position.y ?? 1.32) * scale(boss)
+          : undefined,
       attack: active ? stroke : 0,
       recovery: active ? 0 : h.cut / 0.24,
       direction:
@@ -677,6 +721,8 @@ export class View {
       !finish && (active || h.cut > 0.085 || (this.opening > 0.36 && this.opening < 0.54)),
     );
     if (!this.hero.group.visible) this.trail.mesh.visible = false;
+    this.placeCut(f);
+    this.fx(dt);
     this.clearFallen(dt);
     for (const [id, a] of this.actors)
       if (!f.units.some((u) => u.id === id)) {

@@ -4,6 +4,7 @@ import type { Suit } from "./lacquer.ts";
 import type { Motion } from "./flow.ts";
 import { lacquered, line, form, stud, surface, type P3, type Point } from "./forge.ts";
 import { core, palette } from "./engine.ts";
+import { Antagonists, tension } from "./anatomy.ts";
 
 const { sin, cos, PI, max, min } = Math;
 const fade = T.MathUtils.smoothstep;
@@ -12,14 +13,15 @@ const gold = 0xf4bb57,
   bronze = 0x9d6133;
 const vector = new T.Vector3();
 
-// Build one bind-pose mesh out of the pliable layers. Rivets, rigid lames,
-// masks and weapons stay on their original rigid pivots. No vertex copies
-// when posing or when equipping a previously forged armour set.
+// One skin palette drives the cloth and four local pairs of shape keys.
+// Packing by limb avoids allocating eight mostly-empty morph textures
+// across the entire garment. All actors reuse the immutable geometry.
 export class Tailor {
   private bones = 0;
-  private indices: number[] = [];
-  private weights: number[] = [];
-  private cloth: T.BufferGeometry[] = [];
+  private batches = new Map<
+    string,
+    { indices: number[]; weights: number[]; cloth: T.BufferGeometry[] }
+  >();
   private bone(parent: T.Object3D, y = 0, x = 0, z = 0) {
     const b = new T.Bone();
     b.position.set(x, y, z);
@@ -32,17 +34,26 @@ export class Tailor {
     count: number,
     anchor: T.Object3D,
     ids: Weight,
-    weight: (x: number, y: number, z: number) => Weight,
+    weight: (x: number, y: number, z: number, ids: Weight) => Weight,
   ) {
     anchor.updateWorldMatrix(true, false);
     for (const g of p.pieces.splice(0, count)) {
+      const tissue = g.userData.tissue;
+      const key = tissue
+        ? "fibers-" + (tissue === "upper" ? anchor : anchor.parent!).name
+        : "weave";
+      let batch = this.batches.get(key);
+      if (!batch) {
+        batch = { indices: [], weights: [], cloth: [] };
+        this.batches.set(key, batch);
+      }
       const pos = g.attributes.position;
       for (let i = 0; i < pos.count; i++) {
-        this.indices.push(...ids);
-        this.weights.push(...weight(pos.getX(i), pos.getY(i), pos.getZ(i)));
+        batch.weights.push(...weight(pos.getX(i), pos.getY(i), pos.getZ(i), ids));
+        batch.indices.push(...ids);
       }
       g.applyMatrix4(anchor.matrixWorld);
-      this.cloth.push(g);
+      batch.cloth.push(g);
     }
   }
   attach(
@@ -58,18 +69,77 @@ export class Tailor {
     });
     this.sew(p, p.pieces.length, parent, ids, weights);
   }
-  sleeve(p: Parts, upper: T.Group, leg: boolean, dressed: boolean) {
+  chest(p: Parts, body: T.Group) {
+    // Keep the sternum and collar pinned. The shoulder straps and adjacent
+    // ribs travel around the thorax as the clavicle protracts on a reach.
+    const rest = this.bone(body);
+    const breath = this.bone(body, 0.34);
+    const left = this.bone(body, 0.49, -0.229),
+      right = this.bone(body, 0.49, 0.229);
+    const rearLeft = this.bone(body, 0.45, -0.229, -0.125),
+      rearRight = this.bone(body, 0.45, 0.229, -0.125);
+    body.userData.ribs = { breath, left, right, rearLeft, rearRight };
+    this.sew(p, p.pieces.length, body, [rest, breath, left, rearLeft], (x, y, z, ids) => {
+      if (x > 0) {
+        ids[2] = right;
+        ids[3] = rearRight;
+      } else {
+        ids[2] = left;
+        ids[3] = rearLeft;
+      }
+      const band = fade(y, 0.112, 0.43) * (1 - fade(y, 0.582, 0.707));
+      const lateral = band * fade(Math.abs(x), 0.066, 0.382);
+      const rear = fade(-z, -0.09, 0.12);
+      const rib = (band - lateral) * 0.65 * (1 - fade(z, 0.17, 0.26));
+      return [1 - lateral - rib, rib, lateral * (1 - rear), lateral * rear];
+    });
+  }
+  sleeve(p: Parts, upper: T.Group, leg: boolean) {
     const base = this.bone(upper);
     const muscle = this.bone(upper, leg ? -0.29 : -0.23);
     const joint = this.bone(upper, leg ? -0.585 : -0.419);
     const parent = this.bone(upper.parent!);
+    if (p.pieces[0].userData.tissue) {
+      const antagonist = this.bone(upper, leg ? -0.312 : -0.19);
+      const socket = this.bone(upper, leg ? -0.096 : -0.027);
+      const n = p.pieces.filter((g) => g.userData.tissue).length;
+      this.sew(p, n, upper, [base, muscle, antagonist, joint], (x, y, z, ids) => {
+        const d = -y / (leg ? 0.585 : 0.419);
+        const forward = fade(z, -0.073, 0.08);
+        // Regions overlap along front/back and meet at the tendons.
+        // Reuse distal channels at the deltoid and gluteal attachments.
+        if (d < 0.33) {
+          ids[3] = socket;
+          const tie =
+            fade(y, -0.105, 0.087) * (leg ? 0.35 : 0.62) * (1 - fade(Math.abs(x), 0.07, 0.139));
+          const cap = (1 - tie) * 0.88 * (1 - fade(d, 0.102, 0.33));
+          if (d < 0.26) {
+            ids[2] = parent;
+            return [1 - tie - cap, 0, tie, cap];
+          }
+        }
+        const contract = fade(d, 0.26, 0.51) * (1 - fade(d, 0.68, 0.915)) * 0.92;
+        const deltoid = 0.88 * (1 - fade(d, 0.102, 0.33));
+        const fold = fade(d, 0.72, 1.013) * 0.97;
+        ids[2] = antagonist;
+        ids[3] = d < 0.33 ? socket : joint;
+        return [
+          1 - contract - fold - deltoid,
+          contract * forward,
+          contract * (1 - forward),
+          fold + deltoid,
+        ];
+      });
+      return { base, muscle, joint, antagonist, socket };
+    }
     // Concentric cloth rings blend onto a half-angle pivot. Taper the
     // attachment into the pelvis or chest near the inseam / armpit.
-    this.sew(p, leg ? 4 : dressed ? 2 : 1, upper, [base, muscle, joint, parent], (x, y, z) => {
+    this.sew(p, leg ? 4 : 1, upper, [base, muscle, joint, parent], (x, y, z) => {
       const d = -y / (leg ? 0.585 : 0.419);
       const soft = fade(d, 0.08, 0.48) * (1 - fade(d, 0.52, 0.88)) * (leg ? 0.67 : 0.82);
       const hinge = fade(d, 0.72, 1.05) * (0.91 - 0.41 * fade(Math.abs(z), 0.12, 0.21));
-      const tie = fade(y, -0.12, 0.06) * (leg ? 0.42 : 0.26) * (1 - fade(Math.abs(x), 0.08, 0.15));
+      const tie =
+        fade(y, -0.12, 0.06) * (leg ? 0.42 : 0.26) * (1 - fade(Math.abs(x), 0.08, 0.15));
       return [1 - soft - hinge - tie, soft, hinge, tie];
     });
     return { base, muscle, joint };
@@ -77,13 +147,35 @@ export class Tailor {
   cuff(p: Parts, lower: T.Group, leg: boolean, joint: number) {
     const base = this.bone(lower);
     const muscle = this.bone(lower, leg ? -0.21 : -0.15);
+    if (p.pieces[0].userData.tissue) {
+      const twist = this.bone(lower, leg ? -0.472 : -0.343);
+      const sleeve = [base, muscle, joint, twist] as Weight;
+      this.sew(p, 1, lower, sleeve, (_x, y) => {
+        const d = -y / (leg ? 0.555 : 0.391);
+        const fold = 0.94 * fade(y, -0.092, 0.022);
+        const rotate = fade(d, 0.256, 0.944) * (1 - fold);
+        const flesh =
+          (1 - fold - rotate) * 0.89 * fade(d, 0.043, 0.248) * (1 - fade(d, 0.436, 0.78));
+        return [1 - fold - rotate - flesh, flesh, fold, rotate];
+      });
+      // Pronators turn the vambrace and its cords together. Keep the
+      // hard cup over the patella on the tibia axis.
+      this.sew(p, p.pieces.length, lower, sleeve, (_x, y) => {
+        const d = -y / (leg ? 0.555 : 0.391);
+        const rotate = fade(d, 0.256, 0.944);
+        const wrap =
+          (1 - rotate) * (leg ? 0.234 : 0.43) * fade(d, 0.018, 0.224) * (1 - fade(d, 0.49, 0.78));
+        return [1 - wrap - rotate, wrap, 0, rotate];
+      });
+      return { calf: muscle, twist };
+    }
     this.sew(p, 1, lower, [base, muscle, joint, 0], (_x, y) => {
       const d = -y / (leg ? 0.555 : 0.391);
       const flex = 0.93 * fade(d, 0.08, 0.34) * (1 - fade(d, 0.49, 0.84));
       const fold = 0.86 * fade(y, -0.089, 0.02);
       return [1 - flex - fold, flex, fold, 0];
     });
-    return muscle;
+    return { calf: muscle };
   }
   hand(p: Parts, wrist: T.Group, s: number, sword: boolean, hero: boolean) {
     const hand = new T.Group();
@@ -263,12 +355,22 @@ export class Tailor {
     return { panel, train };
   }
   finish(p: Parts, root: T.Group) {
-    p.pieces = this.cloth;
-    const cloth = lacquered(p);
-    cloth.geometry.setAttribute("skinIndex", new T.Uint16BufferAttribute(this.indices, 4));
-    cloth.geometry.setAttribute("skinWeight", new T.Float32BufferAttribute(this.weights, 4));
-    cloth.name = "weave";
-    root.add(cloth);
+    let silk: T.MeshPhongMaterial | undefined;
+    for (const [name, batch] of this.batches) {
+      p.pieces = batch.cloth;
+      const cloth = lacquered(p);
+      // The sculpted sleeves and breeches use plain weave. Give their
+      // folds the broad cloth lobe without affecting the armor atlas.
+      if (name.startsWith("fibers-")) {
+        silk ??= (cloth.material as T.MeshPhongMaterial).clone();
+        silk.shininess = 12;
+        cloth.material = silk;
+      }
+      cloth.geometry.setAttribute("skinIndex", new T.Uint16BufferAttribute(batch.indices, 4));
+      cloth.geometry.setAttribute("skinWeight", new T.Float32BufferAttribute(batch.weights, 4));
+      cloth.name = name;
+      root.add(cloth);
+    }
   }
 }
 
@@ -281,6 +383,9 @@ type Binding = {
   muscle: number;
   joint: number;
   calf: number;
+  antagonist?: number;
+  socket?: number;
+  twist?: number;
   panel?: number;
   train?: number;
   fingers?: number[];
@@ -293,19 +398,32 @@ export function bindWeave(root: T.Group) {
   root.traverse((o) => {
     if (o instanceof T.Bone && o.name.startsWith("thread")) bones[Number(o.name.slice(6))] = o;
   });
+  root.updateMatrixWorld(true);
+  const skeleton = new T.Skeleton(bones);
+  const bind = (source: T.Mesh) => {
+    const result = new T.SkinnedMesh(source.geometry, source.material);
+    result.name = source.name;
+    result.frustumCulled = false;
+    root.remove(source);
+    root.add(result);
+    result.bind(skeleton, root.matrixWorld);
+    return result;
+  };
+  const mesh = bind(cloth);
   const records = (root.userData.bindings as Binding[]).map((b) => ({
+    shapes:
+      b.socket !== undefined
+        ? bind(root.getObjectByName("fibers-" + b.upper) as T.Mesh).morphTargetInfluences
+        : undefined,
     ...b,
     top: root.getObjectByName(b.upper)!,
     hinge: root.getObjectByName(b.lower)!,
     glove: b.fingers && bones[b.fingers[0]].parent!,
+    end: root.getObjectByName((b.leg ? "foot" : "hand") + b.lower.replace(/^(elbow|knee)/, ""))!,
+    activation: new Antagonists(),
   }));
-  const mesh = new T.SkinnedMesh(cloth.geometry, cloth.material);
-  mesh.name = "weave";
-  mesh.frustumCulled = false;
-  root.remove(cloth);
-  root.add(mesh);
-  root.updateMatrixWorld(true);
-  mesh.bind(new T.Skeleton(bones));
+
+  const ribs = root.getObjectByName("spine")?.userData.ribs;
   const state = new Float64Array(records.length * 2);
   let last = NaN;
   const previous = new T.Vector3();
@@ -356,9 +474,72 @@ export function bindWeave(root: T.Group) {
         const hinge = bones[b.joint];
         hinge.rotation.x = a[j + 5];
         hinge.scale.set(1, 1, a[j + 6]);
-        bones[b.muscle].scale.set(a[j + 7], a[j + 8], a[j + 7]);
         const swell = a[j + 9];
-        bones[b.calf].scale.set(swell, 1 / (swell * swell), swell);
+        if (b.antagonist !== undefined && b.socket !== undefined && b.twist !== undefined) {
+          const bend = sin(Math.abs(a[j + 5]));
+          const weight = b.leg
+            ? T.MathUtils.clamp(-a[j + 17] / 1.14, 0, 1) * (1 - (frame.leap || 0))
+            : effort;
+          const pair = b.activation;
+          pair.update(
+            b.leg,
+            bend,
+            weight,
+            a[j + 7] - 1,
+            b.end.quaternion,
+            dt,
+            reset || !!frame.reduced,
+          );
+          const belly = bones[b.muscle],
+            opposite = bones[b.antagonist],
+            cap = bones[b.socket];
+          // Blender carries the local tendon relief. Keep a smaller
+          // volume-preserving shortening to supplement its shape keys.
+          if (b.shapes) {
+            b.shapes[0] = fade(pair.front, 0.018, b.leg ? 0.161 : 0.228);
+            b.shapes[1] = pair.distal;
+          }
+          tension(belly.scale, pair.front * (b.leg ? 0.54 : 0.31), b.leg ? 1.07 : 1.08);
+          tension(opposite.scale, pair.rear, 0.94);
+          belly.position.z = (b.leg ? 0.046 : 0.012) * pair.front;
+          opposite.position.z = -0.074 * pair.rear;
+          const lift = 1 - b.top.quaternion.x ** 2 * 2 - b.top.quaternion.z ** 2 * 2;
+          tension(
+            cap.scale,
+            b.leg ? 0.069 * weight : 0.106 * fade(1 - lift, 0.22, 1.6) + 0.052 * effort,
+            1.23,
+          );
+          bones[b.twist].rotation.y = pair.twist;
+          const radius = bones[b.calf];
+          radius.rotation.y = pair.twist * 0.291;
+          tension(radius.scale, (swell - 1) * 0.36 + 0.016 * Math.abs(pair.twist), 1.053);
+          if (!b.leg && ribs) {
+            const d = b.top.position,
+              s = b.s;
+            const chest = bones[s > 0 ? ribs.right : ribs.left],
+              back = bones[s > 0 ? ribs.rearRight : ribs.rearLeft];
+            const protract = d.z;
+            chest.position.set(
+              s * 0.229 + 0.84 * (d.x - s * 0.341),
+              0.49 + 0.82 * (d.y - 0.539),
+              protract * 0.66,
+            );
+            back.position.set(
+              s * 0.229 + 0.66 * (d.x - s * 0.341) + s * protract * 0.21,
+              0.45 + 0.55 * (d.y - 0.539),
+              -0.125 + protract * 0.36,
+            );
+            chest.rotation.y = -s * protract * 2.32;
+            back.rotation.y = -s * protract * 2.93;
+            const breath = frame.reduced ? 0 : sin(frame.time * 3.6) * 0.021;
+            chest.scale.z = 1 + breath + 0.065 * effort;
+            back.scale.z = 1 + breath + 0.11 * fade(-protract, -0.02, 0.05);
+            bones[ribs.breath].scale.set(1 + breath * 0.64, 1, 1 + breath * 1.4 + 0.021 * effort);
+          }
+        } else {
+          bones[b.muscle].scale.set(a[j + 7], a[j + 8], a[j + 7]);
+          bones[b.calf].scale.set(swell, 1 / (swell * swell), swell);
+        }
         if (b.panel !== undefined && b.train !== undefined) {
           state[2 * i] = a[j + 11];
           state[2 * i + 1] = a[j + 12];
@@ -387,7 +568,9 @@ export function bindWeave(root: T.Group) {
           // strike cannot close a glove in empty space.
           for (let n = 0; n < 8; n++) {
             const digit = n >> 1;
-            const curl = b.open ? fade(this.clasp, 0.56 - 0.098 * digit, 0.998 - 0.043 * digit) : 0;
+            const curl = b.open
+              ? fade(this.clasp, 0.56 - 0.098 * digit, 0.998 - 0.043 * digit)
+              : 0;
             const loose = b.open ? (0.075 + effort * 0.2) * (1 + digit * 0.12) : a[j + 15] * 0.34;
             const angle = n % 2 === 1 ? 0.993 + 0.034 * digit : 0.328 + 0.043 * digit;
             const flex = loose * (n % 2 === 1 ? 1.75 : 1);

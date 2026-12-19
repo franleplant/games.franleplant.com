@@ -159,6 +159,8 @@ export class Parts {
   }
   mesh(glowing = false) {
     const g = mergeGeometries(this.pieces);
+    // mergeGeometries copies shape values but resets their relative flag.
+    g.morphTargetsRelative = this.pieces[0].morphTargetsRelative;
     for (const p of this.pieces) p.dispose();
     this.pieces = [];
     return new T.Mesh(g, glowing ? light : metal);
@@ -263,7 +265,7 @@ function warrior(kind: Role, style: number) {
   const flush = (parent: T.Group) => {
     if (p.pieces.length) {
       const mesh = lacquered(p, (hero || fox || god) && parent.name === "head");
-      if (fox && parent.name === "head") glaze(mesh);
+      if ((fox || (hero && !foxfire)) && parent.name === "head") glaze(mesh);
       parent.add(mesh);
     }
     if (l.pieces.length) parent.add(l.mesh(true));
@@ -307,6 +309,7 @@ function warrior(kind: Role, style: number) {
       cloth.add(silk);
     }
   mantle(p, l, suit);
+  if (hero || fox) tailor?.chest(p, body);
   if (god) stole(p, l);
   if (foxfire) pelt(p, l);
   flush(body);
@@ -336,11 +339,11 @@ function warrior(kind: Role, style: number) {
   for (const s of sides)
     flare(
       head,
-      (god ? 0.106 : 0.085) * s,
-      god ? 0.022 : 0.032,
-      god ? 0.264 : fox ? 0.209 : 0.232,
+      (god ? 0.106 : fox || (hero && !foxfire) ? 0.081 : 0.085) * s,
+      god ? 0.022 : fox ? 0.039 : hero && !foxfire ? 0.024 : 0.032,
+      god ? 0.264 : fox || (hero && !foxfire) ? 0.199 : 0.232,
       god ? 0xff5722 : fox ? 0xf65225 : trim,
-      fox || foxfire ? 0.193 : hero ? 0.218 : 0.396,
+      foxfire ? 0.193 : hero || fox ? 0.133 : 0.396,
     );
   flush(head);
   if (fox || foxfire) {
@@ -391,7 +394,7 @@ function warrior(kind: Role, style: number) {
     const coat = tailor && !god ? tailor.coat(p, hips, s, suit) : undefined;
     const thigh = joint(hips, "leg" + s, s * 0.144);
     leg(p, s, suit);
-    const legSkin = tailor?.sleeve(p, thigh, true, true);
+    const legSkin = tailor?.sleeve(p, thigh, true);
     flush(thigh);
     const knee = joint(thigh, "knee" + s, 0, -0.585);
     shin(p, suit, s);
@@ -403,7 +406,7 @@ function warrior(kind: Role, style: number) {
         lower: knee.name,
         ...legSkin,
         ...coat,
-        calf: tailor.cuff(p, knee, true, legSkin.joint),
+        ...tailor.cuff(p, knee, true, legSkin.joint),
       });
     if (god) greave(p, s);
     flush(knee);
@@ -415,7 +418,7 @@ function warrior(kind: Role, style: number) {
       const id = s + "_" + k;
       const arm = joint(body, "arm" + id, s * (0.341 + 0.052 * k), 0.539 - 0.102 * k, -k * 0.129);
       shoulder(p, s, suit);
-      const armSkin = tailor?.sleeve(p, arm, false, !god);
+      const armSkin = tailor?.sleeve(p, arm, false);
       if (god) sleeve(p, s, k);
       flush(arm);
       const elbow = joint(arm, "elbow" + id, 0, -0.419);
@@ -434,7 +437,7 @@ function warrior(kind: Role, style: number) {
           upper: arm.name,
           lower: elbow.name,
           ...armSkin,
-          calf,
+          ...calf,
           fingers: digits,
           open: !sword,
         });

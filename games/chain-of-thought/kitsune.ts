@@ -1,4 +1,5 @@
 import * as T from "three";
+import { blink, eye, expressionNormals, porcelain } from "./porcelain.ts";
 import { form, line, loop, surface, sides, type P3 } from "./forge.ts";
 import type { Motion } from "./flow.ts";
 import type { Parts } from "./models.ts";
@@ -11,27 +12,11 @@ const ivory = 0xfff8e6,
   ink = 0x160e1a,
   smoke = 0x321827;
 const bell = (x: number) => exp(-x * x);
-const width = (y: number) =>
-  0.204 * sqrt(max(0.002, 1 - (y / 0.228) ** 2)) * (1 - 0.219 * max(0, -y / 0.19));
-
-// The glaze, orbit, raised paint and gold leaf all follow the same carved
-// shell. Coordinates are distances above the neck pivot and from the ridge.
-function shell(x: number, y: number, relief = 0): P3 {
-  const u = abs(x),
-    eye = y - 0.012 - 0.43 * u;
-  const skull = 0.164 * sqrt(max(0, 1 - (x / width(y)) ** 2)) * sqrt(max(0, 1 - (y / 0.23) ** 2));
-  const bridge = 0.093 * bell((y + 0.077) / 0.078) * bell(x / 0.065);
-  const snout = 0.038 * bell((y + 0.119) / 0.066) * bell(x / 0.113);
-  const cheek = 0.027 * bell((y + 0.056) / 0.066) * bell((u - 0.124) / 0.053);
-  const socket = 0.022 * bell(eye / 0.039) * bell((u - 0.081) / 0.088);
-  return [x, y, 0.052 + skull + bridge + snout + cheek - socket + relief];
-}
-
 function ear(p: Parts, s: number) {
   // Roll the outer rim forward while the inner cup recedes into shadow.
   function cup(u: number, t: number, d = 0): P3 {
     const w = (0.081 + 0.04 * sin(PI * t)) * Math.pow(1 - t, 0.84);
-    const a = 0.126 + 0.134 * t + 0.034 * sin(PI * t);
+    const a = 0.126 + 0.134 * t + 0.034 * sin(PI * t) - 0.046 * (1 - t) ** 5;
     const ridge = w * 0.51 * bell((abs(u) - 0.74) / 0.239);
     return [
       s * (a + w * u),
@@ -44,20 +29,23 @@ function ear(p: Parts, s: number) {
   surface(p, cinnabar, 10, 9, (u, t) => cup(s * (u * 1.12 - 0.56), 0.089 + t * 0.701, 0.005));
   for (const k of sides)
     surface(p, gilt, 1, 10, (u, t) => cup(k * (0.597 + 0.057 * u), 0.088 + t * 0.713, 0.006));
-  surface(p, pearl, 12, 10, (u, t) => {
+  surface(p, pearl, 12, 12, (u, t) => {
     const a = s * (1 - 2 * u);
     const [x, y, z] = cup(a, t);
     return [x, y, z - (1 - t) * 0.098 * sqrt(max(0, 1 - a * a))];
   });
   surface(p, ink, 10, 5, (u, t) => cup(s * (2 * u - 1), 0.816 + t * 0.184, 0.006));
   for (let i = -3; i <= 3; i++) {
-    const x = i * 0.01 + 0.17;
+    // Start beneath the folded rim. As the ears pin back, the inner
+    // tufts must clear the eye and never show a cut end at the brow.
+    const x = i * 0.008 + 0.18;
     line(
       p,
       i % 2 ? ivory : pearl,
       [
-        [x - 0.012, 0.081, 0.109, 0.016],
-        [x, 0.131, 0.114, 0.015, 0.011],
+        [x - 0.019, 0.066, 0.036, 0],
+        [x - 0.009, 0.098, 0.081, 0.011, 0.007],
+        [x, 0.132, 0.103, 0.014, 0.011],
         [x + 0.012 + i * 0.004, 0.166, 0.087, 0.009],
         [x + 0.026 + i * 0.006, 0.237 - 0.023 * abs(i) + 0.024 * sin(i * 5), 0.035, 0],
       ],
@@ -69,7 +57,7 @@ function ear(p: Parts, s: number) {
 
 // Long cheek fins, lifted corners of the jaw and a narrow slit of light.
 export function kitsune(p: Parts, l: Parts) {
-  const moving = new Map<T.BufferGeometry, "eye" | "ear" | "tassel">();
+  const moving = new Map<T.BufferGeometry, "eye" | "ear" | "tassel" | "mouth" | "floor">();
   form(
     p,
     ink,
@@ -83,64 +71,69 @@ export function kitsune(p: Parts, l: Parts) {
     ],
     24,
   );
-  surface(p, ivory, 44, 34, (u, v) => {
-    const y = -0.228 * cos(PI * v);
-    return shell(width(y) * sin((u - 0.5) * PI), y);
+  const { sample, paint, conform } = porcelain(p, true, ivory);
+  // The dark palate returns around both cheeks to sit behind the fangs.
+  // Span the tongue in one sweep so there is no lighting split mid-grin.
+  surface(p, ink, 32, 6, (u, v) => {
+    const q = 2 * u - 1;
+    return [
+      0.057 * q,
+      -0.179 + 0.097 * v + 0.011 * q * q,
+      0.162 + 0.075 * q ** 4 + 0.021 * v - 0.013 * sin(PI * v),
+    ];
   });
+  moving.set(p.pieces.at(-1)!, "mouth");
+  surface(p, 0x58192b, 24, 6, (u, v) => {
+    const q = 1 - 2 * u;
+    return [
+      0.071 * q,
+      -0.165 + 0.01 * q * q + 0.012 * sin(PI * v) * sin(PI * q) ** 2,
+      0.124 + (0.116 - 0.04 * q * q) * v,
+    ];
+  });
+  moving.set(p.pieces.at(-1)!, "floor");
   for (const s of sides) {
     const pinna = p.pieces.length;
     ear(p, s);
     for (const g of p.pieces.slice(pinna)) moving.set(g, "ear");
-    const trace = (
-      color: number,
-      x0: number,
-      x1: number,
-      curve: (t: number) => number,
-      thickness: number,
-      level: number,
-      glow = false,
-    ) => {
-      surface(glow ? l : p, color, 18, thickness > 0.01 ? 4 : 2, (u, v) => {
-        const t = s > 0 ? u : 1 - u;
-        const x = x0 + (x1 - x0) * t;
-        const w = sin(PI * t) ** 0.78;
-        return shell(
-          s * x,
-          curve(t) + thickness * (v * 2 - 1) * w,
-          level + 0.002 * w * sin(PI * v),
-        );
-      });
-    };
-    const eye = (t: number) => 0.006 + 0.074 * t + 0.013 * t * t;
-    const orbit = p.pieces.length,
-      light = l.pieces.length;
-    trace(ink, 0.008, 0.178, eye, 0.035, 0.004);
-    trace(0xf65915, 0.023, 0.146, (t) => eye(0.09 + 0.72 * t), 0.013, 0.009, true);
-    trace(0xffdb8a, 0.039, 0.126, (t) => eye(0.18 + 0.51 * t), 0.006, 0.012, true);
-    trace(0xfff0b1, 0.072, 0.091, (t) => 0.042 + 0.003 * t, 0.022, 0.013, true);
-    trace(ink, 0.079, 0.085, (t) => 0.041 + 0.004 * t, 0.013, 0.016);
-    trace(
-      gilt,
-      0.019,
-      0.171,
-      (t) => eye(0.063 + 0.89 * t) - 0.031 * sin(PI * t) ** 0.78,
-      0.0022,
-      0.008,
-    );
-    for (const g of [...p.pieces.slice(orbit), ...l.pieces.slice(light)]) moving.set(g, "eye");
-    trace(ivory, 0.005, 0.166, (t) => eye(t) + 0.017 + 0.023 * sin(PI * t), 0.015, 0.009);
-    trace(cinnabar, 0.027, 0.163, (t) => 0.061 + 0.074 * t, 0.009, 0.013);
-    trace(cinnabar, 0.014, 0.098, (t) => 0.069 + 0.09 * t + 0.013 * sin(PI * t), 0.018, 0.006);
-    trace(gilt, 0.008, 0.118, (t) => 0.098 + 0.084 * t, 0.003, 0.005);
-    trace(cinnabar, 0.028, 0.184, (t) => -0.047 + 0.055 * t - 0.009 * sin(t * PI), 0.011, 0.008);
-    trace(gilt, 0.043, 0.156, (t) => -0.068 + 0.055 * t, 0.004, 0.006);
-    trace(ink, 0.002, 0.103, (t) => -0.135 + 0.025 * t - 0.016 * sin(t * PI), 0.005, 0.005);
-    trace(cinnabar, 0.009, 0.08, (t) => -0.163 + 0.025 * t - 0.008 * sin(t * PI), 0.004, 0.006);
+    for (const g of eye(p, l, s, true, 0xf65915)) moving.set(g, "eye");
+    // Raised red lacquer leaves run outward along the ridge above each orbit.
+    paint(s, ink, [0.019, 0.04, 0.112, 0.147, 0.174, 0.11], 0.016, 0.004);
+    paint(s, cinnabar, [0.017, 0.047, 0.096, 0.155, 0.176, 0.112], 0.011, 0.008, 0.006);
+    paint(s, cinnabar, [0.016, 0.058, 0.056, 0.154, 0.112, 0.179], 0.017, 0.004);
+    paint(s, gilt, [0.019, 0.071, 0.046, 0.163, 0.088, 0.193], 0.003, 0.005);
+    paint(s, gilt, [0.02, 0.06, 0.107, 0.17, 0.166, 0.132], 0.002, 0.009);
+    paint(s, cinnabar, [0.025, -0.019, 0.115, -0.081, 0.19, 0.009], 0.013, 0.003, 0.006);
+    paint(s, gilt, [0.04, -0.038, 0.118, -0.086, 0.168, -0.027], 0.0028, 0.007);
+    paint(s, cinnabar, [0.044, -0.055, 0.113, -0.1, 0.179, -0.049], 0.006);
+    paint(s, gilt, [0.029, -0.018, 0.112, -0.044, 0.172, 0.044], 0.002, 0.005);
     for (let j = 0; j < 3; j++) {
-      const [x, y, z] = shell(s * (0.107 + 0.026 * j), 0.011 + 0.014 * j, 0.004);
-      const r = 0.0054 - 0.001 * j;
-      p.add(new T.SphereGeometry(1, 7, 5).scale(r, r, 0.004), j === 1 ? cinnabar : gilt, x, y, z);
+      const [x, y, z] = sample(s * (0.109 + 0.021 * j), -0.013 + 0.011 * j, 0.005);
+      const r = 0.005 - 0.0008 * j;
+      p.orb(j === 1 ? cinnabar : gilt, x, y, z, r, r, 0.005);
     }
+    // The ceramic canines taper from deep inside the curled upper lip.
+    const throat = p.pieces.length;
+    for (let j = 0; j < 2; j++) {
+      const x = 0.045 + j * 0.021,
+        z = 0.259 - j * 0.027;
+      line(
+        p,
+        j ? pearl : ivory,
+        [
+          [x - 0.002, -0.087, z - 0.006, 0.006],
+          [x - 0.001, -0.11, z, 0.012],
+          [x, -0.129 + j * 0.008, z - 0.001, 0.01],
+          [x + 0.003, -0.146 + j * 0.012, z - 0.006, 0.005],
+          [x + 0.005, -0.157 + j * 0.015, z - 0.018, 0],
+        ],
+        s,
+        9,
+        3,
+      );
+    }
+    for (const g of p.pieces.slice(throat)) moving.set(g, "mouth");
+    paint(s, cinnabar, [0.002, -0.182, 0.075, -0.179, 0.094, -0.161], 0.004, 0.006);
     // Each swept edge emerges from the cheek before peeling back.
     for (let i = 0; i < 3; i++) {
       const y = -0.1 - i * 0.021;
@@ -241,62 +234,107 @@ export function kitsune(p: Parts, l: Parts) {
     }
     for (const g of p.pieces.slice(pendant)) moving.set(g, "tassel");
   }
+  // Nose leather folds down into the philtrum. Twin nostrils return
+  // inward below the upper rim of the muzzle.
   form(
     p,
     ink,
     [
-      [-0.113, 0.002, 0.005, 0.31],
-      [-0.094, 0.023, 0.019, 0.32],
-      [-0.077, 0.041, 0.021, 0.316],
-      [-0.062, 0.043, 0.018, 0.313],
-      [-0.052, 0.037, 0.014, 0.31],
-      [-0.046, 0.014, 0.008, 0.304],
+      [-0.129, 0.002, 0.005, 0.33],
+      [-0.118, 0.014, 0.013, 0.352],
+      [-0.1, 0.032, 0.021, 0.357],
+      [-0.088, 0.039, 0.021, 0.357],
+      [-0.078, 0.041, 0.019, 0.353],
+      [-0.07, 0.036, 0.018, 0.346],
+      [-0.064, 0.021, 0.012, 0.342],
+      [-0.061, 0.002, 0.005, 0.338],
     ],
-    16,
+    24,
   );
-  for (const s of sides) p.orb(smoke, s * 0.022, -0.079, 0.332, 0.011, 0.006, 0.005);
-  for (const [color, r, d] of [
-    [gilt, 0.022, 0.001],
-    [cinnabar, 0.016, 0.004],
-  ]) {
-    surface(p, color, 8, 12, (u, v) =>
-      shell(r * (2 * u - 1) * sin(PI * v) ** 1.5, 0.071 + v * 0.127, d),
+  for (const s of sides) {
+    p.orb(smoke, s * 0.022, -0.097, 0.372, 0.014, 0.008, 0.006);
+    p.orb(0x060512, s * 0.024, -0.1, 0.375, 0.009, 0.006, 0.004);
+    line(
+      p,
+      0x483042,
+      [
+        [0.009, -0.106, 0.375, 0.001],
+        [0.018, -0.093, 0.377, 0.0026],
+        [0.031, -0.09, 0.373, 0.002],
+        [0.036, -0.099, 0.362, 0],
+      ],
+      s,
+      6,
+      3,
     );
+    for (let j = 0; j < 4; j++) {
+      const [x, y, z] = sample(s * (0.035 + j * 0.012), -0.098 + 0.009 * sin(j * 5), 0.002);
+      p.orb(0xb05f54, x, y, z, 0.0024, 0.0025, 0.003);
+    }
   }
-  l.orb(0xffaa55, 0, 0.13, 0.198, 0.007, 0.019, 0.009);
+  // A six-petal crest of fired enamel ripples around an amber cabochon.
+  for (let i = 0; i < 6; i++) {
+    const a = (i * PI) / 3,
+      len = i % 3 === 0 ? 0.066 : 0.038;
+    for (const k of [1, 0.72]) {
+      surface(p, k === 1 ? gilt : cinnabar, 8, 9, (u, v) => {
+        const w = k * 0.023 * (u - 0.5) * sin(PI * v) ** 0.72;
+        const r = 0.012 + v * len * k;
+        return sample(
+          r * sin(a) + w * cos(a),
+          0.136 + r * cos(a) - w * sin(a),
+          0.005 + 0.01 * (1 - k) + 0.004 * sin(PI * u),
+        );
+      });
+    }
+  }
+  p.orb(ink, ...sample(0, 0.136, 0.013), 0.018, 0.02, 0.009);
+  loop(p, gilt, 0, 0.136, sample(0, 0.136, 0.017)[2], 0.018, 0.003);
+  p.orb(0xff962f, ...sample(0, 0.136, 0.022), 0.011, 0.014, 0.008);
 
   // Bake expression, pinna flex and pendant swing before batching. Each
   // clone can animate the sculpt without rewriting shared vertex data.
   for (const g of [...p.pieces, ...l.pieces]) {
     const part = moving.get(g);
     const base = g.attributes.position;
-    const close = base.clone(),
-      pin = base.clone(),
+    const close = part === "eye" ? blink(g, true) : base.clone(),
+      pin = part ? base.clone() : conform(g),
       sway = base.clone();
     g.morphAttributes.position = [close, pin, sway];
     for (let i = 0; i < base.count; i++) {
       const x = base.getX(i),
         y = base.getY(i),
         z = base.getZ(i);
-      if (part === "eye") {
-        const t = (abs(x) - 0.008) / 0.17;
-        const lid = 0.006 + 0.074 * t + 0.013 * t * t;
-        const relief = z - shell(x, y)[2];
-        close.setXYZ(i, x, lid, shell(x, lid, relief)[2]);
-      } else if (part === "ear") {
+      if (part === "eye") continue;
+      if (part === "ear") {
         const tip = T.MathUtils.smoothstep(y, 0.112, 0.46);
         pin.setXYZ(i, x + Math.sign(x) * 0.104 * tip, y - 0.083 * tip * tip, z - 0.132 * tip);
       } else if (part === "tassel") {
         const t = max(0, -y - 0.07);
         sway.setXYZ(i, x + 0.45 * t, y + 0.075 * t, z - 0.45 * t);
-      } else if (z > 0.07 && y < 0) {
-        // Pull the outer edges of the painted smile into a snarl. Apply
-        // the same displacement to every layer of leaf, lacquer and shell.
-        const snarl = 0.018 * bell((abs(x) - 0.093) / 0.053) * bell((y + 0.118) / 0.046);
-        pin.setXYZ(i, x + Math.sign(x) * 0.29 * snarl, y + snarl, z + 0.24 * snarl);
+      } else if (part === "floor") {
+        pin.setY(i, y - 0.014);
+        pin.setZ(i, z - 0.01);
+      } else if (part !== "mouth" && z > 0.07 && y < 0) {
+        // At rest the carved lower lip covers the canines. On attack it
+        // rolls down from a hinge at each cheek while the muzzle curls.
+        const q = abs(x);
+        const hinge =
+          (1 - T.MathUtils.smoothstep(q, 0.026, 0.116)) * T.MathUtils.smoothstep(z, 0.095, 0.218);
+        const open =
+          hinge *
+          (1 - T.MathUtils.smoothstep(y + 0.152 - 0.026 * (q / 0.102) ** 2, -0.005, 0.004));
+        const yy = y + 0.017 * open,
+          zz = z + 0.018 * open;
+        base.setXYZ(i, x, yy, zz);
+        close.setXYZ(i, x, yy, zz);
+        sway.setXYZ(i, x, yy, zz);
+        pin.setY(i, pin.getY(i) - 0.016 * open);
+        pin.setZ(i, pin.getZ(i) - 0.005 * open);
       }
     }
   }
+  for (const g of p.pieces) expressionNormals(g, 1);
 }
 
 const rose = new T.Color(0xba5066),
@@ -456,7 +494,7 @@ export function emote(
       weights[1] = dt ? T.MathUtils.lerp(weights[1], pin, 1 - exp(-32 * dt)) : pin;
       weights[2] = dt ? T.MathUtils.lerp(weights[2], sway, 1 - exp(-16 * dt)) : sway;
     } else if (child instanceof T.Sprite) {
-      const d = (0.193 + 0.069 * focus) * (1 - close * 0.84);
+      const d = (0.111 + 0.048 * focus) * (1 - close * 0.84);
       child.scale.set(d, d * (1 - 0.42 * close), 1);
     }
   }

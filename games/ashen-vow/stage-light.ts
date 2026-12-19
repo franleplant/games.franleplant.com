@@ -2,6 +2,7 @@ import { Vector3, type ShaderMaterial } from "three";
 import {
   bloodShock,
   clamp,
+  contactType,
   ease,
   impactFrame,
   impactWeight,
@@ -66,6 +67,9 @@ const sunlight = lanterns.map(([sky, sun, stone], area) => {
   const stones = setRgb(new Vector3(), stone)
     .lerp(fill, snow ? 0.39 : 0.23)
     .lerp(key, 0.08);
+  // Bound the reflected exposure independently of the key. A snowfield
+  // returns more diffuse light than the stone beneath the shrine.
+  stones.multiplyScalar((snow ? 0.75 : low ? 0.52 : 0.61) / stones.dot(luma));
   const cast = -sunSide(area) * (low ? 0.94 : snow ? 0.73 : 0.83);
   return { direction, fill, key, stones, cast };
 });
@@ -114,9 +118,20 @@ const guardian = [
 ];
 
 export function impactHue(m: Mark) {
-  return m.target === -6
-    ? guardian[m.keeper ?? 0]
-    : (swatch[m.cause ?? m.kind] ?? gold);
+  if (m.target === -6) return guardian[m.keeper ?? 0];
+  switch (contactType(m)) {
+    case "steel":
+    case "armor":
+      return gold;
+    case "magic":
+      return ice;
+    case "ink":
+      return blood;
+    case "guard":
+      return jade;
+    default:
+      return swatch[m.cause ?? m.kind] ?? gold;
+  }
 }
 
 function conjure(moveId: number) {
@@ -337,7 +352,13 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     }
     for (const a of f.casts) {
       const age = t - a.start;
-      if (a.kind === fx.tide) breaker(age, waveFront(age, f.edge), a.lift);
+      if (a.kind === fx.tide)
+        breaker(
+          age,
+          waveFront(age, f.edge),
+          a.lift,
+          waveFront(1, f.edge) - waveFront(0, f.edge),
+        );
       if (age < 0 || age > 0.42) continue;
       const color = swatch[a.kind];
       if (!color) continue;
@@ -404,8 +425,23 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       if (!m.target && m.kind !== fx.hit && m.kind !== fx.evade) continue;
       // Replace stacked gold, red bounce and damage lights with one
       // tight, fast pulse. Keep the longer boss defeat lighting.
-      if (m === sealHit) continue;
-      if ((m.kind === fx.riposte || m.kind === fx.break) && !ending) {
+      if (m.breaksSeal) continue;
+      // Tide emits a separate parry at the same socket. The parry owns
+      // the contact, while the wave continues through the target.
+      if (m.kind === fx.tide) {
+        m.parried ??= f.marks.some(
+          (p) =>
+            p.kind === fx.parry &&
+            p.id === m.id &&
+            p.tick === m.tick &&
+            p.start === m.start,
+        );
+        if (m.parried && !ending) continue;
+      }
+      if (
+        (m.kind === fx.riposte || m.kind === fx.parry || m.kind === fx.break) &&
+        !ending
+      ) {
         const lamp = add(
           m.x * ratio,
           m.y,
@@ -423,34 +459,19 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         : (1 - ease(age / 0.285)) *
           (m.damage < 0 || m.target < 0 ? 1.19 : 0.87);
       const { weight, slam, sweep } = impactWeight(m);
-      // Keep a blocked strike jade and a dodge blue. A heavy connection
-      // lights the near planes gold, then decays into a short red bounce.
-      if (
-        weight &&
-        age < 0.15 &&
-        (!incoming || (m.kind === fx.hit && m.damage))
-      ) {
-        const pulse =
-          gain * (1 - age / 0.15) ** 2 * weight * (reduced ? 0.45 : 1);
-        const x = incoming ? (slam ? (m.slam?.x ?? 0.19) : 0.13) : m.x * ratio;
-        const y = slam ? -0.06 : incoming ? -0.53 : m.y;
-        add(
-          x,
-          y,
-          sweep || m.cause === fx.fury ? blood : gold,
-          2.36 * pulse,
-          0.88,
-        );
-        add(x, y + 0.09, blood, 0.74 * pulse * (1 + 8 * age), 1.22);
-      }
+      // Fold the heavy accent into the material's own light. Stacking
+      // white, gold and red here washed the plate out beneath the spark.
+      const pulse =
+        !incoming || (m.kind === fx.hit && m.damage)
+          ? weight * (1 - ease(age / 0.15)) * (reduced ? 0.36 : 0.86)
+          : 0;
       if (m.slam) add(m.slam.x, m.slam.y, fire, power * 0.66, 1.04);
-      const hue = m.kind === fx.hit && !m.damage ? jade : impactHue(m);
       add(
-        incoming ? 0 : m.x * ratio,
+        incoming ? (sweep || slam ? 0.13 : 0) : m.x * ratio,
         incoming ? -0.54 : m.y,
-        m.cause === fx.fury && age < 0.067 ? katana : hue,
-        gain * power * (incoming || ending ? 1 : 1.24),
-        ending ? 2.18 : 1.14,
+        impactHue(m),
+        gain * (power + pulse),
+        ending ? 2.18 : 0.91,
       );
     }
   }
@@ -614,8 +635,8 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   soleInk.scale(48, 16);
   const core = soleInk.createRadialGradient(1, 1, 0, 1, 1, 1);
   core.addColorStop(0, "#03020b");
-  core.addColorStop(0.68, "#060413ff");
-  core.addColorStop(0.82, "#0a0619bb");
+  core.addColorStop(0.76, "#060413ff");
+  core.addColorStop(0.89, "#0a0619bb");
   core.addColorStop(1, "#1a103400");
   soleInk.fillStyle = core;
   soleInk.fillRect(0, 0, 2, 2);
@@ -786,7 +807,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       const center = front / (rear + front);
       const w =
         size * 0.045 + (0.5 * Math.hypot(dx, dy) * min(front, rear)) / load;
-      const h = size * (0.019 + 0.012 * (1 - load));
+      const h = max(1.45 * screenPixel, size * (0.017 + 0.012 * (1 - load)));
       c.save();
       c.translate(
         heel.x + dx * center,
@@ -795,8 +816,8 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       c.rotate(Math.atan2(dy, dx));
       // Soft occlusion extends a few pixels beyond the loaded half of
       // the foot. Keep the near-black core directly against the sole.
-      c.globalAlpha = 0.56 * load * opacity;
-      c.drawImage(contact, -w * 1.32, -h * 2.3, w * 2.64, h * 4.6);
+      c.globalAlpha = 0.71 * load * opacity;
+      c.drawImage(contact, -w * 1.27, -h * 2.25, w * 2.54, h * 4.5);
       c.globalAlpha = load * opacity;
       c.drawImage(soleBrush, -w, -h, w * 2, h * 2);
       c.restore();

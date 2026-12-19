@@ -43,8 +43,10 @@ import { fps, fx, move } from "./sim.ts";
 import {
   checkedTime,
   cutFlightTime,
+  dashCounterTime,
   dashPhase,
   duelDashOffset,
+  finisherTime,
   impactDuration,
   impactTremor,
   reactionTime,
@@ -711,7 +713,23 @@ export function modelStage(
       slash = f.cut >= -0.125 && f.cut < 0.35;
     // The scene supplies the jump as a half sine. Retain its target
     // height, holding the travelling root together with the sword arm.
-    const flight = cutFlightTime(f.cut, f.combo === 3 || f.riposte);
+    const finish =
+      !reduced &&
+      !dash &&
+      f.combo === 3 &&
+      f.cut >= 0 &&
+      f.cut < 0.2 &&
+      marks.find(
+        (mark) =>
+          mark.kind === fx.finish &&
+          mark.damage &&
+          mark.target &&
+          abs(mark.tick - (time - f.cut)) < 1e-5,
+      );
+    const cutAge = finish
+      ? finisherTime(f.cut, finish.start - finish.tick)
+      : f.cut;
+    const flight = cutFlightTime(cutAge, f.combo === 3 || f.riposte);
     if (flight !== f.cut && f.y < 0 && !dash && !f.spell && !f.block) {
       const height = sin((PI * flight) / 0.255) / sin((PI * f.cut) / 0.255);
       const follow = (age: number) =>
@@ -764,16 +782,14 @@ export function modelStage(
         (mark) =>
           mark.kind === fx.riposte &&
           mark.tick >= time - f.dash - 1e-6 &&
-          mark.start <= time &&
+          mark.target &&
           mark.damage,
       );
     const at = counter ? counter.start - (time - f.dash) : 1;
     // A return arriving after the vault has already unfolded checks
     // only the target. Always finish the tuck before touchdown.
     const dashCut = (age: number) =>
-      counter && at <= 0.381
-        ? checkedTime(age, at, 0.465, impactDuration(counter))
-        : age;
+      counter ? dashCounterTime(age, at, impactDuration(counter)) : age;
     // The returning cut launches before its damage mark arrives. Match
     // the swing by launch time, including the sub-frame trail samples.
     if (slash && !dash && !f.block && !f.spell && !f.y) {
@@ -814,6 +830,7 @@ export function modelStage(
     const p = heroStance(
       {
         ...f,
+        cut: cutAge,
         blockAge,
         stopAge,
         hitMove: struck?.attack,
@@ -821,7 +838,11 @@ export function modelStage(
         dashCut: dashCut(f.dash),
         lowPass: !!duel,
       },
-      reduced ? 0 : hold ? time + (stagger - f.stagger) : time,
+      reduced
+        ? 0
+        : hold
+          ? time + (stagger - f.stagger)
+          : time + (cutAge - f.cut),
       menu,
       cutPitch,
     );

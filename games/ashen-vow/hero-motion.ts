@@ -1,4 +1,4 @@
-import { fx, move, type Enemy, type State } from "./sim.ts";
+import { fps, fx, move, type Enemy, type State } from "./sim.ts";
 import { clamp, mix, type Mark, type Sprite } from "./combat-fx.ts";
 
 const { max, min, sin, PI } = Math;
@@ -278,6 +278,43 @@ const releaseHold = contact + snap;
 
 const finisherStop = 4 / 60;
 const heavyHold = contact + finisherStop;
+
+// Boss wounds round up to the next tick. Keep the whole airborne drawing
+// until the displayed hit has had four frames, then rejoin before descent.
+export function finisherTime(age: number, impact: number) {
+  const extra = min(1 / fps, max(0, impact - contact));
+  return checkedTime(age, heavyHold, 0.2, extra);
+}
+
+// The return hit can arrive on the pass, in the skid, or upside down.
+// Keep the two road contacts on their original clock.
+export function dashCounterTime(age: number, at: number, hold: number) {
+  if (at > 0.381 || !hold) return age;
+  const vault = at >= returnStart + 0.014;
+  const skid = !vault && at >= landing;
+  const key = vault
+    ? (returnStart + returnEnd) / 2
+    : skid
+      ? landing + 0.02
+      : 0.16;
+  const enter = vault ? max(returnStart, at - 0.052) : min(key, at - 0.046);
+  const resume = skid || vault ? returnEnd : max(landing, at + hold + 0.068);
+  if (age <= enter || age >= resume) return age;
+  if (age < at) return mix(enter, key, smooth((age - enter) / (at - enter)));
+  return mix(key, resume, smooth((age - at - hold) / (resume - at - hold)));
+}
+
+// The light cut gathers the lead sandal under the hip. The finisher
+// accepts weight after touchdown, even if haste has finished the arm clip.
+export function recoveryPhase(age: number, phase: number) {
+  const gather = smooth((phase - 0.715) / 0.235);
+  return {
+    gather,
+    spring: sin(PI * gather),
+    land: smooth((age - 0.206) / 0.06) * (1 - smooth((age - 0.289) / 0.055)),
+    wide: smooth((age - 0.193) / 0.062) * (1 - smooth((age - 0.29) / 0.054)),
+  };
+}
 
 // Contact ages come from the displayed wound, including travel and tick
 // rounding. A dash through empty space or a dodged cleave has no victim.

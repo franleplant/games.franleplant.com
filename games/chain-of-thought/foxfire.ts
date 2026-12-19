@@ -1,28 +1,40 @@
 import * as T from "three";
 import type { Fight, Unit } from "./combat.ts";
 
-// Nine closed, tapered volumes share one draw call. Build a circular
-// parameter grid, then curve its local frame along each animated spine.
+// Each spine carries a full undercoat and two whorls of longer, swept-back
+// tufts. All nine share one draw, including the strands at the silhouette.
 function tails() {
   const path: number[] = [],
+    mantle: number[] = [],
     indices: number[] = [];
-  const steps = 24,
-    sides = 10;
-  for (const lock of [-4, 4, -3, 3, -2, 2, -1, 1, 0]) {
+  function lock(k: number, start: number, length: number, angle: number, size: number) {
+    const steps = size ? 5 : 24,
+      sides = size ? 5 : 11;
     for (let j = 0; j <= steps; j++)
       for (let i = 0; i <= sides; i++) {
-        const k = path.length / 3,
-          b = k - sides - 1;
-        path.push(lock, j / steps, i / sides);
-        if (i && j) indices.push(b - 1, b, k, b - 1, k, k - 1);
+        const n = path.length / 3,
+          b = n - sides - 1;
+        path.push(k, j / steps, i / sides);
+        mantle.push(start, length, angle, size);
+        if (i && j) indices.push(b - 1, b, n, b - 1, n, n - 1);
       }
+  }
+  for (let k = -4; k <= 4; k++) {
+    lock(k, 0, 1, 0, 0);
+    for (let j = 0; j < 14; j++) {
+      const a = j * 2.39996 + k * 0.731;
+      const end = 0.53 + (0.444 * j) / 13 + 0.021 * Math.sin(3 * a);
+      const length = 0.27 + 0.075 * Math.sin(a * 1.9);
+      lock(k, end - length, length, a, 0.44 + 0.072 * Math.cos(a * 3));
+    }
   }
   const geometry = new T.BufferGeometry();
   geometry.setAttribute("position", new T.Float32BufferAttribute(path, 3));
+  geometry.setAttribute("mantle", new T.Float32BufferAttribute(mantle, 4));
   geometry.setIndex(indices);
   const material = new T.ShaderMaterial({
     transparent: true,
-    depthWrite: false,
+    depthWrite: true,
     uniforms: {
       inertia: { value: 0 },
       age: { value: 0 },
@@ -30,72 +42,96 @@ function tails() {
       pulse: { value: 0 },
       air: { value: 0 },
       droop: { value: 0 },
-      calm: { value: 0 },
     },
     vertexShader: `
-      uniform float age,time,pulse,air,droop,calm,inertia;
+      uniform float age,time,pulse,air,droop,inertia;
+      attribute vec4 mantle;
       varying vec4 strand;
-      varying vec2 lighting;
+      varying vec3 lighting;
       vec3 path(float k,float t){
         float s = k*.25;
         float q = abs(s);
-        float swing = t*t*(3.-2.*t);
-        float wave=time*3.8-k*.82-5.2*t;
-        float reach=.96+.098*pulse-.125*droop-.082*air;
+        float swing=t*t*(3.-2.*t);
+        float wave=time*3.3-k*.82-5.7*t;
+        float reach=.98+.061*pulse-.125*droop-.082*air;
         float arc=sin(t*3.141592);
-        float curl=sin(6.283*t+.36*k);
-        float x=s*(2.15*t+.14*swing+.076*t*curl);
-        float y=(2.02-1.93*pow(q,1.46))*t-.255*arc;
-        float z=-(2.18-.649*q)*t-.225*arc+.173*t*sin(k*2.2);
-        x += t*(.162*sin(wave)+.41*inertia*t);
-        y += t*(.131*cos(wave)+.113*sin(k*1.91-2.9*t))+.22*t*t*t;
-        y += .16*t*pulse-(.32*droop+.639*air)*(1.-q*.79)*swing;
-        z -= (.114*sin(wave*.74)+.46*air)*t;
+        float hook=t*t*t*t;
+        // Bend out from the hips. The outermost points return towards
+        // the shoulders and the crown plumes sweep off the centreline.
+        float x=s*(2.29*t+.09*swing-.292*hook+.191*arc);
+        float y=(1.89-2.016*pow(q,1.46))*t-.278*arc;
+        // Stagger the tips in depth so a side-on camera still sees
+        // distinct swathes of colour, including in the charged vault.
+        float z=-(1.98-.419*q)*t-.19*arc+.254*swing*sin(k*2.4+.34);
+        z+=.151*sin(2.01*k+6.*t)*t-.133*hook*cos(2.4*k+time*2.03);
+        x+=t*(.147*sin(wave)+.51*inertia*t)+.248*hook*cos(wave)+.105*sin(k+8.*t)*t;
+        y+=t*(.168*cos(wave)+.121*sin(k*2.3-3.7*t))+.513*hook;
+        y+=.24*t*pulse-(.32*droop+.64*air)*(1.-q*.79)*swing;
+        z-=(.099*sin(wave*.74)+.46*air)*t;
         return vec3(.027*k,1.12,-.151)+vec3(x,y,z)*reach;
       }
       void main(){
-        float k = position.x;
-        float growth = smoothstep(0.,.52,age-.057*abs(k));
-        float t = position.y;
-        float r = t*growth;
+        float k=position.x, f=position.y;
+        float growth=smoothstep(0.,.52,age-.057*abs(k));
+        float t=mantle.x+mantle.y*f;
+        float r=t*growth;
         vec3 center=path(k,r);
         vec3 tangent=normalize(path(k,r+.005)-center);
-        vec3 right=normalize(cross(tangent,vec3(1.,0.,0.)));
-        vec3 binormal=cross(tangent,right);
-        float a=6.283185*position.z+.74*sin(3.*t+k)+.42*t;
-        float ridge=sin(4.*a+7.*t+2.*k);
-        float width=.057*(1.-t)+.178*pow(max(.0,sin(3.141592*t*sqrt(t))),.83);
-        width *= .94+.08*ridge+.13*pulse;
-        vec3 radial=cos(a)*right+sin(a)*binormal;
-        vec4 eye=modelViewMatrix*vec4(center+radial*width*growth,1.);
+        // Bias towards the mask to keep the local frame stable at vertical tips.
+        vec3 right=normalize(cross(vec3(0.,1.,.82),tangent));
+        vec3 up=cross(tangent,right);
+        float curl=.64*sin(3.*t+k)+.34*t;
+        float a=6.283185*position.z+curl;
+        float width=.053*(1.-t)+.189*pow(max(.0,sin(3.141592*t*sqrt(t))),.96);
+        width*=1.+.12*pulse;
+        float ridge=.056*cos(5.*a+3.*t+2.*k);
+        vec3 radial=cos(a)*right+sin(a)*up;
+        vec3 offset=width*(1.+ridge)*radial;
+        float shaft=0.;
+        if(mantle.w>0.){
+          // The ridge flares tangentially away from the core, with
+          // a delayed roll at the tip that survives even at full draw.
+          float roll=mantle.z+curl+f*(.34+.285*sin(2.*time+k+mantle.z-5.*t));
+          vec3 outwards=cos(roll)*right+sin(roll)*up;
+          vec3 comb=cross(tangent,outwards);
+          float spread=f*f*(.095+.043*sin(mantle.z+5.*t+time*1.7));
+          float h=width*mantle.w*sin(3.141592*f);
+          offset=outwards*(width*(.52+.446*f)+spread+h*.67*cos(a))+comb*h*sin(a);
+          radial=normalize(outwards*(cos(a)+.28)+comb*.69*sin(a));
+          shaft=.49*f+.09*cos(mantle.z);
+        }
+        vec4 eye=modelViewMatrix*vec4(center+offset*growth,1.);
         vec3 normal=normalize(normalMatrix*radial);
-        float nearSide = smoothstep(.15,1.56,eye.z-modelViewMatrix[3].z);
-        float opacity = growth*(1.-.47*nearSide)*(1.-.13*droop-.13*calm);
-        strand = vec4(position.z,t,k,opacity);
-        lighting=vec2(dot(normal,normalize(-eye.xyz)),normal.y*.5+.5);
+        float nearSide=smoothstep(.15,1.56,eye.z-modelViewMatrix[3].z);
+        float opacity=growth*(1.-.68*nearSide*smoothstep(-.2,.84,-modelViewMatrix[2].z))*(1.-.09*droop);
+        strand=vec4(position.z,t,k+mantle.z,opacity);
+        lighting=vec3(dot(normal,normalize(-eye.xyz)),normal.y*.5+.5,shaft);
         gl_Position=projectionMatrix*eye;
       }`,
     fragmentShader: `
-      uniform float time,pulse;
+      uniform float pulse;
       varying vec4 strand;
-      varying vec2 lighting;
+      varying vec3 lighting;
       void main(){
         float t=strand.y,k=strand.z;
         float a=6.283185*strand.x;
-        float w=7.*t+1.2*k-3.8*time;
-        float drift=a+.23*sin(w)+.1*sin(2.*w);
-        float band=sin(4.*drift+4.*t);
-        float fur=.5+.5*sin(25.*drift+3.*sin(4.*a+3.*t+k));
-        float streak=smoothstep(.77,.98,cos(6.*drift+2.8*t+k));
-        float light=.31*lighting.y+.48*lighting.x+.13*band+.08*fur;
-        float flare=smoothstep(.526,.84,t+.082*band+.033*fur);
-        vec3 base=mix(vec3(.093,.003,.117),vec3(.88,.012,.204),smoothstep(.07,.61,t));
-        vec3 silk=mix(base,vec3(1.,.35,.145),flare);
-        silk=mix(silk,vec3(1.,.908,.59),flare*(.33+.66*light));
-        vec3 col=silk*(.54+.64*light)+vec3(.7,.13,.14)*streak*(.38+t);
-        col+=vec3(1.,.31,.183)*(.16*fur*t+.21*pulse);
-        float alpha=(.35+.49*smoothstep(.06,.72,lighting.x)+.155*streak)*strand.w;
-        gl_FragColor=vec4(col,alpha);
+        float drift=a+.12*sin(8.*t+k)+.093*sin(3.*a+7.*t);
+        float vein=cos(6.*drift+4.*t+k);
+        float fur=.5+.5*sin(29.*drift+3.*sin(4.*a+3.*t+k));
+        float light=.22+.45*lighting.y+.28*lighting.x+.111*vein+.21*fur+.65*lighting.z;
+        float edge=t+.063*vein+.04*fur+.037*sin(4.*a+k)+.043*lighting.z;
+        float trim=smoothstep(.595,.757,edge);
+        float blaze=smoothstep(.746,.833,edge);
+        float rim=pow(max(0.,1.-lighting.x),3.);
+        vec3 coat=mix(vec3(.043,.002,.028),vec3(.621,.015,.112),smoothstep(.138,.58,t));
+        coat=mix(coat,vec3(1.,.178,.066),trim);
+        coat=mix(coat,vec3(1.,.838,.659),blaze);
+        float gold=smoothstep(.726,.747,edge)*(1.-smoothstep(.747,.761,edge));
+        vec3 col=coat*light*light+vec3(.203,.006,.051)*(.41+rim);
+        col+=gold*vec3(1.,.493,.119)*.51;
+        float run=smoothstep(.87,1.,cos(9.*drift+3.*t+k));
+        col+=vec3(1.,.352,.126)*(.13*run+.32*rim*rim+.115*pulse);
+        gl_FragColor=vec4(col,strand.w*(.91-.25*rim));
         #include <colorspace_fragment>
       }`,
   });
@@ -144,9 +180,11 @@ export class SpiritFan {
     m.age.value = reduce ? 1 : Math.min(1, m.age.value + elapsed);
     m.time.value = reduce ? 0 : f.time;
     const pop = Math.sin(Math.min(1, m.age.value * 1.23) * Math.PI);
-    m.pulse.value = reduce ? 0 : Math.max(pop, Math.min(1, u.wind * 1.25 + u.swing * 3));
+    const load = Math.min(1, u.wind * 1.25 + u.swing * 3);
+    m.pulse.value = reduce
+      ? 0
+      : Math.max(pop, T.MathUtils.lerp(m.pulse.value, load, 1 - Math.exp(-15 * elapsed)));
     m.air.value = (f.fox?.height ?? 0) * 0.43;
     m.droop.value = Math.min(1, u.stun * 3);
-    m.calm.value = Number(reduce);
   }
 }

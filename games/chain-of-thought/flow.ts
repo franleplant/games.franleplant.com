@@ -85,6 +85,14 @@ class Flow {
   hold = 0;
   side = 1;
   dead = false;
+  // Releasing the lock throws the leading hand high. A rapid riposte
+  // inherits that trajectory before the hand has settled back into guard.
+  deflect = 0;
+  counter = 0;
+  clasp = 0;
+  reaction = 1;
+  private previousAttack = 0;
+  private previousBind = 0;
   constructor(m: Model) {
     if (m.kind === "hero" || m.kind === "duelist") this.stance = new Footwork();
     this.arms = m.arms.map(() => new Arm());
@@ -126,12 +134,28 @@ class Flow {
     const dt = this.dt;
     const approach = (v: number, goal: number, seconds: number) =>
       dt ? v + Math.max(-dt / seconds, Math.min(dt / seconds, goal - v)) : goal;
+    if (reset) {
+      this.deflect = this.counter = this.clasp = 0;
+      this.previousBind = this.previousAttack = 0;
+      this.reaction = 1;
+    }
+    if (clash < this.previousBind && this.previousBind >= 0.8 && this.deflect < 0.6)
+      this.deflect = 1;
+    if (attack && (!this.previousAttack || attack < this.previousAttack)) {
+      this.counter = Number(clash > 0 || this.deflect > 0.23);
+    }
+    if (!attack && !recovery) this.counter = 0;
+    this.previousBind = clash;
+    this.previousAttack = attack;
+    this.deflect = Math.max(0, this.deflect - dt / 0.267);
     // A parry and a regular wound use the same damage clock.
     // Latch the incoming cut once, then keep its direction during recoil.
     if (hit > this.hurt || reset) {
       this.response = incoming;
       this.weight = powerful ? 1.37 : 1;
+      if (hit && (!clash || this.deflect > 0)) this.reaction = 0;
     }
+    this.reaction = Math.min(1, this.reaction + dt / (powerful ? 0.38 : 0.277));
     this.hurt = hit;
     if (reset || this.wind <= wind) this.windSide = direction;
     this.wind = wind;
@@ -139,7 +163,9 @@ class Flow {
     this.stagger = approach(this.stagger, stunned, 0.14);
     if (reset) this.landing = 0;
     if (
-      ((this.dash > 0 && !dodge) || (this.leap > 0 && !leap) || (this.retreat > 0 && !retreat)) &&
+      ((this.dash > 0.001 && !dodge) ||
+        (this.leap > 0 && !leap) ||
+        (this.retreat > 0 && !retreat)) &&
       !reset
     )
       this.landing = 1;

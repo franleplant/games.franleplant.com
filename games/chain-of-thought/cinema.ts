@@ -259,24 +259,50 @@ export class BossCamera {
           : boss.stun
             ? 1
             : 0;
-      const spread = !dragon && f.units.length > 1;
-      const focus = (1 - edge * 0.44) * close * width * (spread ? 0.22 : 1);
+      // The next flank pair materialises at opposite edges of the roof.
+      // Start widening before they arrive, while the clock is running.
+      const portrait = 1 - width;
+      const spread =
+        dragon ? 0 : f.units.length > 1 ? 1 : 1 - smooth(f.bossTimer / (0.42 + portrait * 0.22));
+      const focus = (1 - edge * 0.44) * close * width * (1 - spread * 0.78);
+      // Step to one shoulder on a narrow roof when the pair is in line.
+      // Ease back to a straight view once a flank attack separates them.
+      // Otherwise the Architect's wheel can hide the Ronin from the lens.
+      const flank =
+        smooth((1 - camera.aspect) / 0.3) * smooth((Math.abs(h.x - boss.x) - 0.5) / 1.5);
+      const shoulder =
+        dragon || f.judgement?.red
+          ? 0
+          : portrait *
+            (1 - spread) *
+            (1 - flank) *
+            (1 - smooth((Math.hypot(h.x - boss.x, h.z - boss.z) - 3.5) / 3));
       const framing = 0.13 + 0.72 * focus;
-      const x = (h.x + boss.x) * 0.5 * framing + h.x * edge * 0.2;
+      // Lead the turn a little so the far hand's extended sword stays in view.
+      const lead = dragon ? 0 : portrait * clamp(boss.x * 0.57, -0.6, 0.6);
+      const x = (h.x + boss.x) * 0.5 * framing + h.x * edge * 0.2 + lead + shoulder * 0.56;
       const z =
         (h.z + boss.z) * 0.5 * framing +
         h.z * edge * 0.16 +
-        Math.min(0, (h.z + boss.z) * 0.27 - 0.84) * (1 - width);
+        Math.min(0, (h.z + boss.z) * 0.27 - 0.84) * portrait +
+        shoulder * (h.z + boss.z) * 0.16;
+      // Give the raised upper swords the unused floor below the fighters.
+      const reach = !dragon && !boss.stun && !f.judgement?.red ? width * (1 - edge) : 0;
       const distance =
         22.65 -
         width * (dragon ? 4.68 : 3.49) +
         edge * 1.82 +
-        (spread ? 2.6 * width : 0) -
-        focus * (dragon ? 4.01 : 5.25);
-      this.center.lerp(pos.set(x, 1.11 + width * (dragon ? 0.62 : 1.25), z), t);
+        spread * (2.6 - portrait * 0.8) -
+        focus * (dragon ? 4.01 : 4.51) +
+        portrait * (dragon ? 1.47 : 3.48) -
+        (boss.stun ? shoulder * 2.58 : 0) +
+        reach * 0.85;
+      const y = 1.11 + width * (dragon ? 0.62 : 1.25) + reach * 1.12 + shoulder * 0.86;
+      this.center.lerp(pos.set(x, y, z), t);
       this.distance += (distance - this.distance) * t;
-      this.pitch += (1.04 - width * (dragon ? 0.58 : 0.48) - focus * 0.18 - this.pitch) * t;
-      const yaw = width * (dragon ? 0.11 : 0.21) * (1 - edge) + 0.31 * focus;
+      const pitch = 0.77 - width * (dragon ? 0.31 : 0.26) - focus * 0.16 - shoulder * 0.22;
+      this.pitch += (pitch - this.pitch) * t;
+      const yaw = width * (dragon ? 0.11 : 0.21) * (1 - edge) + 0.31 * focus + shoulder * 0.62;
       this.yaw += (yaw - this.yaw) * t;
     }
     if (!this.distance) return;

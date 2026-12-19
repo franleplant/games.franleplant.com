@@ -28,7 +28,10 @@ export function lightArmor(root: T.Group) {
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, { injury: damage, burn, edge, edgeBoost });
       shader.vertexShader =
-        `varying vec3 platePoint;
+        `attribute float recess;
+      varying float cavity;
+      varying float fire;
+      varying vec3 platePoint;
       varying float altitude;
       ` +
         shader.vertexShader.replace(
@@ -36,6 +39,11 @@ export function lightArmor(root: T.Group) {
           `
         #include <project_vertex>
         platePoint=position;
+        #ifdef PHONG
+          cavity=recess;
+        #else
+          fire=abs(dot(normalize(mvPosition.xyz),normalize(normalMatrix*normal)));
+        #endif
         altitude=(modelMatrix*vec4(transformed,1.)).y;
       `,
         );
@@ -43,6 +51,8 @@ export function lightArmor(root: T.Group) {
         `
         varying vec3 platePoint;
         varying float altitude;
+        varying float cavity;
+        varying float fire;
         uniform float injury,burn,edgeBoost;
         uniform vec3 edge;
         float fleck(vec3 p){
@@ -56,16 +66,27 @@ export function lightArmor(root: T.Group) {
             "#include <lights_phong_fragment>",
             `
         #include <lights_phong_fragment>
-        // Dielectrics retain a neutral highlight. Inlay reflects the tint of
-        // the underlying metal. The atlas separates silk and straw from steel.
+        // Tinted specular on metal. The atlas UV bands designate brocade
+        // and wicker. The mane has its own texture across the whole strip.
+        float cloth=0.;
         #ifdef USE_MAP
-          float weave=step(.25,vMapUv.y);
-          float metal=(1.-weave)*smoothstep(.04,.30,vColor.r-vColor.b)*smoothstep(.05,.20,vColor.g);
-          vec3 F0=mix(vec3(.045),clamp(vColor.rgb,vec3(.05),vec3(.95)),metal);
-          material.specularColor=F0;
-          material.specularShininess=mix(54.+metal*36.,15.,weave);
-          material.diffuseColor*=1.-.38*metal;
+          cloth=max(step(.25,vMapUv.y),1.-step(14.,shininess));
         #endif
+        vec3 pigment=vColor.rgb;
+        float gilded=smoothstep(.034,.17,pigment.r-pigment.g)*
+                     smoothstep(.016,.13,pigment.g-pigment.b);
+        float steel=smoothstep(.08,.22,pigment.b-pigment.r)*
+                    smoothstep(.086,.28,pigment.r);
+        float metal=max(gilded,steel)*(1.-cloth);
+        float glaze=smoothstep(42.,62.,shininess);
+        vec3 base=mix(vec3(.044+.017*glaze),max(pigment,.06),metal);
+        material.specularColor=mix(base,vec3(.018),cloth);
+        // Spread a glint over the pixel footprint when a polished cord
+        // or the bevel of a blade narrows to a few pixels during combat.
+        vec3 slope=fwidth(nonPerturbedNormal);
+        float lobe=mix(49.+46.*metal+29.*glaze,15.,cloth);
+        material.specularShininess=lobe/(1.+min(4.,.12*lobe*dot(slope,slope)));
+        material.diffuseColor*=1.-.62*metal;
       `,
           )
           .replace(
@@ -74,22 +95,43 @@ export function lightArmor(root: T.Group) {
         vec3 P=platePoint;
         #ifdef PHONG
           vec3 V=normalize(vViewPosition);
-          float grazing=1.-max(0.,dot(normal,V));
-          vec3 ray=reflect(-V,normal);
-          float sky=smoothstep(.05,.26,ray.y)*(.35+.65*smoothstep(.89,.99,ray.y));
-          float band=1.-smoothstep(.013,.115,abs(ray.y-.27));
-          float polish=.45+.55*clamp(max(diffuseColor.r,diffuseColor.b)*2.,0.,1.);
-          float grain=fleck(floor(P*vec3(130.,410.,145.)));
-          float satin=fleck(floor(P*vec3(14.,420.,19.)));
-          float detail=1.-smoothstep(.003,.022,max(length(dFdx(P)),length(dFdy(P))));
-          outgoingLight*=1.+(grain*.13+satin*.16-.145)*detail;
-          vec3 sheen=vec3(.48,.72,1.)*sky+edge*band*.86;
-          float rim=pow(grazing,3.3)*smoothstep(-.45,.9,normal.y+normal.x*.72);
-          vec3 coat=material.specularColor+(1.-material.specularColor)*pow(grazing,5.);
-          outgoingLight+=sheen*polish*(.019+.25*coat)+edge*rim*.56;
-          outgoingLight+=vec3(1.,.58,.22)*edgeBoost*(.046+1.54*pow(grazing,2.65));
-          outgoingLight*=mix(.51,1.,smoothstep(-.05,.83,altitude));
-          outgoingLight+=vec3(1.,.29,.11)*injury*(.022+.45*pow(grazing,3.));
+          float grazing=1.-clamp(dot(normal,V),0.,1.);
+          float rim=grazing*grazing*grazing;
+          vec3 ray=inverseTransformDirection(reflect(-V,normal),viewMatrix);
+          // A broad sky, the warm lantern strip at the eaves, and a
+          // narrow moonlit streak. World-space reflections track the pose.
+          vec3 sky=vec3(.33,.62,1.);
+          float cloud=smoothstep(-.18,.78,ray.y);
+          float lantern=1.-smoothstep(.018,.129,abs(ray.y+.047));
+          float slit=1.-smoothstep(.029,.19,abs(.71*ray.x+.7*ray.z-.25));
+          vec3 radiance=sky*(.39*cloud+1.62*cloud*slit)+edge*(.78+.41*ray.z)*lantern;
+          vec3 coat=material.specularColor;
+          coat+=(1.-coat)*(rim*grazing*grazing);
+          outgoingLight+=radiance*coat*(.51+.17*metal-.39*cloth);
+          // Dark lacquer picks up the sky along its edge. A silk nap
+          // scatters a broad tint across folds instead of a sharp glint.
+          vec3 bounce=mix(sky,edge,smoothstep(-.36,.49,normal.x));
+          float turn=clamp(.59+.61*normal.y,0.,1.);
+          outgoingLight+=bounce*(.08+.36*turn)*rim*(1.-.42*metal);
+          outgoingLight+=cloth*(.32*diffuseColor.rgb+.076*bounce)*grazing;
+          outgoingLight+=diffuseColor.rgb*vec3(.12,.15,.20)*(.52+.48*normal.y);
+          float detail=1.-smoothstep(.002,.013,max(length(dFdx(P)),length(dFdy(P))));
+          if(detail>0.){
+            float grain=fleck(floor(P*vec3(172.,580.,187.)));
+            float satin=fleck(floor(P*vec3(14.,420.,19.)));
+            outgoingLight*=1.+(grain*.092+satin*.118-.105)*detail;
+          }
+          outgoingLight*=1.-.56*cavity;
+          outgoingLight*=mix(.52,1.,smoothstep(-.06,.74,altitude));
+          vec3 highlight=max(outgoingLight-.67,0.);
+          outgoingLight-=highlight-highlight/(1.+highlight*3.);
+          outgoingLight+=vec3(1.,.58,.22)*edgeBoost*(.031+1.32*rim);
+          outgoingLight+=vec3(1.,.29,.11)*injury*(.022+.45*rim);
+        #else
+          // Inlaid firelight concentrates through the crown of the stone.
+          float lens=fire*fire;
+          outgoingLight*=.72+.38*lens;
+          outgoingLight+=vec3(.20,.12,.034)*lens*lens;
         #endif
         if(burn>0.){
           // The leading edge of the disintegration breaks into gold chips.
@@ -115,14 +157,17 @@ export class Shadows {
     new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
     new T.ShaderMaterial({
       vertexShader: `varying vec2 sampleUV;
+        varying float strength;
         void main(){
           sampleUV=uv*2.-1.;
+          strength=instanceMatrix[1][1];
           gl_Position=projectionMatrix*viewMatrix*modelMatrix*instanceMatrix*vec4(position,1.);
         }`,
       fragmentShader: `varying vec2 sampleUV;
+        varying float strength;
         void main(){
           float d=dot(sampleUV,sampleUV);
-          gl_FragColor=vec4(.014,.008,.027,.26*(1.-smoothstep(.01,.98,d)));
+          gl_FragColor=vec4(.014,.008,.027,.26*strength*(1.-smoothstep(.01,.98,d)));
         }`,
       transparent: true,
       depthWrite: false,
@@ -141,11 +186,12 @@ export class Shadows {
   start() {
     this.mesh.count = 0;
   }
-  stamp(x: number, z: number, width: number, depth: number, angle = 0) {
+  stamp(x: number, z: number, width: number, depth: number, angle = 0, strength = 1) {
     if (this.mesh.count >= this.mesh.instanceMatrix.count) return;
     this.obj.position.set(x, 0.016, z);
     this.obj.rotation.y = angle;
-    this.obj.scale.set(width, 1, depth);
+    // Plane vertices are in XZ. The free Y scale carries contact density.
+    this.obj.scale.set(width, strength, depth);
     this.obj.updateMatrix();
     this.mesh.setMatrixAt(this.mesh.count++, this.obj.matrix);
     this.mesh.instanceMatrix.needsUpdate = true;
@@ -181,7 +227,16 @@ export class Shadows {
       segment(leg.thigh, leg.knee, 0.44);
       segment(leg.knee, leg.foot, 0.37);
       segment(leg.foot, leg.foot, 0.59);
-      segment(leg.foot, leg.foot, 0.37);
+      // Track the actual underside of each boot from heel through toe.
+      // The closer end darkens and the other lifts away on a pivot.
+      a.set(0, -0.118, -0.046).applyMatrix4(leg.foot.matrixWorld);
+      b.set(0, -0.118, 0.164).applyMatrix4(leg.foot.matrixWorld);
+      const yaw = Math.atan2(b.x - a.x, b.z - a.z);
+      for (let i = 0; i < 2; i++) {
+        const pt = i ? b : a;
+        const contact = 1 - T.MathUtils.smoothstep(pt.y / scale, 0, 0.16);
+        if (contact > 0) this.stamp(pt.x, pt.z, 0.37 * scale, 0.48 * scale, yaw, contact * 1.6);
+      }
     }
     for (const arm of rig.arms) {
       segment(arm.arm, arm.hand, 0.44);

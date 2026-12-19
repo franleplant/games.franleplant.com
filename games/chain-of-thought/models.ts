@@ -1,3 +1,5 @@
+import { bindPlumage, featherCape, hairRig } from "./plumage.ts";
+import { firebird } from "./ronin.ts";
 import { Tailor, bindWeave } from "./weave.ts";
 import {
   countenance,
@@ -92,7 +94,7 @@ export class Parts {
     this.add(g.scale(1, 1, d / r), c, x, y, z, rx, ry, rz);
   }
   add(
-    g: T.BufferGeometry,
+    geo: T.BufferGeometry,
     color: number,
     x: number,
     y: number,
@@ -101,8 +103,15 @@ export class Parts {
     ry = 0,
     rz = 0,
   ) {
-    const geo = g.index ? g.toNonIndexed() : g;
-    if (geo !== g) g.dispose();
+    // Keep shared vertices through painting, skinning and morph construction.
+    // Faceted primitives (studs, rounded boxes) already split their hard edges.
+    // An identity index lets them batch with grids without welding any seams.
+    if (!geo.index) {
+      const n = geo.attributes.position.count;
+      const indices = n < 65536 ? new Uint16Array(n) : new Uint32Array(n);
+      for (let i = 0; i < n; i++) indices[i] = i;
+      geo.setIndex(new T.BufferAttribute(indices, 1));
+    }
     geo.rotateX(rx);
     geo.rotateZ(rz);
     geo.rotateY(ry);
@@ -286,6 +295,7 @@ function warrior(kind: Role, style: number) {
     flush(eye);
     return root;
   }
+  const tailor = hero || fox || god ? new Tailor() : undefined;
   sash(p, suit);
   flush(hips);
   if (god)
@@ -300,6 +310,7 @@ function warrior(kind: Role, style: number) {
   if (god) stole(p, l);
   if (foxfire) pelt(p, l);
   flush(body);
+  if (hero && tailor) featherCape(p, suit, tailor, body);
   joint(body, "knot", -0.123, 0.669, -0.179);
   const head = joint(body, "head", 0, 0.92);
   const hair = hero && !foxfire ? new Parts() : p;
@@ -313,10 +324,11 @@ function warrior(kind: Role, style: number) {
     countenance(p, l);
     flare(head, 0, 0.15, 0.28, 0xff4821, 0.29).name = "third-eye";
   } else if (fox) kitsune(p, l);
+  else if (hero && !foxfire) firebird(p, l, hair, suit);
   else face(p, l, foxfire ? { ...suit, fox: true } : suit, hair);
   if (hero && !foxfire) {
     flush(head);
-    p.pieces.push(...hair.pieces);
+    hairRig(hair, head, tailor!);
     kasa(p, l, style, suit);
     const hat = joint(head, "kasa");
     flush(hat);
@@ -328,7 +340,7 @@ function warrior(kind: Role, style: number) {
       god ? 0.022 : 0.032,
       god ? 0.264 : fox ? 0.209 : 0.232,
       god ? 0xff5722 : fox ? 0xf65225 : trim,
-      fox || foxfire ? 0.193 : hero ? 0.31 : 0.396,
+      fox || foxfire ? 0.193 : hero ? 0.218 : 0.396,
     );
   flush(head);
   if (fox || foxfire) {
@@ -374,7 +386,6 @@ function warrior(kind: Role, style: number) {
       flush(halo);
     }
   }
-  const tailor = hero || fox || god ? new Tailor() : undefined;
   root.userData.bindings = [];
   for (const s of sides) {
     const coat = tailor && !god ? tailor.coat(p, hips, s, suit) : undefined;
@@ -397,7 +408,7 @@ function warrior(kind: Role, style: number) {
     if (god) greave(p, s);
     flush(knee);
     const foot = joint(knee, "foot" + s, 0, -0.555);
-    boot(p, s);
+    boot(p, s, hero, god);
     if (god) sabaton(p, s);
     flush(foot);
     for (let k = 0; k < (god ? 3 : 1); k++) {
@@ -416,7 +427,7 @@ function warrior(kind: Role, style: number) {
       const sword = s < 0 || mirror || god || fox;
       const fingers = god ? gauntlet(p, s) : 0;
       if (armSkin && tailor) {
-        const digits = god ? undefined : tailor.hand(p, hand, s, sword, false);
+        const digits = god ? undefined : tailor.hand(p, hand, s, sword, hero);
         root.userData.bindings.push({
           s,
           leg: false,
@@ -504,6 +515,7 @@ export function model(kind: Role, style = 0) {
   return {
     root,
     weave: bindWeave(root),
+    plumage: kind === "hero" ? bindPlumage(root) : undefined,
     kind,
     tails:
       kind === "duelist" || style === 6

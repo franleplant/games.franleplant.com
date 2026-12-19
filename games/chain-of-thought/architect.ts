@@ -11,6 +11,8 @@ const gold = 0xf0b353,
   wine = 0x861533,
   red = 0xd33127,
   fire = 0xff481d,
+  ivory = 0xffebc8,
+  steel = 0x7ca2b5,
   pearl = 0xfff5b7;
 
 // A front plate shaped around the cheekbones, eye sockets and muzzle.
@@ -33,6 +35,28 @@ function relief(x: number, y: number) {
   );
 }
 
+// Burnished oxides around the sockets and chin cool the porcelain at
+// grazing angles. Bake the glaze once into the plate's vertex colours.
+function glaze(plate: T.BufferGeometry, spirit: boolean) {
+  const { position, color } = plate.attributes;
+  const clay = new T.Color(spirit ? 0xc62b22 : 0xfff4db);
+  const blush = new T.Color(spirit ? 0xff8a34 : 0xf49c77);
+  const rim = new T.Color(spirit ? 0x3e0e27 : 0x513653);
+  const pigment = new T.Color();
+  for (let i = 0; i < position.count; i++) {
+    const x = abs(position.getX(i)),
+      y = position.getY(i);
+    const edge = x / Math.max(0.01, 0.251 - 1.21 * y * y + 0.084 * y);
+    const eye = Math.hypot((x - 0.111) / 0.115, (y - 0.037) / 0.069);
+    const cheek = Math.hypot((x - 0.139) / 0.079, (y + 0.053) / 0.045);
+    pigment
+      .copy(clay)
+      .lerp(blush, 0.82 * exp(-cheek * cheek))
+      .lerp(rim, Math.min(1, 0.77 * edge ** 4 + 1.18 * exp(-eye * eye)))
+      .toArray(color.array, i * 3);
+  }
+}
+
 export function countenance(p: Parts, l: Parts, spirit = false) {
   // Sculpt the cranium in sections so the rim returns cleanly under the jaw.
   form(
@@ -53,14 +77,24 @@ export function countenance(p: Parts, l: Parts, spirit = false) {
     0.035,
   );
 
-  const width = (v: number) =>
-    0.247 * Math.pow(Math.max(0, sin(PI * v)), 0.36) * (0.83 + 0.28 * v);
-  surface(p, spirit ? 0xb44025 : 0xe89b47, 36, 28, (u, v) => {
+  const width = (v: number) => 0.247 * Math.pow(Math.max(0, sin(PI * v)), 0.36) * (0.83 + 0.28 * v);
+  surface(p, ivory, spirit ? 28 : 44, spirit ? 24 : 36, (u, v) => {
     const x = (2 * u - 1) * width(v),
       y = -0.266 + v * 0.579;
     return [x, y, relief(x, y)];
   });
+  glaze(p.pieces[p.pieces.length - 1], spirit);
   for (const s of sides) {
+    // Painted crescents sweep from the lids down beneath each cheekbone.
+    // Evaluate both edges on the rounded mask to avoid floating linework.
+    const sweep = (u: number, v: number, d: number): P3 => {
+      const x = 0.077 + 0.136 * v + 0.052 * sin(v * PI) - u * (0.007 + 0.036 * sin(v * PI));
+      const y = -0.159 + 0.245 * v + 0.019 * sin(v * tau) - 0.018 * u;
+      return [s * x, y, relief(x, y) + d];
+    };
+    surface(p, spirit ? gold : 0xb6192a, 3, 12, (u, v) => sweep(u, v, 0.003));
+    surface(p, spirit ? light : red, 2, 10, (u, v) => sweep(0.55 * u, 0.04 + 0.87 * v, 0.005));
+    surface(p, light, 1, 10, (u, v) => sweep(0.19 * u, 0.04 + 0.87 * v, 0.007));
     const trace = (c: number, xy: number[][]) =>
       line(
         p,
@@ -77,12 +111,6 @@ export function countenance(p: Parts, l: Parts, spirit = false) {
       [0.154, -0.132, 0.009],
       [0.189, -0.089, 0.011],
       [0.213, -0.008, 0.002],
-    ]);
-    trace(spirit ? light : 0xad281c, [
-      [0.158, 0.012, 0.002],
-      [0.179, -0.033, 0.014],
-      [0.172, -0.074, 0.007],
-      [0.124, -0.118, 0],
     ]);
     trace(bronze, [
       [0.021, 0.055, 0.002],
@@ -130,8 +158,8 @@ export function countenance(p: Parts, l: Parts, spirit = false) {
     ]);
     trace(ink, [
       [0.029, 0.065, 0.006],
-      [0.092, 0.076, 0.021],
-      [0.169, 0.118, 0.016],
+      [0.092, 0.076, 0.026],
+      [0.169, 0.118, 0.022],
       [0.246, 0.188, 0],
     ]);
     trace(light, [
@@ -145,22 +173,6 @@ export function countenance(p: Parts, l: Parts, spirit = false) {
       [0.029, -0.095, 0.005],
       [0.046, -0.09, 0],
     ]);
-    trace(0x872222, [
-      [0, -0.142, 0.01],
-      [0.028, -0.14, 0.012],
-      [0.064, -0.146, 0.006],
-      [0.085, -0.14, 0],
-    ]);
-    trace(0xb53425, [
-      [0, -0.164, 0.011],
-      [0.037, -0.16, 0.01],
-      [0.071, -0.149, 0],
-    ]);
-    trace(ink, [
-      [0, -0.153, 0.004],
-      [0.032, -0.152, 0.004],
-      [0.078, -0.145, 0],
-    ]);
     for (const [j, col] of [ink, fire, pearl].entries()) {
       surface(j ? l : p, col, 12, 3, (u, v) => {
         const x = 0.035 + 0.17 * u + j * (0.009 - 0.022 * u),
@@ -168,7 +180,7 @@ export function countenance(p: Parts, l: Parts, spirit = false) {
             0.039 +
             0.045 * u * u -
             0.035 * sin(PI * u) +
-            (v - 0.5) * (0.06 - j * 0.02) * sin(PI * u);
+            (v - 0.5) * (0.076 - j * 0.026) * sin(PI * u);
         return [s * x, y, relief(x, y) + 0.006 + 0.004 * j];
       });
     }
@@ -184,6 +196,17 @@ export function countenance(p: Parts, l: Parts, spirit = false) {
       [0.139, -0.058, 0],
     ]);
 
+    // Draw the top lid to a point beyond the temple.
+    trace(ink, [
+      [0.024, 0.043, 0.002],
+      [0.093, 0.045, 0.011],
+      [0.164, 0.066, 0.009],
+      [0.226, 0.122, 0],
+    ]);
+    if (!spirit) {
+      stud(p, gold, s * 0.119, -0.046, relief(0.119, -0.046) + 0.002, 0.01, 0.016, 0.008);
+      stud(p, ink, s * 0.119, -0.066, relief(0.119, -0.066) + 0.002, 0.004);
+    }
     surface(p, bronze, 5, 22, (u, v) => {
       const x = width(v),
         y = -0.266 + 0.579 * v;
@@ -274,23 +297,61 @@ export function countenance(p: Parts, l: Parts, spirit = false) {
         s,
       );
     }
-    loop(p, gold, s * 0.26, -0.106, 0.04, 0.065, 0.012);
-    stud(p, light, s * 0.257, -0.06, 0.075, 0.034);
-    stud(l, fire, s * 0.26, -0.171, 0.042, 0.026, 0.052, 0.026);
+    loop(p, gold, s * 0.276, -0.11, 0.099, 0.078, 0.012);
+    stud(p, wine, s * 0.271, -0.008, 0.117, 0.043, 0.065, 0.045);
+    stud(p, gold, s * 0.271, -0.008, 0.143, 0.034, 0.052, 0.025);
+    stud(l, pearl, s * 0.271, -0.008, 0.169, 0.014, 0.022, 0.008);
+    stud(p, light, s * 0.272, -0.068, 0.12, 0.034);
+    stud(l, fire, s * 0.276, -0.187, 0.11, 0.026, 0.052, 0.026);
     line(
       p,
       red,
       [
-        [0.26, -0.195, 0.04, 0.014],
+        [0.276, -0.195, 0.11, 0.014],
         [0.264, -0.306, 0.058, 0.026],
         [0.29, -0.388, 0.07, 0],
       ],
       s,
     );
   }
-  stud(p, ink, 0, 0.151, 0.234, 0.051, 0.087, 0.026);
-  stud(l, fire, 0, 0.151, 0.25, 0.032, 0.066, 0.021);
-  stud(l, pearl, 0, 0.151, 0.268, 0.011, 0.043, 0.012);
+  // A single sculpted vermilion lip across the centre seam.
+  for (const [i, tint] of [0x79152a, 0xc02432, 0x310b26].entries()) {
+    surface(p, tint, 18, 3, (u, v) => {
+      const a = 2 * u - 1,
+        x = 0.081 * a;
+      const seam = -0.154 + 0.009 * a * a - 0.003 * cos(tau * a);
+      const thickness =
+        (1 - a * a) * (i === 0 ? 0.021 + 0.004 * sin(3 * PI * abs(a)) : i === 1 ? -0.021 : 0.005);
+      const y = seam + thickness * (v - (i === 2 ? 0.5 : 0));
+      return [
+        x,
+        y,
+        relief(x, y) +
+          0.003 +
+          (1 - a * a) * (i === 2 ? 0.016 : 0.011 + 0.005 * sin(PI * (v + 0.18))),
+      ];
+    });
+  }
+  // Nest the third eye in the forehead instead of balancing a faceted
+  // jewel on the skin. The pointed setting follows the central ridge.
+  for (const [i, c] of [gold, ink, fire, pearl].entries()) {
+    const w = [0.053, 0.046, 0.031, 0.009][i],
+      h = [0.083, 0.076, 0.058, 0.041][i];
+    surface(i > 1 ? l : p, c, 4, 10, (u, v) => {
+      const b = 2 * u - 1;
+      const x = w * b * sin(PI * v),
+        y = 0.151 + (2 * v - 1) * h;
+      return [
+        x,
+        y,
+        relief(x, y) +
+          0.007 +
+          0.006 * i +
+          0.024 * sin(PI * (0.5 + (y - 0.151) / 0.166)) -
+          0.003 * b * b,
+      ];
+    });
+  }
   if (spirit) {
     form(
       p,
@@ -327,21 +388,26 @@ export function countenance(p: Parts, l: Parts, spirit = false) {
     const leaf = (u: number, v: number, depth = 0): P3 => {
       const a = (u - 0.5) * 2;
       return [
-        i * (0.077 + 0.046 * v) + a * (0.051 + 0.028 * sin(v * PI)) * (1 - v ** 4),
-        0.216 + v * (0.501 - abs(i) * 0.089) + 0.064 * sin(PI * v),
+        i * (0.086 + 0.081 * v + 0.032 * sin(v * PI)) +
+          a * (0.051 + 0.028 * sin(v * PI)) * (1 - v ** 4),
+        0.208 + v * (0.553 - abs(i) * 0.102) + 0.064 * sin(PI * v),
         0.237 - 0.103 * v - 0.096 * v * v - 0.024 * i * i - 0.042 * abs(a) * (1 - v ** 4) + depth,
       ];
     };
-    surface(p, i % 2 ? bronze : gold, 6, 7, (u, v) => leaf(u, v));
+    surface(p, i % 2 ? gold : ivory, 6, 7, (u, v) => leaf(u, v));
     // Raised fillets frame a ruby set into each overlapping crown leaf.
     surface(p, ink, 4, 6, (u, v) => leaf(0.184 + 0.632 * u, 0.086 + 0.754 * v, 0.003));
     for (const edge of [0.19, 0.777])
       surface(p, light, 1, 6, (u, v) => leaf(edge + 0.033 * u, 0.119 + 0.623 * v, 0.006));
+    // The crown has a second keel like a folded feather.
+    surface(p, i % 2 ? red : steel, 2, 6, (u, v) =>
+      leaf(0.5 + (2 * u - 1) * 0.233 * sin(v * PI), 0.16 + 0.653 * v, 0.007),
+    );
     const gem = leaf(0.5, 0.182, 0.012);
     stud(p, bronze, ...gem, 0.032, 0.05, 0.021);
     stud(p, red, gem[0], gem[1], gem[2] + 0.016, 0.019, 0.035, 0.017);
     stud(l, fire, gem[0], gem[1] + 0.009, gem[2] + 0.032, 0.007, 0.016, 0.004);
-    surface(p, light, 2, 6, (u, v) => leaf(0.455 + 0.09 * u, 0.04 + 0.93 * v, 0.005));
+    surface(p, light, 2, 6, (u, v) => leaf(0.455 + 0.09 * u, 0.04 + 0.93 * v, 0.008));
   }
 }
 
@@ -370,38 +436,84 @@ export function stole(p: Parts, l: Parts) {
       s,
     );
   }
+  // Curved cuirass under the openwork ribs. Its upper arch meets the
+  // gorget at the nape and fills the gap behind the heavy gold medallion.
+  form(
+    p,
+    0x213048,
+    [
+      [0.024, 0.203, 0.161, 0.016],
+      [0.132, 0.257, 0.216, 0.028],
+      [0.319, 0.317, 0.263, 0.041],
+      [0.411, 0.368, 0.27, 0.039],
+      [0.538, 0.35, 0.23, 0.026],
+      [0.675, 0.219, 0.189, -0.014],
+    ],
+    20,
+    0.033,
+    true,
+  );
   for (const s of sides) {
     // Ribbed breastplate fans into the six separate shoulder sockets.
     for (let i = 0; i < 3; i++) {
       const rib = (u: number, v: number, z = 0): P3 => {
         const h = 0.127 * i;
         return [
-          s * (0.083 + 0.309 * u + 0.084 * v * sin(PI * u)),
-          0.132 + h + 0.176 * u * u + 0.153 * v - 0.041 * sin(2 * PI * u),
-          0.256 + 0.074 * sin(PI * u) - 0.129 * u * u + 0.027 * sin(PI * v) + z,
+          s * (0.065 + 0.337 * u + 0.064 * v * sin(PI * u)),
+          0.109 + h + 0.222 * u * u + 0.162 * v - 0.041 * sin(2 * PI * u),
+          0.309 + 0.048 * sin(PI * u) - 0.179 * u * u + 0.031 * sin(PI * v) + z,
         ];
       };
-      surface(p, i === 1 ? wine : indigo, 8, 4, (u, v) => rib(u, v), true);
-      surface(p, i === 1 ? gold : bronze, 8, 1, (u, v) => rib(u, 0.818 + 0.176 * v, 0.006));
-      surface(p, light, 8, 1, (u, v) => rib(u, 0.78 + 0.042 * v, 0.011));
+      surface(
+        p,
+        i === 2 ? ivory : i === 1 ? 0xa52137 : 0x597698,
+        12,
+        5,
+        (u, v) => rib(u, v),
+        i === 1,
+      );
+      surface(p, i === 2 ? gold : ink, 12, 1, (u, v) => rib(u, 0.127 + 0.074 * v, 0.004));
+      surface(p, i === 1 ? gold : bronze, 12, 1, (u, v) => rib(u, 0.818 + 0.176 * v, 0.006));
+      surface(p, light, 12, 1, (u, v) => rib(u, 0.78 + 0.042 * v, 0.011));
+      if (i === 2) {
+        surface(p, red, 10, 2, (u, v) =>
+          rib(0.149 + 0.792 * u, 0.477 + 0.128 * (2 * v - 1) * sin(PI * u), 0.005),
+        );
+        for (const t of [0.33, 0.51, 0.69]) stud(p, gold, ...rib(t, 0.479, 0.012), 0.015);
+      }
     }
   }
   // An eclipse mounted over the cuirass.
-  p.orb(ink, 0, 0.435, 0.322, 0.169, 0.169, 0.07);
-  loop(p, gold, 0, 0.435, 0.347, 0.166, 0.018);
-  loop(l, fire, 0, 0.435, 0.384, 0.114, 0.016);
-  stud(p, red, 0, 0.435, 0.397, 0.067, 0.126, 0.022);
-  stud(l, pearl, 0, 0.435, 0.413, 0.026, 0.089, 0.017);
+  p.orb(ink, 0, 0.435, 0.336, 0.184, 0.184, 0.071);
+  loop(p, gold, 0, 0.435, 0.359, 0.166, 0.018);
+  loop(p, light, 0, 0.435, 0.386, 0.136, 0.009);
+  loop(l, fire, 0, 0.435, 0.404, 0.113, 0.008);
+  // Carve the solar iris as a shallow red lens. A narrow ring of radial
+  // facets gives the centre a sense of depth even when the blades overlap.
+  surface(p, red, 36, 5, (u, v) => {
+    const a = u * tau,
+      r = 0.111 * v;
+    return [r * cos(a), 0.435 + r * sin(a), 0.409 + 0.029 * (1 - v * v) + 0.005 * cos(18 * a) * v];
+  });
+  for (let i = 0; i < 18; i++) {
+    surface(l, i % 3 ? fire : pearl, 2, 2, (u, v) => {
+      const a = ((i + 0.38 * (u - 0.5) * (1 - v * v)) * tau) / 18,
+        r = 0.059 + 0.05 * v;
+      return [r * cos(a), 0.435 + r * sin(a), 0.448 - (0.041 * r) / 0.111 + 0.009];
+    });
+  }
+  stud(p, ink, 0, 0.435, 0.439, 0.071, 0.105, 0.022);
+  stud(l, pearl, 0, 0.435, 0.455, 0.026, 0.087, 0.017);
   for (let i = 0; i < 12; i++) {
     const a = (i * tau) / 12,
       x = sin(a),
       y = cos(a);
     line(
       p,
-      i % 3 ? bronze : gold,
+      i % 3 ? gold : ivory,
       [
-        [x * 0.118, 0.435 + y * 0.118, 0.375, 0.008],
-        [x * 0.157, 0.435 + y * 0.157, 0.374, 0.026],
+        [x * 0.116, 0.435 + y * 0.116, 0.405, 0.008],
+        [x * 0.157, 0.435 + y * 0.157, 0.391, 0.026],
         [x * (i % 3 ? 0.193 : 0.24), 0.435 + y * (i % 3 ? 0.193 : 0.24), 0.292, 0],
       ],
       1,
@@ -426,6 +538,37 @@ export function vestment(p: Parts, s: number) {
   surface(p, indigo, 6, 8, (u, v) => panel(u * 0.21, v, 0.012), true);
   surface(p, gold, 2, 8, (u, v) => panel(0.182 + 0.017 * u, v, 0.016));
 
+  // Short overlapping tassets flare out above the knees. Their scalloped
+  // edges repeat the feather shapes on the diadem as the robe twists.
+  // The left knee is held high in the levitating stance.
+  const lift = s < 0 ? 1 : 0;
+  for (let k = 0; k < 3; k++) {
+    const scale = (u: number, v: number, h = 0): P3 => {
+      const a = 0.101 + k * 0.513 + u * 0.661 + v * 0.217;
+      const clear = lift * (1 - k * 0.5) * v;
+      const r =
+        0.291 + v * 0.209 + 0.039 * sin(u * PI) * sin(v * PI) + h - 0.013 * k + 0.062 * clear;
+      return [
+        s * r * sin(a),
+        -0.076 -
+          v * (0.242 + 0.088 * k + 0.078 * sin(u * PI)) -
+          0.047 * sin(v * PI) +
+          0.133 * clear,
+        r * cos(a) * 0.934 -
+          0.029 * v * v +
+          0.112 * clear +
+          (k === 0 ? 0.095 * lift * sin(PI * v) : 0),
+      ];
+    };
+    surface(p, k === 1 ? wine : 0x2a3b57, 8, 5, (u, v) => scale(u, v), true);
+    surface(p, k === 1 ? gold : ivory, 8, 1, (u, v) => scale(u, 0.743 + 0.179 * v, 0.005));
+    surface(p, gold, 8, 1, (u, v) => scale(u, 0.949 + 0.05 * v, 0.005));
+    surface(p, gold, 1, 5, (u, v) => scale(0.012 + 0.059 * u, v, 0.005));
+    surface(p, k === 1 ? light : red, 4, 5, (u, v) =>
+      scale(0.49 + (u - 0.5) * 0.32 * sin(v * PI), 0.081 + 0.694 * v, 0.009),
+    );
+    stud(p, gold, ...scale(0.49, 0.404, 0.011), 0.021, 0.031, 0.021);
+  }
   // The long brocade panels part around the knees, then curl back with
   // the turn. Keep the edge piping on the same deforming grid.
   const mantle = (u: number, v: number, z = 0): P3 => {
@@ -433,16 +576,17 @@ export function vestment(p: Parts, s: number) {
       fold = 1.31 * sin(6.27 * v);
     const w = (2 * u - 1) * (0.092 + 0.131 * d - 0.067 * v ** 3);
     return [
-      s * (0.191 + 1.339 * v - 0.176 * sin(6.9 * v) + w * sin(fold)),
-      -0.094 - 0.764 * v + 0.19 * sin(5.32 * v) + w * cos(fold) + 0.339 * v ** 4,
+      s * (0.191 + 1.409 * v - 0.176 * sin(6.9 * v) + w * sin(fold)),
+      -0.094 - 0.926 * v + 0.173 * sin(5.32 * v) + w * cos(fold) + 0.371 * v ** 4,
       -0.168 - 1.197 * v - 0.089 * sin(7 * v) + 0.04 * cos(u * PI * 3) + z,
     ];
   };
-  surface(p, 0xb52a39, 9, 22, (u, v) => mantle(u, v), true);
+  surface(p, 0xe23a3a, 9, 22, (u, v) => mantle(u, v), true);
   for (const edge of [0.035, 0.918]) {
     surface(p, gold, 1, 22, (u, v) => mantle(edge + u * 0.047, v, 0.004));
   }
-  surface(p, indigo, 2, 22, (u, v) => mantle(0.429 + u * 0.142, v, 0.008));
+  surface(p, ivory, 2, 22, (u, v) => mantle(0.391 + u * 0.218, v, 0.008));
+  surface(p, red, 2, 22, (u, v) => mantle(0.474 + u * 0.052, v, 0.013));
   // Pair of split silk streamers sewn into the rear of the belt.
   const ribbon = (u: number, v: number): P3 => {
     const across = (2 * u - 1) * (0.073 + 0.014 * sin(13 * v)),
@@ -453,9 +597,8 @@ export function vestment(p: Parts, s: number) {
       -0.245 - 0.946 * v - 0.147 * sin(PI * v) + across * sin(a),
     ];
   };
-  surface(p, 0xb42531, 6, 18, ribbon, true);
-  for (const edge of [0.06, 0.894])
-    surface(p, gold, 1, 18, (u, v) => ribbon(edge + 0.046 * u, v));
+  surface(p, 0xcc3643, 6, 18, ribbon, true);
+  for (const edge of [0.06, 0.894]) surface(p, gold, 1, 18, (u, v) => ribbon(edge + 0.046 * u, v));
 }
 
 export function mandorla(p: Parts, l: Parts, outer: boolean) {
@@ -512,19 +655,52 @@ export function mandorla(p: Parts, l: Parts, outer: boolean) {
     stud(p, gold, ...point(0, 0, 0.064), 0.058);
     stud(l, outer ? pearl : fire, ...point(0, 0, 0.096), 0.026);
     if (!outer) continue;
-    const length = i % 2 ? 0.232 : 0.467;
+    // A continuous openwork rim behind the outer flames. Each bay forms
+    // a pointed arch, like a negative impression of a crown petal.
+    const arch = (u: number, v: number): P3 => {
+      const theta = a + (u * tau) / 16;
+      const arc = r - 0.059 - 0.144 * (1 - abs(2 * u - 1)) ** 1.32 + 0.034 * v;
+      return [sin(theta) * arc, cos(theta) * arc, -0.02 + 0.029 * sin(v * PI)];
+    };
+    surface(p, i % 2 ? gold : light, 8, 2, arch);
+    const length = i % 2 ? 0.217 : 0.527;
     const quill = (u: number, v: number, h = 0): P3 => {
       const b = 2 * u - 1;
       return point(
-        0.177 * v * v - 0.128 * v + b * (0.059 + 0.063 * sin(PI * v)) * (1 - v * v),
+        0.237 * v * v - 0.206 * v + b * (0.054 + 0.092 * sin(PI * v)) * (1 - v * v),
         0.046 + length * v,
         0.072 - 0.077 * abs(b) * (1 - v * v) - 0.112 * v * v + h,
       );
     };
-    surface(p, i % 2 ? bronze : gold, 4, 6, (u, v) => quill(u, v));
-    surface(p, bronze, 2, 6, (u, v) => quill(u, v, -0.121 * (1 - abs(2 * u - 1)) * (1 - v * v)));
-    surface(p, wine, 4, 6, (u, v) => quill(0.164 + 0.672 * u, 0.036 + 0.857 * v, 0.004));
-    surface(l, fire, 2, 4, (u, v) => quill(0.431 + 0.138 * u, 0.066 + 0.934 * v, 0.009));
+    surface(p, i % 2 ? bronze : ivory, 4, 6, (u, v) => quill(u, v));
+    const reverse = (u: number, v: number, h = 0) =>
+      quill(u, v, -0.121 * (1 - abs(2 * u - 1)) * (1 - v * v) - h);
+    surface(p, i % 2 ? bronze : gold, 2, 6, (u, v) => reverse(u, v));
+    if (i % 2 === 0) {
+      surface(p, wine, 2, 6, (u, v) => reverse(0.183 + 0.634 * u, 0.044 + 0.814 * v, 0.004));
+      surface(l, fire, 2, 5, (u, v) => reverse(0.429 + 0.142 * u, 0.088 + 0.843 * v, 0.01));
+    }
+    surface(p, i % 2 ? wine : red, 4, 6, (u, v) =>
+      quill(0.134 + 0.732 * u, 0.036 + 0.901 * v, 0.004),
+    );
+    surface(l, i % 2 ? fire : pearl, 2, 6, (u, v) =>
+      quill(0.428 + 0.144 * u, 0.066 + 0.934 * v, 0.009),
+    );
+    if (i % 2 === 0) {
+      // Flaring hooks cast real side profiles when the wheel turns.
+      line(
+        p,
+        gold,
+        [
+          [...point(0.077, 0.063, -0.018), 0.012],
+          [...point(0.166, 0.177, -0.068), 0.027],
+          [...point(0.138, 0.309, -0.111), 0.023],
+          [...point(0.169, 0.443, -0.185), 0],
+        ],
+        1,
+        5,
+      );
+    }
     line(
       p,
       bronze,
@@ -563,24 +739,62 @@ export function sunblade(p: Parts, l: Parts) {
   loop(p, gold, 0, 0, 0.272, 0.122, 0.021);
   p.drum(bronze, 0, 0, 0.304, 0.078, 0.098, 0.12, 10, PI / 2);
   for (const s of sides) {
+    // Twin swept quillons cup the forte. Their recesses and jewels echo
+    // the central eye, without extending the reach of the weapon.
     line(p, gold, [
       [0, 0.022 * s, 0.259, 0.045],
-      [0, 0.148 * s, 0.321, 0.033],
-      [0, 0.171 * s, 0.461, 0],
+      [0, 0.137 * s, 0.304, 0.042],
+      [0, 0.188 * s, 0.386, 0.028],
+      [0, 0.178 * s, 0.537, 0],
     ]);
-    const bevel = (u: number, v: number): P3 => {
-      const tip = Math.min(1, (1 - u) * 5),
-        a = 2 * v - 1;
+    line(p, light, [
+      [0, 0.089 * s, 0.293, 0.014],
+      [0, 0.149 * s, 0.239, 0.021],
+      [0, 0.179 * s, 0.162, 0],
+    ]);
+    stud(p, gold, s * 0.079, 0, 0.321, 0.037, 0.092, 0.081);
+    stud(p, wine, s * 0.103, 0, 0.321, 0.021, 0.059, 0.062);
+    stud(l, fire, s * 0.119, 0, 0.321, 0.009, 0.018, 0.038);
+
+    // A folded-steel cross-section with a genuine ridge above the fuller.
+    // The glowing hamon scallops across the bevel, tapering into the tip.
+    const blade = (u: number, v: number, h = 0): P3 => {
+      const tip = Math.min(1, (1 - u) * 6);
+      const spine = 0.17 * u ** 3 + 0.02 * (cos(tau * u) - 1);
+      const w = 0.098 - 0.029 * u + 0.018 * cos(7 * u) + 0.015 * sin(PI * u);
       return [
-        s * 0.036 * (1 - abs(a)) * tip,
-        0.17 * u * u * u + (0.094 - 0.026 * u + 0.018 * cos(7 * u)) * a * tip,
+        s * (0.046 * (1 - abs(2 * v - 1)) + h) * tip,
+        spine + w * (2 * v - 1) * tip,
         0.317 + 1.303 * u,
       ];
     };
-    for (const [i, color] of [pearl, fire, bronze, ink, gold].entries()) {
-      const step = [0, 0.121, 0.283, 0.376, 0.779, 1];
-      surface(i < 2 ? l : p, color, 14, 1, (u, v) =>
-        bevel(u, step[i] + v * (step[i + 1] - step[i])),
+    const steps = [
+      () => 0,
+      () => 0.085,
+      (u: number) => 0.191 + 0.031 * sin(36 * u) + 0.012 * sin(72 * u),
+      () => 0.369,
+      () => 0.5,
+      (u: number) => 0.641 + 0.137 * u,
+      () => 0.928,
+      () => 1,
+    ];
+    for (const [i, c] of [pearl, fire, 0xcad6df, steel, ink, 0x315273, light].entries()) {
+      surface(i < 2 ? l : p, c, 24, 1, (u, v) =>
+        blade(u, (1 - v) * steps[i](u) + v * steps[i + 1](u)),
+      );
+    }
+    surface(p, gold, 12, 2, (u, v) => blade(0.457 * u, 0.548 + (0.303 - 0.22 * u) * v, 0.005));
+    surface(p, wine, 12, 2, (u, v) => blade(0.328 * u, 0.579 + (0.19 - 0.19 * u) * v, 0.007));
+    // Three staggered embers run out from the gold collar.
+    for (let j = 0; j < 3; j++) {
+      const t = 0.087 + 0.076 * j;
+      stud(
+        l,
+        j ? fire : pearl,
+        ...blade(t, 0.642, 0.01),
+        0.006,
+        0.013 - 0.003 * j,
+        0.033 - 0.004 * j,
       );
     }
   }
@@ -590,10 +804,14 @@ export function sleeve(p: Parts, s: number, tier: number) {
   for (const i of [0, 1]) {
     const turn = (u: number, v: number, bulge = 0): P3 => {
       const a = u * tau + v * 0.26;
-      const r = 0.137 + 0.016 * sin(PI * v) + 0.011 * cos(a * 7) - 0.018 * i + bulge;
+      const r = 0.152 + 0.012 * sin(PI * v) + 0.008 * cos(a * 7) - 0.014 * i + bulge;
       return [s * r * sin(a), -0.161 - 0.115 * i - 0.126 * v - 0.024 * sin(a), r * cos(a)];
     };
-    surface(p, i ? wine : indigo, 20, 3, (u, v) => turn(u, v), true);
+    surface(p, i ? wine : tier === 0 ? ivory : steel, 20, 3, (u, v) => turn(u, v), !!i);
+    if (!i) {
+      surface(p, ink, 20, 1, (u, v) => turn(u, 0.156 + 0.137 * v, 0.004));
+      for (const k of [-1, 0, 1]) stud(p, gold, ...turn(k * 0.116, 0.575, 0.006), 0.017);
+    }
     surface(p, gold, 20, 1, (u, v) => turn(u, 0.898 + v * 0.102, 0.003));
   }
   if (tier === 0) {
@@ -621,7 +839,7 @@ export function vambrace(p: Parts, s: number) {
       const r = 0.126 - 0.035 * v + 0.031 * sin(PI * u) * sin(PI * v);
       return [s * r * cos(a), 0.023 - 0.301 * v, r * sin(a)];
     };
-    surface(p, i ? bronze : gold, 4, 6, crest);
+    surface(p, i ? gold : ivory, 4, 6, crest);
     surface(p, ink, 2, 4, (u, v) => {
       const [x, y, z] = crest(0.293 + 0.414 * u, 0.147 + 0.635 * v);
       return [x * 1.034, y, z * 1.034];
@@ -671,11 +889,13 @@ export function gauntlet(p: Parts, s: number) {
     p,
     ink,
     [
-      [-0.064, 0.043, 0.061],
-      [-0.039, 0.074, 0.073],
-      [0.013, 0.068, 0.083],
-      [0.069, 0.055, 0.075],
-      [0.101, 0.048, 0.058],
+      [-0.047, 0, 0, 0, s * 0.054],
+      [-0.03, 0.023, 0.068, 0, s * 0.047],
+      [0.004, 0.044, 0.089, 0, s * 0.031],
+      [0.033, 0.065, 0.086, 0, s * 0.008],
+      [0.066, 0.055, 0.075],
+      [0.087, 0.032, 0.044],
+      [0.096, 0, 0],
     ],
     12,
   );
@@ -683,10 +903,13 @@ export function gauntlet(p: Parts, s: number) {
     p,
     indigo,
     [
-      [-0.039, 0.091, -0.026, 0.053],
-      [-0.053, 0.034, 0.039, 0.067],
-      [-0.047, -0.03, 0.054, 0.047],
-      [0.021, -0.078, 0.044, 0.029],
+      [-0.01, 0.052, -0.019, 0],
+      [-0.044, 0.048, 0.011, 0.044],
+      [-0.071, 0.016, 0.057, 0.037],
+      [-0.069, -0.03, 0.074, 0.031],
+      [-0.033, -0.069, 0.069, 0.027],
+      [-0.008, -0.077, 0.056, 0.02],
+      [0.005, -0.078, 0.049, 0],
     ],
     s,
     8,
@@ -695,10 +918,11 @@ export function gauntlet(p: Parts, s: number) {
     p,
     gold,
     [
-      [-0.046, 0.069, 0.083, 0.036],
-      [-0.063, 0.003, 0.09, 0.034],
-      [-0.029, -0.046, 0.098, 0.032],
-      [0.015, -0.065, 0.061, 0.011],
+      [-0.048, 0.057, 0.034, 0],
+      [-0.069, 0.029, 0.068, 0.024],
+      [-0.077, -0.017, 0.091, 0.024],
+      [-0.052, -0.056, 0.091, 0.018],
+      [-0.018, -0.072, 0.071, 0],
     ],
     s,
     7,
@@ -710,11 +934,14 @@ export function gauntlet(p: Parts, s: number) {
       p,
       0x351f32,
       [
-        [0.009, 0.063, z, 0.024],
+        [0.009, 0.05, 0.88 * z, 0],
+        [0.04, 0.036, z, 0.024],
         [0.059, 0.016, z, 0.027],
         [0.076, -0.041, z, 0.023],
         [0.023, -0.075, z, 0.022],
-        [-0.038, -0.047 + spread, z, 0.018],
+        [-0.04, -0.052 + spread, z, 0.019],
+        [-0.054, -0.036 + spread, z, 0.016],
+        [-0.057, -0.023 + spread, z, 0],
       ],
       s,
       7,
@@ -723,10 +950,11 @@ export function gauntlet(p: Parts, s: number) {
       p,
       i === 0 ? light : gold,
       [
-        [0.049, 0.045, z, 0.021],
+        [0.039, 0.042, z, 0],
+        [0.061, 0.038, z, 0.02],
         [0.074, 0.013, z, 0.024],
         [0.086, -0.016, z, 0.021],
-        [0.082, -0.033, z, 0.013],
+        [0.078, -0.034, z, 0],
       ],
       s,
       7,
@@ -735,10 +963,11 @@ export function gauntlet(p: Parts, s: number) {
       p,
       i % 2 ? gold : bronze,
       [
-        [0.079, -0.042, z, 0.019],
+        [0.073, -0.036, z, 0],
+        [0.081, -0.046, z, 0.018],
         [0.061, -0.064, z, 0.021],
         [0.031, -0.079, z, 0.016],
-        [0.009, -0.078, z, 0.011],
+        [0.009, -0.078, z, 0],
       ],
       s,
     );
@@ -746,9 +975,9 @@ export function gauntlet(p: Parts, s: number) {
       p,
       bronze,
       [
-        [0.064, 0.014, z, 0.016],
+        [0.064, 0.014, z, 0],
         [0.061, 0.055, z * 0.94, 0.012],
-        [0.044, 0.083, z * 0.74, 0.002],
+        [0.032, 0.077, z * 0.74, 0],
       ],
       s,
       5,
@@ -765,21 +994,7 @@ export function gauntlet(p: Parts, s: number) {
     surface(p, i === 1 ? wine : bronze, 8, 3, (u, v) => plate(u, v));
     surface(p, gold, 8, 1, (u, v) => plate(u, 0.693 + 0.282 * v, 0.003));
   }
-  for (let i = 0; i < 3; i++) {
-    const z = 0.044 - 0.038 * i;
-    line(
-      p,
-      i === 1 ? light : gold,
-      [
-        [-0.039, 0.079, z, 0.009],
-        [-0.079, 0.031, z, 0.014],
-        [-0.083, -0.011, z, 0.014],
-        [-0.064, -0.048, z, 0.007],
-      ],
-      s,
-      5,
-    );
-  }
+  stud(p, red, -s * 0.099, 0.016, 0.058, 0.013, 0.018, 0.015);
   let count = 0;
   for (let i = hand; i < p.pieces.length; i++) count += p.pieces[i].attributes.position.count;
   return count;
@@ -809,13 +1024,13 @@ export function greave(p: Parts, s: number) {
     const shape = (u: number, v: number, d = 0): P3 => {
       const a = (u - 0.5) * (2.46 - 0.51 * v) + s * 0.047;
       const r = 0.142 + 0.018 * sin(v * PI) - i * 0.017 + d;
-      return [
-        r * sin(a),
-        -0.033 - i * 0.123 - 0.139 * v - 0.064 * v * cos(a),
-        0.019 + r * cos(a),
-      ];
+      return [r * sin(a), -0.033 - i * 0.123 - 0.139 * v - 0.064 * v * cos(a), 0.019 + r * cos(a)];
     };
-    surface(p, i === 1 ? wine : indigo, 10, 5, (u, v) => shape(u, v), true);
+    surface(p, i === 1 ? wine : i === 0 ? ivory : 0x37516c, 10, 5, (u, v) => shape(u, v), i === 1);
+    if (i === 0) {
+      surface(p, red, 10, 1, (u, v) => shape(u, 0.568 + 0.111 * v, 0.004));
+      surface(p, ink, 10, 1, (u, v) => shape(u, 0.106 + 0.071 * v, 0.004));
+    }
     surface(p, gold, 10, 1, (u, v) => shape(u, 0.86 + 0.135 * v, 0.004));
     surface(p, bronze, 3, 5, (u, v) => shape(0.46 + 0.08 * u, v, 0.004));
   }
@@ -830,33 +1045,47 @@ export function greave(p: Parts, s: number) {
     ],
     s,
   );
-  stud(p, light, 0, -0.048, 0.178, 0.035, 0.049, 0.023);
+  stud(p, light, 0, -0.048, 0.178, 0.043, 0.068, 0.027);
+  stud(p, red, 0, -0.048, 0.198, 0.026, 0.046, 0.017);
+  // A folded spur behind each knee carries the shoulder silhouette down.
+  for (let i = 0; i < 2; i++) {
+    line(
+      p,
+      i ? gold : ivory,
+      [
+        [0.102, -0.161, 0.013, 0.012],
+        [0.153, -0.093, -0.029 - 0.04 * i, 0.031],
+        [0.191, -0.036 - 0.044 * i, -0.11 - 0.058 * i, 0.022],
+        [0.211, 0.055 - 0.069 * i, -0.183 - 0.087 * i, 0],
+      ],
+      s,
+      5,
+    );
+  }
 }
 
 export function sabaton(p: Parts, s: number) {
+  // Sweep the lames down the instep. The final one curves around the
+  // rounded toe and closes against the sole even from underneath.
   for (let i = 0; i < 3; i++) {
     const rib = (u: number, v: number, d = 0): P3 => {
-      const a = (u - 0.5) * 2.85,
-        r = 0.116 - 0.017 * i + d;
+      const a = (u - 0.5) * PI,
+        t = (i + 1.12 * v) / 3.12,
+        width = 0.121 - 0.012 * t + d,
+        rise = 0.136 - 0.079 * t - 0.062 * t ** 11 + d;
       return [
-        r * sin(a),
-        -0.077 + r * cos(a) - 0.014 * i,
-        0.068 + i * 0.058 + v * 0.066 - 0.026 * sin(a) ** 2,
+        width * sin(a),
+        -0.084 + rise * cos(a),
+        0.034 + 0.231 * t * cos(a) + 0.052 * t * sin(a) ** 2,
       ];
     };
-    surface(p, i === 2 ? bronze : indigo, 10, 2, (u, v) => rib(u, v));
-    surface(p, gold, 10, 1, (u, v) => rib(u, 0.77 + v * 0.22, 0.002));
+    surface(p, i === 2 ? gold : i === 1 ? steel : indigo, 14, 5, (u, v) => rib(u, v));
+    surface(p, gold, 14, 1, (u, v) => rib(u, 0.82 + v * 0.18, 0.003));
+    surface(p, bronze, 14, 1, (u, v) => {
+      const [x, y, z] = rib(u, 1);
+      return [x * (1 - 0.17 * v), y - 0.01 * v, z - 0.018 * v];
+    });
+    for (const t of [0, 1]) surface(p, bronze, 1, 5, (u, v) => rib(t, v, -0.03 * u));
   }
-  line(
-    p,
-    gold,
-    [
-      [0, -0.047, 0.245, 0.016],
-      [0.052, -0.048, 0.19, 0.015],
-      [0.089, -0.049, 0.073, 0.019],
-      [0.088, 0.066, -0.026, 0.012],
-      [0.076, 0.125, -0.041, 0],
-    ],
-    s,
-  );
+  stud(p, gold, 0.115 * s, -0.052, 0.061, 0.013, 0.023, 0.023);
 }

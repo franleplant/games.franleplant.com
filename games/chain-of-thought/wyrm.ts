@@ -64,6 +64,7 @@ export class Aura {
           m instanceof T.MeshPhongMaterial
             ? `
           vec3 ink=diffuseColor.rgb;
+          float cavity=1.-smoothstep(.0005,.014,dot(ink,vec3(1.)));
           float cobalt=smoothstep(-.018,.14,ink.g-ink.r);
           float gilt=smoothstep(.16,.57,ink.r-ink.b);
           float edge=pow(max(0.,1.-abs(dot(normal,normalize(vViewPosition)))),2.7);
@@ -73,22 +74,24 @@ export class Aura {
           outgoingLight+=cold*storm*cobalt*(.05+.086*streak);
           outgoingLight+=strike*vec3(1.,.279,.04)*(.041+.23*edge);
           outgoingLight+=vec3(.98,.39,.07)*gilt*streak*.127;
+          outgoingLight*=1.-.96*cavity;
         `
             : `
           outgoingLight=mix(outgoingLight,vec3(1.,.89,.45),energy*.42*smoothstep(.3,.9,diffuseColor.g));
           if(diffuseColor.r > .96 && diffuseColor.g < .001){
             vec2 eye=vec2(abs(localPoint.x),localPoint.y);
             float s=sign(localPoint.x);
-            float mid=.057+.54*(eye.x-.14)*(eye.x-.14);
+            float u=(eye.x-.335)/.876;
+            float mid=.108+.407*u*u+.083*u;
             float lid=abs(eye.y-mid);
-            vec2 q=vec2(eye.x-.605-s*gaze*.059,eye.y-.17);
+            vec2 q=vec2(eye.x-.73-s*gaze*.079,eye.y-.231);
             float r=length(q);
-            float slit=length(q*vec2(2.11+energy, .79));
+            float slit=length(q*vec2(2.35+energy, .85));
             float fiber=.5+.5*cos(47.*atan(q.y,q.x)+sin(r*94.));
-            float iris=1.-smoothstep(.09,.15,r);
+            float iris=1.-smoothstep(.115,.16,r);
             float pupil=1.-smoothstep(.066,.081,slit);
-            float reflection=1.-smoothstep(.016,.026,length(q-vec2(.051*s,.053)));
-            vec3 base=mix(vec3(.001,.21,.43),vec3(.91,.26,.04),storm);
+            float reflection=1.-smoothstep(.017,.031,length(q-vec2(.042*s,.051)));
+            vec3 base=mix(vec3(.002,.135,.215),vec3(.91,.26,.04),storm);
             vec3 arc=mix(vec3(.054,.91,.81),vec3(1.,.83,.12),storm);
             vec3 glass=mix(base,arc,iris);
             glass+=vec3(.69,1.,1.)*(.059+.61*iris)*(.52+fiber*.48);

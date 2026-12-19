@@ -1,0 +1,20 @@
+{
+  "name": "fusefall-rooms",
+  "main": "worker.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "games.franleplant.com/fusefall/room/*", "zone_name": "franleplant.com" }
+  ],
+  "dev": {
+    "ip": "127.0.0.1",
+    "host": "127.0.0.1",
+    "port": 8797,
+    "local_protocol": "http",
+    "upstream_protocol": "http"
+  },
+  "vars": { "ARCADE_ORIGIN": "https://games.franleplant.com" },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Garden" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Garden"] }]
+}

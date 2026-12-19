@@ -80,6 +80,9 @@ test("course and replay links stay out of the sitemap and room codes stay out of
   const stormline = catalog.games.find((g) => g.slug === "stormline")!;
   assert.deepEqual(stormline.players, [1, 2]);
   assert.deepEqual(stormline.modes, ["solo-with-cpu", "online-coop"]);
+  const fusefall = catalog.games.find((game) => game.slug === "fusefall")!;
+  assert.deepEqual(fusefall.players, [1, 2, 3, 4]);
+  assert.deepEqual(fusefall.modes, ["solo-with-cpu", "online-arena"]);
   assert.doesNotMatch(sitemap(games), /<loc>[^<]*[?#]/);
   assert.doesNotMatch(llms(games) + JSON.stringify(catalog), /\?room=|\/room\/|\/count\//);
 });

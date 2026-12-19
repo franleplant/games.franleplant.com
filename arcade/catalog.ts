@@ -13,6 +13,7 @@ export type Game = {
   webgl?: boolean;
   onlineDuel?: boolean;
   onlineCoop?: boolean;
+  onlineArena?: boolean;
 };
 export function readGame(slug: string, data: unknown): Game {
   if (
@@ -51,6 +52,7 @@ export function readGame(slug: string, data: unknown): Game {
     webgl: flag("webgl"),
     onlineDuel: flag("onlineDuel"),
     onlineCoop: flag("onlineCoop"),
+    onlineArena: flag("onlineArena"),
   };
 }
 
@@ -140,6 +142,7 @@ function card(game: Game, featured: boolean) {
 }
 
 const stories = new Map([
+  ["fusefall", "Solo or 2–4 online"],
   ["ashen-vow", "Endless run"],
   ["stormline", "Solo or 2 online"],
   ["redline-meridian", "6 chapters · 18 missions"],

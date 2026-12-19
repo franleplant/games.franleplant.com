@@ -150,6 +150,7 @@ form h2 svg {
 .stories .cover:first-child:nth-last-child(odd) {
   grid-column: 1/-1;
 }
+#fusefall img,
 #stormline img {
   object-position: 70% 40%;
 }

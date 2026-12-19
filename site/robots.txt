@@ -2,5 +2,6 @@ User-agent: *
 Allow: /
 Disallow: /bump-bay/room/
 Disallow: /stormline/room/
+Disallow: /fusefall/room/
 Disallow: /count/
 Sitemap: https://games.franleplant.com/sitemap.xml

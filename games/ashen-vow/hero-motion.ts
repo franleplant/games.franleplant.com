@@ -275,6 +275,16 @@ export function spellPose(kind: number, age: number) {
 
 const contact = 0.036;
 const releaseHold = contact + snap;
+
+// Boss contacts round up to a simulation tick. Keep the two-frame
+// extension until the return lands, then rejoin the normal recovery.
+export function riposteTime(age: number, impact: number) {
+  const delay = min(0.085, max(0, impact + 1 / 60 - releaseHold));
+  if (age <= releaseHold || !delay) return age;
+  const end = releaseHold + delay;
+  if (age <= end) return releaseHold;
+  return age - delay * (1 - smooth((age - end) / (0.24 - end)));
+}
 // Expose the first part of each drawing, then traverse the breakdown.
 // Anchor the spacing to each interval so neither end can miss its key.
 export function stepped(fraction: number, drawings: number) {

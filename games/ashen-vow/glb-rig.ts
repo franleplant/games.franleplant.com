@@ -299,10 +299,10 @@ const fragmentShader = `
       float falloff = 1.-smoothstep(.015,.68,dist2);
       float facing = dot(n,ray)*inversesqrt(dot(ray,ray)+.0001);
       float wrap = smoothstep(-.54,.62,facing);
-      vec3 ember = vec3(.28,.044,.006)*(.18+.82*wrap);
-      vec3 hot = vec3(.62,.26,.042)*smoothstep(.31,.87,facing);
-      float receive = mix(.32,1.55,wrap);
-      return odachiHeat*falloff*(ember*mix(receive,1.,gold+steel)+hot*(.68+.49*gold+.18*steel));
+      // Keep the reflected flame narrow so the plate still has a black core.
+      vec3 ember = vec3(.22,.034,.004)*wrap*wrap;
+      vec3 hot = vec3(.76,.28,.038)*smoothstep(.59,.91,facing);
+      return odachiHeat*falloff*(ember+hot*(.73+.42*gold+.18*steel));
     }
   #endif
   #ifdef FLAME
@@ -314,13 +314,14 @@ const fragmentShader = `
       float wave = sin(p.x*37. + drift + .9*sin(p.x*21.-uTime*7.));
       float curl = sin(p.x*83. - uTime*22. + 1.85*wave + drift*.51);
       float crackle = sin(p.x*149.+drift*1.73+2.*curl);
-      float fuel = sqrt(paint.g);
-      float heat = fuel + (.17*wave + .105*curl)*(1.-.63*fuel);
-      vec3 tip = vec3(.62+.37*wave,.003,.012) +
-        vec3(.54,.095,0.)*smoothstep(.71,.96,crackle);
-      vec3 fire = mix(tip,vec3(1.35,.115,.002),smoothstep(.04,.21,heat));
-      fire = mix(fire,vec3(1.6,.64,.012),smoothstep(.29,.39,heat));
-      return mix(fire,vec3(1.8,1.26,.88),smoothstep(.54,.74,heat));
+      // The three painted swatches decode to roughly 0, .17 and 1 in
+      // linear green. Keep even the hottest ripple inside the LDR gamut.
+      float heat = sqrt(paint.g) + .115*wave + .075*curl;
+      vec3 tip = vec3(.43+.18*wave,.003,.017);
+      vec3 fire = mix(tip,vec3(.98,.065,.002),smoothstep(.015,.28,heat));
+      fire = mix(fire,vec3(1.,.31,.006),smoothstep(.31,.58,heat));
+      vec3 core = vec3(1.,.73+.085*crackle,.055+.024*wave);
+      return mix(fire,core,smoothstep(.62,.94,heat));
     }
   #endif
   uniform float flash, frost, bloodRim, fracture, split, dissolve;
@@ -436,12 +437,17 @@ const fragmentShader = `
 
       float body = max(0.,vRegion.y)*(1.-mane)*(1.-blade);
       #ifdef LINEN
-        // Include the trouser legs, where torso tailoring weight is zero.
-        float weave = cotton*(1.-blade)*(1.-smoothstep(.05,.17,base.g))
-          *smoothstep(.003,.018,base.b-base.r);
-        vec3 navy = vec3(.003,.005,.021)+base*vec3(.19,.22,.41);
-        vec3 indigo = vec3(.021,.028,.086)+base*vec3(.67,.75,.92);
-        ink = mix(ink,mix(navy,indigo,band(nl,.12)),weave);
+        // Both sleeves and pleats contain pale blue thread. Separate the
+        // dyes by joint, keeping the scarlet sash and ivory bindings intact.
+        float weave = cotton*(1.-blade)*step(.71,rough)
+          *smoothstep(.002,.012,base.b-base.r);
+        float pleat = band(vRegion.y,.5);
+        float plane = band(nl,.12);
+        vec3 haori = mix(vec3(.004,.006,.018),vec3(.015,.021,.052),plane)
+          + base*(.07+.16*plane);
+        vec3 hakama = mix(vec3(.033,.054,.115),vec3(.073,.118,.213),plane)
+          + base*vec3(.43,.46,.49);
+        ink = mix(ink,mix(haori,hakama,pleat),weave);
       #endif
 
       // Satin reflects along turning folds. The normals follow the posed
@@ -457,12 +463,27 @@ const fragmentShader = `
       // normals shade the mass but cannot split or displace the ribbon.
       float along = dot(halfDir,axis);
       float halo = vRegion.x-1.41 + .095*along + .36*vRegion.y*vRegion.y;
-      float sheen = stripe(halo,.091+.021*small)*mane;
-      float stepLight = stripe(halo+.019,.046+.009*small)*mane;
-      vec3 ash = base*(vec3(.09,.12,.28)+.14*fill+.26*mid+.18*lit);
-      ash += .018*up*cool;
-      vec3 pearl = mix(vec3(.21,.24,.47),vec3(1.1,1.04,.97),pale);
-      ash = mix(ash,pearl,sheen*.62+.38*stepLight);
+      #ifdef ODACHI
+        // Shade the locks as one mass. The shared root-to-tip coordinate
+        // bends the anisotropic reflection continuously across UV seams.
+        float flow = .57*nl + .43*vRegion.y + .09;
+        float feather = .13 + min(.12,.5*fwidth(flow));
+        vec3 lavender = vec3(.30,.31,.52);
+        vec3 mist = vec3(.57,.61,.76);
+        vec3 white = vec3(.92,.91,.97);
+        vec3 locks = mix(lavender,mist,smoothstep(-.2-feather,-.2+feather,flow));
+        locks = mix(locks,white,smoothstep(.33-feather,.33+feather,flow));
+        locks *= .83+.17*base;
+        float sheen = 1.-smoothstep(.012,.132+.025*small,abs(halo));
+        vec3 ash = mix(locks,vec3(1.,.985,.93),.94*sheen);
+      #else
+        float sheen = stripe(halo,.091+.021*small)*mane;
+        float stepLight = stripe(halo+.019,.046+.009*small)*mane;
+        vec3 ash = base*(vec3(.09,.12,.28)+.14*fill+.26*mid+.18*lit);
+        ash += .018*up*cool;
+        vec3 pearl = mix(vec3(.21,.24,.47),vec3(1.1,1.04,.97),pale);
+        ash = mix(ash,pearl,sheen*.62+.38*stepLight);
+      #endif
       ink = mix(ink,ash,hair);
       float ivory = smoothstep(.28,.70,base.g);
       float faceLight = band(nl,.075);
@@ -487,11 +508,12 @@ const fragmentShader = `
       float glint = band(nh,.994-.014*rough)*resolve;
       float shoulder = band(nh,.92-.08*rough);
       ink *= 1.-lacquer*.48*trough;
-      vec3 obsidian = vec3(.002,.003,.009)+base*(.084+.19*mid);
+      vec3 obsidian = vec3(.002,.003,.008)+base*(.07+.34*mid+.15*lit);
+      obsidian *= 1.-.67*trough;
       ink = mix(ink,obsidian,group*lacquer);
       vec3 gloss = mix(cool,vec3(1.,.9,.72),.23);
       float lip = stripe(slope-.125,.015+.009*small);
-      ink += lacquer*(gloss*(.31+.26*group)*reflection + group*.49*lip);
+      ink += lacquer*(gloss*(.31-.09*group)*reflection + group*.58*lip);
       // Reflect the paving after the lacquer trough so downward-facing
       // greaves retain its hue. Let the light fall off before the waist.
       ink += road*paving*(.009+.22*base+.017*cotton+.011*lacquer)*(1.-blade);
@@ -518,8 +540,9 @@ const fragmentShader = `
       // Trace only the sunward silhouette, including on mirrored actors.
       float edge = smoothstep(.12,.74,nl)*(1.-band(nv,.39));
       float hardRim = hard*(.38+.62*resolve)*(1.-.66*lacquer*group-.55*blade);
-      ink += edge*amber*(.24*hair+.68*hardRim+.08*mask*ivory+.44*silk);
-      ink += rim*(.16*cool*smoothstep(.21,.82,-nl)*(silk+hardRim+hair)
+      float hairRim = hair*(1.-.82*lord);
+      ink += edge*amber*(.24*hairRim+.68*hardRim+.08*mask*ivory+.44*silk);
+      ink += rim*(.16*cool*smoothstep(.21,.82,-nl)*(silk+hardRim+hairRim)
         + bloodRim*vec3(.85,.018,.036));
       ink += .054*skin*skinRim*up*(1.-mid);
       vec3 spill = lamp(lampA,lightA,n)+lamp(lampB,lightB,n);
@@ -529,12 +552,21 @@ const fragmentShader = `
       #ifdef ODACHI
         // Keep the fire on the articulated masses, off the mane and train.
         vec3 formNormal = vForm.xyz / max(.001,length(vForm.xyz));
-        vec3 plate = mix(n,formNormal,.64+.28*small);
-        ink += fireSpill(plate,gold,steel)*hard*(1.-.56*body);
+        vec3 plate = normalize(mix(n,formNormal,.56+.27*small));
+        // Catch light on the turning bevel independently of the broad
+        // sky panel. Gold gets a hot edge above its darker bronze return.
+        float bevelLight = (1.-band(nv,.22))*smoothstep(-.18,.54,nl)*resolve;
+        float catchLight = max(bevelLight,glint*(.14+.86*skyBand));
+        ink *= 1.-group*gold*(.42*trough+.19*(1.-mid));
+        ink += group*(lacquer*vec3(.53,.69,.96)*catchLight
+          + gold*vec3(1.,.79,.28)*max(.76*bevelLight,.65*lip));
+        ink += fireSpill(plate,gold,steel)*hard*(1.-.31*body);
         float visor = head*(1.-smoothstep(.012,.024,abs(-vRegion.x-.905)));
         ink *= 1.-visor*(1.-.8*gold)*(.79+.16*small);
       #endif
-      ink = mix(ink,vec3(.024,.037,.094),hair*rim*(.92-.18*sheen));
+      // The Lord already has a slate hull. Avoid a second hard shadow
+      // cutting across the pale ribbon on grazing strands.
+      ink = mix(ink,vec3(.024,.037,.094),hair*rim*(.92-.18*sheen)*(1.-lord));
       ink += totalEmissiveRadiance;
       #ifdef FLAME
         // The eyes share this emissive draw with the weapon and brow jewel.
@@ -650,22 +682,23 @@ function cel(
 // normalization. They follow the skin even when the arms cross the chest.
 function bodyWeight(joint: string, y: number, lord: boolean) {
   const { smoothstep } = MathUtils;
+  // The hero uses this channel for the hakama, including its waistband.
+  // Bind it to the legs so a low sleeve never picks up the trouser dye.
+  if (!lord) return Number(/^(hips|thigh|offThigh|knee|offKnee)$/.test(joint));
   switch (joint) {
     case "head":
-      return lord ? 1 - smoothstep(y, 0.84, 0.87) : 0;
+      return 1 - smoothstep(y, 0.84, 0.87);
     case "neck":
-      return lord ? 1 : 0;
+      return 1;
     case "torso":
-      return lord ? smoothstep(y, 0.766, 0.805) : 1;
+      return smoothstep(y, 0.766, 0.805);
     case "arm":
     case "offArm":
-      return lord
-        ? 1 - smoothstep(Math.abs(y - 0.696), 0.012, 0.055)
-        : smoothstep(y, 0.68, 0.77);
+      return 1 - smoothstep(Math.abs(y - 0.696), 0.012, 0.055);
     case "lumbar":
-      return lord ? 1 - smoothstep(y, 0.59, 0.622) : 0.72;
+      return 1 - smoothstep(y, 0.59, 0.622);
     case "hips":
-      return lord ? 1 - smoothstep(Math.abs(y - 0.526), 0.012, 0.042) : 0;
+      return 1 - smoothstep(Math.abs(y - 0.526), 0.012, 0.042);
     default:
       return 0;
   }

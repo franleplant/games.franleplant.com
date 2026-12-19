@@ -31,6 +31,7 @@ import {
   heroStance,
   lordStance,
   lordCutAge,
+  recoilDuration,
   monsterStance,
   wolfGait,
   wolfStride,
@@ -257,6 +258,7 @@ export function modelStage(
   const pack: { model: Model; motion: MonsterFrame }[] = [];
   let marks: Mark[] = [];
   const risingCuts = new WeakMap<Mark, boolean>();
+  const contactPoints = new WeakMap<Mark, Point>();
   let roadRatio = 0;
   let drawing = false,
     frame = 0,
@@ -715,38 +717,56 @@ export function modelStage(
         : undefined;
     // The returning cut launches before its damage mark arrives. Match
     // the swing by launch time, including the sub-frame trail samples.
-    if (
-      slash &&
-      !dash &&
-      !f.block &&
-      !f.spell &&
-      !f.y &&
-      marks.some(
+    if (slash && !dash && !f.block && !f.spell && !f.y) {
+      const hit = marks.findLast(
         (mark) =>
           mark.kind === fx.riposte &&
           mark.flight !== undefined &&
           abs(time - f.cut - mark.flight) < 1e-5,
-      )
-    )
-      f = { ...f, riposte: true };
+      );
+      if (hit) {
+        f = { ...f, riposte: true };
+        const lord = models
+          .get(102)
+          ?.find((actor) => actor.id === hit.id && actor.seen === frame);
+        if (lord && f.combo !== 3 && f.attackY >= -0.93) {
+          // Use the projected breastplate, including duel scale. Freeze
+          // the intercept when struck so the blade never chases recoil.
+          let target = contactPoints.get(hit);
+          if (!target || time <= hit.start) {
+            const belt = socket(lord.rig.torso);
+            const collar = socket(lord.rig.neck ?? lord.rig.head);
+            target = {
+              x: mix(belt.x, collar.x, 0.52),
+              y: mix(belt.y, collar.y, 0.52),
+            };
+            contactPoints.set(hit, target);
+          }
+          // Distant returns travel as a projectile.
+          if (target.x < 1.58 * size)
+            f.riposteTarget = { ...target, impact: hit.start - hit.flight! };
+        }
+      }
+    }
+    const duel =
+      dash && !reduced
+        ? models.get(102)?.find((actor) => actor.seen === frame)
+        : undefined;
     const p = heroStance(
-      { ...f, blockAge, stopAge, hitMove },
+      { ...f, blockAge, stopAge, hitMove, lowPass: !!duel },
       reduced ? 0 : time,
       menu,
       cutPitch,
     );
-    if (dash && !reduced) {
+    if (duel) {
       // Clear the full armoured silhouette, including the scaled duel
       // close-up. The inverted mask hangs below the hips at mid-vault.
-      const lord = models.get(102)?.find((actor) => actor.seen === frame);
-      if (lord) {
-        const height = lord.rig.height * lord.rig.root.scale.y;
-        f = {
-          ...f,
-          x: f.x + duelDashOffset(f.dash, f.x, roadRatio),
-          y: f.y - (height - 1.07) * dashPhase(f.dash).vault,
-        };
-      }
+      const height = duel.rig.height * duel.rig.root.scale.y;
+      f = {
+        ...f,
+        x: f.x + duelDashOffset(f.dash, f.x, roadRatio),
+        y: f.y - (height - 1.07) * dashPhase(f.dash).vault,
+      };
     }
     const cutting =
       slash &&
@@ -986,7 +1006,7 @@ export function modelStage(
     // Wounds are scheduled ahead of their visual contact. Match by
     // timestamp so a later hit can never change the current reaction.
     const mark =
-      wound < 0.29
+      wound < recoilDuration
         ? marks.findLast(
             (a) =>
               a.id === e.id &&
@@ -1018,7 +1038,8 @@ export function modelStage(
     const odachi = cutAge !== undefined;
     // The sprite's rush and wave arcs include a hop. The armoured rig
     // crosses on its soles and retains the simulation's actual leap.
-    const y = odachi && !e.retreat && !e.leap ? 0 : p.y;
+    const grounded = odachi || (e.kind === 6 && bossId === 2 && e.retreat);
+    const y = grounded && !e.leap ? 0 : p.y;
     const hit =
       (e.tell && e.tell - motion.fraction < 7) || motion.incoming < 0.15;
     const keeperStep = e.kind === 6 && (bossId === 0 || bossId === 2);
@@ -1040,7 +1061,16 @@ export function modelStage(
     damp(
       m,
       q,
-      locked || odachi || slam || wound < 0.29 ? 0 : hit ? 88 : 27,
+      locked ||
+        odachi ||
+        slam ||
+        wound < 0.29 ||
+        mark?.breaksSeal ||
+        mark?.kind === fx.riposte
+        ? 0
+        : hit
+          ? 88
+          : 27,
       plant,
     );
     const depth = p.depth ?? groundLane(e);

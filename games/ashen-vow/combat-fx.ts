@@ -218,28 +218,78 @@ type Stroke =
   | "slam";
 type Socket = { x: number; y: number };
 
-// One exposure per weapon, independent of how many targets it crosses.
-// The origin is the live cutting tip. Local -X trails the swing and +Y
-// curls back toward the wrist. Leave gaps between the secondary strokes.
-export function releaseSmear(c: Gfx) {
-  const arc = new Path2D("M-1 .62 Q-.67 -.08 0 0 Q-.53 .09 -1 .62Z");
-  const edge = new Path2D("M-.79 .32 Q-.48 -.072 0 0 Q-.42 .028 -.79 .32Z");
-  const split = new Path2D(
-    "M-1.05 .58 Q-.78 .12 -.45 .052 Q-.81 .19 -1.05 .58 M-.78 .42 Q-.51 .19 -.32 .146 Q-.53 .22 -.78 .42",
-  );
+// Signed depth mirrors the rising return and the keepers' leftward cuts.
+const sweepDepth: Record<Stroke, number> = {
+  kesa: -1.08,
+  rising: 1.08,
+  spin: -1.34,
+  dash: -0.58,
+  counter: -1.08,
+  odachi: 0.92,
+  slam: 1.34,
+};
+
+// Local X runs from grip to point. Keep one continuous cutting edge,
+// carving the weapon-specific silhouette out of the trailing side.
+function crescentBrush(c: Gfx) {
+  const sweep = "M.035 .018 C.65 1.07 1.67 .95 1 0";
+  const arc = new Path2D(sweep + " C.86 .37 .43 .64 .035 .018Z");
   const tongues = new Path2D(
-    "M-.96 .56 L-1.1 .58 Q-.89 .4 -.78 .16 L-.81 .34 Q-.7 .11 -.48 .057 L-.67 .061 Q-.45 -.036 -.22 .008 L-.34 -.046 L-.06 0 L-.48 .16 L-.72 .34Z",
+    sweep +
+      " Q.88 .24 .64 .21 L.78 .29 Q.56 .35 .32 .2 L.45 .32 Q.2 .29 .035 .018Z",
   );
   const club = new Path2D(
-    "M-1 .66 Q-.7 -.09 -.09 -.035 L0 0 L-.21 .105 Q-.53 .14 -.83 .54 L-.64 .26Z",
+    sweep + " L.75 .22 L.79 .12 L.54 .31 L.58 .22 L.35 .31Z",
   );
-  const splinters = new Path2D(
-    "M-.87 .3 L-.54 .033 L-.71 .19Z M-.56 .22 L-.18 .104 L-.32 .127Z M-.55 .04 L-.25 -.067 L-.42 -.03Z",
+  const flare = new Path2D(sweep + " C1.24 .67 .55 .89 .035 .018Z");
+  const edge = new Path2D(sweep + " C1.49 .89 .63 1.04 .035 .018Z");
+  // The detached cuts leave open sky between the bristles.
+  const split = new Path2D(
+    "M.17 .36 Q.35 .67 .75 .82 Q.36 .74 .17 .36Z M.69 .9 Q1.02 .9 1.2 .75 Q1.06 .94 .69 .9Z",
   );
+  const katana = { body: arc, dye: "#0876c7", hot: "#24eaff" };
+  const riposte = { body: arc, dye: "#ed093d", hot: "#ffbe09" };
+  const strokes = {
+    kesa: katana,
+    rising: katana,
+    spin: katana,
+    counter: riposte,
+    dash: riposte,
+    odachi: { body: tongues, dye: "#ff4807", hot: "#ffac08" },
+    slam: { body: club, dye: "#850626", hot: "#ed1934" },
+  };
   function fill(path: Path2D, color: string) {
     c.fillStyle = color;
     c.fill(path);
   }
+  return (kind: Stroke, span: number, depth: number) => {
+    const { body, dye, hot } = strokes[kind];
+    c.save();
+    c.scale(span, depth);
+    c.translate(-1, 0);
+    // Give the rim a pixel floor even on a foreshortened blade.
+    const view = c.getTransform();
+    const pixels = max(
+      1,
+      min(Math.hypot(view.a, view.b), Math.hypot(view.c, view.d)),
+    );
+    c.lineJoin = "round";
+    c.strokeStyle = "#170d25";
+    c.lineWidth = max(0.021, 1.7 / pixels);
+    c.stroke(split);
+    fill(split, dye);
+    c.lineWidth = max(0.044, 3.2 / pixels);
+    c.stroke(body);
+    fill(body, dye);
+    fill(flare, hot);
+    fill(edge, "#fffff4");
+    c.restore();
+  };
+}
+
+// One exposure per weapon, independent of how many targets it crosses.
+export function releaseSmear(c: Gfx) {
+  const paint = crescentBrush(c);
   let last = -Infinity;
   let frames = 0;
   return (
@@ -257,47 +307,19 @@ export function releaseSmear(c: Gfx) {
     }
     if (++frames > 3) return;
     const u = age / debrisDelay;
-    const fire = kind === "odachi";
-    const slam = kind === "slam";
-    const dash = kind === "dash";
-    const counter = kind === "counter";
-    const reverse = fire || slam || kind === "rising";
     const dx = tip.x - hand.x,
       dy = tip.y - hand.y;
-    const radius = min(1.16, max(0.54, Math.hypot(dx, dy)));
-    const sweep = fire ? 0.94 : slam || kind === "spin" ? 1.45 : 1.17;
-    const span = dash ? 1.58 : counter ? 1.08 : radius * sweep;
+    const span = Math.hypot(dx, dy);
+    if (span < 0.06) return;
+    const depth =
+      min(1.32, span) *
+      sweepDepth[kind] *
+      (0.88 + 0.24 * ease(u * 3) - 0.35 * u * u);
     c.save();
     c.translate(tip.x, tip.y);
-    // A flat thrust needs the tail above the reaching arm. Give the
-    // standing return a shorter diagonal so it clears the paving.
-    const tangent = Math.atan2(dy, dx) + PI * 0.5;
-    c.rotate(dash ? 0.22 : counter ? -0.41 : slam ? tangent - 0.22 : tangent);
-    c.scale(
-      span * (0.8 + 0.2 * ease(u * 2)) * (reverse ? -1 : 1),
-      span * (dash ? 0.58 : counter ? 0.56 : slam ? 1.17 : 1) * (1 - 0.26 * u),
-    );
-    c.globalAlpha *= 1 - 0.62 * u * u;
-    if (slam) {
-      fill(club, "#410e23");
-      fill(arc, "#99162a");
-      fill(splinters, "#510b23");
-      fill(edge, "#fff1cf");
-    } else {
-      fill(split, fire ? "#ff4b0b" : "#cb1439");
-      if (fire) fill(tongues, "#d61b22");
-      fill(arc, fire ? "#ff6e09" : "#d51b42");
-      c.scale(0.87, 0.76);
-      fill(
-        arc,
-        fire
-          ? "#ffba15"
-          : dash || counter || kind === "spin"
-            ? "#ffc52a"
-            : "#24ddff",
-      );
-      fill(edge, fire ? "#fff395" : "#fffff5");
-    }
+    c.rotate(Math.atan2(dy, dx));
+    c.globalAlpha *= 1 - 0.38 * u * u;
+    paint(kind, span, depth);
     c.restore();
   };
 }
@@ -842,18 +864,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.restore();
   }
 
-  // Both arcs cross the contact origin. The nested profiles taper to
-  // common cusps and stay below the target's head and damage label.
-  function counterEdge(width: number) {
-    const path = new Path2D();
-    path.moveTo(-0.65, 0.14);
-    path.quadraticCurveTo(0, -0.14 - width, 0.65, 0.14);
-    path.quadraticCurveTo(0, -0.14, -0.65, 0.14);
-    return path;
-  }
-  const counterInk = counterEdge(0.106);
-  const counterGold = counterEdge(0.081);
-  const counterWhite = counterEdge(0.035);
+  const counterCut = crescentBrush(c);
   function riposte(age: number, x: number, y: number, accent: boolean) {
     const f = age / 0.165;
     if (f >= 1) return;
@@ -863,15 +874,13 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.globalAlpha *= (1 - f * f) * (reduced ? 0.62 : 1);
     if (age < debrisDelay) {
       const u = age / debrisDelay;
-      c.save();
-      c.scale(reduced ? 0.65 : 0.76 + 0.24 * ease(u), 1 - 0.54 * u);
-      c.fillStyle = "#361326";
-      c.fill(counterInk);
-      c.fillStyle = gold;
-      c.fill(counterGold);
-      c.fillStyle = "#ffffe9";
-      c.fill(counterWhite);
-      c.restore();
+      // Pin the cusp to the wound, including on delayed travelling hits.
+      const reach = min(0.89 + 0.21 * ease(u), max(0.43, x - 0.48));
+      counterCut(
+        "counter",
+        reduced ? 0.65 * reach : reach,
+        reduced ? -0.22 : -0.48 + 0.15 * u,
+      );
     }
     const sparks = aftermath(age, 0.165);
     if (!reduced && sparks >= 0) {
@@ -908,7 +917,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
   // A fine white core with a gold keyline. Only the tapered points reach
   // beyond the wound, leaving the gesture readable through the flash.
   function contactStar(x: number, y: number) {
-    star(x, y, 0.21, "#49172b", -0.21);
+    star(x, y, 0.23, "#250e25", -0.21);
     star(x, y, 0.19, gold, -0.21);
     star(x, y, 0.112, gold, 0.63);
     star(x, y, 0.151, "#fffef1", -0.21);
@@ -979,7 +988,15 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       glow(0, 0, (kick ? 0.205 : 0.14) * (0.59 + flash * 0.41), color);
       c.restore();
       const size = (kick ? 0.64 : 0.36) * (0.58 + 0.53 * ease(contact * 8));
-      if (blade || armor) {
+      const strike =
+        (blade && m.target !== 0) ||
+        (k === fx.hit && m.damage !== 0 && (sweep || slam));
+      if (!reduced && age < debrisDelay && !m.breaksSeal && strike) {
+        // The kanabo strikes the paving. Match the fracture's pinned socket.
+        if (slam && m.slam)
+          contactStar(m.slam.x - x, max(-0.06, min(0.04, m.slam.y)) - y);
+        else contactStar(0, 0);
+      } else if (blade || armor) {
         star(0, 0, size * 0.24 * flash, "#fffad9", axis);
         c.save();
         c.rotate(axis);

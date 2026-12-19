@@ -165,21 +165,68 @@ function stoneChips(c: Gfx) {
   };
 }
 
+// The center stays clear. Draw the wide glow and narrow leading edge
+// behind the actors, including when a drain lands at point-blank range.
+export function bloodShock(
+  c: Gfx,
+  x: number,
+  y: number,
+  radius: number,
+  strength: number,
+) {
+  if (strength <= 0 || radius <= 0) return;
+  c.save();
+  c.globalAlpha *= strength;
+  c.beginPath();
+  c.arc(x, y, radius, 0, tau);
+  c.lineWidth = 0.067;
+  c.strokeStyle = "#f309393b";
+  c.stroke();
+  c.lineWidth = 0.024;
+  c.strokeStyle = "#ff203dee";
+  c.stroke();
+  c.lineWidth = 0.008;
+  c.strokeStyle = "#fff2c4";
+  c.stroke();
+  c.restore();
+}
+
 // Broad strokes and the largest shards are composited before the skinned
 // actors. Only the much finer strike and spark cores cross a silhouette.
 export function rearImpact(c: Gfx) {
   const stones = stoneChips(c);
-  const sweepInk = new Path2D(
-    "M-1 .24 C-.64 -.23 .15 -.39 1 .03 Q.61 -.09 .32 -.06 L.48 -.1 Q-.34 -.19 -1 .24Z",
-  );
+  // Nested profiles share the same two cusps and inside curve. Vary
+  // only the outer control points to keep a continuous cutting edge.
+  function ribbon(width: number) {
+    const path = new Path2D();
+    path.moveTo(-1, 0.66);
+    path.bezierCurveTo(-0.52, -0.12 - width, 0.47, -0.14 - width, 1, 0.28);
+    path.bezierCurveTo(0.47, -0.14, -0.52, -0.12, -1, 0.66);
+    path.closePath();
+    return path;
+  }
+  const silhouette = ribbon(0.34);
+  const smear = ribbon(0.29);
+  const goldEdge = ribbon(0.16);
+  const hotEdge = ribbon(0.072);
   const splitTip = new Path2D(
-    "M-.96 .27 Q-.59 -.02 -.18 -.045 Q-.51 -.045 -.96 .27 M.12 -.22 Q.46 -.24 .91 -.04 Q.58 -.22 .12 -.22",
+    "M-1.08 .65 Q-.63 -.1 -.19 -.24 Q-.71 -.025 -1.08 .65 M.19 -.27 Q.64 -.21 .94 .16 Q.62 -.16 .19 -.27",
   );
-  return (m: Mark, age: number, x: number, y: number) => {
+  return (
+    m: Mark,
+    age: number,
+    x: number,
+    y: number,
+    tip?: { x: number; y: number },
+  ) => {
     const { weight, slam, sweep } = impactWeight(m);
     const f = age / (0.24 + 0.18 * weight);
     if (f < 0 || f >= 1) return;
     const cut = bladeStrike(m.kind) && !!m.target;
+    if (cut && m.cause === fx.fury && m.damage && age < 0.23) {
+      const wave = age / 0.23;
+      bloodShock(c, x, y, 0.16 + 0.42 * ease(wave), 0.86 * (1 - wave * wave));
+    }
     if (slam || sweep || (cut && grounded(m.before) && weight > 0)) {
       const scale = 0.38 + 0.76 * weight;
       c.save();
@@ -199,22 +246,31 @@ export function rearImpact(c: Gfx) {
     const u = age / (sweep ? 0.185 : 0.128);
     if ((!cut && !sweep) || u >= 1 || m.order > 0) return;
     const length =
-      (sweep ? 1.04 : 0.39 + 0.27 * weight) * (0.54 + 0.46 * ease(u * 2));
+      (sweep ? 1.08 : 0.78 + 0.28 * weight) * (0.81 + 0.19 * ease(u * 2));
     c.save();
     // The odachi passes below the guard and drops during follow-through.
-    c.translate(x, sweep ? y + 0.08 + 0.17 * ease(u * 2) : y);
+    // Pull the belly of the hero's stroke towards the live blade, then
+    // release it at the wound before the recovery can drag it backwards.
+    if (tip && cut && m.kind !== fx.dash) {
+      const follow = 0.48 * (1 - ease(u));
+      x += max(-0.38, min(0.38, tip.x - x)) * follow;
+      y += max(-0.38, min(0.38, tip.y - y)) * follow;
+    }
+    c.translate(sweep ? x : x - 0.1, sweep ? y + 0.08 + 0.17 * ease(u * 2) : y);
     c.rotate(strikeAngle(m.kind, sweep) - (sweep ? PI : 0));
-    c.scale(sweep ? -length : length, (0.38 + 0.33 * weight) * (1 - u));
-    c.globalAlpha *= 0.9 * (1 - u * u);
-    c.fillStyle = "#290e28";
-    c.fill(sweepInk);
-    c.scale(0.98, 0.78);
-    c.fillStyle = sweep || m.cause === fx.fury ? "#ff3740" : "#ffad30";
-    c.fill(sweepInk);
+    if (!sweep && m.kind === fx.cut) c.rotate(0.22);
+    c.scale(sweep ? -length : length, (0.51 + 0.34 * weight) * (1 - 0.52 * u));
+    c.globalAlpha *= 1 - u * u;
+    const crimson = sweep || m.cause === fx.fury;
+    c.fillStyle = crimson ? "#430b27" : "#40152a";
+    c.fill(silhouette);
+    c.fillStyle = crimson ? "#ff1038" : "#ff6715";
+    c.fill(smear);
     c.fill(splitTip);
-    c.scale(0.94, 0.55);
-    c.fillStyle = "#fff5d2";
-    c.fill(sweepInk);
+    c.fillStyle = crimson ? "#ff7334" : "#ffcb32";
+    c.fill(goldEdge);
+    c.fillStyle = "#ffffed";
+    c.fill(hotEdge);
     c.restore();
   };
 }
@@ -377,7 +433,10 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     };
     ribbon(size * 0.48, color + "a8");
     ribbon(size * 0.13, "#fff9dc");
-    glow(px, py, size, color);
+    c.save();
+    c.globalAlpha *= 0.42;
+    glow(px, py, size * 0.8, color);
+    c.restore();
     star(px, py, size * 0.39, "#fffbe1", -0.43);
     return { x: px, y: py };
   }
@@ -760,7 +819,10 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     if (f < 0.44) {
       const flash = 1 - f / 0.44;
       c.globalAlpha *= flash * (reduced ? 0.44 : 0.88);
+      c.save();
+      if (m.cause === fx.fury) c.globalAlpha *= 0.32;
       glow(0, 0, (kick ? 0.205 : 0.14) * (0.59 + flash * 0.41), color);
+      c.restore();
       const size = (kick ? 0.64 : 0.36) * (0.58 + 0.53 * ease(f * 8));
       if (blade || armor) {
         star(0, 0, size * 0.24 * flash, "#fffad9", axis);

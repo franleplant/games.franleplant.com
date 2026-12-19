@@ -742,6 +742,9 @@ export function modelStage(
       p,
       f.stagger < 0.135 ||
         f.block ||
+        f.spell === fx.tide ||
+        f.spell === fx.bolt ||
+        (dash && f.dash <= 0.28) ||
         (slash && !dash && !f.spell && f.cut <= 0.19)
         ? 0
         : dash || f.spell
@@ -951,7 +954,7 @@ export function modelStage(
     damp(
       m,
       q,
-      locked || odachi || slam ? 0 : hit ? 88 : wound < 0.12 ? 63 : 27,
+      locked || odachi || slam || wound < 0.12 ? 0 : hit ? 88 : 27,
       plant,
     );
     const depth = p.depth ?? groundLane(e);

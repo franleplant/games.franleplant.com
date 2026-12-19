@@ -225,6 +225,17 @@ export function spellDuration(kind: number) {
   return 0;
 }
 
+// The palm stops for two display frames. Compress only the recovery so
+// projectile launch and the return to guard stay on the simulation clock.
+export function castTime(age: number, hit: number, duration: number) {
+  if (age <= hit) return age;
+  return mix(
+    hit,
+    duration,
+    clamp((age - hit - snap) / (duration - hit - snap)),
+  );
+}
+
 export function spellPose(kind: number, age: number) {
   if (age < 0 || age >= spellDuration(kind)) return -1;
   if (kind === fx.fury) return age < 0.174 ? 4 : age < 0.354 ? 3 : 5;
@@ -298,12 +309,11 @@ export function dashClipPhase(t: number) {
     const brake = smooth((t - landing + 0.047) / 0.047);
     return 0.29 + (0.17 * (t - launch)) / traverse + 0.12 * brake;
   }
-  // Set the point while the back leg is still long. Break the knee
-  // before the return hop so the rebound starts from compression.
-  if (t < landing + snap) return mix(0.58, 0.6, (t - landing) / snap);
+  // Check the steel while the heel skids, then fold into the rebound.
+  if (t < landing + snap) return 0.58;
   if (t < returnStart)
     return mix(
-      0.6,
+      0.58,
       0.68,
       (t - landing - snap) / (returnStart - landing - snap),
     );

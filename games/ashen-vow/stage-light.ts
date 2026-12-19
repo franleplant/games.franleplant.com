@@ -1,5 +1,6 @@
 import { Vector3, type ShaderMaterial } from "three";
 import {
+  bloodShock,
   clamp,
   ease,
   impactWeight,
@@ -7,8 +8,10 @@ import {
   rearImpact,
   type Mark,
 } from "./combat-fx.ts";
-import { spellFlight, type OverlayFrame } from "./overlays.ts";
+import { moonRadius, spellFlight, type OverlayFrame } from "./overlays.ts";
 import { posedRig } from "./glb-rig.ts";
+import { combatAtmosphere } from "./stage.ts";
+import type { Rig } from "./model-kit.ts";
 import { groundLane } from "./foes.ts";
 import { soleHeight } from "./rig-motion.ts";
 import { waveFront } from "./hero-motion.ts";
@@ -142,6 +145,56 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const glints = new Map<number, HTMLCanvasElement>();
   const lamps: Lamp[] = [];
   const impact = rearImpact(c);
+  const atmosphere = combatAtmosphere(c);
+  const contacts: ShaderMaterial[] = [];
+  // The moon is already baked into the back layer at this point. Refract
+  // nearby scenery through its dark center, feathering to zero before the
+  // painted rim. Keep this small and entirely on canvas (no pixel reads).
+  const lens = document.createElement("canvas");
+  lens.width = lens.height = 24;
+  const glass = lens.getContext("2d")!;
+  const mask = glass.createRadialGradient(12, 12, 0, 12, 12, 12);
+  mask.addColorStop(0, "#fff9");
+  mask.addColorStop(0.67, "#fff7");
+  mask.addColorStop(1, "#fff0");
+  function bloodMoon(f: OverlayFrame) {
+    const age = (150 - f.s.fury + f.fraction) / fps;
+    const pulse = reduced || age >= 0.37 ? 0 : sin((PI * age) / 0.37);
+    const radius = moonRadius(age, reduced ? 0 : f.t) * (0.86 + 0.12 * pulse);
+    if (radius <= 0.01) return;
+    const x = f.hero.x - 0.36,
+      y = f.hero.y - 1.24;
+    const view = c.getTransform();
+    const r = radius * view.a;
+    glass.clearRect(0, 0, lens.width, lens.height);
+    glass.drawImage(
+      c.canvas,
+      view.e + x * view.a + 1.48 * r,
+      view.f + y * view.d - r,
+      2 * r,
+      2 * r,
+      0,
+      0,
+      lens.width,
+      lens.height,
+    );
+    glass.globalCompositeOperation = "destination-in";
+    glass.fillStyle = mask;
+    glass.fillRect(0, 0, lens.width, lens.height);
+    glass.globalCompositeOperation = "source-over";
+    c.save();
+    c.globalAlpha *= clamp((f.s.fury - f.fraction) / 6);
+    c.drawImage(lens, x - radius, y - radius, 2 * radius, 2 * radius);
+    if (pulse > 0)
+      bloodShock(
+        c,
+        x,
+        y,
+        radius * (1.04 + 0.86 * ease(age / 0.37)),
+        pulse * 0.83,
+      );
+    c.restore();
+  }
   let frame: OverlayFrame | undefined;
   function add(
     x: number,
@@ -162,6 +215,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   function gather(f: OverlayFrame | undefined, tip: Point | undefined) {
     frame = f;
     lamps.length = 0;
+    contacts.length = 0;
     area = f ? (f.s.stage - 1) % lanterns.length : 0;
     time = f?.t ?? 0;
     eclipse = 0;
@@ -170,6 +224,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       if (tip) add(tip.x, tip.y, fire, 0.63, 1.13);
       return;
     }
+    atmosphere(f, area);
     const { s, t, hero, ratio } = f;
     const left = s.fury || s.frost || s.storm;
     const duration = s.fury ? 150 : s.frost ? 90 : 120;
@@ -177,7 +232,8 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       ease((duration - left + f.fraction) / 6) * clamp((left - f.fraction) / 8);
     accent = s.fury ? blood : s.frost ? ice : star;
     if (s.fury) {
-      add(hero.x - 0.36, hero.y - 1.24, blood, 0.56 * eclipse, 1.39);
+      bloodMoon(f);
+      add(hero.x - 0.36, hero.y - 1.24, blood, 0.36 * eclipse, 1.39);
     } else if (s.frost || s.storm) {
       add(hero.x, hero.y - 0.02, accent, 0.92 * eclipse, 1.27);
     }
@@ -305,7 +361,13 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     previous.set(shader, time);
     const blend = frame && dt >= 0 && dt < 0.2 ? 1 - Math.exp(-dt * 36) : 1;
     if (reduced && u.uTime) u.uTime.value = 0;
-    plant(shader, x);
+    const rig = posedRig(shader);
+    if (rig && rig.root.userData.enemy !== 3) {
+      contacts.push(shader);
+      if (rig.root.userData.keeper === 2) {
+        odachiLight(rig, u.clock.value, 1 - u.dissolve.value);
+      }
+    }
     const { direction, fill, key, stones } = sunlight[area];
     u.keyDir.value.copy(direction);
     u.sky.value.copy(fill);
@@ -347,8 +409,38 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       power.lerp(tint, tint.lengthSq() > power.lengthSq() ? 1 : blend);
     }
   }
-  // The rig already projects heel, toe and limb shadows. Add a soft core
-  // between the feet, weakening and widening it with distance to the road.
+  // WebGL resolves to LDR before compositing. Carry the heat outside the
+  // emissive mesh with a tapered screen blend behind the skinned blade.
+  const bloom = document.createElement("canvas");
+  bloom.width = bloom.height = 96;
+  const fireBrush = bloom.getContext("2d")!;
+  const heat = fireBrush.createRadialGradient(48, 48, 0, 48, 48, 48);
+  heat.addColorStop(0, "#ffbe4bfa");
+  heat.addColorStop(0.34, "#ff601cb5");
+  heat.addColorStop(0.69, "#ff201440");
+  heat.addColorStop(1, "#ff1b0900");
+  fireBrush.fillStyle = heat;
+  fireBrush.fillRect(0, 0, 96, 96);
+  const hilt = new Vector3();
+  function odachiLight(rig: Rig, clock: number, fade: number) {
+    rig.weapon.getWorldPosition(hilt);
+    rig.tip.getWorldPosition(point);
+    const dx = point.x - hilt.x;
+    const dy = (point.z - hilt.z) * pitch - (point.y - hilt.y) * rise;
+    const length = Math.hypot(dx, dy);
+    const r = rig.root.scale.y * 0.16;
+    if (length < 0.001) return;
+    c.save();
+    c.translate(hilt.x, hilt.z * pitch - hilt.y * rise);
+    c.rotate(Math.atan2(dy, dx));
+    c.globalCompositeOperation = "screen";
+    c.globalAlpha *= fade * (0.68 + 0.08 * sin(clock * 17));
+    c.drawImage(bloom, length * 0.02, -r, length * 1.06, r * 2);
+    c.restore();
+  }
+
+  // Soft pool beneath the body. A separate, denser brush puts the weight
+  // back on the sole after the road has received its light reflections.
   const contact = document.createElement("canvas");
   contact.width = 128;
   contact.height = 32;
@@ -360,17 +452,30 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   shade.addColorStop(1, "#1a103400");
   brush.fillStyle = shade;
   brush.fillRect(0, 0, 2, 2);
+  const soleBrush = document.createElement("canvas");
+  soleBrush.width = 96;
+  soleBrush.height = 32;
+  const soleInk = soleBrush.getContext("2d")!;
+  soleInk.scale(48, 16);
+  const core = soleInk.createRadialGradient(1, 1, 0, 1, 1, 1);
+  core.addColorStop(0, "#080419");
+  core.addColorStop(0.48, "#0c061af2");
+  core.addColorStop(0.76, "#13091d92");
+  core.addColorStop(1, "#1a103400");
+  soleInk.fillStyle = core;
+  soleInk.fillRect(0, 0, 2, 2);
   // Match modelStage's 14-degree projection. Sample each half of the sole
   // after pose sync, so a lifted heel releases its shadow before the toe.
   const pitch = sin((14 * PI) / 180),
     rise = cos((14 * PI) / 180);
   const point = new Vector3();
-  function plant(shader: ShaderMaterial, x: number) {
-    const rig = posedRig(shader);
-    if (!rig || rig.root.userData.enemy === 3) return;
+  const heel = new Vector3();
+  function plant(shader: ShaderMaterial) {
+    const rig = posedRig(shader)!;
     const { root, foot, offFoot } = rig;
     const enemy = root.userData.enemy || root.userData.keeper !== undefined;
-    const actor = enemy && frame?.actors.find(({ p }) => p.x === x);
+    const actor =
+      enemy && frame?.actors.find(({ p }) => p.x === root.position.x);
     if (frame && enemy && !actor) return;
     const floor = actor ? (actor.p.depth ?? groundLane(actor.e)) : 0;
     const size = root.scale.y;
@@ -384,23 +489,35 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       ? [foot, offFoot, rig.hand, rig.offHand]
       : [foot, offFoot];
     const sole = soleHeight(rig);
-    c.save();
+    function pressure(y: number) {
+      const height = lift + (y - root.position.y) * rise;
+      const f = clamp(1 - height / (size * 0.052));
+      return f * f * (3 - 2 * f);
+    }
     for (const ankle of soles) {
       ankle.updateWorldMatrix(true, false);
-      for (const offset of [-0.014, wolf ? 0.083 : 0.057]) {
-        point.set(offset, -sole, 0).applyMatrix4(ankle.matrixWorld);
-        const height = lift + (point.y - root.position.y) * rise;
-        const pressure = clamp(1 - height / (size * 0.064));
-        if (!pressure) continue;
-        const y = floor + (point.z - root.position.z) * pitch;
-        const w = size * 0.068,
-          h = size * 0.024;
-        c.globalAlpha =
-          0.76 * pressure * pressure * (1 - shader.uniforms.dissolve.value);
-        c.drawImage(contact, point.x - w, y - h, w * 2, h * 2);
-      }
+      heel.set(-0.037, -sole, 0).applyMatrix4(ankle.matrixWorld);
+      point.set(wolf ? 0.123 : 0.091, -sole, 0).applyMatrix4(ankle.matrixWorld);
+      const rear = pressure(heel.y),
+        front = pressure(point.y);
+      const load = max(rear, front);
+      if (!load) continue;
+      const dx = point.x - heel.x,
+        dy = (point.z - heel.z) * pitch;
+      const center = front / (rear + front);
+      const w =
+        size * 0.045 + (0.5 * Math.hypot(dx, dy) * min(front, rear)) / load;
+      const h = size * (0.021 + 0.01 * (1 - load));
+      c.save();
+      c.translate(
+        heel.x + dx * center,
+        floor + (heel.z - root.position.z) * pitch + dy * center,
+      );
+      c.rotate(Math.atan2(dy, dx));
+      c.globalAlpha = 0.96 * load * (1 - shader.uniforms.dissolve.value);
+      c.drawImage(soleBrush, -w, -h, w * 2, h * 2);
+      c.restore();
     }
-    c.restore();
   }
   function anchor(
     x: number,
@@ -451,7 +568,13 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           const age = t - m.start;
           if (age < 0 || age > 0.42 || !m.target) continue;
           const incoming = m.kind === fx.hit || m.kind === fx.evade;
-          impact(m, age, incoming ? 0 : m.x * ratio, incoming ? -0.53 : m.y);
+          impact(
+            m,
+            age,
+            incoming ? 0 : m.x * ratio,
+            incoming ? -0.53 : m.y,
+            frame.sockets?.tip,
+          );
         }
     }
     c.globalCompositeOperation = "screen";
@@ -492,6 +615,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       c.drawImage(image, x - w, -h * 0.92, w * 2, h * 2);
     }
     c.restore();
+    for (const shader of contacts) plant(shader);
   }
   return {
     gather,

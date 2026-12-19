@@ -84,7 +84,7 @@ function formationCue(s: Combat, lead: Enemy): Cue {
     if (dodges) return { message: "Dodging" };
     best = counter(s, lead, 0, "Dash now", "Dodge");
   } else if (lead.move === move.wall) {
-    best = counter(s, lead, 1, "Break with Tide", "Break");
+    best = counter(s, lead, 1, "Tide to break", "Break");
   } else if (lead.move === move.crossfire) {
     best = counter(s, lead, 2, "Bolt now", "Scatter", 24);
   } else if (lead.move === move.ritual) {
@@ -143,19 +143,18 @@ function bossWindup(s: Combat, boss: Enemy): Cue {
     move.eclipse,
   ].some((m) => m === boss.move);
   let best: Cue | undefined;
-  if (boss.chain === 2)
-    best = counter(s, boss, 1, "Tide stops both", "Parry ×2");
+  if (boss.chain === 2) best = counter(s, boss, 1, "Tide for both", "Parry ×2");
   if (boss.chain === 4 && !dodges) {
     if (blocks) return { message: "Reflecting both" };
-    best = counter(s, boss, 3, "Bloom stops both", "Reflect ×2");
+    best = counter(s, boss, 3, "Bloom for both", "Reflect ×2");
   }
   if (boss.chain === 1) {
     if (dodges) return { message: "Dodging both" };
-    best = counter(s, boss, 0, "Dash now", "Dodge ×2");
+    best = counter(s, boss, 0, "Dash for both", "Dodge ×2");
   }
   if (best) return best;
   if (canCast(s, 5) && (boss.chain || !(blocks || dodges))) {
-    return { message: "Use Winter Seal", slot: 5, action: "Freeze" };
+    return { message: "Winter Seal", slot: 5, action: "Freeze" };
   }
   if (blocks || dodges)
     return {

@@ -79,6 +79,7 @@ export type Mark = Effect & {
   scroll: number;
   pose?: Pose;
   attack?: number;
+  slam?: { x: number; y: number };
   before?: Pose;
   held?: Enemy;
   flight?: number;
@@ -155,6 +156,250 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       const len = i % 2 ? r * 0.15 : i % 4 ? r * 0.64 : r;
       c.lineTo(cos((i * PI) / 4) * len, sin((i * PI) / 4) * len);
     }
+    c.closePath();
+    c.fill();
+    c.restore();
+  }
+
+  // Split bristles leave a sliver of the background between the two tips.
+  const strokeBody = new Path2D(
+    "M-1 .32 Q-.39 -.72 .28 -.4 L.16 -.23 Q.57 -.39 1 -.92 Q.82 -.3 .39 .09 L.69 -.06 Q.1 .76 -.59 .32 L-.28 .51 Z",
+  );
+  const bristles = new Path2D(
+    "M-.96 .63 Q-.43 .22 .05 .55 Q-.25 .54 -.96 .63 M-.21 -.57 Q.51 -.83 .81 -1.12 Q.53 -.68 -.21 -.57",
+  );
+  function brush(
+    x: number,
+    y: number,
+    angle: number,
+    length: number,
+    width: number,
+    color: string,
+  ) {
+    if (length <= 0 || width <= 0) return;
+    c.save();
+    c.translate(x, y);
+    c.rotate(angle);
+    c.scale(length, width);
+    c.fillStyle = "#170f26";
+    c.fill(strokeBody);
+    c.fillStyle = color;
+    c.fill(bristles);
+    c.scale(0.96, 0.65);
+    c.fill(strokeBody);
+    c.scale(0.88, 0.35);
+    c.fillStyle = "#fff9de";
+    c.fill(strokeBody);
+    c.restore();
+  }
+  // A pair of quadratic edges share both endpoints. Width is measured
+  // perpendicular to the path, even when the cut runs nearly vertically.
+  function filament(
+    x: number,
+    y: number,
+    tx: number,
+    ty: number,
+    bend: number,
+    width: number,
+    color: string,
+  ) {
+    const dx = tx - x,
+      dy = ty - y,
+      length = Math.hypot(dx, dy);
+    if (length < 0.004 || width <= 0) return;
+    const nx = -dy / length,
+      ny = dx / length;
+    const cx = (x + tx) * 0.5 + nx * bend,
+      cy = (y + ty) * 0.5 + ny * bend;
+    const w = min(length * 0.18, width);
+    c.beginPath();
+    c.moveTo(x, y);
+    c.quadraticCurveTo(cx + nx * w, cy + ny * w, tx, ty);
+    c.quadraticCurveTo(cx - nx * w, cy - ny * w, x, y);
+    c.fillStyle = color;
+    c.fill();
+  }
+
+  // Return light travels on a bowed path, with a shorter afterimage as it
+  // settles. Sample the same parabola for both ends and its midpoint.
+  function returnLight(
+    x: number,
+    y: number,
+    tx: number,
+    ty: number,
+    f: number,
+    height: number,
+    color: string,
+    size: number,
+  ) {
+    const tail = max(0, f - 0.24);
+    const px = mix(x, tx, f),
+      py = mix(y, ty, f) - 4 * height * f * (1 - f);
+    const sx = mix(x, tx, tail),
+      sy = mix(y, ty, tail) - 4 * height * tail * (1 - tail);
+    const bend = 2 * height * (f - tail) ** 2;
+    const ribbon = (w: number, ink: string) => {
+      c.beginPath();
+      c.moveTo(sx, sy);
+      c.quadraticCurveTo((sx + px) / 2, (sy + py) / 2 - bend - w, px, py);
+      c.quadraticCurveTo((sx + px) / 2, (sy + py) / 2 - bend + w, sx, sy);
+      c.fillStyle = ink;
+      c.fill();
+    };
+    ribbon(size * 0.48, color + "a8");
+    ribbon(size * 0.13, "#fff9dc");
+    glow(px, py, size, color);
+    star(px, py, size * 0.39, "#fffbe1", -0.43);
+    return { x: px, y: py };
+  }
+
+  const chip = new Path2D("M-1 -.36L-.28 -1L.82 -.58L1 .24L.21 .86L-.78 .55Z");
+  const chipFace = new Path2D("M-1 -.36L-.28 -1L.82 -.58L.32 .12Z");
+  const dust = new Path2D(
+    "M0 0Q.39 -.06 .6 -.49Q.65 -.63 .75 -.49C.86 -1.05 1.29 -.76 .97 -.37Q1.22 -.13 1.46 -.23Q1.14 .15 0 0",
+  );
+  // The broken fault stays in the paving. Only the pressure front expands.
+  const fault = new Path2D();
+  for (let i = 0; i < 7; i++) {
+    const a = i * 0.91 + 0.12 * sin(i * 11);
+    const r = 0.38 + 0.12 * cos(i * 8);
+    fault.moveTo(0.06 * cos(a), 0.012 * sin(a));
+    fault.lineTo(0.54 * r * cos(a + 0.31), 0.12 * r * sin(a + 0.31));
+    for (let j = 0; j < 6; j++) {
+      const angle = a + 0.118 * j;
+      const reach = r * (1 + 0.12 * sin(j * 16 + i));
+      fault.lineTo(reach * cos(angle), 0.21 * reach * sin(angle));
+    }
+    fault.lineTo(1.48 * r * cos(a + 0.47), 0.31 * r * sin(a + 0.47));
+  }
+  function roadBreak(
+    x: number,
+    y: number,
+    f: number,
+    kind: typeof fx.hit | typeof fx.parry | typeof fx.dash,
+  ) {
+    if (reduced || f < 0 || f >= 1) return;
+    const slam = kind === fx.hit;
+    const parry = kind === fx.parry;
+    const size = slam ? 1 : parry ? 0.58 : 0.49;
+    const hue = parry ? aqua : orange;
+    const front = ease(f * 1.42);
+    c.save();
+    c.translate(x, y);
+    c.scale(size, size);
+    c.globalAlpha *= clamp((1 - f) * 2.1);
+    line(fault, "#271722e3", 0.032);
+    line(fault, "#ffca83", 0.01);
+    c.save();
+    c.scale(1, 0.18);
+    const radius = 0.26 + 0.85 * front;
+    crescent(0, 0, 1.53, radius, 0.2 * (1 - f), "#ffeac2dc");
+    crescent(0, 0, -1.79, radius, 0.13 * (1 - f), hue);
+    c.restore();
+    // Roll two banks out from the club, or sweep one forward in the
+    // direction of the counter. Keep the rising dust below knee level.
+    for (let i = 0; i < (slam ? 6 : 3); i++) {
+      const side = slam && i % 2 ? -1 : 1;
+      c.save();
+      c.globalAlpha *= 0.69 * (1 - f);
+      c.translate(
+        side * (0.09 + front * (0.24 + 0.17 * sin(i * 4))),
+        0.024 * cos(i * 3),
+      );
+      c.scale(
+        side * (0.19 + 0.52 * front),
+        (0.09 + 0.25 * front) * (1 + 0.37 * cos(i * 7)),
+      );
+      c.fillStyle = i % 3 ? "#eec59f" : "#a37355";
+      c.fill(dust);
+      c.restore();
+    }
+    // Each piece tumbles on a short ballistic arc, independent of FPS.
+    for (let i = 0; i < (slam ? 14 : 6); i++) {
+      const u = f / (0.76 + 0.23 * cos(i * 5.17));
+      if (u >= 1) continue;
+      const side = slam ? (i % 2 ? -1 : 1) : i % 4 ? 1 : -1;
+      const dx = side * (0.076 + u * (0.78 + 0.43 * sin(i * 13.8)));
+      const dy =
+        0.046 * sin(i * 9) - u * (1 - u) * (1.25 + 0.89 * cos(i * 8.74));
+      const r = (0.029 + 0.014 * sin(i * 8)) * clamp(6 * (1 - u));
+      c.save();
+      c.translate(dx, dy);
+      c.rotate(i + side * u * 7);
+      c.scale(r, r * (0.71 + 0.22 * cos(i)));
+      c.fillStyle = i % 3 ? "#554449" : "#887269";
+      c.fill(chip);
+      line(chip, "#2d202a", 0.24);
+      c.fillStyle = i % 2 ? "#ffdda6" : "#ceaea0";
+      c.fill(chipFace);
+      c.restore();
+    }
+    if (slam && f < 0.62) {
+      const flash = 1 - f / 0.62;
+      star(0, 0, 0.44 * flash, "#fff0bc", -0.061);
+      for (let i = 0; i < 11; i++) {
+        const angle = -0.14 - 0.28 * i;
+        const distance = (0.24 + front) * (0.66 + 0.35 * sin(i * 11));
+        const dx = cos(angle) * distance,
+          dy = sin(angle) * distance * 0.68;
+        const tail = 1 - 0.76 * flash;
+        filament(dx * tail, dy * tail, dx, dy, 0.015, 0.036 * flash, hue);
+        filament(dx * tail, dy * tail, dx, dy, 0, 0.015 * flash, "#fff2b5");
+      }
+    }
+    c.restore();
+  }
+  function footDust(x: number, y: number, f: number, heavy: boolean) {
+    if (heavy) return roadBreak(x, y, f, fx.hit);
+    if (reduced || f < 0 || f >= 1) return;
+    c.save();
+    c.translate(x, y);
+    c.globalAlpha *= 0.62 * (1 - f) ** 2;
+    for (let i = 0; i < 7; i++) {
+      const travel = ease(f) * (0.18 + 0.31 * (0.5 + 0.5 * cos(37 * i)));
+      const dx = -travel,
+        dy = -sin(f * PI) * (0.034 + 0.046 * (1 + sin(i * 14)));
+      ellipse(
+        dx,
+        dy,
+        0.048 + 0.082 * f,
+        0.017 + 0.034 * f,
+        i % 2 ? "#dfb988" : "#a67a59",
+        0.19,
+      );
+      if (i % 3)
+        filament(
+          dx,
+          dy,
+          dx - 0.147 * (1 - f),
+          dy - 0.072 * (1 - f),
+          -0.018,
+          0.017,
+          i % 2 ? "#fff4bf" : gold,
+        );
+    }
+    c.restore();
+  }
+
+  // Taper both ends of an open pressure wave. Reuse the profile for water,
+  // moonlight and shock fronts without changing the warning clock's arc.
+  function crescent(
+    x: number,
+    y: number,
+    angle: number,
+    r: number,
+    width: number,
+    color: string,
+  ) {
+    c.save();
+    c.translate(x, y);
+    c.rotate(angle);
+    c.fillStyle = color;
+    c.beginPath();
+    c.arc(0, 0, r, -PI * 0.5, PI * 0.5);
+    const inner = r - width;
+    c.bezierCurveTo(inner * 0.552, r, inner, r * 0.552, inner, 0);
+    c.bezierCurveTo(inner, -r * 0.552, inner * 0.552, -r, 0, -r);
     c.closePath();
     c.fill();
     c.restore();
@@ -321,14 +566,13 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         const debris = 1 + shatter * 0.92;
         draw(cinders[4], 0.09, 0.47, debris);
       }
-      if (f < 0.214) {
+      if (!skeletal && f < 0.214 && m.kind !== fx.cut && m.kind !== fx.finish) {
         const sweep = ease(f * 5);
         c.rotate(
           m.kind === fx.bolt ? -1.34 : m.kind === fx.tide ? 0.63 : -0.82,
         );
         c.globalAlpha = clamp(1 - f * 4.76);
-        ellipse(0, 0, sweep * 1.35, 0.091, color);
-        ellipse(0, 0, sweep * 1.14, 0.035, "white");
+        brush(0, 0, 0, sweep * 1.13, 0.078, color);
       }
       c.restore();
     }
@@ -339,33 +583,54 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     // distinct from incoming spells and gathers the visual noise quickly.
     c.save();
     c.globalAlpha = pulse * clamp((1 - f) * 14);
-    for (let i = 4; i >= 0; i--) {
-      const a = clamp(travel - i * 0.026),
-        progress = a * a;
-      const sx = mix(x, -0.08, progress),
-        sy =
-          mix(y, -0.56, progress) -
-          sin(a * PI) * (0.44 + 0.06 * (m.id % 5)) -
-          0.12 * (1 - progress);
-      if (!i) {
-        glow(sx, sy, boss ? 0.32 : 0.18, color);
-        draw(boss ? cinders[5] : soul, sx, sy + 0.048, boss ? 0.51 : 0.242);
-        star(sx, sy, boss ? 0.125 : 0.05, "#ffffe0", a * tau);
-      } else ellipse(sx, sy, 0.045 - i * 0.008, 0.045 - i * 0.008, color);
-    }
+    const mote = returnLight(
+      x,
+      y - 0.12,
+      -0.08,
+      -0.56,
+      travel * travel,
+      0.41 + 0.055 * (m.id % 5),
+      color,
+      boss ? 0.21 : 0.11,
+    );
+    if (boss || !skeletal)
+      draw(
+        boss ? cinders[5] : soul,
+        mote.x,
+        mote.y + 0.048,
+        boss ? 0.31 : 0.14,
+      );
     c.restore();
   }
 
   function burst(m: Mark, t: number, x: number, y: number) {
     const f = (t - m.start) / (m.target < 0 ? 0.49 : 0.31);
-    if (f >= 1) return;
+    if (f < 0 || f >= 1) return;
     const k = m.kind;
+    const counter = k === fx.parry || k === fx.dash;
+    // Airborne targets shed sparks at the wound, never stone in midair.
+    if (
+      counter &&
+      m.before &&
+      m.before.sprite !== 2 &&
+      m.before.sprite !== 4 &&
+      m.before.y > -0.2
+    )
+      roadBreak(x, m.before.y, (t - m.start) / 0.27, k);
     const heavy =
       m.damage < 0 || m.target === -6 || k === fx.riposte || k === fx.reflect;
     const color =
       k === fx.hit && !m.damage ? jade : colors[m.cause ?? k] || gold;
     const rout = k === fx.rout;
-    const count = reduced ? 0 : m.target === -6 ? 15 : heavy || rout ? 11 : 6;
+    const blade =
+      k === fx.cut || k === fx.finish || k === fx.dash || k === fx.riposte;
+    const count = reduced
+      ? 0
+      : m.target === -6
+        ? 12
+        : heavy || rout || counter
+          ? 8
+          : 5;
     c.save();
     c.translate(x, y);
     const kick = heavy || rout;
@@ -374,49 +639,97 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         ? -2.63
         : k === fx.bolt
           ? -1.39
-          : k === fx.tide || k === fx.parry
-            ? -0.91
-            : -0.34 + 0.38 * sin(m.id * 19.7);
+          : k === fx.dash
+            ? -0.13
+            : k === fx.tide || k === fx.parry
+              ? -0.91
+              : -0.34 + 0.38 * sin(m.id * 19.7);
     if (f < 0.44) {
       const flash = 1 - f / 0.44;
       c.globalAlpha = flash;
-      glow(0, 0, (kick ? 0.51 : 0.28) * (0.59 + flash * 0.41), color);
-      star(0, 0, (kick ? 0.47 : 0.23) * flash, "#fffcec", axis);
-      if (kick && !reduced) {
-        c.save();
-        c.rotate(axis);
-        const stretch = (rout ? 0.89 : 0.67) * (0.6 + ease(f * 8));
-        c.globalCompositeOperation = "lighter";
-        ellipse(0.14, 0, stretch, 0.063 * flash, color);
-        ellipse(0.14, 0, stretch * 0.82, 0.017 * flash, "#fffbd6");
-        c.restore();
+      glow(0, 0, (kick ? 0.33 : 0.19) * (0.59 + flash * 0.41), color);
+      const size = (kick ? 0.64 : 0.36) * (0.58 + 0.53 * ease(f * 8));
+      if (
+        blade ||
+        (k === fx.hit && (m.attack === move.slam || m.attack === move.wall))
+      ) {
+        star(0, 0, size * 0.41 * flash, "#fffad9", axis);
+        filament(
+          -0.14,
+          0.063,
+          size * 0.66,
+          -0.084,
+          0.043,
+          0.028 * flash,
+          "#fff7d2",
+        );
+      } else brush(0, 0, axis, size * 0.74, 0.073 * flash, color);
+      if (!reduced && !blade && k !== fx.hit) {
+        const r = size * (0.28 + 0.59 * ease(f * 3));
+        crescent(0, 0, axis, r, 0.052 * flash, "#22112a");
+        crescent(0, 0, axis, r + 0.012, 0.033 * flash, color);
+        if (kick)
+          brush(-0.037, 0.032, axis + 1.24, size * 0.42, 0.057 * flash, color);
       }
     }
     // Thin directional splinters streak away from the blade. Only the
     // largest sparks keep a hot spoke at their core as the trail cools.
     const front = ease(f);
+    const water = k === fx.tide;
+    const electric = k === fx.bolt;
     c.globalAlpha = 1 - f * f;
     for (let i = 0; i < count; i++) {
-      const bias = sin(i * 18.43 + m.id * 2.54);
-      const angle = axis + bias * (i % 3 ? 0.84 : 2.96);
+      const bias = sin(i * (counter ? 2.4 : 18.43) + m.id * 2.54);
+      const angle =
+        axis + bias * (counter ? 0.41 : electric ? 1.46 : i % 3 ? 0.67 : 2.72);
       const distance =
-        (0.77 + 0.3 * cos(i * 6.61 + m.id)) * (kick ? 1 : 0.59) * front;
+        (0.77 + 0.3 * cos(i * 6.61 + m.id)) *
+        (kick || counter ? 1 : 0.59) *
+        front;
       const dx = cos(angle),
         dy = sin(angle);
       const px = distance * dx,
         py = distance * dy - 0.39 * f + 0.72 * f * f;
       const trail =
-        (1 - f) * (0.54 + 0.43 * sin(i * 11 + m.id)) * (kick ? 0.31 : 0.155);
+        (1 - f) *
+        (0.54 + 0.43 * sin(i * 11 + m.id)) *
+        (kick || counter ? 0.31 : 0.155);
       const width = (i % 3 ? 0.015 : 0.025) * (1 - f);
-      c.fillStyle = i % 3 ? color : "#ffefc7";
+      if (water || (k === fx.parry && i % 2)) {
+        c.fillStyle = i % 2 ? "#dcffff" : "#1dbddd";
+        c.beginPath();
+        c.moveTo(px + dx * 0.049, py + dy * 0.049);
+        c.quadraticCurveTo(
+          px + dy * width * 2.6,
+          py - dx * width * 2.6,
+          px - dx * trail,
+          py - dy * trail,
+        );
+        c.quadraticCurveTo(
+          px - dy * width * 2.6,
+          py + dx * width * 2.6,
+          px + dx * 0.049,
+          py + dy * 0.049,
+        );
+        c.fill();
+        continue;
+      }
+      c.fillStyle = i % 4 === 0 ? "#28122b" : i % 3 ? color : "#ffefc7";
       c.beginPath();
       c.moveTo(px + dx * 0.025, py + dy * 0.025);
       c.lineTo(px + dy * width, py - dx * width);
+      if (electric)
+        c.lineTo(
+          px - dx * trail * 0.44 + dy * width * 3,
+          py - dy * trail * 0.44 - dx * width * 3,
+        );
       c.lineTo(px - dx * trail, py - dy * trail);
       c.lineTo(px - dy * width, py + dx * width);
       c.fill();
-      if (i % 3 === 1 && f < 0.59)
-        ellipse(px, py, width * 1.91, width * 0.59, "#fff9cd", angle);
+      if (counter && f < 0.6)
+        filament(px - dx * trail, py - dy * trail, px, py, 0, width, "#fff2c4");
+      else if (i % 3 === 1 && f < 0.59)
+        brush(px, py, angle, trail * 0.61, width * 0.62, "#ffea9b");
     }
     c.restore();
   }
@@ -519,7 +832,20 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     ellipse(0, 0, 1, 0.995, feint ? "#380b76ad" : "#70041294");
     ring(0, 0, 0.98, "#210920bc", 0.115);
     ring(0, 0, 0.99, hue, 0.077);
-    ring(0, 0, 0.79, hue + "9f", 0.034);
+    ring(0, 0, 0.84, "#ffebae", 0.046, -PI * 0.5, tau * f);
+    for (let i = 0; i < 11; i++) {
+      const a = (i * tau) / 11,
+        b = a + 0.29 + 0.21 * sin(i * 35);
+      filament(
+        1.02 * cos(a),
+        1.02 * sin(a),
+        1.1 * cos(b),
+        1.1 * sin(b),
+        -0.05,
+        0.03,
+        hue,
+      );
+    }
     for (const side of [-1, 1]) {
       c.save();
       c.scale(side, 1);
@@ -707,24 +1033,23 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const y = mix(-0.5, p.y - p.size * 0.55, a) - height * sin(PI * a);
     c.translate(x, y);
     if (barrage) c.scale(0.71, 0.71);
-    for (let i = 9; i > 0; i--) {
-      const r = 0.18 - i * 0.017;
-      ellipse(
-        i * 0.075,
-        0.038 * sin(i * 0.42 + 13 * t),
-        r,
-        r * 0.72,
-        i > 2 ? color + "9c" : color,
-      );
-    }
-    glow(0, 0, 0.42, color);
-    ring(0, 0, 0.17, "#401834", 0.034);
-    ring(0, 0, 0.14, "#fffcdc", 0.025);
-    star(0, 0, 0.19, "white", t * 4);
+    // The forward cusp is the hit point. Keep the trailing ink behind it.
+    const flick = reduced ? 0 : 0.062 * sin(13 * t);
+    brush(0.34, flick, 0.08, 0.42, 0.143, color);
+    brush(0.44, -flick - 0.073, -0.19, 0.29, 0.048, color);
+    glow(0, 0, 0.29, color);
+    crescent(0, 0, PI, 0.192, 0.073, "#26132e");
+    crescent(0, 0, PI, 0.174, 0.042, "#fff8dc");
+    brush(0.015, 0.011, -0.49, 0.13, 0.115, color);
     c.restore();
   }
   return {
     draw,
+    brush,
+    filament,
+    returnLight,
+    footDust,
+    crescent,
     line,
     ring,
     ellipse,

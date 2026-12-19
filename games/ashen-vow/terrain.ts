@@ -1,3 +1,4 @@
+import { sunSide } from "./stage-light.ts";
 import stone from "./causeway.webp";
 import reeds from "./reeds.webp";
 import relics from "./shrine.webp";
@@ -70,56 +71,122 @@ function halo(tint: string) {
   return c.canvas;
 }
 
-// The light, distant fog and vignette contain only broad gradients. Bake
+// The light shafts and distant fog contain only broad gradients. Bake
 // them together at low resolution once per area or camera change.
 function air(index: number, menu: boolean) {
   const [beam, , mist] = atmospheres[index];
   const c = surface(512, 384);
-  const g = c.createLinearGradient(0, 0, 0, 384);
-  g.addColorStop(0, menu ? "#62231400" : "#03091dc2");
-  g.addColorStop(0.48, menu || index >= 6 ? "#24142800" : "#110e2b39");
-  g.addColorStop(0.77, menu ? "#13213a0d" : "#0a0b2669");
-  g.addColorStop(1, menu ? "#0b132c5e" : "#03091cca");
-  c.fillStyle = g;
+  // A cool upper sky, then banks of sunlit mist between the mountain
+  // ridges. Leave the foreground stones outside this pass.
+  const sky = c.createLinearGradient(0, 0, 0, 384);
+  sky.addColorStop(0, menu ? "#27213c0c" : "#19234262");
+  sky.addColorStop(0.4, "#222b4800");
+  sky.addColorStop(0.61, mist + "0b");
+  sky.addColorStop(0.83, mist + (menu ? "1d" : "36"));
+  sky.addColorStop(1, mist + "12");
+  c.fillStyle = sky;
   c.fillRect(0, 0, 512, 384);
-  c.save();
-  c.translate(256, 210);
-  c.scale(256, 214);
-  const edge = c.createRadialGradient(0, 0, 0.48, 0, 0, 1.36);
-  edge.addColorStop(0, "#04091b00");
-  edge.addColorStop(1, menu ? "#070c2354" : "#080b1ad8");
-  c.fillStyle = edge;
-  c.fillRect(-1, -1, 2, 2);
-  c.restore();
-  // Splayed shafts, with the same direction as the light on the peaks.
-  c.save();
-  if (index === 0 || index === 2 || index === 4) {
-    c.translate(512, 0);
-    c.scale(-1, 1);
-  }
-  c.transform(1, 0, -0.48, 1, 0, 0);
-  for (const [x, width, a] of [
-    [354, 50, 0.11],
-    [414, 25, 0.14],
-    [490, 38, 0.075],
-    [449, 9, 0.08],
+  for (const [x, y, rx, ry, opacity] of [
+    [174, 247, 212, 42, 0.13],
+    [379, 283, 241, 56, 0.14],
+    [219, 352, 321, 86, 0.17],
   ]) {
-    const light = c.createLinearGradient(x - width, 0, x + width, 0);
-    light.addColorStop(0, beam + "00");
-    light.addColorStop(0.6, beam);
-    light.addColorStop(1, beam + "00");
-    c.fillStyle = light;
-    c.globalAlpha = index >= 6 ? 0.23 * a : a;
-    c.fillRect(x - width, 0, width * 2, 384);
+    c.save();
+    c.translate(x, y);
+    c.scale(rx, ry);
+    const haze = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+    haze.addColorStop(0, beam);
+    haze.addColorStop(0.48, beam + "91");
+    haze.addColorStop(1, mist + "00");
+    c.globalAlpha = opacity * (menu ? 0.68 : 1);
+    c.fillStyle = haze;
+    c.fillRect(-1, -1, 2, 2);
+    c.restore();
   }
-  c.restore();
-  const haze = c.createLinearGradient(0, 249, 0, 384);
-  haze.addColorStop(0, mist + "00");
-  haze.addColorStop(0.8, mist + "5a");
-  haze.addColorStop(1, mist + "00");
-  c.fillStyle = haze;
-  c.fillRect(0, 249, 512, 135);
+  // A soft mask confines the shaft fan to the gap in the high clouds.
+  const shafts = surface(512, 384);
+  shafts.save();
+  if (sunSide(index) < 0) {
+    shafts.translate(512, 0);
+    shafts.scale(-1, 1);
+  }
+  shafts.transform(1, 0, -0.55, 1, 0, 0);
+  for (const [x, width, opacity] of [
+    [361, 34, 0.12],
+    [396, 12, 0.16],
+    [426, 19, 0.09],
+    [456, 6, 0.11],
+  ]) {
+    const light = shafts.createLinearGradient(x - width, 0, x + width, 0);
+    light.addColorStop(0, beam + "00");
+    light.addColorStop(0.74, beam);
+    light.addColorStop(1, beam + "00");
+    shafts.globalAlpha = opacity * (index >= 6 ? 0.58 : 1);
+    shafts.fillStyle = light;
+    shafts.fillRect(x - width, 0, width * 2, 384);
+  }
+  shafts.restore();
+  const falloff = shafts.createLinearGradient(0, 0, 0, 384);
+  falloff.addColorStop(0, "#fff0");
+  falloff.addColorStop(0.23, "#fff2");
+  falloff.addColorStop(0.6, "#ffff");
+  falloff.addColorStop(0.96, "#fff0");
+  shafts.globalCompositeOperation = "destination-in";
+  shafts.fillStyle = falloff;
+  shafts.fillRect(0, 0, 512, 384);
+  c.drawImage(shafts.canvas, 0, 0);
   return c.canvas;
+}
+
+// A low-contrast patch of valley air behind the combatants, drawn before
+// shadows and spells. The feathered edge leaves the open landscape intact.
+export function battleMist(c: Context) {
+  // A broad, cooler pocket of mist subdues the bright canopy at mane
+  // height. Keep its lower edge above the boots and contact shadows.
+  const canopy = surface(192, 128);
+  canopy.scale(1.5, 1);
+  const bank = canopy.createRadialGradient(64, 64, 0, 64, 64, 64);
+  bank.addColorStop(0, "#36415887");
+  bank.addColorStop(0.36, "#47576b72");
+  bank.addColorStop(0.72, "#68778526");
+  bank.addColorStop(1, "#77869600");
+  canopy.fillStyle = bank;
+  canopy.fillRect(0, 0, 128, 128);
+  const brushes = atmospheres.map(([, , haze], i) => {
+    const g = surface(128, 128);
+    const ramp = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    ramp.addColorStop(0, i === 0 ? "#efcfaa56" : haze + "58");
+    ramp.addColorStop(0.51, i === 0 ? "#dfc1b333" : haze + "30");
+    ramp.addColorStop(1, haze + "00");
+    g.fillStyle = ramp;
+    g.fillRect(0, 0, 128, 128);
+    return g.canvas;
+  });
+  return (area: number, x: number, y: number, size: number) => {
+    // The keeper rigs stand 1.28–1.52 hero heights. Feather in by size
+    // so a large foreground fighter never crosses a hard opacity cutoff.
+    if (size > 1.2) {
+      c.save();
+      c.globalAlpha *= Math.min(1, (size - 1.2) / 0.16);
+      c.drawImage(
+        canopy.canvas,
+        x - size * 1.13,
+        y - size * 1.66,
+        size * 2.19,
+        size * 1.6,
+      );
+      c.restore();
+    }
+    const w = size * 0.87,
+      h = size * 0.81;
+    c.drawImage(
+      brushes[area % brushes.length],
+      x - w,
+      y - h - size * 0.6,
+      2 * w,
+      2 * h,
+    );
+  };
 }
 
 export async function terrain() {
@@ -229,7 +296,14 @@ export async function terrain() {
     }
     for (let j = 0; j < 3; j++) {
       const x = (0.1 + j * 0.36 + 0.06 * sin(time * 0.27 + j * 6.1)) * width;
-      glow(fog, x, -0.48 - 0.12 * sin(time * 0.5 + j), width * 0.4, 0.52, 0.21);
+      glow(
+        fog,
+        x,
+        -0.76 - 0.14 * sin(time * 0.5 + j),
+        width * 0.36,
+        0.62,
+        0.14,
+      );
     }
 
     // Five rows of flagstones span about three standing heights at a 14°
@@ -240,6 +314,16 @@ export async function terrain() {
     for (let x = -(scroll % tile); x < width; x += tile) {
       c.drawImage(road, x, top, tile + 1 / body, tileH);
     }
+    // Veil the high-contrast props and back edge of the road while
+    // keeping the contact plane clear of fog.
+    const valley = c.createLinearGradient(0, -1.61, 0, -0.08);
+    const mist = atmospheres[index][2];
+    valley.addColorStop(0, mist + "00");
+    valley.addColorStop(0.49, mist + (menu ? "19" : "31"));
+    valley.addColorStop(0.77, mist + "19");
+    valley.addColorStop(1, mist + "00");
+    c.fillStyle = valley;
+    c.fillRect(0, -1.61, width, 1.53);
     const tone = c.createLinearGradient(0, -0.35, 0, 1.24);
     tone.addColorStop(0, tint);
     tone.addColorStop(0.36, tint);
@@ -317,7 +401,12 @@ export async function terrain() {
       c.globalAlpha = a;
       c.fillStyle =
         index >= 6 ? beam : cursed ? "#ff556a" : i % 3 ? "#ff9835" : "#fff9bc";
-      c.fillRect(x, y, r, r * 1.9);
+      const drift = r * (0.61 + sin(i + time * 2.1));
+      c.beginPath();
+      c.moveTo(x, y);
+      c.quadraticCurveTo(x + r + drift, y + r, x + drift, y + r * 2.4);
+      c.quadraticCurveTo(x - r, y + r, x, y);
+      c.fill();
     }
     c.restore();
   };

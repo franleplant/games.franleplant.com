@@ -1,10 +1,11 @@
 import oniAtlas from "./oni.webp";
-import { modelStage } from "./model-stage.ts";
+import { sunSide } from "./stage-light.ts";
+import { modelStage, roadShadow } from "./model-stage.ts";
 import type { HeroFrame } from "./rig-motion.ts";
 import { overlays } from "./overlays.ts";
 import { spectral } from "./spectral.ts";
 import { cameraMove, framing } from "./stage-camera.ts";
-import { terrain } from "./terrain.ts";
+import { battleMist, terrain } from "./terrain.ts";
 import keeperAtlas from "./keeper-cels.webp";
 import { keeperCel, keeperSprites } from "./keeper-cels.ts";
 import huntAtlas from "./hunt.webp";
@@ -22,7 +23,6 @@ import {
   cutTime,
   imminentSwing,
   tideTime,
-  waveFront,
   spellPose,
   dashPose,
   type Cast,
@@ -66,13 +66,15 @@ import {
   gold,
   orange,
   aqua,
-  violet,
   jade,
 } from "./combat-fx.ts";
 
 const { cos, sin, PI, min, max, abs } = Math;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const tau = PI * 2;
+const groundStrike = (attack?: number) =>
+  attack === move.slam || attack === move.wall;
+type SceneMark = Mark & { chipTotal?: number };
 function load(url: string) {
   const img = new Image();
   img.src = url;
@@ -332,20 +334,34 @@ async function painted(c: CanvasRenderingContext2D) {
 export async function scene(canvas: HTMLCanvasElement) {
   const c = canvas.getContext("2d", { alpha: false })!;
   const v = canvasArt(c, reduced);
+  const mist = battleMist(c);
   const layers = overlays(c, v, reduced);
   const spirit = spectral(c, v, reduced);
   const models = modelStage(c, reduced);
-  let skeletal = models?.available() ?? false;
+  function rendererMode() {
+    const active = models?.available() ?? false;
+    const mode = active ? "webgl" : "canvas";
+    if (canvas.dataset.renderer !== mode) {
+      canvas.dataset.renderer = mode;
+      (window as Window & { __ashenRenderer?: typeof mode }).__ashenRenderer =
+        mode;
+    }
+    return active;
+  }
+  let skeletal = rendererMode();
   let bossId = 0,
     escort = false,
     frozenTicks = 0;
   const { glow, ellipse, ring, star } = v;
   const fallback = skeletal ? undefined : painted(c);
-  const { cinders, elements, landscape, skies, tree, gate, lamp } = await art();
+  const assets = art();
+  if (skeletal) models!.warm();
+  const { cinders, elements, landscape, skies, tree, gate, lamp } =
+    await assets;
   let sprites = await fallback;
   let loadingSprites = false;
   function ready() {
-    skeletal = models?.available() ?? false;
+    skeletal = rendererMode();
     if (skeletal || sprites) return true;
     if (!loadingSprites) {
       loadingSprites = true;
@@ -361,13 +377,14 @@ export async function scene(canvas: HTMLCanvasElement) {
     unit = 1,
     body = 1,
     ox = 1,
-    portrait = true;
-  let marks: Mark[] = [];
+    portrait = true,
+    minLabelSize = 0;
+  let marks: SceneMark[] = [];
   let casts: Cast[] = [];
-  let lastStop = -100;
   let lastCut = -100,
     transition = -100,
     hurt = -100,
+    heavyHit = -100,
     combo = 0,
     reach = 1,
     attackY = 0;
@@ -386,6 +403,7 @@ export async function scene(canvas: HTMLCanvasElement) {
     ox = w * (portrait ? 0.212 : 0.218);
     unit = (w * 0.782) / 685;
     body = min(h * 0.21, w * (portrait ? 0.232 : 0.148));
+    minLabelSize = (12 * dpr) / body;
   }
   resize();
   function reset() {
@@ -396,8 +414,7 @@ export async function scene(canvas: HTMLCanvasElement) {
 
     marks = [];
     casts = [];
-    lastStop = -100;
-    hurt = -100;
+    hurt = heavyHit = -100;
     combo = 0;
     reach = 1;
     attackY = 0;
@@ -421,11 +438,26 @@ export async function scene(canvas: HTMLCanvasElement) {
       c.restore();
     }
   }
-  function shadow(x: number, size: number) {
-    c.fillStyle = "#26172ba3";
-    c.beginPath();
-    c.ellipse(x, floor + size * 0.005, size * 0.39, size * 0.052, 0, 0, tau);
-    c.fill();
+  const imprint = roadShadow(c);
+  let direction = 1;
+  function shadow(x: number, size: number, y = floor, height = 0) {
+    const f = 1 / (1 + (height / size) * 2);
+    imprint(
+      { x, y },
+      { x: x + direction * (size * 0.48 + height * 0.31), y: y - size * 0.102 },
+      size * 0.105 + height * 0.04,
+      f * 0.62,
+    );
+    if (height > size * 0.15) return;
+    for (const side of [-1, 1]) {
+      const foot = x + side * size * 0.115;
+      imprint(
+        { x: foot - size * 0.077, y },
+        { x: foot + size * 0.086, y },
+        size * 0.041,
+        f * 0.72,
+      );
+    }
   }
   function scenery(
     stageIndex: number,
@@ -435,6 +467,7 @@ export async function scene(canvas: HTMLCanvasElement) {
   ) {
     // Each circuit changes the panorama and keeps the area's props and particles.
     const area = stageIndex % skies.length;
+    direction = -sunSide(area);
     const index = stageIndex % 3;
     const bg = skies[area];
     if (area >= 6) {
@@ -496,7 +529,7 @@ export async function scene(canvas: HTMLCanvasElement) {
       reduced,
     });
     // Floating leaves in front and distant specks behind the combat plane.
-    for (let j = 0; j < 48; j++) {
+    for (let j = 0; j < 32; j++) {
       const r = (j * 89.7) % 1;
       const k = reduced ? 0 : t;
       const x =
@@ -513,7 +546,7 @@ export async function scene(canvas: HTMLCanvasElement) {
       c.save();
       c.translate(x, y);
       c.rotate(j + k * 2.6);
-      const s = body * (0.012 + 0.026 * r);
+      const s = body * (0.008 + 0.019 * r);
       c.fillStyle =
         area === 7
           ? j % 2
@@ -530,12 +563,15 @@ export async function scene(canvas: HTMLCanvasElement) {
                 : j % 2
                   ? "#fc4c20"
                   : "#af2614";
-      c.globalAlpha = 0.45 + 0.48 * r;
+      c.globalAlpha = (0.32 + 0.47 * r) * sin(f * PI);
       c.beginPath();
       if (area === 6 && j % 4 === 1) {
         star(0, 0, s * 0.86, "#f6ffff", k * 0.68);
       } else {
-        c.ellipse(0, 0, s, s * (0.1 + 0.33 * abs(sin(k * 3 + j))), 0, 0, tau);
+        const flutter = s * (0.13 + 0.48 * abs(sin(k * 2.4 + j)));
+        c.moveTo(-s, 0);
+        c.quadraticCurveTo(0.39 * s, -1.35 * flutter, s, 0);
+        c.quadraticCurveTo(0.67 * s, 1.28 * flutter, -s, 0);
         c.fill();
       }
       c.restore();
@@ -545,12 +581,23 @@ export async function scene(canvas: HTMLCanvasElement) {
     if (!ready()) return;
     scenery(0, 0, t, true);
     const size = min(w * 0.293, h * 0.316);
-    if (models?.available()) {
-      const foeSize = min(w * 0.37, h * 0.386);
-      const batHeight =
-        foeSize * (portrait && w / h < 0.75 ? 0.98 : 0.59) +
-        sin(t * 3) * foeSize * 0.044;
-      models.title(w, h, floor, size, foeSize, t, batHeight);
+    // Reserve the nameplate's lower edge at each CSS breakpoint, plus
+    // the entire upstroke above the bat's pivot. The sword constrains its
+    // horizontal span most on square screens.
+    const logoBottom = portrait
+      ? w / h < 0.75
+        ? 0.15 * h + 0.304 * w
+        : 0.1 * h + 0.214 * w
+      : 0.05 * h + min(0.154 * w, 0.24 * h);
+    const batSize = min(0.41 * size, w * (w / h < 1.2 ? 0.064 : 0.081));
+    const foeSize = min(w * 0.37, h * 0.386);
+    const batHeight =
+      min(
+        foeSize * (portrait ? 1.01 : 0.48),
+        floor - logoBottom - 1.98 * batSize - 0.025 * h,
+      ) + (reduced ? 0 : sin(t * 3) * 0.018 * foeSize);
+    if (skeletal && models) {
+      models.title(w, h, floor, size, foeSize, t, batHeight, batSize);
       return;
     }
     const { poses, foes, keeper } = sprites!;
@@ -560,15 +607,12 @@ export async function scene(canvas: HTMLCanvasElement) {
     const demon = min(w * 0.335, h * 0.383);
     shadow(w * 0.765, demon);
     keeper(2, 0, w * 0.765, floor, demon);
-    const batY =
-      floor -
-      demon * (portrait && w / h < 0.75 ? 0.94 : 0.58) +
-      sin(t * 3) * demon * 0.044;
+    const batY = floor - batHeight;
     draw(
       foes[2][reduced ? 0 : Math.floor(t * 5) % 2],
-      w * (portrait && w / h < 0.75 ? 0.614 : 0.539),
+      w * (w / h < 1.3 ? 0.439 : 0.472),
       batY,
-      size * 0.47,
+      batSize,
     );
   }
   function pain(e: Enemy, t: number) {
@@ -669,14 +713,11 @@ export async function scene(canvas: HTMLCanvasElement) {
     const { x, y, sprite, size, anchor, frame } = p;
 
     const boss = e.kind === 6;
-    if (!skeletal && sprite !== 2 && sprite !== 4)
-      ellipse(
-        x,
-        max(-0.14, y),
-        (size * 0.39) / (1 - y * 0.42),
-        size * 0.048,
-        "#26172b99",
-      );
+    if (!skeletal) {
+      const lane =
+        p.depth ?? (sprite === 2 || sprite === 4 ? 0 : max(-0.14, y));
+      shadow(x, size, lane, max(0, lane - y));
+    }
     if (boss && sprite === 3 && !e.open) {
       const pulse = reduced ? 1 : 1 + 0.045 * sin(5 * t);
       const center = x + 0.13;
@@ -692,8 +733,8 @@ export async function scene(canvas: HTMLCanvasElement) {
       c.translate(x, 0);
       c.scale(1, 0.21);
       c.globalCompositeOperation = "lighter";
-      c.globalAlpha = 0.82;
-      glow(0, 0, 0.91, gold);
+      c.globalAlpha = 0.49;
+      glow(0, 0, 0.73, gold);
       for (let i = 0; i < 6; i++) {
         const a = (i * PI) / 3 + (reduced ? 0 : t * 1.8);
         ring(0, 0, 0.59, "#ffc535", 0.044, a, 0.88);
@@ -731,9 +772,9 @@ export async function scene(canvas: HTMLCanvasElement) {
       c.translate(x, y);
       c.rotate(p.angle);
       render(0, 0);
-      const flash = clamp(1 - pain(e, t) * 7.5);
+      const flash = clamp(1 - pain(e, t) * 10.5) ** 2;
       if (flash) {
-        c.globalAlpha = flash * 0.57;
+        c.globalAlpha = flash * (reduced ? 0.32 : 0.68);
         render(0, 0, true);
       }
       c.restore();
@@ -818,6 +859,8 @@ export async function scene(canvas: HTMLCanvasElement) {
     const evade = marks.findLast(
       (m) => m.kind === fx.evade && t >= m.start && t - m.start < 0.19,
     );
+    // A slam displaces the hero on contact, then settles into normal recovery.
+    const kick = reduced ? 0 : 0.11 * (1 - ease((t - heavyHit) / 0.12));
     const recoil = ease(sinceHit / 0.04) * (1 - ease((sinceHit - 0.09) / 0.17));
     const follow = ease(age / 0.05) * (1 - ease((age - 0.1) / 0.18));
     const leap = combo === 3 || attackY < -0.93;
@@ -825,7 +868,7 @@ export async function scene(canvas: HTMLCanvasElement) {
     const jump = leap
       ? sin(PI * clamp(age / touchdown)) * (attackY < -0.93 ? 0.49 : 0.22)
       : 0;
-    let x = 0.17 * follow - 0.17 * recoil,
+    let x = 0.17 * follow - 0.17 * recoil - kick,
       turn = 0;
     let y = -jump;
     let img: HTMLCanvasElement | undefined,
@@ -910,22 +953,37 @@ export async function scene(canvas: HTMLCanvasElement) {
               : 0.017 * airborne;
       }
     }
-    if (!skeletal) ellipse(x, 0, 0.39 / (1 - y), 0.055, "#26172baa");
+    if (!skeletal) shadow(x, 1, 0, max(0, -y));
     if (s.shield) {
       const r = 0.637;
-      ellipse(x, y - 0.48, r, r, "#04ebae39");
-      ring(x, y - 0.48, r, "#e1fff3", 0.022);
+      const guard = c.createRadialGradient(
+        x,
+        y - 0.48,
+        r * 0.45,
+        x,
+        y - 0.48,
+        r,
+      );
+      guard.addColorStop(0, "#0e876700");
+      guard.addColorStop(0.82, "#23cf9b24");
+      guard.addColorStop(1, "#94ffcc81");
+      c.fillStyle = guard;
+      c.beginPath();
+      c.arc(x, y - 0.48, r, 0, tau);
+      c.fill();
+      v.crescent(x, y - 0.48, -0.45, r, 0.019, "#effff1");
+      v.crescent(x, y - 0.48, 2.69, r, 0.012, "#ccffd5");
       ring(
         x,
         y - 0.48,
         r * 1.043,
-        "#00b779",
-        0.02,
-        t,
+        "#00a67dc4",
+        0.012,
+        reduced ? 0 : t,
         min(tau, (tau * s.shield) / 60),
       );
       for (let j = 0; j < 4; j++) {
-        const a = t * 2 + j * PI * 0.5;
+        const a = (reduced ? 0 : t * 2) + j * PI * 0.5;
         star(x + r * cos(a), y - 0.48 + r * sin(a), 0.057, "#eaffdc", a);
       }
     }
@@ -1008,8 +1066,8 @@ export async function scene(canvas: HTMLCanvasElement) {
     };
   }
 
-  // Skill decisions stay immediate. Schedule each visible wound, its label and
-  // any hit stop against the exact same point on the traveling blade or wave.
+  // Incoming hits land on the simulation tick. Outgoing wounds and their
+  // labels follow the traveling blade or wave without pausing the simulation.
   function update(s: State, previous: State) {
     previousFrame = previous;
     escort = previous.travel === gateDistance;
@@ -1062,6 +1120,8 @@ export async function scene(canvas: HTMLCanvasElement) {
       const blade = k === fx.cut || k === fx.finish || k === fx.riposte;
       const order = e.target < 0 ? kills.indexOf(e) : 0;
       const source = previous.enemies.find((a) => a.id === e.id);
+      if (k === fx.hit && e.damage && groundStrike(source?.move))
+        heavyHit = tick;
       const shape = source ? pose(source, previous.stage, tick, 1) : undefined;
       const y = shape ? shape.y - shape.size * 0.54 : -0.5;
       const x = shape ? (shape.x * body) / unit : e.x;
@@ -1084,7 +1144,12 @@ export async function scene(canvas: HTMLCanvasElement) {
         flight = start;
         start += 0.046 + min(0.164, distance * 0.036);
       } else if (blade) start += 0.036 + min(0.146, 0.052 * order);
-      else if (k === fx.evade && prior?.kind === fx.dash && prior.target < 0)
+      else if (
+        k === fx.evade &&
+        !groundStrike(source?.move) &&
+        prior?.kind === fx.dash &&
+        prior.target < 0
+      )
         start += 0.06;
       if (
         prior &&
@@ -1146,146 +1211,30 @@ export async function scene(canvas: HTMLCanvasElement) {
     }
     return delays;
   }
-  function contactStop(s: State) {
-    // Once per combination. Many targets may cross the wave on adjacent ticks.
-    const t = s.tick / fps;
-    let duration = 0;
-    for (const m of marks) {
-      if (
-        m.target >= 0 ||
-        m.kind === fx.banish ||
-        Math.ceil(m.start * fps - 1e-8) !== s.tick
-      )
-        continue;
-      if (m.target === -6) duration = reduced ? 0.085 : 0.112;
-      else if (t - lastStop > 0.37)
-        duration = max(
-          duration,
-          m.damage < 0 || m.kind !== fx.cut ? 0.033 : 0.016,
-        );
-    }
-    if (duration) lastStop = t;
-    return duration;
+  // Retain the frame-loop contract while all feedback runs on the scene clock.
+  function contactStop(_s: State) {
+    return 0;
   }
 
   function bossState(boss: Enemy | undefined, tick: number) {
     return visibleBoss(boss, marks, tick / fps);
   }
 
-  function slash(t: number) {
-    const f = (t - lastCut) / 0.274;
-    if (f >= 1 || f < 0) return;
-    c.save();
-    const high = attackY < -0.93;
-    const swing = combo === 2 ? -1 : 1;
-    const w = ease(f * 2);
-    const distance = max(1.02, (reach * unit) / body);
-    const x = 0.38 + distance * (0.26 + 0.47 * w);
-    const y = mix(-0.46, attackY, 0.72);
-    const rotation =
-      (high ? -0.45 : 0.08) + swing * (-1.22 + 1.58 * ease(f * 1.15));
-    c.translate(x, y);
-    c.rotate(rotation);
-    c.scale(1, swing);
-    c.globalAlpha = clamp((1 - f) * 1.67);
-    const size = combo === 3 ? 1.75 : 1.29;
-    v.draw(elements[0], 0, size * 0.48, size);
-    if (combo === 3) {
-      c.rotate(-0.29);
-      c.globalAlpha *= 0.65;
-      v.draw(elements[0], -0.24, 0.49, 1.09);
-    }
-    c.restore();
-  }
-
-  function cast(a: Cast, age: number) {
-    const k = a.kind;
-    const f = age / (k === fx.bloom ? 0.72 : k === fx.bolt ? 0.31 : 0.49);
-    if (f >= 1 || f < 0) return;
-    c.save();
-    c.globalAlpha = clamp(1.7 * (1 - f));
-    const edge = (w - ox) / body;
-    if (k === fx.dash) {
-      const p = dashPose(a, age, reduced);
-      if (age < 0.06) {
-        glow(-0.28, -0.27, 0.44 * ease(age * 24), gold);
-        star(-0.28, -0.27, 0.18, "#fffbc9", age * 9);
-      } else if (age < 0.27) {
-        // The trail follows the arc of the real blade through the pack.
-        for (let i = 0; i < 3; i++) {
-          const path = new Path2D();
-          for (let j = 0; j < 15; j++) {
-            const tail = dashPose(a, max(0.055, age - j * 0.006), reduced);
-            path.lineTo(tail.x + 0.3, tail.y - 0.48 + i * 0.067 + j * 0.005);
-          }
-          v.line(
-            path,
-            i === 0 ? "#ef3725b0" : i === 1 ? gold : "#fffbd0",
-            i === 0 ? 0.17 : 0.037,
-          );
-        }
-        c.translate(p.x + 0.28, p.y - 0.425);
-        c.rotate(-1.01 + 1.74 * clamp((age - 0.055) / 0.18));
-        if (!skeletal) v.draw(elements[0], 0, 0.66, 1.39);
-      } else if (age < 0.34) {
-        v.draw(cinders[4], p.x, 0, 0.81);
-      } else {
-        star(p.x, p.y - 0.34, 0.33, aqua, age * 14);
-      }
-    } else if (k === fx.bolt) {
-      if (age < 0.125) {
-        const x = 0.16,
-          y = -1.04;
-        glow(x, y, 0.47 * ease(age * 13), violet);
-        star(x, y, 0.19, "white", age * 23);
-        arc(x, y, x + 0.22, y - age * 24, 7, age);
-      } else {
-        glow(0.29, -0.04, 0.32, violet);
-        ellipse(0.21, 0, 0.75, 0.057, "#ca91ffae");
-        v.draw(elements[2], 0.34, 0.15, 0.46);
-      }
-    } else if (k === fx.tide) {
-      const x = max(0.05, waveFront(age, edge));
-      const rise = ease(age / 0.129);
-      const height = 1.17 + min(0.6, a.lift);
-      for (let j = 2; j >= 0; j--) {
-        const size = (height - 0.31 * j) * rise;
-        v.draw(elements[1], x - j * 0.53 * rise, 0.028, size, 0.69);
-      }
-      if (!reduced) {
-        for (let j = 0; j < 14; j++) {
-          const age = (j * 0.41 + f * 1.65) % 1;
-          const drift = 0.13 + sin(j * 57) * 0.49;
-          ellipse(
-            x + drift - 0.78 * age,
-            -0.69 * height * rise - sin(age * PI) * (0.4 + 0.4 * drift),
-            0.022,
-            0.053,
-            j % 3 ? aqua : "white",
-            age - 0.6,
-          );
-        }
-      }
-    } else if (k === fx.bloom) {
-      const bloom = ease(f * 3);
-      const size = 0.94 * bloom;
-      c.translate(0, -0.58 - 0.54 * ease(f));
-      glow(0, 0, size * 0.84, jade);
-      v.draw(elements[3], 0, 0.5 * size, size);
-      for (let i = 0; i < 9; i++) {
-        const a = (tau * i) / 9;
-        const r = 0.29 + ease(f) * 0.76;
-        ellipse(
-          cos(a) * r,
-          sin(a) * r,
-          0.032,
-          0.11,
-          i % 2 ? jade : "#fffce6",
-          a + f * PI,
-        );
-      }
-    }
-    c.restore();
+  // Register the three painted attack cels in the same hero-height units
+  // as the rig sockets. Stop at the frame change into guard or recovery.
+  function paintedTip(hero: HeroFrame) {
+    const leap = hero.combo === 3 || hero.attackY < -0.93;
+    if (
+      hero.stagger < 0.135 ||
+      hero.block ||
+      hero.spell ||
+      hero.dash >= 0 ||
+      hero.cut < 0 ||
+      hero.cut >= (leap ? 0.255 : 0.15)
+    )
+      return;
+    if (leap) return { x: hero.x + 0.76, y: hero.y - 0.61 };
+    return { x: hero.x + 0.63, y: hero.y - (hero.combo === 1 ? 0.93 : 0.05) };
   }
 
   // Displace the leader, then split off progressively smaller forks. Anchor
@@ -1329,7 +1278,7 @@ export async function scene(canvas: HTMLCanvasElement) {
         const bx = mx + side * (0.27 + 0.17 * sin(q)) * scale;
         const by = my + direction * (0.49 + 0.32 * cos(q)) * scale;
         branches.moveTo(mx, my);
-        split(branches, mx, my, bx, by, 0.094 * scale, 4, id + 47);
+        split(branches, mx, my, bx, by, 0.094 * scale, 3, id + 47);
         hairs.moveTo(bx, by);
         split(
           hairs,
@@ -1345,20 +1294,26 @@ export async function scene(canvas: HTMLCanvasElement) {
       split(path, mx, my, ex, ey, spread * 0.59, depth - 1, id * 2 + 1);
     }
     leader.moveTo(x, y);
-    split(leader, x, y, tx, ty, 0.237 * scale, 6, 1);
+    split(leader, x, y, tx, ty, 0.237 * scale, 5, 1);
     c.save();
     c.lineCap = c.lineJoin = "round";
-    c.globalCompositeOperation = "lighter";
-    v.line(leader, "#5918f42a", 0.29);
+    v.line(leader, "#250f42a1", 0.061);
     v.line(leader, "#9e23fc65", 0.124);
     v.line(branches, "#8f30ff65", 0.041);
     v.line(branches, "#dbadffde", 0.012);
     v.line(hairs, "#ffcfffaf", 0.008);
-    v.line(leader, "#ad63ffdb", 0.054);
+    v.line(leader, "#ad63ffdb", 0.036);
     v.line(leader, "#fffbff", 0.019);
     c.restore();
   }
-  function strike(m: Mark, t: number, unit: number) {
+  // Direct cuts light the live tip. Long-range ripostes leave it at release.
+  const launches = new WeakMap<Mark, { x: number; y: number }>();
+  function strike(
+    m: Mark,
+    t: number,
+    unit: number,
+    tip?: { x: number; y: number },
+  ) {
     const age = t - m.start,
       k = m.kind;
     const x = m.x * unit,
@@ -1381,9 +1336,18 @@ export async function scene(canvas: HTMLCanvasElement) {
       const origin = active
         ? dashPose(active, m.flight - active.start, reduced)
         : undefined;
+      if (k === fx.riposte && tip && !launches.has(m)) launches.set(m, tip);
+      const launch = launches.get(m);
       const sx =
-        k === fx.ember ? -0.48 : k === fx.reflect ? 0.62 : (origin?.x ?? 0.32);
-      const sy = k === fx.ember ? -1.04 : origin ? origin.y - 0.46 : -0.47;
+        launch?.x ??
+        (k === fx.ember
+          ? -0.48
+          : k === fx.reflect
+            ? 0.62
+            : (origin?.x ?? 0.32));
+      const sy =
+        launch?.y ??
+        (k === fx.ember ? -1.04 : origin ? origin.y - 0.46 : -0.47);
       const tx = mix(sx, x, f),
         ty = mix(sy, y, f) - 0.11 * sin(PI * f);
       const color = colors[k] || gold;
@@ -1392,35 +1356,98 @@ export async function scene(canvas: HTMLCanvasElement) {
       const beam = new Path2D();
       beam.moveTo(mix(sx, tx, max(0, f - 0.42)), mix(sy, ty, max(0, f - 0.42)));
       beam.quadraticCurveTo(mix(sx, tx, 0.85), ty - 0.12, tx, ty);
-      v.line(beam, color, 0.075);
-      v.line(beam, "#ffffdc", 0.027);
-      glow(tx, ty, 0.25, color);
       if (k === fx.riposte) {
-        c.translate(tx, ty);
-        c.rotate(Math.atan2(y - sy, x - sx));
-        v.draw(elements[0], 0, 0.41, 0.88, 0.72);
-      } else star(tx, ty, 0.16, "white", f * PI);
+        v.filament(sx, sy, tx, ty, -0.15, 0.056, gold + "96");
+        v.filament(sx, sy, tx, ty, -0.15, 0.016, "#fffbd9");
+        star(tx, ty, 0.115, "#fffbd9", -0.32);
+      } else {
+        v.line(beam, color, 0.047);
+        v.line(beam, "#ffffdc", 0.015);
+        glow(tx, ty, 0.18, color);
+        star(tx, ty, 0.12, "white", f * PI);
+      }
       c.restore();
     }
     if (age < 0) return;
     const incoming = k === fx.hit || k === fx.evade;
-    if (k === fx.dash && age < 0.084) {
-      const dash = casts.findLast(
-        (a) => a.kind === fx.dash && a.start === m.tick,
+    if (
+      tip &&
+      (k === fx.cut || k === fx.finish || k === fx.dash) &&
+      age < 0.086
+    ) {
+      // Use a short wash between blade and wound, fading before recovery.
+      // Dash travels several bodies per frame, so end its bridge sooner.
+      const strength = clamp(1 - age / (k === fx.dash ? 0.047 : 0.086));
+      const reach = Math.hypot(x - tip.x, y - tip.y);
+      const bend =
+        (combo === 2 ? 1 : -1) * min(0.24, reach * (skeletal ? 0.24 : 0.54));
+      c.save();
+      c.globalAlpha = strength * (reduced ? 0.48 : 1);
+      v.filament(
+        tip.x,
+        tip.y,
+        x,
+        y,
+        bend,
+        0.068,
+        m.cause === fx.fury ? "#ea396876" : "#f8a94477",
       );
-      if (dash) {
-        // Fan the cutting edge from the actual sword to the impact point
-        // when a flying target and a low enemy overlap in the same column.
-        const p = dashPose(dash, m.start - dash.start, reduced);
-        const slash = new Path2D();
-        slash.moveTo(p.x + 0.24, p.y - 0.41);
-        slash.quadraticCurveTo(x + 0.09, p.y - 0.51, x, y);
-        c.save();
-        c.globalAlpha = 1 - age / 0.084;
-        v.line(slash, orange, 0.102);
-        v.line(slash, "#fff4cf", 0.039);
-        c.restore();
+      v.filament(tip.x, tip.y, x, y, bend, 0.017, "#fffbd5");
+      glow(tip.x, tip.y, 0.088, gold);
+      c.restore();
+    }
+    if (incoming && age < 0.29 && groundStrike(m.attack)) {
+      const f = age / 0.29;
+      const source = m.slam ?? {
+        x: max(0.19, x - (m.before?.size ?? 1) * 0.69),
+        y: 0,
+      };
+      const hue = k === fx.evade ? aqua : m.damage ? orange : jade;
+      // The entire fault opens under the hero on the damage frame. Only
+      // the ejected sparks and dust travel after the club hits the road.
+      const front = -0.34;
+      const ground = max(-0.06, min(0.04, source.y));
+      const flash = 1 - ease(age / 0.11);
+      c.save();
+      c.globalAlpha = (1 - f) * (reduced ? 0.47 : 1);
+      glow(source.x, ground, 0.33 + 0.21 * flash, hue);
+      if (!reduced && f < 0.42) {
+        const spread = 0.08 + 0.25 * ease(f * 2.4);
+        for (let i = 0; i < 5; i++) {
+          const dx = spread * sin(i * 12.13 + 3.1);
+          v.filament(
+            source.x,
+            ground,
+            source.x + dx,
+            ground - 0.13 - 0.058 * cos(i * 8),
+            dx * 0.26,
+            0.014,
+            "#ffce83",
+          );
+        }
       }
+      const crack = new Path2D();
+      // The Oni's club can land within a palm of the hero's foot.
+      // Split the paving on both sides even at point-blank range.
+      crack.moveTo(source.x + 0.46, ground + 0.045);
+      crack.lineTo(source.x + 0.31, ground + 0.012);
+      crack.lineTo(source.x + 0.25, ground + 0.041);
+      crack.lineTo(source.x, ground);
+      const segments = max(2, min(14, Math.ceil(abs(front - source.x) * 16)));
+      for (let j = 1; j <= segments; j++) {
+        const u = j / segments;
+        crack.lineTo(
+          mix(source.x, front, u),
+          mix(ground, 0, u) + 0.031 * sin(j * 8.6) * sin(PI * u),
+        );
+      }
+      v.line(crack, "#291627", 0.05 + 0.032 * flash);
+      v.line(crack, hue, 0.025 + 0.025 * flash);
+      v.line(crack, "#fff0af", 0.008 + 0.013 * flash);
+      glow(0, -0.016, 0.21 + 0.12 * flash, hue);
+      v.footDust(source.x, ground, f, true);
+      v.footDust(0, 0, f, false);
+      c.restore();
     }
     if (k === fx.hit && !m.damage) {
       const f = clamp(age / 0.302);
@@ -1437,19 +1464,6 @@ export async function scene(canvas: HTMLCanvasElement) {
     if (k === fx.evade) return;
     if (
       incoming &&
-      age < 0.28 &&
-      (m.attack === move.slam || m.attack === move.wall)
-    ) {
-      const f = age / 0.28;
-      c.save();
-      c.globalAlpha = 1 - f;
-      const slam = k === fx.evade ? aqua : m.damage ? orange : jade;
-      glow(0.13, -0.13, 0.61, slam);
-      v.draw(cinders[2], 0.27, 0.055, 0.51 + ease(f * 3) * 0.55);
-      v.draw(cinders[4], 0.35, -0.1, 1.42 * ease(f * 2));
-      c.restore();
-    } else if (
-      incoming &&
       age < 0.18 &&
       (m.attack === move.pounce ||
         m.attack === move.slash ||
@@ -1464,22 +1478,30 @@ export async function scene(canvas: HTMLCanvasElement) {
       c.globalAlpha = clamp(1 - f);
       v.draw(cinders[3], -0.12 * f, 0.15, 0.31);
       c.restore();
-    } else if (k === fx.bolt && age < 0.35) {
+    } else if (k === fx.bolt && age < 0.24) {
       c.save();
-      c.globalAlpha = clamp(1.6 - age * 4.5);
+      c.globalAlpha = clamp(1.33 - age * 5.6);
       arc(x + 0.56 * sin(m.id * 41.3), y - 3.7, x, y, m.id, age);
       c.translate(x, y);
       c.rotate(1.57 * sin(m.id * 2.73) + age * 2);
       const flare =
-        (m.target === -6 ? 1.9 : 1.22) * (0.4 + 0.6 * ease(age * 18));
+        (m.target === -6 ? 0.88 : 0.43) * (0.4 + 0.6 * ease(age * 18));
       v.draw(elements[2], 0, flare * 0.5, flare);
       c.restore();
-    } else if (k === fx.tide && age < 0.215) {
-      const f = age / 0.215;
+    } else if (k === fx.tide && age < 0.175) {
+      const surge = ease(age / 0.175);
       c.save();
-      c.globalAlpha = 1 - f;
-      const size = 0.49 + 0.58 * ease(f);
-      v.draw(elements[1], x, y + size * 0.5, size);
+      c.globalAlpha = 1 - surge;
+      v.filament(
+        x - 0.23,
+        y + 0.13,
+        x + 0.17,
+        y - 0.3 - surge * 0.18,
+        0.23,
+        0.053,
+        "#b3fffc",
+      );
+      star(x, y, 0.14, "#ebfff9", -0.91);
       c.restore();
     } else if (k === fx.break && age < 0.58) {
       c.save();
@@ -1498,13 +1520,53 @@ export async function scene(canvas: HTMLCanvasElement) {
   type LabelBox = { x: number; y: number; half: number; size: number };
   const occupied: LabelBox[] = [];
   const defenses = new Set<number>();
-  function label(m: Mark, t: number, s: State, unit: number) {
+  // Merge only landed chip damage. A delayed bolt can arrive after a newer
+  // swing. Keep the underlying marks intact for wounds, HP and sound.
+  function collectChip(m: SceneMark) {
+    if (
+      m.chipTotal !== undefined ||
+      m.damage <= 0 ||
+      m.damage > 12 ||
+      m.target <= 0 ||
+      m.kind === fx.reflect ||
+      (m.kind === fx.hit && groundStrike(m.attack))
+    )
+      return;
+    const incoming = m.kind === fx.hit;
+    const previous = marks.findLast(
+      (other) =>
+        other.chipTotal &&
+        abs(m.start - other.start) <= 0.28 &&
+        (incoming
+          ? other.kind === fx.hit
+          : other.kind !== fx.hit && other.id === m.id),
+    );
+    m.chipTotal = m.damage + (previous?.chipTotal ?? 0);
+    if (previous) previous.chipTotal = 0;
+  }
+  function label(
+    m: SceneMark,
+    t: number,
+    s: State,
+    unit: number,
+    world: DOMMatrix,
+    hudBottom: number,
+  ) {
     const k = m.kind,
       age = t - m.start;
-    if (age < 0 || age > 0.78 || k === fx.fox || m.target === -6) return;
+    const chip = m.chipTotal !== undefined;
+    const life = chip ? 0.39 : 0.64;
+    if (
+      age < 0 ||
+      age >= life ||
+      m.chipTotal === 0 ||
+      k === fx.fox ||
+      m.target === -6
+    )
+      return;
     if (
       m.target === 6 &&
-      abs(m.damage) === 1 &&
+      (m.chipTotal ?? abs(m.damage)) === 1 &&
       marks.some(
         (other) =>
           other.id === m.id && other.tick === m.tick && other.kind === fx.break,
@@ -1545,7 +1607,7 @@ export async function scene(canvas: HTMLCanvasElement) {
     const value =
       (count > 1 ? text + " ×" + count : text) ||
       (incoming ? "−" : k === fx.bloom ? "+" : "") +
-        abs(m.damage) +
+        (m.chipTotal ?? abs(m.damage)) +
         (crit ? "!" : "");
     const color = crit
       ? "#ffc328"
@@ -1558,21 +1620,43 @@ export async function scene(canvas: HTMLCanvasElement) {
             : k === fx.bloom || k === fx.reflect
               ? "#62ffb9"
               : "#fff7dd";
-    const size =
-      (crit ? 0.286 : text ? 0.18 : 0.192) * (0.83 + 0.17 * ease(age * 14));
+    const size = max(
+      minLabelSize,
+      (crit ? 0.193 : text ? 0.139 : 0.149) * (0.91 + 0.09 * ease(age * 18)),
+    );
     const drift = (s.distance - m.scroll) * 0.23;
     const hero = incoming || !m.target || k === fx.parry;
-    const x = hero ? 0 : min((w - ox) / body - 0.28, (m.x - drift) * unit);
-    let y = (hero ? -0.69 : m.y) - 0.245 - age * 0.84 - 0.19 * ease(age * 6);
-    const half = value.length * size * 0.315;
-    // Draw new labels nearest the impact and push older, fading numbers
-    // upward when several elemental hits share the same target.
-    for (const box of occupied) {
-      if (
-        abs(box.x - x) < box.half + half &&
-        abs(box.y - y) < max(size, box.size) * 1.15
-      )
-        y = box.y - box.size * 1.21;
+    const half = value.length * size * 0.34 + 0.024;
+    const left = -world.e / world.a + half;
+    const right = (w - world.e) / world.a - half;
+    const ceiling = hudBottom + size;
+    const top = hero ? -1 : m.y - (m.before?.size ?? 1) * 0.46;
+    const lift = reduced ? 0 : (chip ? 0.11 : 0.23) * ease(age / life);
+    // A leaping keeper can reach the HUD. Ease the number to the opposite
+    // side of the diamond so the ceiling doesn't pin it over the face.
+    const offset = min(0.55, 2 * max(0, ceiling - top + 0.16));
+    const center = max(
+      left,
+      min(right, hero ? 0 : (m.x - drift) * unit + offset),
+    );
+    let x = center;
+    let y = max(ceiling, top - (k === fx.bloom ? 0.4 : 0.16) - lift);
+    // Step beside a warning instead of stacking numbers above its diamond.
+    // Allow one more row near the hit, giving the newest contacts priority.
+    const overlaps = (b: LabelBox) =>
+      abs(b.x - x) < b.half + half && abs(b.y - y) < (b.size + size) * 0.61;
+    const obstacle = occupied.find(overlaps);
+    if (obstacle) {
+      const gap = obstacle.half + half + 0.02;
+      const side = center < obstacle.x ? -gap : gap;
+      x = obstacle.x + side;
+      if (x < left || x > right || occupied.some(overlaps))
+        x = obstacle.x - side;
+      if (x < left || x > right || occupied.some(overlaps)) {
+        x = center;
+        y -= size * 1.35;
+        if (y < ceiling || occupied.some(overlaps)) return;
+      }
     }
     occupied.push({ x, y, half, size });
     c.save();
@@ -1581,8 +1665,9 @@ export async function scene(canvas: HTMLCanvasElement) {
     c.scale(0.01, 0.01);
     c.textAlign = "center";
     c.font = "italic 900 " + size * 100 + "px Barlow,sans-serif";
-    c.globalAlpha = clamp((0.78 - age) * 4);
-    c.lineWidth = size * 18;
+    c.globalAlpha = clamp((life - age) / (chip ? 0.13 : 0.2));
+    c.lineWidth = size * 19;
+    c.textBaseline = "middle";
     c.lineJoin = "round";
     c.strokeStyle = "#191626";
     c.strokeText(value, 0, 0);
@@ -1716,9 +1801,29 @@ export async function scene(canvas: HTMLCanvasElement) {
       if (m.target === -6 && m.pose)
         right = max(right, (ox + body * (m.pose.x + 0.58)) / w);
     const lens = framing(shot, ox / w, right, floor, body);
+    // One short directional impulse per contact group. Never accumulate
+    // displacement across a Tide wave or a multi-target counter.
+    let impulse = 0;
+    if (!reduced)
+      for (const m of marks) {
+        const age = t - m.start;
+        if (
+          age < 0 ||
+          age > 0.09 ||
+          !m.damage ||
+          !m.target ||
+          m.kind === fx.hit ||
+          m.kind === fx.banish
+        )
+          continue;
+        impulse = max(
+          impulse,
+          (m.damage < 0 ? 0.017 : 0.009) * (1 - age / 0.09) ** 2,
+        );
+      }
     const shake = reduced
       ? 0
-      : max(0.053 * clamp(1 - (t - hurt) * 6), shot.shake);
+      : max(0.029 * clamp(1 - (t - hurt) * 8), shot.shake * 0.66);
     c.save();
     c.translate(lens.shift * w, lens.lift);
     c.scale(lens.zoom, lens.zoom);
@@ -1730,10 +1835,12 @@ export async function scene(canvas: HTMLCanvasElement) {
       c.globalAlpha = 1;
     }
     c.translate(
-      ox + body * shake * sin(73 * t),
-      floor + body * shake * cos(51 * t),
+      ox + body * (impulse + shake * sin(73 * t)),
+      floor + body * (shake * cos(51 * t) - impulse * 0.37),
     );
     c.scale(body, body);
+    mist(s.stage - 1, 0, 0, 1.12);
+    for (const { p } of actors) mist(s.stage - 1, p.x, p.y, p.size);
     const threats = actors
       .filter(({ e }) => e.tell && !(e.leader && e.slot))
       .sort(
@@ -1744,12 +1851,14 @@ export async function scene(canvas: HTMLCanvasElement) {
       );
     const first = threats[0];
     if (first) v.ground(first.e, motionFraction);
-    if (skeletal) models!.begin(w, h, ox, floor, body, t);
+    if (skeletal)
+      models!.begin(w, h, ox, floor, body, t, (s.stage - 1) % skies.length);
     drawLinks(actors, t);
     // Track the current chest socket for reflected shots, chained attacks,
     // and the first sparks on moving targets. After the initial impact
     // let particles fly freely, even when the target changes direction.
     for (const m of marks) {
+      if (m.start <= t) collectChip(m);
       if (
         m.target <= 0 ||
         t - m.start > (m.target === 6 ? 0.21 : 0.071) ||
@@ -1766,7 +1875,7 @@ export async function scene(canvas: HTMLCanvasElement) {
     for (const { e, p, prev } of actors) {
       actor(e, p, t, motionFraction);
       if (skeletal) {
-        models!.foe({
+        const weapon = models!.foe({
           e,
           p,
           prev,
@@ -1778,6 +1887,19 @@ export async function scene(canvas: HTMLCanvasElement) {
           reduced,
           locked: !!s.frost,
         });
+        // Follow the club through compression, then leave the fracture at
+        // the lowest contact point as the weapon lifts into recovery.
+        for (const mark of marks) {
+          if (
+            mark.id !== e.id ||
+            t < mark.start ||
+            t - mark.start > 0.085 ||
+            (mark.kind !== fx.hit && mark.kind !== fx.evade) ||
+            !groundStrike(mark.attack)
+          )
+            continue;
+          if (!mark.slam || weapon.y > mark.slam.y) mark.slam = weapon;
+        }
       }
     }
     for (const m of marks)
@@ -1795,8 +1917,8 @@ export async function scene(canvas: HTMLCanvasElement) {
           sprites?.keeper,
         );
       }
-    for (const a of casts) cast(a, t - a.start);
     const hero = runner(s, t, scroll);
+    const sockets = skeletal ? models!.hero(hero) : undefined;
     const overlay = {
       s,
       t,
@@ -1806,44 +1928,58 @@ export async function scene(canvas: HTMLCanvasElement) {
       ratio,
       edge: (w - ox) / body,
       hero,
+      sockets,
       casts,
     };
     layers.back(overlay);
     spirit.back(overlay);
-    if (skeletal) {
-      models!.hero(hero);
-      models!.flush(overlay);
-    }
+    if (skeletal) models!.flush(overlay);
     spirit.front(overlay, skeletal);
-    for (const { e, p } of actors)
-      if (e.shot >= 0 && e.move < move.snipe)
-        v.projectile(e, p, clock, motionFraction, cinders);
-    if (
-      !skeletal &&
-      !casts.some(
-        (a) =>
-          (a.kind === fx.dash && t - a.start < 0.5) ||
-          spellPose(a.kind, t - a.start) >= 0,
-      )
-    )
-      slash(t);
-    for (const m of marks) strike(m, t, ratio);
+    const tip = skeletal ? sockets?.tip : paintedTip(hero);
+    for (const m of marks) strike(m, t, ratio, tip);
     layers.front(overlay);
     for (const m of marks)
       if (m.pose && m.kind !== fx.banish && t >= m.start)
         breakSeal(c, v, m, t - m.start, reduced);
     occupied.length = 0;
     defenses.clear();
-    if (first) {
-      const { x, y, size } = first.p;
-      occupied.push({
-        x,
-        y: y - size - (first.e.kind === 6 ? 0.55 : 0.186),
-        half: 0.3,
-        size: 0.41,
-      });
+    const world = c.getTransform();
+    // Reserve the HUD in screen space, even during a camera push. Move a
+    // high warning beside the attacker before it can disappear under the bar.
+    const hudBottom =
+      (h * (portrait ? 0.31 : s.rule ? 0.3 : 0.22) - world.f) / world.d;
+    let warning: Pose | undefined;
+    for (const threat of threats) {
+      const { e, p } = threat;
+      const boss = e.kind === 6;
+      if (threat === first) {
+        const offset = p.size + (boss ? 0.51 : 0.22);
+        const drop = max(0, hudBottom + 0.31 + offset - p.y);
+        if (drop)
+          warning = { ...p, x: p.x - min(0.76, drop * 1.65), y: p.y + drop };
+        occupied.push({
+          x: (warning ?? p).x,
+          y: (warning ?? p).y - offset,
+          half: boss ? 0.39 : 0.31,
+          size: boss ? 0.62 : 0.47,
+        });
+      }
+      if (
+        e.shot < 0 &&
+        [move.rain, move.wave, move.orb, move.volley, move.barrage].some(
+          (id) => id === e.move,
+        )
+      ) {
+        occupied.push({
+          x: p.x - 0.3 * p.size,
+          y: p.y - 0.68 * p.size,
+          half: 0.4 * p.size,
+          size: 0.54 * p.size,
+        });
+        if (e.move === move.rain)
+          occupied.push({ x: 0, y: -2.1, half: 0.66, size: 0.44 });
+      }
     }
-    // Reserve the first warning before placing health bars and damage labels.
     for (const { e, p } of actors) {
       if (e.kind === 6 || e.hp === e.maxHp || e.tell || e.stun || e.leader)
         continue;
@@ -1862,9 +1998,22 @@ export async function scene(canvas: HTMLCanvasElement) {
       c.fillStyle = e.soaked ? aqua : "#ff693f";
       c.fillRect(p.x - track / 2, y, (track * e.hp) / e.maxHp, 0.033);
     }
-    for (let i = marks.length - 1; i >= 0; i--) label(marks[i], t, s, ratio);
-    for (const a of actors)
-      if (a.e.tell) v.telegraph(a.e, a.p, t, motionFraction, a === first);
+    for (let i = marks.length - 1; i >= 0; i--)
+      label(marks[i], t, s, ratio, world, hudBottom);
+    // Moving threats and their clocks always have priority over labels.
+    for (const { e, p } of actors)
+      if (e.shot >= 0 && e.move < move.snipe)
+        v.projectile(e, p, clock, motionFraction, cinders);
+    layers.warnings(overlay);
+    for (const a of actors) {
+      if (!a.e.tell) continue;
+      if (a === first && warning) {
+        // Leave charging orbs on the real hand. Draw only the diamond at
+        // the displaced pose, using the released-shot branch of telegraph.
+        v.telegraph(a.e, a.p, t, motionFraction, false);
+        v.telegraph({ ...a.e, shot: 0 }, warning, t, motionFraction, true);
+      } else v.telegraph(a.e, a.p, t, motionFraction, a === first);
+    }
     c.restore();
   }
   return { resize, reset, title, paint, update, contactStop, bossState };

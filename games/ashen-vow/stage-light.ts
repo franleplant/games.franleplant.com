@@ -1,4 +1,4 @@
-import type { ShaderMaterial } from "three";
+import { Vector3, type ShaderMaterial } from "three";
 import { clamp, ease, mix, type Mark } from "./combat-fx.ts";
 import { spellFlight, type OverlayFrame } from "./overlays.ts";
 import { waveFront } from "./hero-motion.ts";
@@ -9,7 +9,7 @@ const { max, min, sin, cos, abs, PI } = Math;
 // Colors are in the lacquer shader's painted sRGB space. The first swatch
 // grades the fill from the sky and the second is the directional rim light.
 export const lanterns = [
-  [0xffe6e4, 0xffaa53],
+  [0xc6d3f2, 0xffb674],
   [0xb5caff, 0xff985e],
   [0xc2dbff, 0x9becff],
   [0xdeefea, 0xffc373],
@@ -20,8 +20,8 @@ export const lanterns = [
   [0xf1ada6, 0xff6c19],
 ] as const;
 const fire = 0xff5515,
-  katana = 0xff9726,
-  blood = 0xff0b37,
+  katana = 0xffcf85,
+  blood = 0xf21a39,
   ice = 0x25d5ff,
   lightning = 0xab55ff,
   jade = 0x30ff9c,
@@ -98,6 +98,11 @@ type Lamp = {
 };
 type Point = { x: number; y: number };
 
+// The painted light enters from the left in the pass, snow and dusk valleys.
+export function sunSide(area: number) {
+  return area === 0 || area === 2 || area === 4 ? -1 : 1;
+}
+
 export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const glints = new Map<number, HTMLCanvasElement>();
   const lamps: Lamp[] = [];
@@ -110,18 +115,41 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   ) {
     if (power > 0.025) lamps.push({ x, y, rgb, power, radius });
   }
-  let sky: number, sun: number;
+  let sky: number,
+    sun: number,
+    heroX: number | undefined,
+    area = 0,
+    time = 0,
+    eclipse = 0,
+    accent = 0;
+  const previous = new WeakMap<ShaderMaterial, number>();
+  const color = new Vector3();
+  function rgb(value: number) {
+    return color
+      .set(value >> 16, (value >> 8) & 255, value & 255)
+      .multiplyScalar(1 / 255);
+  }
   function gather(f: OverlayFrame | undefined, tip: Point | undefined) {
     lamps.length = 0;
-    [sky, sun] = lanterns[f ? (f.s.stage - 1) % lanterns.length : 0];
-    if (!f) return;
+    area = f ? (f.s.stage - 1) % lanterns.length : 0;
+    time = f?.t ?? 0;
+    eclipse = 0;
+    heroX = f?.s.fury ? f.hero.x : undefined;
+    [sky, sun] = lanterns[area];
+    if (!f) {
+      if (tip) add(tip.x, tip.y, fire, 0.63, 1.13);
+      return;
+    }
     const { s, t, hero, ratio } = f;
+    const left = s.fury || s.frost || s.storm;
+    const duration = s.fury ? 150 : s.frost ? 90 : 120;
+    eclipse =
+      ease((duration - left + f.fraction) / 6) * clamp((left - f.fraction) / 8);
+    accent = s.fury ? blood : s.frost ? ice : star;
     if (s.fury) {
-      sun = blood;
-      add(hero.x - 0.18, hero.y - 1.05, blood, 1.28 * clamp(s.fury / 8), 1.49);
+      add(hero.x - 0.36, hero.y - 1.24, blood, 0.56 * eclipse, 1.39);
     } else if (s.frost || s.storm) {
-      sun = s.frost ? ice : star;
-      add(hero.x, hero.y - 0.02, sun, 0.92, 1.27);
+      add(hero.x, hero.y - 0.02, accent, 0.92 * eclipse, 1.27);
     }
     if (s.shield)
       add(hero.x + 0.35, hero.y - 0.28, jade, 0.62 * clamp(s.shield / 6), 1.25);
@@ -142,13 +170,15 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       const age = t - a.start;
       if (age < 0 || age > 0.42) continue;
       const color = swatch[a.kind];
+      if (!color) continue;
       const power = ease(age * 16) * clamp(1.5 - age * 4);
       if (a.kind === fx.tide) {
         add(max(0, waveFront(age, f.edge)) - 0.24, -0.48, ice, power, 1.64);
       } else {
+        const source = a.kind === fx.bloom ? f.sockets?.palm : f.sockets?.tip;
         add(
-          hero.x + 0.17,
-          hero.y - (a.kind === fx.bolt ? 1.12 : 0.57),
+          source?.x ?? hero.x + 0.17,
+          source?.y ?? hero.y - (a.kind === fx.bolt ? 1.12 : 0.57),
           color,
           power,
           1.25,
@@ -183,7 +213,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       }
       add(x, y, hue, amount * (e.kind === 6 ? 0.92 : 0.54), 1.34);
     }
-    if (tip) add(tip.x, tip.y, s.fury ? blood : katana, 0.83, 1.37);
+    if (tip) add(tip.x, tip.y, s.fury ? blood : katana, 0.74, 0.89);
     for (const m of f.marks) {
       const age = t - m.start;
       const ending = m.target === -6;
@@ -200,73 +230,74 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         ? 1.63 * clamp(1.52 - age * 1.87)
         : (1 - ease(age / 0.285)) *
           (m.damage < 0 || m.target < 0 ? 1.19 : 0.87);
+      if (m.slam) add(m.slam.x, m.slam.y, fire, power * 0.87, 1.04);
       const hue = m.kind === fx.hit && !m.damage ? jade : impactHue(m);
       add(
         incoming ? 0 : m.x * ratio,
         incoming ? -0.54 : m.y,
-        hue,
-        power,
-        ending ? 2.18 : 1.31,
+        m.cause === fx.fury && age < 0.067 ? katana : hue,
+        power * (incoming || ending ? 1 : 1.24),
+        ending ? 2.18 : 1.14,
       );
     }
   }
 
-  // Two nearest bright lights per character maintain a stable shader cost
-  // when Starfall and a pack counter land in the same frame.
+  // Compress all contributors into two overlapping hemispheres. A light
+  // crossing an actor transfers continuously between the two shader slots.
+  const lobes = [-1, 1].map((side) => ({
+    side,
+    center: new Vector3(),
+    tint: new Vector3(),
+  }));
   function apply(shader: ShaderMaterial, x: number, y: number) {
     const u = shader.uniforms;
-    u.sky.value.set(
-      (sky >> 16) / 255,
-      ((sky >> 8) & 255) / 255,
-      (sky & 255) / 255,
-    );
-    u.sun.value.set(
-      (sun >> 16) / 255,
-      ((sun >> 8) & 255) / 255,
-      (sun & 255) / 255,
-    );
-    let best = 0,
-      second = 0;
-    let a: Lamp | undefined, b: Lamp | undefined;
-    for (const l of lamps) {
-      const dist = (l.x - x) ** 2 + (l.y - y) ** 2;
-      const score = l.power * (1 - dist / (l.radius * l.radius));
-      if (score > best) {
-        b = a;
-        second = best;
-        a = l;
-        best = score;
-      } else if (score > second) {
-        b = l;
-        second = score;
+    const dt = time - (previous.get(shader) ?? -1);
+    previous.set(shader, time);
+    const blend = dt >= 0 && dt < 0.2 ? 1 - Math.exp(-dt * 36) : 1;
+    u.keyDir.value.set(sunSide(area) * 0.57, 0.66, 0.49).normalize();
+    u.sky.value.copy(rgb(sky));
+    // Keep a sandstone base even in the blue valleys. The local sun
+    // grades the reflected light independently of spell and hit flashes.
+    u.paving.value.copy(rgb(0xffba7c)).lerp(rgb(sun), 0.23);
+    u.sun.value.copy(rgb(sun));
+    if (heroX === undefined) u.sun.value.lerp(rgb(accent), eclipse * 0.46);
+    u.bloodRim.value = x === heroX ? eclipse * (reduced ? 0.56 : 1) : 0;
+    for (const { side, center, tint } of lobes) {
+      center.set(0, 0, 0);
+      tint.set(0, 0, 0);
+      let total = 0;
+      for (const l of lamps) {
+        const dx = l.x - x,
+          dy = l.y - y;
+        const inv = 1 / (l.radius * l.radius);
+        const near = clamp(1 - (dx * dx + dy * dy) * inv * 0.62);
+        const weight = l.power * near * near * clamp(0.5 + side * dx * 1.4);
+        if (!weight) continue;
+        center.x += weight * l.x;
+        center.y -= weight * l.y;
+        center.z += weight * inv;
+        tint.addScaledVector(rgb(l.rgb), weight);
+        total += weight;
       }
-    }
-    function bind(light: Lamp | undefined, key: string, tint: string) {
-      if (!light) {
-        u[tint].value.set(0, 0, 0);
-        return;
+      const pos = u[side < 0 ? "lampA" : "lampB"].value;
+      const power = u[side < 0 ? "lightA" : "lightB"].value;
+      if (total > 0) {
+        center.multiplyScalar(1 / total);
+        pos.lerp(center, power.lengthSq() < 0.001 ? 1 : blend);
+        tint.multiplyScalar((reduced ? 0.68 : 1.15) / (1 + 0.36 * total));
       }
-      const { x, y, power, rgb, radius } = light;
-      u[key].value.set(x, -y, 1 / (radius * radius));
-      const k = (power * (reduced ? 0.64 : 1)) / 255;
-      u[tint].value.set(
-        (rgb >> 16) * k,
-        ((rgb >> 8) & 255) * k,
-        (rgb & 255) * k,
-      );
+      power.lerp(tint, blend);
     }
-    bind(a, "lampA", "lightA");
-    bind(b, "lampB", "lightB");
   }
   // A reflected pool is confined to the paving and breaks up along its
   // horizontal seams. Paint each swatch once, then reuse it for each light.
   function reflect() {
     if (!lamps.length) return;
     c.save();
-    c.globalCompositeOperation = "lighter";
+    c.globalCompositeOperation = "screen";
     for (const { x, y, power, rgb, radius } of lamps) {
       const k = power * clamp(1 - abs(y) / (radius * 1.26));
-      if (k < 0.14) continue;
+      if (k < 0.02) continue;
       let image = glints.get(rgb);
       if (!image) {
         image = document.createElement("canvas");
@@ -295,12 +326,17 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         }
         glints.set(rgb, image);
       }
-      const w = radius * 0.64,
+      const w = radius * 0.56,
         h = min(0.28, radius * 0.19);
-      c.globalAlpha = min(0.8, k * 0.71);
+      c.globalAlpha = min(0.49, k * (reduced ? 0.28 : 0.51));
       c.drawImage(image, x - w, -h * 0.92, w * 2, h * 2);
     }
     c.restore();
   }
-  return { gather, apply, reflect };
+  return {
+    gather,
+    apply,
+    reflect,
+    reset: (shader: ShaderMaterial) => previous.delete(shader),
+  };
 }

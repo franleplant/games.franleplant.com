@@ -42,43 +42,36 @@ const spells = [
     "Dash",
     "Dodge in the last 0.5s to heal 8% and halve the cooldown. After Tide, break a dark ritual.",
     "0 0",
-    "#ff511559",
   ],
   [
     "Tide",
     "Break shield walls and soak foes. Parry a boss, then cast Bolt within 0.6s.",
     "100% 0",
-    "#20c4ff59",
   ],
   [
     "Bolt",
     "Hit soaked foes and the strongest. Scatter Crossfire in the last 0.8s.",
     "0 100%",
-    "#961bef59",
   ],
   [
     "Bloom",
     "Heal and reflect shots, lantern barrages and Skyfall.",
     "100% 100%",
-    "#26eb9159",
   ],
   [
     signatureNames[0],
     "Slash twice as fast across the road. Each swing heals up to 1% of max HP.",
     "0 0",
-    "#ff2c2659",
   ],
   [
     signatureNames[1],
     "Freeze enemies and interrupt a winding-up boss. Shatter soaked foes, then use Tide to shatter again.",
     "50% 0",
-    "#46cfff59",
   ],
   [
     signatureNames[2],
     "Rain stars every 0.5s. Soak two targets each second for Bolt.",
     "100% 0",
-    "#ffb02759",
   ],
 ];
 const signatureTicks = [150, 90, 120];
@@ -111,17 +104,49 @@ const areas = [
   "Mirror Lake",
   "Sunfall",
 ];
+// HUD elements persist across runs. Menu content can be replaced in place.
+const hudNodes = new Map(
+  Array.from(
+    document.querySelectorAll<HTMLElement>("#hud, #hud [id]"),
+    (node) => [node.id, node] as const,
+  ),
+);
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
-  document.getElementById(id) as T;
+  (hudNodes.get(id) ?? document.getElementById(id)) as T;
 const btn = (id: string) => el<HTMLButtonElement>(id);
 function write(id: string, value: string) {
-  if (el(id).textContent !== value) el(id).textContent = value;
+  const node = el(id);
+  if (node.textContent !== value) node.textContent = value;
 }
+function hide(id: string, hidden: boolean) {
+  const node = el(id);
+  if (node.hidden !== hidden) node.hidden = hidden;
+}
+// Compare numeric values before CSS serializes (and rounds) the transform.
+const fills = new Map<HTMLElement, number>();
+function fill(target: string | HTMLElement, ratio: number) {
+  const node = typeof target === "string" ? el(target) : target;
+  if (fills.get(node) === ratio) return;
+  fills.set(node, ratio);
+  node.style.transform = "scaleX(" + ratio + ")";
+}
+const seals = document.querySelectorAll<HTMLElement>(".seals i");
+const cueKey = el("duel").querySelector("kbd")!;
+// Start with the primary pointer, then follow actual input on hybrid devices.
+let touch = matchMedia("(pointer: coarse)").matches;
+function setTouch(value: boolean) {
+  touch = value;
+  document.documentElement.classList.toggle("touch", touch);
+}
+setTouch(touch);
+window.addEventListener(
+  "pointerdown",
+  (e) => setTouch(e.pointerType === "touch" || e.pointerType === "pen"),
+  true,
+);
 const sim = battle(bytes),
   tree = talents();
-const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-let hitStop = 0,
-  seed = 0;
+let seed = 0;
 let s = sim.read();
 const base = s.duration;
 let view: Awaited<ReturnType<typeof scene>>;
@@ -208,24 +233,50 @@ function mute() {
   store();
 }
 label();
-function icon(i: number) {
-  const [, , pos, light] = spells[i];
-  return (
-    '<span class="icon' +
-    (i >= 4 ? " signature" : "") +
-    '" style="--pos:' +
-    pos +
-    ";--light:" +
-    light +
-    '"><b></b></span>'
-  );
+function icon(i: number, key = false) {
+  const signature = i >= 4 ? " signature" : "";
+  const badge = key ? `<kbd>${i + 1}</kbd>` : "";
+  return `<span class="icon${signature}" style="--pos:${spells[i][2]}"><b></b>${badge}</span>`;
 }
+// The picker replaces its briefing on both keyboard and pointer selection.
+// Decorate only that replacement, never the live combat HUD.
+const briefing = el("trialDetails");
+const skillWords = new RegExp(
+  "\\b(" + spells.map(([name]) => name).join("|") + ")\\b",
+  "g",
+);
+new MutationObserver(() => {
+  const tip = briefing.querySelector(".trialTip");
+  if (!tip) return;
+  const parts = tip.textContent.split(skillWords);
+  tip.replaceChildren(
+    ...parts.map((word, index) => {
+      if (index % 2 === 0) return word;
+      const skill = document.createElement("strong");
+      skill.innerHTML = icon(spells.findIndex(([name]) => name === word));
+      skill.append(word);
+      return skill;
+    }),
+  );
+  const goal = briefing.querySelector(".trialGoal")?.lastChild;
+  if (goal instanceof Text)
+    goal.data = goal.data.replace(
+      /No hits in (\d+s) or less/,
+      "$1 or less · No hits",
+    );
+}).observe(briefing, { childList: true });
 let lastDenied = -20;
+let deniedButton: HTMLButtonElement | undefined;
+function clearDenial() {
+  deniedButton?.classList.remove("refused");
+  deniedButton = undefined;
+}
 function refused(i: number, reason: string) {
   if (s.tick - lastDenied < 6) return;
   lastDenied = s.tick;
-  buttons.forEach(({ b }) => b.classList.remove("refused"));
+  clearDenial();
   const button = buttons[i].b;
+  deniedButton = button;
   button.dataset.reason = reason;
   button.classList.add("refused");
   sound.denied();
@@ -235,6 +286,7 @@ function refused(i: number, reason: string) {
 function cast(i: number) {
   if (screen !== "playing") return;
   if (trial && (trial.victory || s.travel < gate)) return;
+  buttons[i].flash();
   if (i < 4 && s.foxSlot === i && canFox(s)) {
     if (!queue.includes(7)) queue.unshift(7);
     return;
@@ -280,30 +332,23 @@ function nextCast() {
       return id;
   }
 }
+const accents = [
+  "#ff8a40",
+  "#61e2ff",
+  "#d38bff",
+  "#9bff95",
+  "#ff5944",
+  "#85e8ff",
+  "#ffcc6a",
+];
 const buttons = spells.map(([name, description], i) => {
   const b = document.createElement("button");
   b.className = "spell";
   b.setAttribute("aria-label", name);
+  b.setAttribute("aria-keyshortcuts", String(i + 1));
   b.title = description;
-  b.innerHTML =
-    icon(i) +
-    '<span class="spellLabel">' +
-    name +
-    "</span><kbd>" +
-    (i + 1) +
-    "</kbd><em></em>";
-  b.style.setProperty(
-    "--accent",
-    [
-      "#ff8a40",
-      "#61e2ff",
-      "#d38bff",
-      "#9bff95",
-      "#ff5944",
-      "#85e8ff",
-      "#ffcc6a",
-    ][i],
-  );
+  b.innerHTML = `<em></em>${icon(i, true)}<span class="spellLabel">${name}</span>`;
+  b.style.setProperty("--accent", accents[i]);
   b.onpointerdown = (e) => {
     if (e.button === 0) cast(i);
   };
@@ -311,7 +356,30 @@ const buttons = spells.map(([name, description], i) => {
     if (!e.detail || !window.PointerEvent) cast(i);
   };
   el(i < 4 ? "core" : "signatures").append(b);
-  return { b, timer: b.querySelector("b")!, hint: b.querySelector("em")! };
+  const face = b.querySelector<HTMLElement>(".icon")!;
+  // Restart on each input, including buffered or declined casts. No layout read
+  // or simulation tick is needed to acknowledge a press.
+  let flare: Animation | undefined;
+  function flash() {
+    flare?.cancel();
+    flare = face.animate(
+      { outlineColor: ["#fffbea", "transparent"] },
+      { duration: 180, easing: "ease-out" },
+    );
+  }
+  function sweep(property: "--sweep" | "--remain", ratio: number) {
+    const angle = ratio * 360 + "deg";
+    if (face.style.getPropertyValue(property) !== angle)
+      face.style.setProperty(property, angle);
+  }
+  return {
+    b,
+    flash,
+    sweep,
+    caption: b.querySelector(".spellLabel")!,
+    timer: face.querySelector("b")!,
+    hint: b.querySelector("em")!,
+  };
 });
 function notice(msg: string, length = 1.65) {
   write("cue", msg);
@@ -384,7 +452,7 @@ let opening = 0,
 function encounterCue(boss: Enemy | undefined, cue: Cue, broken: boolean) {
   const duel = el("duel");
   const defeated = !boss && s.travel === gate;
-  duel.hidden = !boss && !defeated;
+  hide("duel", !boss && !defeated);
   if (duel.hidden) return;
   const open = !!boss?.open,
     tell = !!boss?.tell;
@@ -393,10 +461,13 @@ function encounterCue(boss: Enemy | undefined, cue: Cue, broken: boolean) {
   duel.classList.toggle("chain", !!boss?.chain);
   duel.classList.toggle("waiting", !!cue.wait);
   duel.classList.toggle("go", cue.slot === 0 && tell);
+  const key =
+    boss && cue.slot !== undefined && !touch ? String(cue.slot + 1) : "";
+  if (cueKey.textContent !== key) cueKey.textContent = key;
   if (!boss) {
     write("phase", "Defeated");
     write("tip", "");
-    el("clock").style.transform = "scaleX(0)";
+    fill("clock", 0);
     return;
   }
   let phase = "Guarded";
@@ -406,11 +477,13 @@ function encounterCue(boss: Enemy | undefined, cue: Cue, broken: boolean) {
   else if (open) phase = "Exposed";
   else if (boss.retreat) phase = "Retreat";
   write("phase", phase);
-  write("tip", cue.message);
+  const tip = cue.message === "Riposte" ? "Auto riposte" : cue.message;
+  write("tip", touch && cue.slot !== undefined ? "Tap " + tip : tip);
   if (boss.open > opening || !open) opening = boss.open;
   const time = tell ? boss.tell / boss.windup : open ? boss.open / opening : 0;
-  el("clock").style.transform = "scaleX(" + time + ")";
+  fill("clock", time);
 }
+let portraitId = -1;
 function hud() {
   write("level", String(s.level));
   write("hp", s.hp + " / " + s.maxHp);
@@ -439,11 +512,18 @@ function hud() {
   const r = region();
   el("hud").classList.toggle("low", s.hp < s.maxHp * 0.27);
   const atGate = s.travel === gate;
-  if (trial) el("skills").inert = !atGate || !!trial.victory;
+  if (trial) {
+    const skills = el("skills");
+    const inert = !atGate || !!trial.victory;
+    if (skills.inert !== inert) skills.inert = inert;
+  }
   el("journey").classList.toggle("boss", atGate);
-  if (atGate) el("enemyFace").style.backgroundPosition = portrait(s.bossId);
+  if (atGate && portraitId !== s.bossId) {
+    portraitId = s.bossId;
+    el("enemyFace").style.backgroundPosition = portrait(portraitId);
+  }
   write("area", atGate ? bossNames[s.bossId] : s.stage + " · " + areas[r]);
-  el("rules").hidden = !s.rule;
+  hide("rules", !s.rule);
   if (s.rule)
     write(
       "rules",
@@ -452,19 +532,24 @@ function hud() {
         .map((n) => ruleNames[n])
         .join(" · "),
     );
-  for (const [key, v] of [
-    ["life", s.hp / s.maxHp],
-    [
-      "xp",
-      trial
-        ? Math.max(0, 1 - trial.time / (targets[trial.id] * fps))
-        : s.xp / s.goal,
-    ],
-    ["progress", boss ? boss.hp / boss.maxHp : atGate ? 0 : s.travel / gate],
-  ] as const) {
-    el(key).style.transform = "scaleX(" + v + ")";
-  }
-  const cue: Cue = pending
+  fill("life", s.hp / s.maxHp);
+  fill(
+    "xp",
+    trial
+      ? Math.max(0, 1 - trial.time / (targets[trial.id] * fps))
+      : s.xp / s.goal,
+  );
+  if (atGate) {
+    const remaining = boss ? (seals.length * boss.hp) / boss.maxHp : 0;
+    seals.forEach((bar, i) => {
+      const fraction = Math.min(1, Math.max(0, remaining - i));
+      fill(bar, fraction);
+      bar.classList.toggle("broken", fraction === 0);
+    });
+  } else fill("progress", s.travel / gate);
+  const foxReady = canFox(s);
+  const foxName = s.foxCombo === 2 ? "Nine Tails" : "Fox Spirit";
+  let cue: Cue = pending
     ? {
         message:
           pending === fx.reflect
@@ -474,18 +559,23 @@ function hud() {
               : "Striking",
       }
     : promptFor(s, lead);
+  // A follow-up replaces its core spell on the same button until it expires.
+  if (foxReady && cue.slot === s.foxSlot)
+    cue = { slot: s.foxSlot, message: foxName };
+  else if (cue.action === "Heal") cue.message = "Bloom to heal";
+  else if (lead?.open && cue.slot === 2)
+    cue.message = cue.action === "Combo" ? "Bolt to combo" : "Bolt to strike";
+  else if (cue.message === "Any signature" && cue.slot !== undefined)
+    cue.message = spells[cue.slot][0];
   encounterCue(lead, cue, broken);
-  el("cue").hidden = atGate || !!lead;
-  const foxReady = canFox(s);
+  hide("cue", atGate || !!lead);
   if (foxReady) {
-    const prefix =
-      s.foxCombo === 2
-        ? "Nine Tails"
-        : ["Perfect dodge", "Parry", "Combo", "Reflected"][s.foxSlot];
-    write("cue", prefix + " · Tap " + spells[s.foxSlot][0] + " again");
+    const prefix = ["Perfect dodge", "Parry", "Combo", "Reflected"][s.foxSlot];
+    const input = touch ? "Tap " : "Press " + (s.foxSlot + 1) + " for ";
+    write("cue", prefix + " · " + input + foxName);
     until = s.tick + 1;
   } else if (s.tick >= until) write("cue", "");
-  btn("upgrade").hidden = !s.bank;
+  hide("upgrade", !s.bank);
   if (s.bank)
     write("upgradeLabel", "Upgrade" + (s.bank > 1 ? " ×" + s.bank : ""));
 
@@ -496,61 +586,75 @@ function hud() {
   const sig = el("signatures");
   sig.classList.toggle("charged", full);
   sig.classList.toggle("running", signature >= 0);
+  if (
+    signature >= 0 &&
+    sig.style.getPropertyValue("--accent") !== accents[signature + 4]
+  )
+    sig.style.setProperty("--accent", accents[signature + 4]);
   write(
     "chargeHeading",
-    signature >= 0 ? "Active" : full ? "Cast one" : "Signature",
+    signature >= 0
+      ? signatureNames[signature]
+      : full
+        ? "Choose one"
+        : "Signature",
   );
   write(
     "chargeLabel",
     signature >= 0
       ? (Math.ceil((10 * time) / fps) / 10).toFixed(1) + "s"
-      : full
-        ? "Ready"
-        : s.charge + "%",
+      : s.charge + "%",
   );
-  el("energy").style.transform =
-    "scaleX(" +
-    (signature >= 0 ? time / signatureTicks[signature] : s.charge / 100) +
-    ")";
+  fill(
+    "energy",
+    signature >= 0 ? time / signatureTicks[signature] : s.charge / 100,
+  );
   const pips = el("rankPips");
   if (pips.dataset.count !== String(s.foxCombo))
     pips.dataset.count = String(s.foxCombo);
   pips.classList.toggle("lit", foxReady);
-  buttons.forEach(({ b, timer, hint }, i) => {
-    if (s.tick - lastDenied > 15) b.classList.remove("refused");
+  if (deniedButton && s.tick - lastDenied > 15) clearDenial();
+  // A visible encounter instruction needs only an icon highlight below.
+  // Keep the dock verb for road suggestions with no encounter banner.
+  const dockAction = lead ? "" : (cue.action ?? "");
+  buttons.forEach(({ b, caption, timer, hint, sweep }, i) => {
     if (i >= 4) {
       const running = signature === i - 4;
       b.classList.toggle("active", running);
       b.classList.toggle("dormant", !running && !full);
       b.classList.toggle("prompt", cue.slot === i && full);
-      const label = running
-        ? "Active"
-        : cue.slot === i && full
-          ? (cue.action ?? "")
-          : "";
+      const label = cue.slot === i && full ? dockAction : "";
       if (hint.textContent !== label) hint.textContent = label;
       if (b.getAttribute("aria-disabled") !== String(!full))
         b.setAttribute("aria-disabled", String(!full));
       return;
     }
     const fox = foxReady && s.foxSlot === i;
-    const foxName = s.foxCombo === 2 ? "Nine Tails" : "Fox Spirit";
     const label = fox ? foxName : spells[i][0];
-    const caption = b.querySelector(".spellLabel")!;
     if (caption.textContent !== label) {
       caption.textContent = label;
       b.setAttribute("aria-label", label);
     }
+    if (fox && !b.classList.contains("fox"))
+      b.classList.remove("cool", "dormant", "ready", "prompt");
     b.classList.toggle("fox", fox);
     b.classList.toggle("nine", fox && s.foxCombo === 2);
     if (fox) {
-      b.style.setProperty("--remain", (360 * s.foxTicks) / foxWindow + "deg");
-      b.classList.remove("refused", "cool", "dormant", "ready", "prompt");
+      sweep("--remain", s.foxTicks / foxWindow);
+      if (deniedButton === b) clearDenial();
       if (b.getAttribute("aria-disabled") !== "false")
         b.setAttribute("aria-disabled", "false");
-      const tip = "Tap again for a free " + label;
+      const tip = touch
+        ? "Tap again for a free " + label
+        : "Press " + (i + 1) + " again for a free " + label;
       if (b.title !== tip) b.title = tip;
-      if (hint.textContent !== "Tap again") hint.textContent = "Tap again";
+      const again =
+        lead && cue.slot === undefined
+          ? touch
+            ? "Tap again"
+            : "Press again"
+          : "";
+      if (hint.textContent !== again) hint.textContent = again;
       if (timer.textContent) timer.textContent = "";
       return;
     }
@@ -570,10 +674,11 @@ function hud() {
       b.setAttribute("aria-disabled", String(!available));
     const title = inactive ? "No target in range" : spells[i][1];
     if (b.title !== title) b.title = title;
-    const text = available && cue.slot === i ? (cue.action ?? "") : "";
+    const suggested = available && cue.slot === i;
+    const text = suggested ? dockAction : "";
     if (hint.textContent !== text) hint.textContent = text;
-    b.classList.toggle("prompt", !!text);
-    if (cd) b.style.setProperty("--sweep", (360 * cd) / s.duration[i] + "deg");
+    b.classList.toggle("prompt", suggested);
+    if (cd) sweep("--sweep", cd / s.duration[i]);
   });
 }
 function training() {
@@ -682,11 +787,15 @@ function help() {
     rows.slice(0, 4).join("") +
     chapter(
       "Fox Spirit",
-      "Dodge at the last instant, parry with Tide, hit a soaked foe with Bolt, reflect with Bloom or scatter a formation. Tap the glowing fox on that same skill before the ring runs out. Your cooldown keeps ticking. Three calls in a row unleash Nine Tails for double damage. Miss a call and the chain resets.",
+      "Dodge at the last instant, parry with Tide, hit a soaked foe with Bolt, reflect with Bloom or scatter a formation. " +
+        (touch ? "Tap the glowing fox" : "Press the same skill key again") +
+        " before the ring runs out. Your cooldown keeps ticking. Three calls in a row unleash Nine Tails for double damage. Miss a call and the chain resets.",
     ) +
     chapter(
       "Signatures",
-      "Hits, kills and counters fill one shared meter. At 100%, tap one of the three to cast. Any signature breaks a dark ritual. Charge resumes when the effect ends.",
+      "Hits, kills and counters fill one shared meter. At 100%, " +
+        (touch ? "tap a signature" : "press 5, 6 or 7") +
+        " to cast. Any signature breaks a dark ritual. Charge resumes when the effect ends.",
     ) +
     rows.slice(4).join("") +
     (!trial
@@ -701,9 +810,14 @@ function help() {
     ) +
     chapter(
       "Controls",
-      trial
-        ? "Tap a skill or press 1–7. Press P to pause. Reloading ends the trial."
-        : "Tap a skill or press 1–7. Use U to upgrade and 1–3 to choose. Press P to pause.",
+      (touch
+        ? "Tap a skill to cast. Pause is at the top right."
+        : "Press 1–7 to cast. Press P to pause.") +
+        (trial
+          ? " Reloading ends the trial."
+          : touch
+            ? " Tap Upgrade to choose a perk."
+            : " Press U to upgrade and 1–3 to choose."),
     );
 }
 function summary() {
@@ -788,7 +902,6 @@ function resume() {
   panel.close();
   last = 0;
   fraction = 0;
-  hitStop = 0;
   if (document.activeElement instanceof HTMLElement)
     document.activeElement.blur();
   sound.enable(!muted);
@@ -805,9 +918,9 @@ function start(restore = false, challenge?: Trial) {
     seed = Math.floor(Math.random() * 0x100000000);
     sim.reset(seed, tree.stats().ranks);
   } else seed = sim.save().seed;
-  hitStop = 0;
   opening = cancelUntil = cancelAt = 0;
   banner = undefined;
+  clearDenial();
   lastDenied = -20;
   el("herald").hidden = true;
   el("journey").classList.remove("quiet");
@@ -964,6 +1077,7 @@ window.addEventListener("keydown", (e) => {
   )
     return;
   const key = e.key.toLowerCase();
+  if (/^[1-7pum]$/.test(key) || key === "enter" || key === " ") setTouch(false);
   if (key === "p" || key === "escape") {
     e.preventDefault();
     back();
@@ -1002,7 +1116,6 @@ function tick() {
   sim.advance(skill);
   s = sim.read();
   const delays = view.update(s, previous);
-  if (!reduced.matches) hitStop = Math.max(hitStop, view.contactStop(s));
   sound.score(s, delays);
   const chain = previous.enemies.find((e) => e.kind === 6)?.chain;
   if (chain && chainStopped(chain, s.effects, s.dash)) {
@@ -1068,18 +1181,12 @@ function frame(ms: number) {
   const dt = last ? Math.min(0.13, (ms - last) / 1000) : 0;
   last = ms;
   if (screen === "playing") {
-    const stop = Math.min(hitStop, dt);
-    hitStop -= stop;
-    fraction += (dt - stop) * fps;
+    fraction += dt * fps;
     while (fraction >= 1 && screen === "playing") {
       fraction--;
       tick();
-      if (hitStop > 0) {
-        fraction = Math.min(0.999, fraction);
-        break;
-      }
     }
-    view.paint(s, fraction, dt - stop);
+    view.paint(s, fraction, dt);
   } else if (screen === "title" || screen === "learn") view.title(ms / 1000);
   requestAnimationFrame(frame);
 }

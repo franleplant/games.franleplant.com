@@ -14,8 +14,11 @@ import type { Rig } from "./model-kit.ts";
 import { clamp, mix, type Mark } from "./combat-fx.ts";
 import {
   applyStance,
+  resetMotion,
   heroStance,
   monsterStance,
+  wolfGait,
+  wolfStride,
   defeatStance,
   type MonsterFrame,
   type HeroFrame,
@@ -23,7 +26,7 @@ import {
 import { fx, move } from "./sim.ts";
 import { groundLane } from "./foes.ts";
 import { spiritRig } from "./spectral.ts";
-import { impactHue, stageLight } from "./stage-light.ts";
+import { impactHue, stageLight, sunSide } from "./stage-light.ts";
 import type { OverlayFrame } from "./overlays.ts";
 
 const { min, max, exp, sin, cos, PI, abs } = Math;
@@ -39,6 +42,7 @@ type Model = {
   lastTime: number;
   stance?: Stance;
   fall?: Stance;
+  wolf?: { distance: number; phase: number; run: number; clock: number };
 };
 type Sample = { x: number; y: number; u: number; v: number; t: number };
 type Point = { x: number; y: number };
@@ -55,6 +59,35 @@ function copyRig(base: Rig) {
   });
   rig.tip = root.getObjectByName("tip")!;
   return rig;
+}
+
+// A soft brush for projected limb shadows and the narrow contact under a
+// sole. Bake once, then stretch between projected joints in road space.
+export function roadShadow(c: CanvasRenderingContext2D) {
+  const brush = document.createElement("canvas");
+  brush.width = 128;
+  brush.height = 48;
+  const g = brush.getContext("2d")!;
+  g.translate(64, 24);
+  g.scale(64, 24);
+  const ramp = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+  ramp.addColorStop(0, "#100e22f7");
+  ramp.addColorStop(0.45, "#160e24bc");
+  ramp.addColorStop(1, "#261b3900");
+  g.fillStyle = ramp;
+  g.fillRect(-1, -1, 2, 2);
+  return (a: Point, b: Point, r: number, opacity: number) => {
+    if (opacity < 0.01) return;
+    const dx = b.x - a.x,
+      dy = b.y - a.y;
+    const w = Math.hypot(dx, dy) * 0.5 + r * 1.32;
+    c.save();
+    c.globalAlpha *= opacity;
+    c.translate((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+    c.rotate(Math.atan2(dy, dx));
+    c.drawImage(brush, -w, -r, w * 2, r * 2);
+    c.restore();
+  };
 }
 
 // The same camera and height units drive both the 3D pass and all painted
@@ -88,32 +121,16 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
   const models = new Map<number, Model[]>();
   const point = new Vector3();
   const streak: Sample[] = [];
+  const pack: { model: Model; motion: MonsterFrame }[] = [];
+  let marks: Mark[] = [];
   let blood = false,
+    finisher = false,
+    drawing = false,
+    trailStart = 0,
     frame = 0,
     time = 0;
-  const shade = document.createElement("canvas");
-  shade.width = 180;
-  shade.height = 74;
-  const brush = shade.getContext("2d")!;
-  brush.translate(90, 37);
-  brush.scale(90, 37);
-  const ramp = brush.createRadialGradient(0, 0, 0, 0, 0, 1);
-  ramp.addColorStop(0, "#100c23dc");
-  ramp.addColorStop(0.57, "#15091d88");
-  ramp.addColorStop(1, "#27192900");
-  brush.fillStyle = ramp;
-  brush.fillRect(-1, -1, 2, 2);
-  function shadow(
-    x: number,
-    y: number,
-    width: number,
-    depth: number,
-    alpha: number,
-  ) {
-    c.globalAlpha = alpha;
-    c.drawImage(shade, x - width, y - depth, 2 * width, 2 * depth);
-    c.globalAlpha = 1;
-  }
+  const shadow = roadShadow(c);
+  let direction = 1;
   function begin(
     width: number,
     height: number,
@@ -121,16 +138,19 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     floor: number,
     body: number,
     t: number,
+    area = 0,
   ) {
+    direction = -sunSide(area);
     frame++;
     time = t;
     active.length = 0;
+    pack.length = 0;
     for (const actor of scene.children) actor.visible = false;
     const from = -origin / body;
     const distance = width / body;
     const top = min(floor / body, 3.28),
       bottom = -min((height - floor) / body, 0.47);
-    const scale = min(1, 1640 / width);
+    const scale = min(antialias ? 1.25 : 1, 2160 / width);
     const w = Math.round(width * scale),
       h = Math.round((top - bottom) * body * scale);
     if (layer.width !== w || layer.height !== h) renderer.setSize(w, h, false);
@@ -170,16 +190,19 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       pool.push(m);
     }
     if (m.id !== id || m.seen < frame - 1 || m.lastTime > time) {
+      lighting.reset(m.shader);
+      resetMotion(m.rig);
       m.id = id;
       m.stance = undefined;
       m.fall = undefined;
+      m.wolf = undefined;
     }
     m.seen = frame;
     return m;
   }
   // Blend only joint targets, never world position or a hit point. The time
   // constant stays unchanged at 30, 60 and 120 Hz.
-  function damp(m: Model, p: Stance, rate: number) {
+  function damp(m: Model, p: Stance, rate: number, plant = false) {
     const dt = max(0, time - m.lastTime);
     const prev = m.stance;
     if (prev && dt < 0.21 && rate) {
@@ -187,6 +210,7 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       for (const key in p) {
         const k = key as keyof Stance;
         if (k === "roll" || abs(p[k] - prev[k]) > PI) continue;
+        if (plant && footChannels.has(k)) continue;
         p[k] = mix(prev[k], p[k], f);
       }
     }
@@ -221,7 +245,9 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     applyStance(r, p, clock);
     active.push({ shader: m.shader, x, y: y - size * 0.53 });
     const u = m.shader.uniforms;
-    u.flash.value = flash;
+    u.pixel.value = (camera.right - camera.left) / layer.width;
+    u.flash.value = reduced ? 0.52 * flash : flash;
+    u.embers.value.set(1, 0.54, 0.22);
     u.dissolve.value = fade;
     u.frost.value = ice ? 1 : 0;
     u.split.value = 0;
@@ -235,35 +261,109 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     air: boolean,
     depth: number,
     fade = 0,
+    wolf = false,
   ) {
-    const f = (1 - fade) / (1 + abs(y) * 0.86);
-    const floor = air ? 0 : max(y, depth);
-    shadow(
-      x - size * 0.074,
-      floor + 0.018,
-      size * 0.62,
-      size * 0.131,
-      f * 0.78,
-    );
-    if (air || y < floor - 0.04) return;
-    for (const ankle of [r.foot, r.offFoot]) {
-      const a = socket(ankle);
-      const h = max(0, (floor - a.y) / size - 0.07);
+    const floor = air ? depth : max(y, depth);
+    const lift = max(0, floor - y);
+    // Some jumps are animated in the pelvis instead of the stage root.
+    const elevation =
+      lift + max(0, r.hips.position.y - 0.48) * Math.abs(r.root.scale.y);
+    const f = (1 - fade) / (1 + elevation * 2.2 + elevation * elevation * 2.6);
+    // The camera's Z projection already accounts for each foot's lane.
+    // Remove the root elevation (including jumps) before casting to stone.
+    function project(b: Rig["foot"] | Rig["tip"]) {
+      b.getWorldPosition(point);
+      const h = max(0, (point.y - r.root.position.y) * rise + lift);
+      return {
+        x: point.x + direction * h * 0.83,
+        y: floor + (point.z - r.root.position.z) * pitch + h * 0.105,
+      };
+    }
+    const pelvis = project(r.hips);
+    const head = project(r.head);
+    const penumbra = elevation * 0.105;
+    shadow(pelvis, head, size * 0.12 + penumbra, f * 0.55);
+    shadow({ x, y: floor }, pelvis, size * 0.077 + penumbra, f * 0.27);
+    if (air) return;
+    const feet = wolf
+      ? [r.foot, r.offFoot, r.hand, r.offHand]
+      : [r.foot, r.offFoot];
+    for (const ankle of feet) {
+      const sole = project(ankle);
       shadow(
-        a.x,
-        a.y + 0.056 * size,
-        0.172 * size,
-        0.047 * size,
-        f * 0.89 * clamp(1 - h * 8),
+        sole,
+        wolf && (ankle === r.hand || ankle === r.offHand) ? head : pelvis,
+        size * 0.058 + penumbra,
+        f * 0.41,
+      );
+      // Transform the sole in ankle space so rolling onto the toe releases
+      // the heel independently, including on mirrored and turning rigs.
+      function contact(offset: number) {
+        point.set(offset, -0.067, 0).applyMatrix4(ankle.matrixWorld);
+        const height = max(0, (point.y - r.root.position.y) * rise + lift);
+        return {
+          x: point.x + direction * height * 0.83,
+          y: floor + (point.z - r.root.position.z) * pitch + height * 0.105,
+          pressure: clamp(1 - height / (size * 0.086)),
+        };
+      }
+      const heel = contact(-0.037),
+        arch = contact(0.019),
+        toe = contact(wolf ? 0.123 : 0.091);
+      shadow(heel, toe, size * 0.041 + penumbra, f * 0.46);
+      shadow(heel, arch, size * 0.021, f * 0.92 * heel.pressure);
+      shadow(arch, toe, size * 0.018, f * 0.88 * toe.pressure);
+    }
+    if (wolf) return;
+    const grip = project(r.hand),
+      tip = project(r.tip);
+    if (Math.hypot(grip.x - tip.x, grip.y - tip.y) > 0.12 * size)
+      shadow(grip, tip, size * 0.034, f * 0.28);
+  }
+  // The runner supplies the interpolated road position after the foes
+  // have been queued. Use that same sample for all four paw contacts.
+  function gallop(f: HeroFrame) {
+    const scroll = f.stride * f.pace * 0.94;
+    for (const { model, motion } of pack) {
+      const { p, e, prev, time: clock, fraction } = motion;
+      const distance = -p.x - scroll;
+      const moving =
+        !e.tell && !e.stun && !e.retreat && !e.open && (!prev || prev.x > e.x);
+      const gait = (model.wolf ??= {
+        phase: (e.id * 0.381966) % 1,
+        distance,
+        clock,
+        run: Number(moving),
+      });
+      const dt = max(0, clock - gait.clock);
+      if (dt && moving)
+        gait.phase += (distance - gait.distance) / (p.size * wolfStride);
+      gait.distance = distance;
+      gait.clock = clock;
+      gait.run = mix(gait.run, Number(moving), 1 - exp(-dt * 24));
+      const launch = e.tell
+        ? clamp(1 - (e.tell - fraction) / 10)
+        : 1 - clamp(motion.incoming / 0.19);
+      wolfGait(model.rig, model.stance!, gait.phase, gait.run, launch, 0);
+      footing(
+        model.rig,
+        p.x,
+        p.y,
+        p.size,
+        false,
+        p.depth ?? groundLane(e),
+        0,
+        true,
       );
     }
   }
   function hero(f: HeroFrame, size = 1, menu = false) {
+    gallop(f);
     const m = acquire(0, 0, -1);
     const p = heroStance(f, reduced ? 0 : time, menu);
     const dash = f.dash >= 0,
       slash = f.cut >= -0.038 && f.cut < 0.27;
-    damp(m, p, dash ? 107 : slash ? 77 : f.run ? 51 : 24);
+    damp(m, p, dash ? 107 : slash ? 77 : f.run ? 51 : 24, f.run || dash);
     place(
       m,
       p,
@@ -276,32 +376,81 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       clamp(1 - f.stagger * 15) * 0.27,
     );
     footing(m.rig, f.x, f.y, size, false, 0);
-    blood = f.fury;
     const cutting =
-      slash && !f.spell && !f.block && f.cut < (blood ? 0.116 : 0.16);
+      slash &&
+      !f.spell &&
+      !f.block &&
+      f.stagger >= 0.135 &&
+      f.cut < (f.fury ? 0.116 : 0.16);
     const salute =
       f.victory !== undefined && f.victory > 0.521 && f.victory < 0.712;
-    if (
-      !reduced &&
-      !menu &&
-      (dash ? f.dash >= 0.055 && f.dash < 0.205 : cutting || salute)
-    ) {
-      const tip = socket(m.rig.tip),
-        hand = socket(m.rig.hand);
-      if (streak.length && time - streak.at(-1)!.t > 0.075) streak.length = 0;
-      if (!streak.length || time > streak[streak.length - 1].t)
-        streak.push({ ...tip, u: hand.x, v: hand.y, t: time });
-    }
-    while (streak.length && (streak[0].t < time - 0.137 || streak[0].t > time))
-      streak.shift();
+    const tip = socket(m.rig.tip);
+    const hand = socket(m.rig.hand);
+    const sweeping = dash
+      ? f.dash >= 0.055 && f.dash < 0.248
+      : cutting || salute;
+    const wasDrawing = drawing;
+    drawing = !reduced && !menu && sweeping;
+    if (drawing) {
+      const start = time - (dash ? f.dash : salute ? f.victory! : f.cut);
+      if (!wasDrawing || abs(start - trailStart) > 0.001) streak.length = 0;
+      trailStart = start;
+      blood = f.fury;
+      finisher = cutting && !dash && f.combo === 3;
+      const last = streak.at(-1);
+      if (last && (time < last.t || time - last.t > 0.075)) streak.length = 0;
+      if (last?.t === time) streak.pop();
+      while (streak.length > 1 && streak[0].t < time - (dash ? 0.06 : 0.102))
+        streak.shift();
+      // A thrust can travel parallel to the blade. Keep a small normal
+      // component in that case so the two edges don't collapse to a line.
+      const prev = streak.at(-1);
+      let u = hand.x,
+        v = hand.y;
+      if (prev) {
+        const dx = tip.x - prev.x,
+          dy = tip.y - prev.y;
+        const length = Math.hypot(dx, dy);
+        if (length > 0.001) {
+          const normal = ((v - tip.y) * dx - (u - tip.x) * dy) / length;
+          const side = dash || normal >= 0 ? 1 : -1;
+          const spread = side * max(0, 0.31 - side * normal);
+          u -= (dy * spread) / length;
+          v += (dx * spread) / length;
+        }
+      }
+      const sample = { ...tip, u, v, t: time };
+      streak.push(sample);
+    } else if (
+      menu ||
+      time < (streak.at(-1)?.t ?? 0) ||
+      time - (streak.at(-1)?.t ?? 0) >= 0.105
+    )
+      streak.length = 0;
+    return { tip, hand, palm: socket(m.rig.offHand) };
   }
   function foe(motion: MonsterFrame) {
     const { e, p, time: clock, bossId, wound, locked } = motion;
     const m = acquire(e.kind, bossId, e.id);
-    const q = monsterStance(motion);
+    // Wounds are scheduled ahead of their visual contact. Match by
+    // timestamp so a later hit can never change the current reaction.
+    const mark =
+      wound < 0.29
+        ? marks.findLast(
+            (a) =>
+              a.id === e.id &&
+              a.target > 0 &&
+              a.damage &&
+              a.kind !== fx.hit &&
+              abs(time - a.start - wound) < 1e-5,
+          )
+        : undefined;
+    const q = monsterStance(mark ? { ...motion, hit: mark } : motion);
     const hit =
       (e.tell && e.tell - motion.fraction < 7) || motion.incoming < 0.15;
-    damp(m, q, locked ? 0 : hit ? 88 : wound < 0.12 ? 63 : 27);
+    const plant =
+      e.kind === 6 && e.move === move.slam && !e.tell && motion.incoming < 0.12;
+    damp(m, q, locked ? 0 : hit ? 88 : wound < 0.12 ? 63 : 27, plant);
     const depth = p.depth ?? groundLane(e);
     const z = depth / pitch - (e.kind === 6 ? 0.02 : 0.06);
     place(
@@ -313,30 +462,25 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       p.size,
       true,
       clock,
-      clamp(1 - wound * 7.5) * 0.66,
+      clamp(1 - wound * 10.5) ** 2 * 0.88,
       0,
       locked,
     );
+    if (e.kind === 2) {
+      pack.push({ model: m, motion });
+      return socket(m.rig.head);
+    }
     creature(
       m.rig,
       e.kind,
       bossId,
-      clock,
+      e.kind === 3 && !reduced ? clock + (e.id % 13) * 0.087 : clock,
       e.tell - motion.fraction,
       !!e.tell,
       0,
     );
     footing(m.rig, p.x, p.y, p.size, p.sprite === 2 || p.sprite === 4, depth);
-    if (
-      !reduced &&
-      (e.move === move.rush ||
-        e.move === move.blink ||
-        e.move === move.feint) &&
-      hit
-    ) {
-      const tip = socket(m.rig.tip);
-      shadow(tip.x, 0, 0.14, 0.028, 0.26);
-    }
+    return socket(m.rig.tip);
   }
   function defeated(mark: Mark, clock: number, locked: boolean) {
     const pose = mark.pose!;
@@ -383,32 +527,62 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
             : 0.68;
     u.split.value =
       mark.kind === fx.banish ? 0 : clamp((time - mark.start) * 8.6);
-    creature(
-      rig,
-      -mark.target,
-      mark.keeper ?? 0,
-      time,
-      0,
-      false,
-      clamp((time - mark.start) * 5),
-    );
-    footing(rig, x, y, pose.size, false, 0, dissolve);
+    if (mark.target === -2)
+      wolfGait(
+        rig,
+        p,
+        m.wolf?.phase ?? 0,
+        (m.wolf?.run ?? 0) * (1 - dissolve),
+        0,
+        clamp((time - mark.start) * 5),
+      );
+    else
+      creature(
+        rig,
+        -mark.target,
+        mark.keeper ?? 0,
+        time,
+        0,
+        false,
+        clamp((time - mark.start) * 5),
+      );
+    footing(rig, x, y, pose.size, false, 0, dissolve, mark.target === -2);
   }
   // Brush filaments follow the projected cutting edge. Quadratic joins
   // keep the curve continuous even when frames are far apart.
-  function bladeTrail() {
-    const n = streak.length;
-    if (n < 2) return;
-    const head = streak[n - 1];
+  function bladeTrail(hand?: Point) {
+    if (streak.length < 2) return;
+    const head = streak.at(-1)!;
     const tail = streak[0];
-    const gain = clamp(1 - (time - head.t) * 10);
+    const decay = clamp(1 - (time - head.t) / (finisher ? 0.105 : 0.091));
+    const gain =
+      decay ** 2 * clamp(Math.hypot(head.x - tail.x, head.y - tail.y) * 4.4);
     if (gain <= 0) return;
+    // A two-frame sweep needs an interior station for the brush belly.
+    // Interpolate between real sockets only, including on slow frames.
+    const path =
+      streak.length === 2
+        ? [
+            tail,
+            {
+              x: (tail.x + head.x) / 2,
+              y: (tail.y + head.y) / 2,
+              u: (tail.u + head.u) / 2,
+              v: (tail.v + head.v) / 2,
+              t: (tail.t + head.t) / 2,
+            },
+            head,
+          ]
+        : streak;
+    const n = path.length;
     c.save();
-    c.globalAlpha = gain;
+    c.globalAlpha *= gain;
+    c.globalCompositeOperation = "source-over";
     const ink = c.createLinearGradient(tail.x, tail.y, head.x, head.y);
-    ink.addColorStop(0, blood ? "#ff199500" : "#ff720000");
-    ink.addColorStop(0.55, blood ? "#ed0039aa" : "#f34309a6");
-    ink.addColorStop(1, blood ? "#ff5656ee" : "#ffb831ee");
+    ink.addColorStop(0, blood ? "#a4073200" : "#ffbc6000");
+    ink.addColorStop(0.46, blood ? "#bd003b9e" : "#f07c2866");
+    ink.addColorStop(0.82, blood ? "#fa123ec7" : "#ffb83f98");
+    ink.addColorStop(1, blood ? "#ff697de6" : "#ffe6a6ce");
     function stroke(
       width: number,
       offset: number,
@@ -421,10 +595,14 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       c.moveTo(px, py);
       for (const side of [-1, 1]) {
         for (let i = 0; i < n; i++) {
-          const p = streak[side < 0 ? i : n - 1 - i];
+          const p = path[side < 0 ? i : n - 1 - i];
           const f = (p.t - tail.t) / (head.t - tail.t);
-          const taper = Math.sqrt(f) * (1 - 0.32 * f);
-          const bristle = wisp * sin(107 * p.t + offset * 19);
+          const taper = Math.sqrt(f) * (1 - 0.83 * f ** 4);
+          const bristle =
+            wisp *
+            (sin(107 * p.t + offset * 19) +
+              0.48 * sin(173 * p.t - offset * 83)) *
+            (1 - f);
           const d = (offset + side * width + bristle) * taper;
           const x = mix(p.x, p.u, d),
             y = mix(p.y, p.v, d);
@@ -438,18 +616,58 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       c.fillStyle = color;
       c.fill();
     }
-    stroke(0.51, 0.3, ink, 0.064);
-    stroke(0.22, 0.16, blood ? "#ff1440bc" : "#ff8d139a", 0.038);
-    stroke(0.094, 0.047, blood ? "#ff967a" : "#ffed91", 0.029);
-    stroke(0.034, 0, "#fffde6", 0.012);
-    stroke(0.018, 0.29, "#ffdd73", 0.064);
-    stroke(0.013, -0.18, "#ffeabdac", 0.046);
+    const belly = finisher ? 0.213 : 0.167;
+    stroke(belly, belly - 0.012, ink, 0.023);
+    stroke(0.011, 2 * belly + 0.019, blood ? "#cf003dba" : "#ffbf629a", 0.052);
+    stroke(0.017, belly, blood ? "#8d082da3" : "#78304968", 0.026);
+    // Dark hairline keeps the hot edge visible over pale sky and armor.
+    stroke(0.035, 0.001, blood ? "#8f0423d9" : "#672441b0", 0);
+    c.globalCompositeOperation = "screen";
+    stroke(0.055, 0.043, blood ? "#ff3854d9" : "#ffbc54c4", 0.005);
+    stroke(0.017, 0.004, "#fffef3", 0);
+    stroke(0.007, 0.117, blood ? "#ff9aabca" : "#fff1c5bd", 0.019);
+    if (finisher) stroke(0.009, 0.269, "#fff0d6cf", 0.022);
+    if (!drawing) {
+      c.restore();
+      return;
+    }
+    // The live blade closes the sweep. Light its length from the guard
+    // to the exact last sample, leaving the steel visible over the glow.
+    c.beginPath();
+    c.moveTo(
+      mix(hand?.x ?? head.u, head.x, 0.16),
+      mix(hand?.y ?? head.v, head.y, 0.16),
+    );
+    c.lineTo(head.x, head.y);
+    c.strokeStyle = blood ? "#ff557e88" : "#ffe29e98";
+    c.lineWidth = finisher ? 0.053 : 0.036;
+    c.stroke();
+    if (finisher) {
+      const flash = clamp(1 - abs(time - trailStart - 0.044) / 0.047);
+      const radius = 0.135 * flash;
+      if (radius > 0) {
+        const flare = c.createRadialGradient(
+          head.x,
+          head.y,
+          0,
+          head.x,
+          head.y,
+          radius,
+        );
+        flare.addColorStop(0, "#fffdf4");
+        flare.addColorStop(0.32, blood ? "#ff254dbb" : "#ffb635bb");
+        flare.addColorStop(1, "#ff6a2200");
+        c.fillStyle = flare;
+        c.fillRect(head.x - radius, head.y - radius, 2 * radius, 2 * radius);
+      }
+    }
     c.restore();
   }
-  function flush(overlay?: OverlayFrame) {
+  function flush(overlay?: OverlayFrame, flame?: Point) {
+    marks = overlay?.marks ?? [];
     spirit(overlay);
-    const tip = streak.at(-1);
-    lighting.gather(overlay, tip && time - tip.t < 0.051 ? tip : undefined);
+    const tip = drawing ? streak.at(-1) : undefined;
+    lighting.gather(overlay, flame ?? tip);
     for (const a of active) lighting.apply(a.shader, a.x, a.y);
     lighting.reflect();
     // Drop inactive rigs from Three's matrix traversal. Active actors stay
@@ -459,7 +677,6 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       if (!actor.visible) scene.remove(actor);
     }
     renderer.render(scene, camera);
-    bladeTrail();
     c.drawImage(
       layer,
       camera.left,
@@ -467,6 +684,17 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
       camera.right - camera.left,
       camera.top - camera.bottom,
     );
+    // Composite the tapered stroke over crowded silhouettes.
+    bladeTrail(overlay?.sockets?.hand);
+  }
+  // Queue shader compilation and the first skinned draw while the painted
+  // landscape decodes. No transfer or readback on the loading path.
+  function warm() {
+    begin(48, 48, 24, 38, 32, 0);
+    const m = acquire(0, 0, -1);
+    place(m, heroStance(idle, 0, true), 0, 0, 0, 1, false, 0);
+    renderer.render(scene, camera);
+    clear();
   }
   function title(
     width: number,
@@ -476,6 +704,7 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     foeSize: number,
     t: number,
     batHeight: number,
+    batSize: number,
   ) {
     const x = width * 0.273;
     begin(width, height, x, floor, size, t);
@@ -485,29 +714,47 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     hero(idle, 1.04, true);
     const king = acquire(6, 2, -2),
       bat = acquire(3, 0, -3);
-    const lord = heroStance(idle, reduced ? 0 : t);
+    const clock = reduced ? 0 : t;
+    const lord = heroStance(idle, clock);
     lord.lean = 0.147;
     lord.arm = 0.55;
     lord.yaw = -0.62;
-    lord.blade = 0.51 + 0.061 * sin(t * 3);
+    lord.blade = 0.51 + 0.061 * sin(clock * 3);
     const kx = (0.759 * width - x) / size;
-    place(king, lord, kx, 0, -0.14, foeSize / size, true, t);
+    place(king, lord, kx, 0, -0.14, foeSize / size, true, clock);
     footing(king.rig, kx, 0, foeSize / size, false, 0);
-    const bx = (width * 0.584 - x) / size;
-    place(bat, lord, bx, -batHeight / size, -0.22, 0.59, true, t);
-    creature(bat.rig, 3, 0, t, 0, false, 0);
-    flush();
+    // Keep the full wing span in the negative space between the fighters.
+    const bx = (width * (width / height < 1.3 ? 0.439 : 0.472) - x) / size;
+    const span = batSize / size;
+    const flight = heroStance(idle, clock);
+    flight.yaw = -0.85;
+    place(bat, flight, bx, -batHeight / size, -0.22, span, true, clock);
+    creature(bat.rig, 3, 0, clock, 0, false, 0);
+    footing(bat.rig, bx, -batHeight / size, span, true, 0);
+    const tip = socket(king.rig.tip),
+      hilt = socket(king.rig.hand);
+    flush(undefined, {
+      x: mix(hilt.x, tip.x, 0.47),
+      y: mix(hilt.y, tip.y, 0.47),
+    });
     c.restore();
   }
   function clear() {
+    drawing = false;
+    marks = [];
+    pack.length = 0;
     streak.length = 0;
     for (const list of models.values())
       for (const m of list) {
+        lighting.reset(m.shader);
+        resetMotion(m.rig);
         m.stance = m.fall = undefined;
+        m.wolf = undefined;
       }
   }
   return {
     available: () => !context.isContextLost(),
+    warm,
     begin,
     hero,
     foe,
@@ -517,6 +764,17 @@ export function modelStage(c: CanvasRenderingContext2D, reduced: boolean) {
     clear,
   };
 }
+const footChannels = new Set<keyof Stance>([
+  "right",
+  "left",
+  "heel",
+  "toe",
+  "rightPitch",
+  "leftPitch",
+  "rightZ",
+  "leftZ",
+  "yaw",
+]);
 const idle: HeroFrame = {
   x: 0,
   y: 0,
@@ -551,37 +809,8 @@ function creature(
       r.offElbow.rotation.z +
       r.torso.rotation.z
     );
-  if (kind === 2) {
-    const phase = t * 2.55 * 2 * PI;
-    const launch = attack ? clamp(1 - left / 12) : 0;
-    const run = attack ? arcFold(launch) : 1;
-    r.hips.position.y =
-      0.41 -
-      0.087 * (attack ? 1 - launch : 0) +
-      0.035 * run * sin(phase * 2) -
-      0.16 * fall;
-    r.torso.rotation.set(0, 0, 0.053 * cos(phase) - 0.17 * launch);
-    r.head.rotation.z = 0.063 * sin(phase) + 0.31 * launch;
-    r.tail.rotation.z = 0.23 + 0.26 * cos(phase);
-    for (let i = 0; i < 4; i++) {
-      const fore = i >= 2;
-      const limb =
-        i === 0 ? r.thigh : i === 1 ? r.offThigh : i === 2 ? r.arm : r.offArm;
-      const knee =
-        i === 0 ? r.knee : i === 1 ? r.offKnee : i === 2 ? r.elbow : r.offElbow;
-      const foot =
-        i === 0 ? r.foot : i === 1 ? r.offFoot : i === 2 ? r.hand : r.offHand;
-      const a = phase + (fore ? PI : 0) + (i % 2 ? 1.08 : 0);
-      const step = run * 0.68 * sin(a);
-      const bend =
-        (fore ? 1 : -1) * (0.45 + run * 0.71 * max(0, cos(a)) + 0.76 * fall);
-      limb.rotation.set(0, 0, -bend * 0.45 + step + (fore ? 1 : -1) * launch);
-      knee.rotation.set(0, 0, bend);
-      foot.rotation.z = -limb.rotation.z - bend;
-    }
-  }
   if (kind === 3 || kind === 9 || (kind === 6 && bossId === 6)) {
-    const flap = sin(t * (kind === 3 ? 31 : kind === 9 ? 18 : 6)) * (1 - fall);
+    const flap = sin(t * (kind === 3 ? 23 : kind === 9 ? 18 : 6)) * (1 - fall);
     const opening = attack ? smoothFold(left) : 0;
     r.arm.rotation.set(0.72 * flap - opening, 0, 0);
     r.offArm.rotation.set(-r.arm.rotation.x, 0, 0);
@@ -591,7 +820,4 @@ function creature(
 }
 function smoothFold(left: number) {
   return clamp(1 - left / 6) * 0.69;
-}
-function arcFold(launch: number) {
-  return sin(PI * launch);
 }

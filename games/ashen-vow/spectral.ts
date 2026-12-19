@@ -11,14 +11,31 @@ import {
 import type { OverlayFrame } from "./overlays.ts";
 import { fps, fx } from "./sim.ts";
 
-const { sin, PI } = Math;
+const { sin, cos, PI } = Math;
 const palette = magic.map((h) => "#" + h.toString(16).padStart(6, "0"));
 const gold = "#ffb829",
   hot = "#fffccd";
+// Keep the registered horizontal front while the shoulders sink at
+// takeoff and landing. The rig, fallback, bite and wake share this path.
+function pounce(
+  age: number,
+  ratio: number,
+  slot: number,
+  nine: boolean,
+  reduced: boolean,
+) {
+  const f = flight(age, ratio, slot, nine, reduced);
+  const gather = sin(PI * clamp(age / 4)) ** 2;
+  const land = sin(PI * clamp((age - 15.6) / 3.8)) ** 2;
+  const spring = sin(PI * clamp((age - 18.2) / 4.6)) ** 2;
+  const weight = (nine ? 1 : 0.78) * (reduced ? 0.24 : 1);
+  f.y += weight * (0.089 * gather + 0.104 * land - 0.042 * spring);
+  return f;
+}
 function spiritFrame(f: OverlayFrame, reduced: boolean) {
   const { s, ratio, t } = f;
   if (s.foxTails)
-    return flight(
+    return pounce(
       s.foxAge + (t * fps - s.tick),
       ratio,
       s.foxForm,
@@ -30,7 +47,7 @@ function spiritFrame(f: OverlayFrame, reduced: boolean) {
   if (!launch) return;
   const age = (t - launch.start) * fps;
   if (age < 18 || age > 26) return;
-  return flight(age, ratio, launch.damage, launch.x === 9, reduced);
+  return pounce(age, ratio, launch.damage, launch.x === 9, reduced);
 }
 
 export function spiritRig(
@@ -48,9 +65,70 @@ export function spiritRig(
     if (!root.parent) scene.add(root);
     root.visible = true;
     // Start just behind the summoner's shoulder, then cross the near lane.
-    const z = mix(0.15, 0.83, clamp((f.age - 4) / 3));
+    const lane = clamp((f.age - 4) / 3);
+    const z = mix(0.15, 0.83, lane * lane * (3 - 2 * lane));
     root.position.set(f.x, (-f.y + pitch * z) / rise, z);
     model.pose(f);
+  };
+}
+
+// Evaluate the end station of the plume shader in bind space, then rotate
+// around the tail and pelvis pivots. The canvas uses the stage's 14° pitch.
+const pitch = (14 * PI) / 180;
+function bodyFrame(f: SpiritMotion) {
+  const t = f.reduced ? 11 : f.age;
+  const thrust = f.reduced ? 0 : 0.25 * cos(PI * f.u);
+  const spring = sin(PI * f.charge),
+    arc = f.reduced ? 0 : sin(2 * PI * f.u);
+  const hip = thrust - 0.12 * spring + 0.041 * arc;
+  const yaw = -0.21 + 0.14 * f.release - 0.19 * f.rise;
+  return { t, thrust, spring, arc, hip, yaw };
+}
+// Reconstruct the registered nose at a past impact, even after the rig has
+// travelled beyond the victim. The head compensates for body yaw in pose().
+function muzzle(f: SpiritMotion) {
+  const { t, thrust, spring, arc, hip, yaw } = bodyFrame(f);
+  const chest = hip + 0.047 * arc - 0.089 * spring;
+  const brow = chest - 0.84 * thrust - 0.21 * f.rise + 0.062 * sin(t * 0.55);
+  const reach = 0.638 / cos(yaw);
+  const headX =
+    (reach + 0.105 * sin(chest) - 0.278 * cos(brow) + 0.007 * sin(brow)) /
+    cos(chest);
+  const h =
+    headX * sin(chest) +
+    0.105 * cos(chest) +
+    0.278 * sin(brow) +
+    0.007 * cos(brow);
+  return {
+    x: f.x + 0.638 * f.size,
+    y: f.y - f.size * (h * cos(pitch) + reach * sin(yaw) * sin(pitch)),
+  };
+}
+function plumeTip(f: SpiritMotion, i: number) {
+  const { t, hip, thrust, yaw } = bodyFrame(f);
+  const [, , , , dx, dy] = plumes[i];
+  const fan = i === brush ? 1 : f.fan;
+  const phase = t * 0.44 - 5.7 + i * 0.69;
+  const x =
+    dx * fan -
+    (i === brush ? 0.08 : (1 - fan) * fan) +
+    0.095 * cos(phase - 0.48);
+  const y =
+    dy * fan +
+    (i === brush ? (-0.26 + 0.15 * sin(5.5)) * (1 - f.fan) : 0) +
+    0.106 * sin(phase) +
+    (1 - f.rise) * 0.065;
+  const z = 0.018 * (i - 4) * fan + sin(phase * 1.13) * 0.058;
+  const bend = hip - 0.84 * thrust;
+  const px =
+    -0.339 * cos(hip) - 0.043 * sin(hip) + x * cos(bend) - y * sin(bend);
+  const py =
+    -0.339 * sin(hip) + 0.043 * cos(hip) + x * sin(bend) + y * cos(bend);
+  return {
+    x: f.x + f.size * (px * cos(yaw) + z * sin(yaw)),
+    y:
+      f.y +
+      f.size * ((z * cos(yaw) - px * sin(yaw)) * sin(pitch) - py * cos(pitch)),
   };
 }
 
@@ -68,7 +146,14 @@ export function spectral(
     const tone = palette[slot];
     c.save();
     c.globalAlpha = 0.63 * (1 - fire);
-    ellipse(x, 0.038, 0.59 - 0.11 * rise, 0.074, "#291438a0");
+    const compression = clamp((y + 0.53) / 0.12);
+    ellipse(
+      x,
+      0.038,
+      0.59 - 0.11 * rise + 0.12 * compression,
+      0.074 + 0.022 * compression,
+      "#291438a0",
+    );
     c.globalCompositeOperation = "lighter";
     glow(x + 0.14, y, 0.69 * size, tone);
     c.translate(x, 0);
@@ -77,82 +162,60 @@ export function spectral(
     c.restore();
     if (reduced) return;
     c.save();
-    c.translate(x, y);
-    c.scale(size, size);
     c.globalCompositeOperation = "lighter";
-    // Cooler wake behind the animal. Short curls peel off each brush as
-    // it opens. The moving tips cast light well beyond the solid contour.
-    for (const [i, [, , , , dx, dy]] of plumes.entries()) {
-      if (i !== brush && !nine) continue;
+    // Sample the flight itself so the wake retraces takeoff, the apex and
+    // landing even on the first frame after a pause or a dropped frame.
+    const history = Array.from({ length: 7 }, (_, j) =>
+      pounce(Math.max(0, age - j * 0.61), frame.ratio, slot, nine, false),
+    );
+    const launch = clamp((age - 2.6) / 3);
+    for (let i = 0; i < plumes.length; i++) {
+      if (!nine && i !== brush) continue;
       const fan = i === brush ? 1 : f.fan;
       if (!fan) continue;
-      const phase = age * 0.44 - 5.7 + 0.69 * i;
-      const sx =
-        -0.32 +
-        dx * fan +
-        0.095 * Math.cos(phase - 0.48) -
-        (i === brush ? 0.083 : 0);
-      const sy =
-        -dy * fan * 0.962 -
-        0.106 * sin(phase) -
-        (1 - rise) * 0.065 +
-        (nine ? 0 : 0.38) +
-        0.054 * sx * rise +
-        0.13 * Math.cos(f.u * PI);
-      c.globalAlpha = (1 - fire) * 0.32 * fan;
-      glow(sx, sy, 0.211, tone);
-      const wisp = c.createLinearGradient(sx, sy, sx - 0.72, sy - 0.1);
+      const points = history.map((p) => plumeTip(p, i));
+      const tip = points[0],
+        end = points.at(-1)!;
+      c.globalAlpha = (1 - fire) * fan * 0.46;
+      glow(tip.x, tip.y, size * (i === brush ? 0.24 : 0.124), tone);
+      const wisp = c.createLinearGradient(tip.x, tip.y, end.x, end.y);
       wisp.addColorStop(0, hot);
-      wisp.addColorStop(0.31, tone);
+      wisp.addColorStop(0.19, tone);
       wisp.addColorStop(1, tone + "00");
       c.beginPath();
-      c.moveTo(sx, sy);
-      c.bezierCurveTo(
-        sx - 0.04,
-        sy - 0.058,
-        sx - 0.54,
-        sy + 0.29 * sin(phase),
-        sx - 0.86,
-        sy - 0.15,
-      );
-      c.bezierCurveTo(
-        sx - 0.48,
-        sy + 0.22 * sin(phase),
-        sx + 0.02,
-        sy + 0.044,
-        sx,
-        sy,
-      );
+      c.moveTo(tip.x, tip.y);
+      for (const side of [1, -1]) {
+        for (let k = 1; k < points.length; k++) {
+          const j = side === 1 ? k : points.length - 1 - k;
+          const u = j / (points.length - 1),
+            a = points[j];
+          const width =
+            sin(PI * u) * size * launch * (i === brush ? 0.039 : 0.019);
+          c.lineTo(a.x, a.y + side * width);
+        }
+      }
       c.fillStyle = wisp;
       c.fill();
-      for (let k = 0; k < 6; k++) {
-        const u = (age * 0.058 + i * 0.147 + k * 0.173) % 1;
-        const px = sx - 0.025 - 0.78 * u;
-        const py = sy + 0.14 * sin(k * 1.4 + u * 3.7) - 0.11 * u;
-        c.globalAlpha = (1 - fire) * fan * (1 - u) * 0.9;
-        if (k % 4 === 0) star(px, py, 0.042 * (1 - u), gold, u);
-        else
-          ellipse(
-            px,
-            py,
-            0.044 * (1 - u),
-            0.009 * (1 - u),
-            k % 2 ? hot : tone,
-            0.32 * Math.cos(k),
-          );
+      const count = nine ? 2 : 7;
+      for (let k = 0; k < count; k++) {
+        const u = (age * 0.115 + i * 0.619 + k / count) % 1;
+        const j = Math.floor(u * 6),
+          a = points[j],
+          b = points[j + 1];
+        const px = mix(a.x, b.x, u * 6 - j);
+        const py =
+          mix(a.y, b.y, u * 6 - j) - u * u * (0.13 + 0.19 * sin(i + k * 3));
+        const radius = size * sin(PI * u) * 0.032;
+        c.globalAlpha = (1 - fire) * fan * launch * sin(PI * u);
+        ellipse(
+          px,
+          py,
+          radius,
+          radius * 0.22,
+          k % 2 ? hot : gold,
+          Math.atan2(b.y - a.y, b.x - a.x),
+        );
       }
-    }
-    const n = nine ? 38 : 32;
-    for (let i = 0; i < n; i++) {
-      const t = age / 22 + i * 0.618;
-      const a = t - Math.floor(t);
-      const z = sin(i * 3.3) * 0.57;
-      const px = 0.06 - a * 2.21;
-      const py = 0.04 + z * a - 0.38 * a * a - 0.12 * sin(a * 9 + i);
-      const r = (0.028 + 0.039 * sin(i * 7) ** 2) * sin(PI * a);
-      c.globalAlpha = (1 - fire) * sin(a * PI);
-      if (i % 3 === 1) glow(px, py, 3 * r, tone);
-      star(px, py, r, i % 2 ? gold : tone, age * 0.03 + i * 0.73);
     }
     c.restore();
   }
@@ -160,60 +223,93 @@ export function spectral(
     const f = spiritFrame(frame, reduced);
     if (f && !skeletal) ghost(c, f);
     if (f && !reduced) {
+      // Concentrate the leading light at the registered muzzle.
       c.save();
-      c.translate(f.x, f.y);
-      c.scale(f.size, f.size);
       c.globalCompositeOperation = "lighter";
-      c.globalAlpha = (1 - f.fire) * 0.36;
-      const hue = palette[f.slot];
-      for (let i = 0; i < 3; i++) {
-        const a = f.age * 0.29 + i * 1.73;
-        const x = 0.09 + i * 0.069,
-          y = 0.016 + i * 0.126;
-        c.beginPath();
-        c.moveTo(x, y);
-        c.bezierCurveTo(
-          -0.34,
-          y - 0.26,
-          -0.79,
-          y + 0.4 * sin(a),
-          -1.06 - 0.3 * i,
-          y - 0.17,
-        );
-        c.bezierCurveTo(-0.56, y + 0.26 * sin(a), -0.26, y - 0.15, x, y + 0.03);
-        c.fillStyle = i === 2 ? gold : hue;
-        c.fill();
-      }
+      c.globalAlpha = (1 - f.fire) * f.release * 0.39;
+      const nose = muzzle(f);
+      glow(nose.x, nose.y, 0.23 * f.size, palette[f.slot]);
       c.restore();
     }
-    // Fangs leave a short, angular pair of cuts at each actual contact.
     for (const mark of frame.marks) {
+      // The weapon ribbon ends at the blade. Carry its edge across the
+      // wound even when Blood Moon reaches an enemy beyond sword range.
+      if (mark.cause === fx.fury && mark.damage) {
+        const finish = mark.kind === fx.finish;
+        const u = (frame.t - mark.start) / (finish ? 0.19 : 0.137);
+        if (u < 0 || u >= 1) continue;
+        const reach = (finish ? 0.61 : 0.42) * (0.73 + 0.27 * ease(u * 3));
+        const fade = 1 - u;
+        c.save();
+        c.translate(mark.x * frame.ratio, mark.y);
+        c.rotate(finish ? 0.84 : -0.53);
+        c.globalAlpha *= fade * (reduced ? 0.49 : 1);
+        const start = reach * (u * u - 1);
+        v.filament(start, 0.09, reach, 0.09, -0.18, 0.118, "#960d32");
+        v.filament(start, 0.075, reach, 0.075, -0.18, 0.081, "#ff1831");
+        v.filament(start, 0.054, reach, 0.054, -0.18, 0.025, "#ffdb79");
+        if (!reduced) {
+          v.filament(
+            start * 0.68,
+            0.12,
+            reach * 1.16,
+            0.16,
+            -0.11,
+            0.021,
+            "#ed1934",
+          );
+          star(reach * ease(u), 0.06, 0.092 * fade, hot, 0.13);
+        }
+        c.restore();
+        continue;
+      }
+      // Fangs leave a short, angular pair of cuts at each actual contact.
       if (mark.kind !== fx.fang) continue;
       const duration = reduced ? 0.135 : 0.25;
       const a = (frame.t - mark.start) / duration;
       if (a < 0 || a >= 1) continue;
       const hue = palette[(mark.cause ?? fx.dash) - fx.dash] ?? gold;
+      const launch = frame.marks.findLast(
+        (m) => m.kind === fx.fox && m.start <= mark.start,
+      );
+      const nine = launch ? launch.x === 9 : f?.nine;
+      const age = (mark.start - (launch?.start ?? mark.start)) * fps;
+      const hit = pounce(age, frame.ratio, 0, !!nine, reduced);
+      const x = mark.x * frame.ratio;
       c.save();
-      c.translate(mark.x * frame.ratio, mark.y);
+      c.translate(x, mark.y);
+      c.globalCompositeOperation = "lighter";
       c.globalAlpha = (1 - a) ** 2 * (reduced ? 0.4 : 1);
-      glow(0, 0, 0.38, hue);
-      star(0, 0, 0.186, hot, 0.21);
+      glow(0, 0, nine ? 0.39 : 0.24, hue);
       if (!reduced) {
-        c.rotate(0.45);
-        for (const offset of [-0.052, 0.052]) {
-          c.translate(offset, 0);
-          const b = ease(a) * 0.47;
+        if (launch) {
+          // Connect the actual bite tick to the victim, including high fliers.
+          const nose = muzzle(hit);
+          const dx = nose.x - x,
+            dy = nose.y - mark.y;
           c.beginPath();
-          c.moveTo(-0.096, -0.165 - b);
-          c.quadraticCurveTo(0.085, 0.035, -0.079, 0.155 + b);
-          c.quadraticCurveTo(0.011, 0.1, -0.096, -0.165 - b);
+          c.moveTo(dx * (1 - a), dy * (1 - a));
+          c.lineTo(-0.031, 0.034);
+          c.lineTo(0.048, -0.039);
           c.fillStyle = hue;
           c.fill();
-          c.strokeStyle = white;
-          c.lineWidth = 0.009;
-          c.stroke();
-          c.translate(-offset, 0);
         }
+        c.rotate(0.58 - 0.31 * cos(hit.u * PI));
+        const extent = (nine ? 0.64 : 0.39) * (0.26 + 0.74 * ease(a * 2));
+        for (const side of nine ? [-1, 0, 1] : [0]) {
+          const offset = side * 0.088;
+          const len = extent * (side === 0 ? 1 : 0.76);
+          c.beginPath();
+          c.moveTo(offset - 0.106, -len);
+          c.quadraticCurveTo(offset + 0.16, 0, offset - 0.03, len * 0.67);
+          c.quadraticCurveTo(offset + 0.044, 0.029, offset - 0.106, -len);
+          c.fillStyle = side === 0 ? hot : hue;
+          c.fill();
+          c.strokeStyle = white;
+          c.lineWidth = 0.005;
+          c.stroke();
+        }
+        star(0, 0, 0.128 * (1 - a), hot, 0.24);
       }
       c.restore();
     }
@@ -236,14 +332,14 @@ function ghost(c: CanvasRenderingContext2D, f: SpiritMotion) {
   for (const [i, [a, b, d, e, x, y]] of plumes.entries()) {
     const q = i === brush ? 1 : f.fan;
     if (q < 0.06) continue;
-    const lift = f.reduced ? 0 : sin(f.age * 0.44 - 5.7 + i * 0.69) * 0.1;
+    const tip = plumeTip(f, i);
     const angle = Math.atan2(y, x);
     const nx = -sin(angle) * q * (i === brush ? 0.177 : 0.115),
       ny = Math.cos(angle) * q * (i === brush ? 0.177 : 0.115);
     c.beginPath();
     c.moveTo(0, 0);
-    const px = (x + (i === brush ? -0.08 : 0)) * q,
-      py = y * q + lift - (f.nine ? 0 : 0.38);
+    const px = (tip.x - f.x) / f.size + 0.34,
+      py = (f.y - tip.y) / f.size - 0.02;
     c.bezierCurveTo(
       a * q + nx,
       b * q + ny,

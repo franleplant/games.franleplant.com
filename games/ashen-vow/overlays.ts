@@ -6,7 +6,7 @@ import {
   type Mark,
   type Pose,
 } from "./combat-fx.ts";
-import type { Cast } from "./hero-motion.ts";
+import { dashPose, waveFront, type Cast } from "./hero-motion.ts";
 import { fps, fx, move, type Enemy, type State } from "./sim.ts";
 
 // Body-relative canvas coordinates, origin at the hero’s feet, y down.
@@ -20,6 +20,7 @@ export type OverlayFrame = {
   edge: number;
   hero: { x: number; y: number };
   casts: Cast[];
+  sockets?: Record<"tip" | "hand" | "palm", { x: number; y: number }>;
 };
 const { sin, cos, max, PI, atan2, floor } = Math;
 const tau = 2 * PI;
@@ -76,7 +77,7 @@ export function overlays(
   v: ReturnType<typeof canvasArt>,
   reduced: boolean,
 ) {
-  const { line, glow, star, ellipse, ring } = v;
+  const { line, glow, star, ellipse, ring, brush, crescent } = v;
   const shard = new Path2D("M0 0L-.48 .31L-.28 .93L0 1L.39 .88L.54 .32Z");
   const facet = new Path2D("M0 0L-.48 .31L-.28 .93L.12 .42Z");
   const glint = new Path2D("M0 0L.12 .42L0 1L.31 .4L.54 .32Z");
@@ -111,9 +112,82 @@ export function overlays(
   g.stroke(shard);
   g.lineWidth = 0.015;
   g.stroke(glint);
-  const moon = new Path2D(
-    "M.3 -1C-.84 -.82 -.97 .84 .44 1 C-.34 .76 -.6 -.5 .3 -1",
-  );
+  // Bake the eclipse, including the broken dry-brush halo. The dark disc
+  // occludes the scenery while the open gaps between bristles let it show.
+  const moon = document.createElement("canvas");
+  moon.width = moon.height = 448;
+  const lunar = moon.getContext("2d")!;
+  lunar.translate(224, 224);
+  lunar.scale(160, 160);
+  for (let i = 0; i < 38; i++) {
+    const start = tau * frac(i * 0.618);
+    const radius = 1 + 0.2 * frac(i * 0.391);
+    lunar.beginPath();
+    lunar.arc(
+      0.035 * cos(i),
+      0.047 * sin(i),
+      radius,
+      start,
+      start + 0.18 + 1.83 * frac(i * 0.73),
+    );
+    lunar.strokeStyle = i % 5 ? "#1c0c20da" : "#710920ba";
+    lunar.lineWidth = i % 4 ? 0.012 + 0.024 * frac(i * 0.31) : 0.12;
+    lunar.stroke();
+    const r = radius + 0.16 * frac(i * 0.83);
+    const drop = 0.011 + 0.019 * frac(i * 0.291);
+    lunar.beginPath();
+    lunar.ellipse(
+      r * cos(start),
+      r * sin(start),
+      drop,
+      drop * 1.73,
+      start,
+      0,
+      tau,
+    );
+    lunar.fillStyle = i % 3 ? "#200d20bd" : "#bc0b33";
+    lunar.fill();
+  }
+  const halo = lunar.createRadialGradient(0, 0, 0.94, 0, 0, 1.4);
+  halo.addColorStop(0, "#ff1535ee");
+  halo.addColorStop(0.33, "#ef002c4a");
+  halo.addColorStop(1, "#ef002c00");
+  lunar.fillStyle = halo;
+  lunar.fillRect(-1.4, -1.4, 2.8, 2.8);
+  const disc = new Path2D();
+  disc.arc(0, 0, 1, 0, tau);
+  lunar.clip(disc);
+  const umbra = lunar.createRadialGradient(0.26, -0.21, 0, 0.26, -0.21, 1.34);
+  umbra.addColorStop(0, "#160f20");
+  umbra.addColorStop(0.57, "#370e25");
+  umbra.addColorStop(0.72, "#7c0d29");
+  umbra.addColorStop(0.743, "#a50c2a");
+  umbra.addColorStop(0.75, "#ff3d32");
+  umbra.addColorStop(0.83, "#ef0929");
+  umbra.addColorStop(1, "#ff8752");
+  lunar.fillStyle = umbra;
+  lunar.fillRect(-1, -1, 2, 2);
+  for (let i = 0; i < 24; i++) {
+    const x = sin(i * 34.31) - 0.52,
+      y = 1.74 * frac(i * 0.347) - 0.79,
+      w = 0.35 + 0.91 * frac(i * 0.61);
+    lunar.fillStyle = i % 3 ? "#ec425333" : "#18092165";
+    lunar.beginPath();
+    lunar.moveTo(x, y);
+    lunar.bezierCurveTo(
+      x + w * 0.6,
+      y - 0.26,
+      x + w * 0.34,
+      y + 0.12,
+      x + w,
+      y - 0.19,
+    );
+    lunar.quadraticCurveTo(x + w * 0.58, y + 0.06, x, y);
+    lunar.fill();
+  }
+  lunar.strokeStyle = "#ff5a48";
+  lunar.lineWidth = 0.047;
+  lunar.stroke(disc);
   const blade = new Path2D("M0 -1 Q1.18 0 -.25 1 Q.68 .05 0 -1");
   const arrow = new Path2D("M0 0L-.28 -.09L-.2 0L-.28 .09Z");
   const petal = new Path2D("M0 0Q-.76 -.48 .12 -1 Q.68 -.53 0 0");
@@ -202,79 +276,208 @@ export function overlays(
     c.restore();
   }
 
-  // Blood Moon draws a lunar shadow, trailing sash and a bank of red sparks.
-  // One return filament per swing, regardless of the number of struck foes.
-  function blood(f: OverlayFrame, age: number, clock: number) {
-    const x = f.hero.x,
-      y = f.hero.y;
-    const surge = ease(age * 4);
-    const radius = moonRadius(age, clock);
+  // The leading lip stays at x=0 in wave space so it crosses each
+  // target on tideTime, regardless of the height of the crest.
+  const breaker = new Path2D(
+    "M-1.54 0 Q-.84 -.03 -.57 -.68 Q-.38 -1.16 -.04 -.94 L0 -.8 Q-.2 -.94 -.19 -.71 Q-.17 -.54 -.04 -.53 Q-.4 -.31 -.03 0Z",
+  );
+  const foam = new Path2D(
+    "M-1.26 -.04 Q-.86 -.16 -.58 -.73 Q-.38 -1.15 -.04 -.94 L0 -.8 Q-.08 -.91 -.16 -.86 L-.1 -.81 Q-.23 -.87 -.23 -.72 L-.28 -.81 Q-.35 -.71 -.3 -.63 L-.37 -.72 Q-.66 -.12 -1.26 -.04Z",
+  );
+  const curl = new Path2D(
+    "M-1.02 -.03 Q-.5 -.27 -.38 -.66 Q-.46 -.13 -1.02 -.03 M-.72 -.04 Q-.36 -.12 -.31 -.43 Q-.29 -.11 -.72 -.04",
+  );
+  function cast(f: OverlayFrame, a: Cast) {
+    const age = f.t - a.start;
+    const k = a.kind;
+    const u = age / (k === fx.bloom ? 0.72 : k === fx.bolt ? 0.31 : 0.49);
+    if (u < 0 || u >= 1 || k < fx.dash || k > fx.bloom) return;
     c.save();
-    c.translate(x - 0.18, y - 0.97 - 0.07 * surge);
-    c.rotate(-0.46);
-    glow(0, 0, radius * 1.52, crimson);
-    ellipse(0, 0, radius, radius, "#4a071bec");
-    ring(0, 0, radius, crimson, 0.026);
-    c.scale(radius, radius);
-    ring(0, 0, 0.75, "#ad103c", 0.023, -clock, PI * 0.84);
-    ring(0, 0, 0.92, "#ff6338", 0.026, clock * 0.66, 1.2);
-    glow(-0.43, 0.43, 0.97, "#e6082f");
-    fill(moon, "#ff5736");
-    line(moon, "#ffdbad", 0.037);
-    ring(0, 0, 1.12, crimson, 0.045, clock * 1.83, 1.83);
-    star(cos(clock * 1.83), sin(clock * 1.83), 0.22, pearl, clock * 1.83);
-    c.restore();
-    rune(x, 0, 0.78 * surge, crimson, clock * 1.6);
-    if (reduced) return;
-    for (let i = 0; i < 17; i++) {
-      const n = frac(i * 0.618 + age * 0.97);
-      const a = i * 2.4 + clock * 1.32 + n;
-      const px = x + 0.55 * cos(a) - n * 0.26;
-      const py = y - 1.61 * n + 0.14 * sin(a);
-      const r = 0.055 * sin(PI * n);
-      ellipse(px, py, r * 0.57, r * 1.7, crimson, -0.42);
-      ellipse(px, py, r * 0.22, r, pearl, -0.42);
-    }
-  }
-  function drain(f: OverlayFrame, m: Mark, age: number) {
-    const x = m.x * f.ratio,
-      y = m.y;
-    const a = clamp(age / 0.34),
-      flip = m.id % 2 ? 1 : -1;
-    const h = f.hero;
-    c.save();
-    c.globalAlpha *= clamp(1.3 - a * 1.6);
-    if (a < 0.65) {
-      const slash = new Path2D();
-      slash.moveTo(h.x + 0.17, h.y - 0.53);
-      slash.quadraticCurveTo(
-        mix(h.x, x, 0.48),
-        y + flip * (0.25 + 0.18 * ease(a)),
-        x,
-        y,
-      );
-      line(slash, "#ff1a3d35", 0.163);
-      stroke(slash, crimson, 0.041);
-      split(x - 0.17, y, 0.56 + 0.26 * ease(a * 2), flip * 0.39, crimson);
-    }
-    if (!reduced) {
-      const high = 0.37 + 0.04 * (m.id % 6);
-      for (let i = 5; i >= 0; i--) {
-        const b = clamp((a - 0.03 * i) * 1.16);
-        const tx = mix(x, h.x, b),
-          ty = mix(y, h.y - 0.57, b) - high * sin(PI * b);
-        if (!i) glow(tx, ty, 0.21, crimson);
-        ellipse(
-          tx,
-          ty,
-          0.074 - 0.009 * i,
-          0.046 - 0.005 * i,
-          i ? crimson : pearl,
-          sin(PI * b),
+    c.globalAlpha *= clamp((1 - u) * 1.67);
+    if (k === fx.dash) {
+      const p = dashPose(a, age, reduced);
+      const tip = f.sockets?.tip ?? { x: p.x + 0.34, y: p.y - 0.42 };
+      if (age < 0.06) {
+        glow(tip.x, tip.y, 0.25 * ease(age * 26), gold);
+        brush(tip.x, tip.y, -0.4, 0.19, 0.042, gold);
+      } else if (age < 0.27) {
+        const past = dashPose(a, Math.max(0.056, age - 0.072), reduced);
+        const dx = p.x - past.x,
+          dy = p.y - past.y;
+        const len = Math.hypot(dx, dy);
+        const angle = atan2(dy, dx);
+        if (!f.sockets)
+          brush(
+            tip.x - dx * 0.5,
+            tip.y - dy * 0.5,
+            angle,
+            len * 0.57,
+            0.082,
+            ember,
+          );
+        if (!reduced && !f.sockets)
+          v.filament(
+            p.x - dx,
+            p.y - 0.32 - dy,
+            p.x,
+            p.y - 0.32,
+            0.07,
+            0.029,
+            "#fff5c5",
+          );
+        if (!f.sockets) split(tip.x, tip.y, 0.52, -1.04 + age * 6, ember);
+      } else {
+        const land = clamp((age - 0.27) / 0.22);
+        reflect(a.end, 0.62, 0.36 * (1 - land), ember);
+        v.footDust(a.end + 0.074, 0, land, false);
+        brush(
+          a.end - 0.14,
+          0,
+          -0.041,
+          0.34 + 0.46 * land,
+          0.06 * (1 - land),
+          gold,
         );
       }
-      if (a > 0.61) glow(h.x, h.y - 0.52, 0.27, crimson);
+    } else if (k === fx.tide) {
+      const x = max(0.05, waveFront(age, f.edge));
+      const height = (1.1 + Math.min(0.6, a.lift)) * ease(age / 0.129);
+      if (height > 0) {
+        c.save();
+        c.translate(x, 0.012);
+        c.scale(height, height);
+        line(breaker, "#101b398e", 0.022);
+        const sea = c.createLinearGradient(0, -1, 0, 0);
+        sea.addColorStop(0, "#78e0f6ed");
+        sea.addColorStop(0.34, "#0e78a0b2");
+        sea.addColorStop(0.68, "#183d6481");
+        sea.addColorStop(0.9, "#101f4374");
+        sea.addColorStop(1, "#117e9dd3");
+        c.fillStyle = sea;
+        c.fill(breaker);
+        fill(curl, "#81edffca");
+        fill(foam, "#c6fffc");
+        for (let i = 0; i < 5; i++) {
+          const d = frac(i * 0.217 + (reduced ? 0 : u) * 0.95);
+          const x = -0.98 + 0.63 * d,
+            y = -0.16 - 0.67 * d * d;
+          brush(x, y, -0.33 - 0.9 * d, 0.082, 0.022, "#72eaff");
+        }
+        line(foam, "#f8ffff", 0.012);
+        if (!reduced)
+          for (let j = 0; j < 10; j++) {
+            const phase = frac(j * 0.387 + u * 1.64);
+            const dx = -0.17 - 0.91 * phase + 0.12 * sin(j);
+            const dy =
+              -0.91 + 0.67 * phase - 0.43 * sin(phase * PI) * frac(j * 0.61);
+            brush(
+              dx,
+              dy,
+              -0.52 + phase * 1.28,
+              0.022 + 0.041 * phase,
+              0.016,
+              frost,
+            );
+          }
+        c.restore();
+        brush(x - 0.69, 0.018, 0, 0.83, 0.053, frost);
+      }
+    } else if (k === fx.bolt) {
+      const p = f.sockets?.tip ?? { x: 0.16, y: -1.04 };
+      if (age < 0.135) {
+        glow(p.x, p.y, 0.32 * ease(age * 16), purple);
+        bolt(p.x, p.y, p.x + 0.18, p.y - age * 24, 7, 0.021);
+        star(p.x, p.y, 0.154, "#f6feff", -1.29);
+      } else {
+        reflect(f.hero.x, 0.62, 0.39, purple);
+        c.translate(f.hero.x, 0);
+        c.scale(1, 0.18);
+        crescent(0, 0, -0.25, 0.59, 0.056, "#dbbaff");
+        crescent(0, 0, 2.88, 0.49, 0.08, purple);
+      }
+    } else {
+      const r = ease(u * 3);
+      const origin = f.sockets?.palm ?? { x: 0, y: -0.58 };
+      const x = mix(origin.x, f.hero.x, ease(u * 2));
+      const y = mix(origin.y, f.hero.y - 1.13, ease(u * 1.63));
+      glow(x, y, 0.27 * r, "#35f49d");
+      reflect(f.hero.x, 0.56, 0.34 * r, "#48e9ae");
+      c.translate(x, y);
+      for (let i = 0; i < 8; i++) {
+        c.save();
+        c.rotate(i * PI * 0.25 + (reduced ? 0 : 0.67 * u));
+        c.translate(0, -0.29 * u * u);
+        const h = r * (i % 2 ? 0.24 : 0.41);
+        c.scale(h * 0.61, h);
+        line(petal, "#113234ae", 0.054);
+        fill(petal, i % 2 ? "#dbfcb6c0" : "#15bb8694");
+        line(petal, "#bcffda", 0.031);
+        v.filament(0, -0.09, 0.1, -0.89, -0.14, 0.036, "#fffad9");
+        c.restore();
+      }
     }
+    c.restore();
+  }
+
+  function blood(f: OverlayFrame, age: number, clock: number) {
+    const pulse = reduced || age >= 0.37 ? 0 : sin((PI * age) / 0.37);
+    const radius = moonRadius(age, clock) * (0.86 + 0.12 * pulse);
+    if (radius <= 0) return;
+    c.save();
+    c.translate(f.hero.x - 0.36, f.hero.y - 1.24);
+    c.scale(radius, radius);
+    if (pulse > 0) {
+      const front = 1.04 + ease(age / 0.37) * 0.86;
+      crescent(0, 0, 2.47, front, 0.085 * pulse, crimson);
+      crescent(0, 0, -0.73, front, 0.043 * pulse, "#ffd77d");
+    }
+    c.drawImage(moon, -1.4, -1.4, 2.8, 2.8);
+    crescent(0, 0, 2.47, 1, 0.116, "#ffae70");
+    crescent(0, 0, 2.53, 1, 0.041, pearl);
+    star(-0.84, 0.53, 0.16 + 0.26 * pulse, pearl, -0.42);
+    // Petals ride the perimeter, then spiral out on short ink trails.
+    for (let i = 0; i < (reduced ? 5 : 13); i++) {
+      const u = frac(i * 0.276 + clock * 0.54);
+      const a = i * 2.4 + clock * 1.48 + u;
+      const r = 1.06 + 0.65 * u * u;
+      c.save();
+      c.globalAlpha *= sin(PI * u);
+      if (!(i % 3))
+        v.filament(
+          (r - 0.13) * cos(a - 0.83),
+          (r - 0.13) * sin(a - 0.83),
+          r * cos(a),
+          r * sin(a),
+          -0.23,
+          0.054,
+          crimson,
+        );
+      c.translate(r * cos(a), r * sin(a));
+      c.rotate(a + PI + 0.54 * sin(i + clock * 5));
+      c.scale(0.14, 0.21);
+      line(petal, "#510b25", 0.18);
+      fill(petal, i % 3 ? crimson : "#ff7742");
+      c.restore();
+    }
+    c.restore();
+  }
+  function drain(f: OverlayFrame, m: Mark, age: number) {
+    // Let the white blade contact finish first. Only the moving segment
+    // of the return path is visible, never a persistent caster tether.
+    if (reduced || age < 0.091) return;
+    const a = clamp((age - 0.091) / 0.248);
+    c.save();
+    c.globalAlpha *= clamp(5 * a) * clamp(7 * (1 - a));
+    v.returnLight(
+      m.x * f.ratio,
+      m.y,
+      f.hero.x,
+      f.hero.y - 0.58,
+      a,
+      0.26 + 0.035 * (m.id % 5),
+      crimson,
+      0.143,
+    );
     c.restore();
   }
 
@@ -282,11 +485,12 @@ export function overlays(
   // ice survives on every dry enemy until the simulation releases time.
   function winter(f: OverlayFrame, age: number, clock: number) {
     const r = ease(age * 3.6);
-    rune(f.hero.x, 0, 1.03 * r, frost, -clock);
+    if (!f.actors.some(({ e }) => e.tell))
+      rune(f.hero.x, 0, 1.03 * r, frost, -clock);
     const front = (f.edge + 1) * r;
     if (!reduced && age < 0.41) {
       glow(front, -0.23, 0.72, frost);
-      ellipse(front, -0.04, 0.33, 0.077, pearl);
+      brush(front, -0.04, -0.08, 0.43, 0.059, frost);
     }
     for (const { p, e } of f.actors) {
       if (p.x > front || p.x > f.edge + 0.3) continue;
@@ -295,14 +499,14 @@ export function overlays(
         size = p.size;
       const rise = clamp(5 * age - p.x * 0.23);
       if (!rise) continue;
-      ellipse(x, y, size * 0.48, 0.063, "#2093d6ac");
-      glow(x, y - size * 0.37, 0.63 * size, frost);
+      brush(x, y, 0.04, size * 0.53, 0.057, "#2093d6");
+      glow(x, y - size * 0.37, 0.42 * size, frost);
       const n = e.kind === 6 ? 5 : 3;
       for (let i = 0; i < n; i++) {
         const spread = i / (n - 1) - 0.5;
-        const len = (1.13 - 0.52 * Math.abs(spread)) * size * rise;
-        const px = x + spread * size * 0.83;
-        crystal(px, y - len, len, -0.43 * spread, 0.39);
+        const len = (0.47 + 0.88 * Math.abs(spread)) * size * rise;
+        const px = x + spread * size * 0.94;
+        crystal(px, y - len, len, 0.43 * spread, 0.21);
         const gleam = max(0, sin(clock * 8 + i * 1.17 + e.id)) ** 12;
         if (gleam > 0.05) star(px, y - len, 0.115 * gleam, "#fff", PI * 0.25);
       }
@@ -326,8 +530,8 @@ export function overlays(
     c.save();
     c.globalAlpha *= 1 - a * a;
     if (age < 0.13) {
-      glow(x, y, 0.67, frost);
-      star(x, y, 0.51, pearl, 0.77);
+      glow(x, y, 0.29, frost);
+      star(x, y, 0.23, pearl, -0.77);
     }
     const n = reduced ? 3 : 9;
     for (let i = 0; i < n; i++) {
@@ -366,8 +570,9 @@ export function overlays(
       );
     }
     p.lineTo(tx, ty);
-    line(p, "#168fff8f", width * 3.6);
-    stroke(p, "#86edff", width);
+    line(p, "#1a113c9b", width * 3.2);
+    line(p, "#8a6aff", width * 2.24);
+    line(p, "#d8fcff", width);
   }
   function comet(
     x: number,
@@ -379,8 +584,7 @@ export function overlays(
   ) {
     const angle = -PI * 0.5 + 0.5 * dir;
     c.save();
-    c.globalCompositeOperation = "lighter";
-    stream(stardust, x, y, length, r * 1.72, angle);
+    stream(stardust, x, y, length, r * 1.24, angle);
     stream(flame, x, y, length * 0.82, r * 0.87, angle);
     stream(light, x, y, length * 0.67, r * 0.56, angle);
     if (!reduced) {
@@ -393,17 +597,17 @@ export function overlays(
         star(dx, dy, r * 0.13, pearl, a);
       }
     }
-    glow(x, y, r * 1.63, ember);
-    glow(x, y, r, gold);
-    star(x, y, r * 1.82, pearl, angle);
-    star(x, y, r * 1.24, pearl, angle + 0.81);
+    glow(x, y, r * 1.31, ember);
+    brush(x, y, angle, r * 1.65, r * 0.72, gold);
+    crescent(x, y, angle + PI, r * 0.83, r * 0.19, pearl);
     c.restore();
   }
   function sky(f: OverlayFrame, age: number, clock: number) {
     const r = ease(age * 3.3);
     const x = f.hero.x;
     reflect(x, 0.97, 0.36 * r, "#2382ff");
-    rune(x, 0, 0.75 * r, gold, -clock * 1.3);
+    if (!f.actors.some(({ e }) => e.tell))
+      rune(x, 0, 0.75 * r, gold, -clock * 1.3);
     for (let i = 0; i < 3; i++) {
       const angle = clock * 1.8 + (i * tau) / 3;
       const px = x + 0.62 * cos(angle),
@@ -443,18 +647,17 @@ export function overlays(
     if (!previous) {
       if (!reduced && age < 0.23) {
         const core = 1 - clamp(age / 0.23);
-        comet(tx, ty, dir, 0.24 * core, 2.68 * core, m.id + age * 3);
+        comet(tx, ty, dir, 0.137 * core, 2.34 * core, m.id + age * 3);
       }
     } else if (age >= 0 && age < 0.22) {
-      bolt(previous.x * f.ratio, previous.y, x, y, m.id, 0.041);
+      bolt(previous.x * f.ratio, previous.y, x, y, m.id, 0.016);
     }
     if (age >= 0) {
-      reflect(x, 1.23, 0.7, gold);
-      glow(x, y, 0.52, "#389aff");
-      star(x, y, 0.51 * (1 - a), "#fffffc", 0.2);
+      reflect(x, 0.89, 0.45, gold);
+      glow(x, y, 0.23, "#389aff");
+      star(x, y, 0.31 * (1 - a), pearl, 0.16);
       if (!reduced) {
-        sparks(x, y, 1.18, a, gold);
-        for (let j = 0; j < 8; j++) {
+        for (let j = 0; j < 6; j++) {
           const phase = j * 2.4 + m.id;
           const dx = x + 0.71 * ease(a) * cos(phase);
           const dy = y + 0.67 * ease(a) * sin(phase);
@@ -733,8 +936,8 @@ export function overlays(
   }
   function reflect(x: number, r: number, amount: number, color: string) {
     c.save();
-    c.globalCompositeOperation = "lighter";
-    c.globalAlpha *= amount;
+    c.globalCompositeOperation = "screen";
+    c.globalAlpha *= amount * 0.71;
     c.scale(1, 0.24);
     glow(x, 0.04, r, color);
     for (let j = 0; j < 8; j++)
@@ -995,6 +1198,7 @@ export function overlays(
 
   function back(f: OverlayFrame) {
     const { s, fraction, t } = f;
+    for (const a of f.casts) cast(f, a);
     const eclipseCaster = f.actors.find(
       ({ e }) => e.move === move.eclipse && e.tell,
     );
@@ -1023,13 +1227,15 @@ export function overlays(
     const alpha = clamp((left - fraction) / 6);
     c.save();
     c.globalAlpha = alpha;
-    tint(
-      s.fury ? "#520220" : s.frost ? "#003774" : "#001247",
-      ease(age * 5) * (reduced ? 0.12 : 0.24),
-    );
     if (s.fury) blood(f, age, clock);
-    else if (s.frost) winter(f, age, clock);
-    else sky(f, age, clock);
+    else {
+      tint(
+        s.frost ? "#003774" : "#001247",
+        ease(age * 5) * (reduced ? 0.07 : 0.15),
+      );
+      if (s.frost) winter(f, age, clock);
+      else sky(f, age, clock);
+    }
     c.restore();
   }
   // Each linked enemy falls three ticks after the previous one. The
@@ -1060,7 +1266,7 @@ export function overlays(
       c.translate(x, y);
       c.rotate(atan2(dy, dx));
       c.globalAlpha = strength;
-      c.globalCompositeOperation = "lighter";
+      c.globalCompositeOperation = "screen";
       for (let side = -1; side <= 1; side += 2) {
         const p = new Path2D();
         p.moveTo(stretch * 0.11 * progress, 0);
@@ -1093,27 +1299,27 @@ export function overlays(
     if (s.frost) {
       const opacity = clamp(s.frost / 9) * clamp((90 - s.frost) / 7);
       c.save();
-      c.globalAlpha *= opacity * 0.62;
+      c.globalAlpha *= opacity * 0.36;
       for (const { p, e } of actors) {
         if (e.x > 665) continue;
         crystal(
           p.x - 0.14 * p.size,
-          p.y - 0.57 * p.size,
-          p.size * 0.61,
+          p.y - 0.29 * p.size,
+          p.size * 0.31,
           -0.22,
           0.52,
         );
         crystal(
           p.x + 0.19 * p.size,
-          p.y - 0.39 * p.size,
-          p.size * 0.42,
+          p.y - 0.21 * p.size,
+          p.size * 0.24,
           0.24,
           0.57,
         );
         const shimmer = max(0, sin(t * 7 + e.id * 1.36)) ** 9;
         if (!reduced && shimmer > 0.01) {
           const gx = p.x - 0.116 * p.size,
-            gy = p.y - 0.55 * p.size;
+            gy = p.y - 0.29 * p.size;
           star(gx, gy, 0.19 * shimmer, "#efffff", t);
           glow(gx, gy, 0.22 * shimmer, frost);
         }
@@ -1142,7 +1348,7 @@ export function overlays(
         if (age < 0) {
           const target = m.x * f.ratio;
           glow(target, m.y, 0.37, frost);
-          crystal(target, m.y - 0.42, 0.84, -0.1, 0.74);
+          star(target, m.y, 0.19, pearl, 0.27);
         } else shatter(f, m, age);
       } else if (
         s.fury &&
@@ -1193,9 +1399,14 @@ export function overlays(
         c.restore();
       }
     }
-    for (const { e, p } of actors)
+    c.restore();
+  }
+  function warnings(f: OverlayFrame) {
+    c.save();
+    c.lineJoin = c.lineCap = "round";
+    for (const { e, p } of f.actors)
       if (e.move >= move.snipe && e.tell) hostile(e, p, f.fraction);
     c.restore();
   }
-  return { back, front };
+  return { back, front, warnings };
 }

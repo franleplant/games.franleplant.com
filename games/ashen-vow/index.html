@@ -53,29 +53,47 @@
       <canvas id="world" aria-label="The mountain road"></canvas>
       <section id="title">
         <a href="../" class="ink" id="arcade"
-          ><svg><use href="#arrow" /></svg>Arcade</a
+          ><svg aria-hidden="true"><use href="#arrow" /></svg>Arcade</a
         >
         <h1 id="logo" aria-label="Ashen Vow"></h1>
         <div class="start">
           <button id="begin" class="brush" disabled>
-            Start run <svg><use href="#arrow" /></svg>
+            <span>Start run</span
+            ><svg aria-hidden="true"><use href="#arrow" /></svg>
           </button>
-          <div class="extras">
+          <div class="extras" role="group" aria-label="Run options">
             <button id="openTree" class="skillLink" disabled>
-              <svg><use href="#leaf" /></svg> Skill tree <b class="unspent"></b>
+              <svg aria-hidden="true"><use href="#leaf" /></svg>
+              <span>Skill tree</span><b class="unspent"></b>
             </button>
             <button class="skillLink" id="openTrials" disabled>
-              <svg><use href="#gate" /></svg>Gate Trials
+              <svg aria-hidden="true"><use href="#gate" /></svg
+              ><span>Gate Trials</span>
             </button>
-            <button class="light" id="help" disabled>How to play</button>
+            <button class="light" id="help" disabled>
+              <span>How to play</span>
+            </button>
           </div>
           <p id="record" hidden></p>
         </div>
       </section>
       <section id="hud" hidden>
         <div id="health">
-          <div class="track"><i id="life"></i><span id="hp"></span></div>
-          <div class="track small"><i id="xp"></i></div>
+          <div class="track vitality">
+            <i id="life"></i><span id="hp"></span>
+          </div>
+          <div class="secondary">
+            <span>XP</span>
+            <svg
+              aria-label="Time remaining for gold"
+              role="img"
+              viewBox="0 0 24 24"
+            >
+              <circle cx="12" cy="13" r="9" />
+              <path d="M9 1h6m-3 7v5l4 2" />
+            </svg>
+            <div class="track small"><i id="xp"></i></div>
+          </div>
           <div class="rank">
             <div class="portrait"></div>
             <div id="rankPips" title="Fox Spirit chain">
@@ -84,7 +102,7 @@
             <div class="rankLabel">Lv <strong id="level"></strong></div>
           </div>
           <div class="counters">
-            <svg><use href="#swords" /></svg>
+            <svg aria-hidden="true"><use href="#swords" /></svg>
             <svg id="trialRank" role="img" viewBox="0 0 24 24">
               <path d="M5 1h5l2 5 2-5h5l-4 8H9z" />
               <circle cx="12" cy="15" r="7" />
@@ -97,16 +115,22 @@
           <div class="route">
             <strong id="area"></strong>
             <div class="track">
-              <i id="progress"></i><svg><use href="#gate" /></svg>
+              <i id="progress"></i
+              ><svg aria-hidden="true"><use href="#gate" /></svg>
+            </div>
+            <div class="seals" aria-hidden="true">
+              <div class="track"><i></i></div>
+              <div class="track"><i></i></div>
+              <div class="track"><i></i></div>
             </div>
             <div id="enemyFace" class="portrait"></div>
           </div>
           <div id="rules" hidden></div>
           <div id="duel" hidden>
-            <span id="phase"></span><span id="tip"></span>
+            <span id="phase"></span><kbd></kbd><span id="tip"></span>
             <i id="clock"></i>
           </div>
-          <span id="cue" aria-live="polite"></span>
+          <span id="cue" aria-live="polite" aria-atomic="true"></span>
         </div>
         <div id="herald" hidden aria-live="polite">
           <i class="visor"></i>
@@ -116,11 +140,12 @@
             <span id="writ"></span>
           </div>
         </div>
-        <button class="brush" id="upgrade" hidden>
-          <svg><use href="#up" /></svg><span id="upgradeLabel"></span>
+        <button class="brush" id="upgrade" aria-keyshortcuts="U" hidden>
+          <svg aria-hidden="true"><use href="#up" /></svg
+          ><span id="upgradeLabel"></span>
         </button>
         <div id="skills" role="group" aria-label="Skills">
-          <div id="core"></div>
+          <div id="core" role="group" aria-label="Core skills"></div>
           <div id="signatures" role="group" aria-label="Signature skills">
             <div id="charge">
               <span id="chargeHeading">Signature</span>
@@ -132,10 +157,16 @@
       </section>
       <nav>
         <button id="audio" class="ink" aria-label="Mute">
-          <svg><use href="#volume" /></svg>
+          <svg aria-hidden="true"><use href="#volume" /></svg>
         </button>
-        <button id="pause" class="ink" aria-label="Pause" hidden>
-          <svg viewBox="0 0 24 24">
+        <button
+          id="pause"
+          class="ink"
+          aria-label="Pause"
+          aria-keyshortcuts="P Escape"
+          hidden
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M8 5v14m8-14v14" stroke-width="4" />
           </svg>
         </button>
@@ -144,16 +175,21 @@
         <div class="trialHall">
           <div class="trialHead">
             <h2 id="trialsTitle">Gate Trials</h2>
-            <span id="wonTrials"></span>
+            <span class="trialCount"><span id="wonTrials"></span> cleared</span>
             <button id="trialClose" aria-label="Back to title">
-              <svg viewBox="0 0 24 24"><path d="M5 5l14 14M5 19L19 5" /></svg>
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M5 5l14 14M5 19L19 5" />
+              </svg>
             </button>
           </div>
           <div id="trialRoster" role="group" aria-label="Choose a keeper"></div>
-          <div id="trialDetails" aria-live="polite"></div>
-          <button id="challenge" class="brush">
-            Fight <svg><use href="#swords" /></svg>
-          </button>
+          <div class="trialBrief">
+            <div id="trialDetails" aria-live="polite"></div>
+            <button id="challenge" class="brush">
+              <span>Fight</span
+              ><svg aria-hidden="true"><use href="#swords" /></svg>
+            </button>
+          </div>
         </div>
       </dialog>
       <dialog id="panel" aria-labelledby="heading">
@@ -180,7 +216,8 @@
                     <span id="trainingProgress"></span>
                   </div>
                   <button id="panelTree" class="skillLink">
-                    <svg><use href="#leaf" /></svg> Skill tree
+                    <svg aria-hidden="true"><use href="#leaf" /></svg> Skill
+                    tree
                     <b class="unspent"></b>
                   </button>
                 </div>

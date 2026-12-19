@@ -1,3 +1,4 @@
+import { core, Path, packet, travel } from "./engine.ts";
 import { clamp, dist, pos, type Fight, type Point, type Unit } from "./combat.ts";
 
 export const slamRadius = 2.58;
@@ -35,21 +36,9 @@ export class Fox {
     // Teach each tell separately before using both in the same exchange.
     // An opponent who keeps hitting the guard invites an immediate leap.
     this.round++;
-    this.remaining =
-      this.round > 1 && this.blocked >= 2
-        ? f.secondPhase
-          ? ["leap", "cut", "cut"]
-          : ["leap", "cut"]
-        : this.round === 1
-          ? ["cut"]
-          : this.round === 2
-            ? ["cut", "cut"]
-            : this.round === 3
-              ? ["leap"]
-              : this.round % 2 === 0
-                ? ["cut", "cut", "leap"]
-                : ["cut", "leap", "cut"];
-    if (f.run.assist && this.remaining.length === 3) this.remaining.shift();
+    let pattern = core.fox_pattern(this.round, this.blocked, f.secondPhase, f.run.assist);
+    this.remaining = [];
+    for (; pattern; pattern >>= 2) this.remaining.push((pattern & 3) === 2 ? "leap" : "cut");
     this.blocked = 0;
     this.next(f, u, true);
   }
@@ -101,13 +90,17 @@ export class Fox {
   move(f: Fight, u: Unit, dt: number) {
     const motion = this.leap ?? this.retreat;
     if (!motion) return false;
-    const p = motion.progress;
-    const t = (motion.progress = Math.min(1, p + dt / (this.leap ? 0.53 : 0.365)));
-    const s = Math.min(1, t / (this.leap ? landing : 1));
-    const weight = this.leap ? s * s * (3 - 2 * s) : s * (2 - s);
-    u.x = motion.from.x + (motion.to.x - motion.from.x) * weight;
-    u.z = motion.from.z + (motion.to.z - motion.from.z) * weight;
-    if (this.leap && p < landing && t >= landing) {
+    const event = travel(
+      this.leap ? Path.Leap : Path.Retreat,
+      dt,
+      u,
+      motion.from,
+      motion.to,
+      f.hero,
+      motion.progress,
+    );
+    motion.progress = packet[6];
+    if (event & 2) {
       f.effect("slam", motion.to, slamRadius, u.face);
       this.avoided = dist(f.hero, motion.to) >= slamRadius || f.dash?.id === 0 || f.hero.inv > 0;
       if (!this.avoided) {
@@ -115,12 +108,10 @@ export class Fox {
       }
       f.hitstop = Math.max(f.hitstop, 0.056);
     }
-    if (this.retreat) u.face = Math.atan2(f.hero.x - u.x, f.hero.z - u.z);
-    if (t < 1) return true;
+    if (!(event & 1)) return true;
     this.retreat = undefined;
     if (this.leap) {
       this.leap = undefined;
-      u.face = Math.atan2(f.hero.x - u.x, f.hero.z - u.z);
       if (!this.next(f, u)) {
         if (this.avoided) this.open(f, u);
         else this.disengage(f, u);

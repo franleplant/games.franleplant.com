@@ -4,6 +4,8 @@ The JPEG assets were generated with OpenAI's built-in image generation tool and 
 
 ## Reviewing the boss models
 
+See [the simulation and rig guide](RIG.md) for the 3D inspection lab, the original-engine comparison, Rust build steps and performance measurements.
+
 During a fight, press V or choose Photo mode from Pause. The scene freezes at the current pose. Cycle through the scene, the ronin and the boss. Drag to orbit, use the wheel or zoom buttons to check details and save a PNG without the interface.
 
 For repeatable motion checks, run the following commands from the repository root with Node 24, Chrome and Playwright Core. If Playwright Core is installed elsewhere, set `PLAYWRIGHT` to its absolute `index.mjs` path.

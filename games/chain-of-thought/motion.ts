@@ -65,7 +65,7 @@ function silk(short: boolean) {
 // simulation frame if a parry or a new target turns the fighter around.
 function drape(p: T.Vector3, a: T.Vector3, i: number, spacing: number) {
   const behind = (a.x - anchor.x) * back.x + (a.z - anchor.z) * back.z;
-  const minimum = min(0.68, (min(i * spacing * 0.68, 0.72) - behind) / spacing);
+  const minimum = max(0.105, min(0.68, (min(i * spacing * 0.68, 0.72) - behind) / spacing));
   const heading = p.dot(back);
   if (heading < minimum) {
     p.addScaledVector(back, -heading);
@@ -151,7 +151,7 @@ export class Scarf {
             projected.subVectors(a, nodes[i - 2]).normalize();
             // Limit buckling when a stop compresses several links at once.
             const bend = projected.dot(p);
-            p.lerp(projected, 0.21 + 0.45 * max(0, 0.65 - bend));
+            p.lerp(projected, min(0.89, 0.25 + 0.46 * max(0, 0.8 - bend)));
           }
           p.lerp(airflow, breeze).normalize();
           drape(p, a, i, spacing);

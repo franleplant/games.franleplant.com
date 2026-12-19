@@ -1,3 +1,4 @@
+import { Tailor, bindWeave } from "./weave.ts";
 import {
   countenance,
   stole,
@@ -7,10 +8,15 @@ import {
   vambrace,
   mandorla,
   sunblade,
+  gauntlet,
+  gripMorph,
+  greave,
+  sabaton,
 } from "./architect.ts";
 import { sash, mantle, bracer, boot, glove, katana, leg, shin, shoulder } from "./lacquer.ts";
 import { line, loop, surface, tau, stud, sides, lacquered, type P3 } from "./forge.ts";
-import { face, kasa, plume, pelt, torch } from "./masks.ts";
+import { face, kasa, pelt, torch } from "./masks.ts";
+import { kitsune, crest, bindCrest, glaze } from "./kitsune.ts";
 import { armor } from "./armor.ts";
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -246,7 +252,11 @@ function warrior(kind: Role, style: number) {
   const p = new Parts(),
     l = new Parts();
   const flush = (parent: T.Group) => {
-    if (p.pieces.length) parent.add(lacquered(p, hero && parent.name === "head"));
+    if (p.pieces.length) {
+      const mesh = lacquered(p, (hero || fox || god) && parent.name === "head");
+      if (fox && parent.name === "head") glaze(mesh);
+      parent.add(mesh);
+    }
     if (l.pieces.length) parent.add(l.mesh(true));
   };
   if (kind === "eye") {
@@ -302,7 +312,8 @@ function warrior(kind: Role, style: number) {
     }
     countenance(p, l);
     flare(head, 0, 0.15, 0.28, 0xff4821, 0.29).name = "third-eye";
-  } else face(p, l, foxfire ? { ...suit, fox: true } : suit, hair);
+  } else if (fox) kitsune(p, l);
+  else face(p, l, foxfire ? { ...suit, fox: true } : suit, hair);
   if (hero && !foxfire) {
     flush(head);
     p.pieces.push(...hair.pieces);
@@ -315,7 +326,7 @@ function warrior(kind: Role, style: number) {
       head,
       (god ? 0.106 : 0.085) * s,
       god ? 0.022 : 0.032,
-      god ? 0.264 : 0.232,
+      god ? 0.264 : fox ? 0.209 : 0.232,
       god ? 0xff5722 : fox ? 0xf65225 : trim,
       fox || foxfire ? 0.193 : hero ? 0.31 : 0.396,
     );
@@ -324,8 +335,9 @@ function warrior(kind: Role, style: number) {
     for (const i of [-1, 0, 1]) {
       const lock = joint(head, "lock" + i, i * 0.067, 0.118, -0.087);
       if (foxfire) torch(p, l, i);
-      else plume(p, i);
+      else crest(p, i);
       flush(lock);
+      if (fox) bindCrest(lock.children[0] as T.Mesh);
     }
   }
   if (god || mirror) {
@@ -362,29 +374,60 @@ function warrior(kind: Role, style: number) {
       flush(halo);
     }
   }
+  const tailor = hero || fox || god ? new Tailor() : undefined;
+  root.userData.bindings = [];
   for (const s of sides) {
+    const coat = tailor && !god ? tailor.coat(p, hips, s, suit) : undefined;
     const thigh = joint(hips, "leg" + s, s * 0.144);
     leg(p, s, suit);
+    const legSkin = tailor?.sleeve(p, thigh, true, true);
     flush(thigh);
     const knee = joint(thigh, "knee" + s, 0, -0.585);
     shin(p, suit, s);
+    if (legSkin && tailor)
+      root.userData.bindings.unshift({
+        s,
+        leg: true,
+        upper: thigh.name,
+        lower: knee.name,
+        ...legSkin,
+        ...coat,
+        calf: tailor.cuff(p, knee, true, legSkin.joint),
+      });
+    if (god) greave(p, s);
     flush(knee);
     const foot = joint(knee, "foot" + s, 0, -0.555);
     boot(p, s);
+    if (god) sabaton(p, s);
     flush(foot);
     for (let k = 0; k < (god ? 3 : 1); k++) {
       const id = s + "_" + k;
       const arm = joint(body, "arm" + id, s * (0.341 + 0.052 * k), 0.539 - 0.102 * k, -k * 0.129);
       shoulder(p, s, suit);
+      const armSkin = tailor?.sleeve(p, arm, false, !god);
       if (god) sleeve(p, s, k);
       flush(arm);
       const elbow = joint(arm, "elbow" + id, 0, -0.419);
       bracer(p, suit, s);
+      const calf = armSkin ? tailor?.cuff(p, elbow, false, armSkin.joint) : undefined;
       if (god) vambrace(p, s);
       flush(elbow);
       const hand = joint(elbow, "hand" + id, 0, -0.391);
       const sword = s < 0 || mirror || god || fox;
-      glove(p, s, sword || guard);
+      const fingers = god ? gauntlet(p, s) : 0;
+      if (armSkin && tailor) {
+        const digits = god ? undefined : tailor.hand(p, hand, s, sword, false);
+        root.userData.bindings.push({
+          s,
+          leg: false,
+          upper: arm.name,
+          lower: elbow.name,
+          ...armSkin,
+          calf,
+          fingers: digits,
+          open: !sword,
+        });
+      } else if (!god) glove(p, s, sword || guard);
       if (god) {
         sunblade(p, l);
         if (s < 0 && k === 0) {
@@ -402,6 +445,11 @@ function warrior(kind: Role, style: number) {
         }
       }
       flush(hand);
+      if (god) {
+        const mesh = hand.children.find((o) => o instanceof T.Mesh) as T.Mesh;
+        mesh.name = "gauntlet";
+        gripMorph(mesh, fingers);
+      }
       if (guard && s === 1) {
         const shield = joint(elbow, "shield");
         const point = (u: number, v: number): P3 => {
@@ -421,6 +469,7 @@ function warrior(kind: Role, style: number) {
       }
     }
   }
+  tailor?.finish(p, root);
   return root;
 }
 
@@ -445,11 +494,16 @@ export function model(kind: Role, style = 0) {
         arm: bone("arm" + id),
         elbow: bone("elbow" + id),
         hand: bone("hand" + id),
+        grip:
+          kind === "god"
+            ? (bone("hand" + id).getObjectByName("gauntlet") as T.Mesh).morphTargetInfluences
+            : undefined,
       };
     }),
   );
   return {
     root,
+    weave: bindWeave(root),
     kind,
     tails:
       kind === "duelist" || style === 6

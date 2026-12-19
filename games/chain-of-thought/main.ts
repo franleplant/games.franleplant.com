@@ -748,7 +748,7 @@ function write(id: string, value: string) {
 function render(dt: number) {
   const j = f.run;
   for (const event of f.events) {
-    view!.emit(event);
+    view!.emit(event, !!f.clash);
     sound(event);
   }
   f.events = [];
@@ -1178,8 +1178,7 @@ function frame(now: number) {
     autoTime += 0.225;
   }
   if (drag?.swiping) view!.sweep(f, drag.p, drag.p);
-  const n = Math.ceil(dt * 100);
-  for (let i = 0; i < n; i++) f.tick(dt / n, dir);
+  view!.clock.advance(f, dt, dir);
   if (!f.focus) {
     drag = undefined;
     keyboard = false;

@@ -70,6 +70,51 @@ export function countenance(p: Parts, l: Parts, spirit = false) {
         5,
         3,
       );
+    // Inlaid sun rays trace the tear ducts, jaw and bridge. Each curve
+    // follows the underlying facial relief all the way to the temple.
+    trace(ink, [
+      [0.076, -0.213, 0.002],
+      [0.154, -0.132, 0.009],
+      [0.189, -0.089, 0.011],
+      [0.213, -0.008, 0.002],
+    ]);
+    trace(spirit ? light : 0xad281c, [
+      [0.158, 0.012, 0.002],
+      [0.179, -0.033, 0.014],
+      [0.172, -0.074, 0.007],
+      [0.124, -0.118, 0],
+    ]);
+    trace(bronze, [
+      [0.021, 0.055, 0.002],
+      [0.044, 0.009, 0.008],
+      [0.038, -0.039, 0.004],
+      [0.052, -0.079, 0],
+    ]);
+    trace(light, [
+      [0.008, 0.036, 0.002],
+      [0.016, -0.025, 0.005],
+      [0.017, -0.066, 0.003],
+      [0.011, -0.073, 0],
+    ]);
+    trace(ink, [
+      [0.083, -0.017, 0.002],
+      [0.122, -0.008, 0.004],
+      [0.184, 0.027, 0.005],
+      [0.215, 0.086, 0],
+    ]);
+    trace(red, [
+      [0.017, 0.205, 0.001],
+      [0.043, 0.18, 0.006],
+      [0.067, 0.148, 0.007],
+      [0.142, 0.183, 0.003],
+      [0.179, 0.184, 0],
+    ]);
+    trace(gold, [
+      [0.013, 0.085, 0.002],
+      [0.052, 0.124, 0.009],
+      [0.054, 0.174, 0.005],
+      [0.023, 0.211, 0.002],
+    ]);
     trace(bronze, [
       [0.002, -0.264, 0.006],
       [0.113, -0.198, 0.009],
@@ -288,7 +333,14 @@ export function countenance(p: Parts, l: Parts, spirit = false) {
       ];
     };
     surface(p, i % 2 ? bronze : gold, 6, 7, (u, v) => leaf(u, v));
-    surface(p, ink, 4, 6, (u, v) => leaf(0.239 + 0.522 * u, 0.086 + 0.7 * v, 0.002));
+    // Raised fillets frame a ruby set into each overlapping crown leaf.
+    surface(p, ink, 4, 6, (u, v) => leaf(0.184 + 0.632 * u, 0.086 + 0.754 * v, 0.003));
+    for (const edge of [0.19, 0.777])
+      surface(p, light, 1, 6, (u, v) => leaf(edge + 0.033 * u, 0.119 + 0.623 * v, 0.006));
+    const gem = leaf(0.5, 0.182, 0.012);
+    stud(p, bronze, ...gem, 0.032, 0.05, 0.021);
+    stud(p, red, gem[0], gem[1], gem[2] + 0.016, 0.019, 0.035, 0.017);
+    stud(l, fire, gem[0], gem[1] + 0.009, gem[2] + 0.032, 0.007, 0.016, 0.004);
     surface(p, light, 2, 6, (u, v) => leaf(0.455 + 0.09 * u, 0.04 + 0.93 * v, 0.005));
   }
 }
@@ -318,12 +370,44 @@ export function stole(p: Parts, l: Parts) {
       s,
     );
   }
+  for (const s of sides) {
+    // Ribbed breastplate fans into the six separate shoulder sockets.
+    for (let i = 0; i < 3; i++) {
+      const rib = (u: number, v: number, z = 0): P3 => {
+        const h = 0.127 * i;
+        return [
+          s * (0.083 + 0.309 * u + 0.084 * v * sin(PI * u)),
+          0.132 + h + 0.176 * u * u + 0.153 * v - 0.041 * sin(2 * PI * u),
+          0.256 + 0.074 * sin(PI * u) - 0.129 * u * u + 0.027 * sin(PI * v) + z,
+        ];
+      };
+      surface(p, i === 1 ? wine : indigo, 8, 4, (u, v) => rib(u, v), true);
+      surface(p, i === 1 ? gold : bronze, 8, 1, (u, v) => rib(u, 0.818 + 0.176 * v, 0.006));
+      surface(p, light, 8, 1, (u, v) => rib(u, 0.78 + 0.042 * v, 0.011));
+    }
+  }
   // An eclipse mounted over the cuirass.
   p.orb(ink, 0, 0.435, 0.322, 0.169, 0.169, 0.07);
   loop(p, gold, 0, 0.435, 0.347, 0.166, 0.018);
   loop(l, fire, 0, 0.435, 0.384, 0.114, 0.016);
   stud(p, red, 0, 0.435, 0.397, 0.067, 0.126, 0.022);
   stud(l, pearl, 0, 0.435, 0.413, 0.026, 0.089, 0.017);
+  for (let i = 0; i < 12; i++) {
+    const a = (i * tau) / 12,
+      x = sin(a),
+      y = cos(a);
+    line(
+      p,
+      i % 3 ? bronze : gold,
+      [
+        [x * 0.118, 0.435 + y * 0.118, 0.375, 0.008],
+        [x * 0.157, 0.435 + y * 0.157, 0.374, 0.026],
+        [x * (i % 3 ? 0.193 : 0.24), 0.435 + y * (i % 3 ? 0.193 : 0.24), 0.292, 0],
+      ],
+      1,
+      5,
+    );
+  }
 }
 
 export function vestment(p: Parts, s: number) {
@@ -342,6 +426,23 @@ export function vestment(p: Parts, s: number) {
   surface(p, indigo, 6, 8, (u, v) => panel(u * 0.21, v, 0.012), true);
   surface(p, gold, 2, 8, (u, v) => panel(0.182 + 0.017 * u, v, 0.016));
 
+  // The long brocade panels part around the knees, then curl back with
+  // the turn. Keep the edge piping on the same deforming grid.
+  const mantle = (u: number, v: number, z = 0): P3 => {
+    const d = sin(v * PI),
+      fold = 1.31 * sin(6.27 * v);
+    const w = (2 * u - 1) * (0.092 + 0.131 * d - 0.067 * v ** 3);
+    return [
+      s * (0.191 + 1.339 * v - 0.176 * sin(6.9 * v) + w * sin(fold)),
+      -0.094 - 0.764 * v + 0.19 * sin(5.32 * v) + w * cos(fold) + 0.339 * v ** 4,
+      -0.168 - 1.197 * v - 0.089 * sin(7 * v) + 0.04 * cos(u * PI * 3) + z,
+    ];
+  };
+  surface(p, 0xb52a39, 9, 22, (u, v) => mantle(u, v), true);
+  for (const edge of [0.035, 0.918]) {
+    surface(p, gold, 1, 22, (u, v) => mantle(edge + u * 0.047, v, 0.004));
+  }
+  surface(p, indigo, 2, 22, (u, v) => mantle(0.429 + u * 0.142, v, 0.008));
   // Pair of split silk streamers sewn into the rear of the belt.
   const ribbon = (u: number, v: number): P3 => {
     const across = (2 * u - 1) * (0.073 + 0.014 * sin(13 * v)),
@@ -442,7 +543,23 @@ export function sunblade(p: Parts, l: Parts) {
   p.drum(wine, 0, 0, 0.019, 0.045, 0.041, 0.536, 10, PI / 2);
   for (const z of [-0.242, -0.15, 0.158, 0.279])
     p.drum(gold, 0, 0, z, 0.054, 0.053, 0.03, 10, PI / 2);
-  stud(p, gold, 0, 0, -0.301, 0.066, 0.062, 0.093);
+  p.orb(bronze, 0, 0, -0.295, 0.061, 0.061, 0.087);
+  p.drum(gold, 0, 0, -0.301, 0.067, 0.069, 0.044, 10, PI / 2);
+  p.orb(gold, 0, 0, -0.356, 0.039, 0.041, 0.054);
+  for (const s of sides) {
+    line(
+      p,
+      gold,
+      [
+        [0, 0.044 * s, -0.234, 0.012],
+        [0.031, 0.054 * s, -0.293, 0.023],
+        [0.021, 0.036 * s, -0.335, 0.017],
+        [0, 0.011 * s, -0.389, 0.002],
+      ],
+      1,
+      5,
+    );
+  }
   loop(p, gold, 0, 0, 0.272, 0.122, 0.021);
   p.drum(bronze, 0, 0, 0.304, 0.078, 0.098, 0.12, 10, PI / 2);
   for (const s of sides) {
@@ -543,4 +660,203 @@ export function drape(mesh: T.Mesh, s: number) {
     g.morphAttributes.normal.push(shade);
   }
   mesh.updateMorphTargets();
+}
+
+// Each blade has a left or right gauntlet with four overlapping scales and
+// an opposed thumb. Record the boundary between fingers and rigid fittings
+// before they are combined into one draw call.
+export function gauntlet(p: Parts, s: number) {
+  const hand = p.pieces.length;
+  form(
+    p,
+    ink,
+    [
+      [-0.064, 0.043, 0.061],
+      [-0.039, 0.074, 0.073],
+      [0.013, 0.068, 0.083],
+      [0.069, 0.055, 0.075],
+      [0.101, 0.048, 0.058],
+    ],
+    12,
+  );
+  line(
+    p,
+    indigo,
+    [
+      [-0.039, 0.091, -0.026, 0.053],
+      [-0.053, 0.034, 0.039, 0.067],
+      [-0.047, -0.03, 0.054, 0.047],
+      [0.021, -0.078, 0.044, 0.029],
+    ],
+    s,
+    8,
+  );
+  line(
+    p,
+    gold,
+    [
+      [-0.046, 0.069, 0.083, 0.036],
+      [-0.063, 0.003, 0.09, 0.034],
+      [-0.029, -0.046, 0.098, 0.032],
+      [0.015, -0.065, 0.061, 0.011],
+    ],
+    s,
+    7,
+  );
+  for (let i = 0; i < 4; i++) {
+    const z = 0.068 - 0.045 * i,
+      spread = 0.005 * i;
+    line(
+      p,
+      0x351f32,
+      [
+        [0.009, 0.063, z, 0.024],
+        [0.059, 0.016, z, 0.027],
+        [0.076, -0.041, z, 0.023],
+        [0.023, -0.075, z, 0.022],
+        [-0.038, -0.047 + spread, z, 0.018],
+      ],
+      s,
+      7,
+    );
+    line(
+      p,
+      i === 0 ? light : gold,
+      [
+        [0.049, 0.045, z, 0.021],
+        [0.074, 0.013, z, 0.024],
+        [0.086, -0.016, z, 0.021],
+        [0.082, -0.033, z, 0.013],
+      ],
+      s,
+      7,
+    );
+    line(
+      p,
+      i % 2 ? gold : bronze,
+      [
+        [0.079, -0.042, z, 0.019],
+        [0.061, -0.064, z, 0.021],
+        [0.031, -0.079, z, 0.016],
+        [0.009, -0.078, z, 0.011],
+      ],
+      s,
+    );
+    line(
+      p,
+      bronze,
+      [
+        [0.064, 0.014, z, 0.016],
+        [0.061, 0.055, z * 0.94, 0.012],
+        [0.044, 0.083, z * 0.74, 0.002],
+      ],
+      s,
+      5,
+    );
+  }
+  // Layered plates curve over the back of the hand. Their seams remain
+  // visible from the front when the edge of the blade faces the camera.
+  for (let i = 0; i < 3; i++) {
+    const plate = (u: number, v: number, h = 0): P3 => {
+      const a = 3.98 * (u - 0.5) + 0.59;
+      const r = 0.077 + 0.011 * sin(PI * v) - 0.006 * i + h;
+      return [s * r * cos(a), -0.06 + 0.047 * i + 0.057 * v + 0.017 * sin(a), r * sin(a)];
+    };
+    surface(p, i === 1 ? wine : bronze, 8, 3, (u, v) => plate(u, v));
+    surface(p, gold, 8, 1, (u, v) => plate(u, 0.693 + 0.282 * v, 0.003));
+  }
+  for (let i = 0; i < 3; i++) {
+    const z = 0.044 - 0.038 * i;
+    line(
+      p,
+      i === 1 ? light : gold,
+      [
+        [-0.039, 0.079, z, 0.009],
+        [-0.079, 0.031, z, 0.014],
+        [-0.083, -0.011, z, 0.014],
+        [-0.064, -0.048, z, 0.007],
+      ],
+      s,
+      5,
+    );
+  }
+  let count = 0;
+  for (let i = hand; i < p.pieces.length; i++) count += p.pieces[i].attributes.position.count;
+  return count;
+}
+
+export function gripMorph(mesh: T.Mesh, count: number) {
+  const g = mesh.geometry,
+    p = g.attributes.position;
+  const flex = new T.BufferAttribute(new Float32Array(p.count * 3), 3);
+  for (let i = 0; i < count; i++) {
+    const x = p.getX(i),
+      y = p.getY(i),
+      z = p.getZ(i);
+    // Curl the knuckles in against the shaft. The translating tendon
+    // makes a smaller bulge above the index finger. The hilt never moves.
+    const w = Math.min(1, Math.max(0, (0.064 - y) / 0.116));
+    flex.setXYZ(i, -0.17 * w * x, (0.013 - 0.067 * y) * w, -0.082 * w * z);
+  }
+  g.morphTargetsRelative = true;
+  g.morphAttributes.position = [flex];
+  mesh.updateMorphTargets();
+}
+
+// Three overlapping shin plates with raised ridges over the tibia.
+export function greave(p: Parts, s: number) {
+  for (let i = 0; i < 3; i++) {
+    const shape = (u: number, v: number, d = 0): P3 => {
+      const a = (u - 0.5) * (2.46 - 0.51 * v) + s * 0.047;
+      const r = 0.142 + 0.018 * sin(v * PI) - i * 0.017 + d;
+      return [
+        r * sin(a),
+        -0.033 - i * 0.123 - 0.139 * v - 0.064 * v * cos(a),
+        0.019 + r * cos(a),
+      ];
+    };
+    surface(p, i === 1 ? wine : indigo, 10, 5, (u, v) => shape(u, v), true);
+    surface(p, gold, 10, 1, (u, v) => shape(u, 0.86 + 0.135 * v, 0.004));
+    surface(p, bronze, 3, 5, (u, v) => shape(0.46 + 0.08 * u, v, 0.004));
+  }
+  line(
+    p,
+    gold,
+    [
+      [0, -0.047, 0.182, 0.011],
+      [0.056, 0.009, 0.134, 0.025],
+      [0.118, 0.044, 0.032, 0.018],
+      [0.125, 0.042, -0.093, 0],
+    ],
+    s,
+  );
+  stud(p, light, 0, -0.048, 0.178, 0.035, 0.049, 0.023);
+}
+
+export function sabaton(p: Parts, s: number) {
+  for (let i = 0; i < 3; i++) {
+    const rib = (u: number, v: number, d = 0): P3 => {
+      const a = (u - 0.5) * 2.85,
+        r = 0.116 - 0.017 * i + d;
+      return [
+        r * sin(a),
+        -0.077 + r * cos(a) - 0.014 * i,
+        0.068 + i * 0.058 + v * 0.066 - 0.026 * sin(a) ** 2,
+      ];
+    };
+    surface(p, i === 2 ? bronze : indigo, 10, 2, (u, v) => rib(u, v));
+    surface(p, gold, 10, 1, (u, v) => rib(u, 0.77 + v * 0.22, 0.002));
+  }
+  line(
+    p,
+    gold,
+    [
+      [0, -0.047, 0.245, 0.016],
+      [0.052, -0.048, 0.19, 0.015],
+      [0.089, -0.049, 0.073, 0.019],
+      [0.088, 0.066, -0.026, 0.012],
+      [0.076, 0.125, -0.041, 0],
+    ],
+    s,
+  );
 }

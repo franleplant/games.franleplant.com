@@ -1,10 +1,7 @@
-import { clamp, dist, type Fight, type Point, type Unit } from "./combat.ts";
+import { Path, packet, travel } from "./engine.ts";
+import { dist, type Fight, type Point, type Unit } from "./combat.ts";
 
 export const biteRadius = 2.41;
-const smooth = (n: number) => {
-  const t = clamp(n, 0, 1);
-  return t * t * (3 - 2 * t);
-};
 
 // Two live conductors feed the crown. The wyrm remembers only completed attacks.
 export type Thunder = {
@@ -245,24 +242,17 @@ export class Storm {
     if (!this.bite && (this.wait -= dt) <= 0) this.cast(f);
     if (this.bite) {
       const bite = this.bite;
-      const { from, to, progress: prev } = bite;
-      const p = (bite.progress = Math.min(1, prev + dt / 1.07));
-      const h = this.head;
-      const a = Math.atan2(to.x - from.x, to.z - from.z);
-      const turn = a - h.face;
-      h.face += Math.atan2(Math.sin(turn), Math.cos(turn)) * clamp(dt * 12, 0, 1);
-      // Fangs are 1.8 units in front of the skull at closure. The neck
-      // reaches, holds the impact, then pulls the head back into the coil.
-      const t = smooth((p - 0.55) / 0.21) - smooth((p - 0.79) / 0.21);
-      h.x = from.x + (to.x - from.x - Math.sin(a) * 1.8) * t;
-      h.z = from.z + (to.z - from.z - Math.cos(a) * 1.8) * t;
-      if (prev < 0.76 && p >= 0.76) {
+      const { from, to } = bite;
+      const event = travel(Path.Bite, dt, this.head, from, to, f.hero, bite.progress);
+      bite.progress = packet[6];
+      const a = packet[10];
+      if (event & 2) {
         f.effect("slam", to, 2.3, a);
         if (dist(f.hero, to) < biteRadius && f.dash?.id !== 0) f.hurt(true);
         else this.interrupt(f);
         f.hitstop = 0.067;
       }
-      if (p >= 1) {
+      if (event & 1) {
         this.bite = undefined;
         if (this.shielded) this.wait = 0.26;
       }

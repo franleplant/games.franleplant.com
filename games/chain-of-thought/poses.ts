@@ -225,6 +225,7 @@ function solvePose(m: Model, frame: Motion) {
     m,
     flow.dt,
     !!(defeat || vault || airborne > 0.1 || spring > 0.1 || leapCut > 0.1 || slide > 0.13),
+    hero && flow.landing > 0,
   );
   const intensity = frame.reduced ? 0.29 : 1;
   const bounce = sin(PI * flow.deflect ** 2) * (1 - bind) * intensity;
@@ -236,6 +237,13 @@ function solvePose(m: Model, frame: Motion) {
     : ease((recovery - 0.055) * 1.69);
   const follow = attack ? 0 : sin(saturate(recovery) * PI);
   const action = 1 - max(stagger, block, victoryPose, slide, airborne, fall, spring);
+  const orbit = (frame.traverse ?? 0) / 2.42;
+  const bank = orbit * sin(PI * attack) * intensity;
+  // Finish the preceding cut, then start collecting the pommel while
+  // recovery is still running in slow motion. The chime needs both hands.
+  const drawLoad = attack
+    ? 0
+    : (frame.drawLoad ?? 0) * action * (1 - ease((recovery - 0.62) / 0.31));
   const cut = strike * action;
   const prepare = wind * (1 - strike) * action;
   const finish = Number(finisher);
@@ -271,6 +279,7 @@ function solvePose(m: Model, frame: Motion) {
   const twist = direction * (1 - 0.59 * finish);
   const low = prepare + cut * (1 - hip);
   const reverse = (hero && recovery > 0) || overlap ? -1 : 1;
+  const drawSide = direction * reverse;
   const load = reverse * prepare + cut * (1 - hip);
   const press = cut * hip;
   const idle = 1 - max(cut, prepare, stride, slide, stagger, block);
@@ -293,6 +302,9 @@ function solvePose(m: Model, frame: Motion) {
     ? sin(PI * ease(wind)) * (1 - max(cut, bind, stagger, airborne)) * intensity
     : 0;
   const stalk = fox ? block * (1 - max(bind, stagger, slide, spring)) * intensity : 0;
+  // The Fox's usual guard is open (0.67). Only a predicted combo closes
+  // both blades, including while she recoils from the first light cut.
+  const read = fox ? ease((flow.guard - 0.67) / 0.33) * (1 - bind) : 0;
   const fold = fox ? shock(flow.reaction, 0.024) * (1 - bind) * intensity * flow.weight : 0;
   const wrench = fox
     ? shock(flow.reaction, 0.18) * (1 - bind) * flow.response * intensity * flow.weight
@@ -304,6 +316,9 @@ function solvePose(m: Model, frame: Motion) {
   const evade =
     (stance?.dt ? T.MathUtils.clamp(stance.turn / (25 * stance.dt), -1, 1) : 0) * slide;
   const swivel = (stance?.swivel ?? 0) * (1 - max(slide, bind, airborne, spring, fall));
+  // Set the back foot first after a dash. The free knee keeps turning
+  // through the landing and can step straight into the next strike.
+  const brake = hero ? ease((1 - flow.landing) / 0.7) * ease(flow.landing / 0.15) : 0;
   const sway = cos(cycle * turn) * stride;
   const slip = hero && !vault ? slide * intensity : 0;
   const bankStep = (stance?.lateral ?? 0) * slip;
@@ -423,6 +438,14 @@ function solvePose(m: Model, frame: Motion) {
     -0.08,
     bind,
   );
+  if (hero) {
+    // Sink into the back hip as the edge is drawn. The outside hip leads
+    // the curved step and the shoulders lag until the blade comes down.
+    hipYaw = mix(hipYaw, -0.218 * drawSide, drawLoad) - 0.27 * bank;
+    spineYaw = mix(spineYaw, -0.283 * drawSide, drawLoad) + 0.44 * bank;
+    lean = mix(lean, 0.218, drawLoad) + 0.15 * Math.abs(bank);
+    roll = mix(roll, -0.109 * drawSide, drawLoad) + 0.21 * bank;
+  }
   if (stance) {
     // Preserve angular velocity through interrupted blocks and follow-ups.
     // Resolve full contact on the exact simulation frame of a successful bind.
@@ -579,6 +602,9 @@ function solvePose(m: Model, frame: Motion) {
     0.071 * press * finish -
     0.105 * bind * Number(fox);
   if (stance) {
+    x = mix(x, 0.105, drawLoad);
+    z = mix(z, -0.154, drawLoad);
+    pelvis = mix(pelvis, 0.884, drawLoad);
     const hips = stance.center.track(x, pelvis, z, stance.dt, attack ? 71 : 47, bind ** 3);
     x = hips.x;
     z = hips.z + 0.041 * flight;
@@ -594,7 +620,7 @@ function solvePose(m: Model, frame: Motion) {
     const heel = sin(PI * ease(swing));
     const walk = span * (phase < contact ? 0.5 - phase / contact : ease(swing) - 0.5);
     const forward = lead * s;
-    const turnLift = swivel * (forward < 0 ? 0.159 : 0.073);
+    const turnLift = swivel * (forward < 0 ? 0.159 - 0.125 * brake : 0.073);
     const lifted =
       leapCut * (forward > 0 ? 0.39 : 0.078) +
       (stance
@@ -623,6 +649,7 @@ function solvePose(m: Model, frame: Motion) {
     // Swing the outside knee out to catch the landing. Keep the inside
     // leg tucked while the body crosses the supporting line.
     p.x += 0.18 * bankStep * (s * bankStep > 0 ? 1 : -0.25);
+    p.x -= 0.138 * bank * (s * bank < 0 ? 1 : -0.25);
     p.z -= 0.232 * forward * backstep + 0.187 * push;
     // Drive off the trailing toe, then open the stride to take the
     // landing on the lead heel. Keep the bent rear knee below the waist.
@@ -820,9 +847,10 @@ function solvePose(m: Model, frame: Motion) {
       yaw += 0.294 * bankStep;
       target.lerp(point.set(s * 0.49, 0.105, 0.49), tuck);
       yaw = mix(yaw, s * 1.637, tuck);
-      target.lerp(point.set(s * 0.588, 0.013, 0.41), land);
-      yaw = mix(yaw, s * 1.19, land);
-      pitch = mix(pitch, -0.22, land);
+      const settle = hero ? land * (1 - max(cut, prepare, block)) : land;
+      target.lerp(point.set(s * 0.588, 0.013, 0.41), settle);
+      yaw = mix(yaw, s * 1.19, settle);
+      pitch = mix(pitch, -0.22, settle);
       if (hero) {
         target.lerp(point.set(-0.64, -0.04, 0.19), rest);
         yaw = mix(yaw, -1.68, rest);
@@ -835,6 +863,13 @@ function solvePose(m: Model, frame: Motion) {
         target.y += flourish * 0.38;
         yaw = mix(yaw, 1.409, victoryPose);
         pitch = mix(pitch, -0.262 + 0.023 * breath, victoryPose) + flourish * 0.75;
+        // Collect the blade just above the shoulder before the crosscut.
+        // Release the loaded pose across the first third of the step.
+        const highGuard = max(drawLoad, Number(!!orbit) * (1 - ease(attack / 0.39)));
+        target.lerp(point.set(-0.21 * drawSide, 0.587, 0.65), highGuard);
+        yaw = mix(yaw, -0.36 * drawSide, highGuard);
+        pitch = mix(pitch, 1.292, highGuard);
+        bank = mix(bank, -0.3 * drawSide, highGuard);
       }
       if (twin) {
         // The bind has its own grip target. Do not route through the
@@ -881,6 +916,17 @@ function solvePose(m: Model, frame: Motion) {
         target.z -= 0.163 * release;
         pitch += 0.533 * release;
         bank -= 0.441 * release;
+      }
+      if (read) {
+        // Cross in front of the mask with the rear blade closer to the
+        // chest. Absorb the hit through both elbows without opening the X.
+        target.lerp(
+          point.set(s * 0.486, 0.264 + 0.083 * recoil, 0.59 + s * 0.066 - 0.16 * recoil),
+          read,
+        );
+        yaw = mix(yaw, -s * 0.957, read);
+        pitch = mix(pitch, 0.655 + 0.125 * recoil, read);
+        bank = mix(bank, -s * 0.763, read);
       }
       if (fox && leap) {
         // Split the blades above the crest, then cross them through the
@@ -951,7 +997,13 @@ function solvePose(m: Model, frame: Motion) {
         // blade crossing leaves only a single frame to catch the pommel.
         const hold = track?.catch
           ? 1
-          : max(block, heavy, gather * (1 - slide), flow.side < 0 || combo === 2 ? chamber : 0);
+          : max(
+              block,
+              heavy,
+              drawLoad,
+              gather * (1 - slide),
+              flow.side < 0 || combo === 2 ? chamber : 0,
+            );
         const range = flow.dt ? flow.dt * (track?.catch ? 18 : block ? 17 : 10.5) : 1;
         flow.clasp += T.MathUtils.clamp(hold - flow.clasp, -range, range);
         support = ease(flow.clasp);

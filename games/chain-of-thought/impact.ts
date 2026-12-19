@@ -1,8 +1,10 @@
 import { clamp, type Effect, type Fight } from "./combat.ts";
+import { chargeVisible } from "./rhythm.ts";
 import type { View } from "./view.ts";
 
 type Context = CanvasRenderingContext2D;
-type Call = "PARRY" | "PARRIED" | "FINISHER" | "DASH";
+type Call = "PARRY" | "PARRIED" | "FINISHER" | "DASH" | "CROSSCUT" | "FLANK" | "HOLD" | "RELEASE";
+const mint = "#85ffdc";
 const gold = "#ffda64";
 const scarlet = "#ff4932";
 
@@ -29,9 +31,10 @@ function brush(c: Context, span: number, height: number, fill: string) {
 
 // Pin calls below the HUD. Keep the wide-screen dash cue out of the
 // airborne fighter's path across the center of the screen.
-function callout(v: View, text: Call, age: number, still: boolean, boss: boolean) {
+function callout(v: View, text: Call, age: number, still: boolean, boss: boolean, f?: Fight) {
   const { width: w, height: h, ctx: c } = v;
-  const prompt = text === "PARRY" || text === "DASH";
+  const charging = text === "HOLD" || text === "RELEASE";
+  const prompt = text === "PARRY" || text === "DASH" || charging || text === "FLANK";
   const size = clamp(Math.min(w * 0.069, h * 0.045), 17, 42);
   const bottom = boss && v.screen(v.hero.group.position, 1).z < h * 0.62;
   const y =
@@ -41,7 +44,8 @@ function callout(v: View, text: Call, age: number, still: boolean, boss: boolean
         ? Math.max(64, h * 0.173)
         : Math.min(h * 0.305, Math.max(149, h * 0.226));
   const hot = text === "DASH" || text === "FINISHER";
-  const ink = hot ? scarlet : gold;
+  const cross = text === "CROSSCUT" || text === "FLANK" || charging;
+  const ink = cross ? mint : hot ? scarlet : gold;
   c.save();
   const flank = (boss || text === "DASH") && w > h;
   c.translate(w * (flank ? 0.218 : 0.5), flank ? Math.max(83, h * 0.227) : y);
@@ -54,14 +58,48 @@ function callout(v: View, text: Call, age: number, still: boolean, boss: boolean
   c.font = "italic 900 " + size + "px Barlow,sans-serif";
   c.textAlign = "center";
   c.textBaseline = "middle";
-  const span = c.measureText(text).width * 0.5 + size * 0.87;
+  const span = charging ? size * 3 : c.measureText(text).width * 0.5 + size * 0.87;
   if (prompt) brush(c, span * 1.08, size * 1.65, "#211117de");
-  brush(c, span, size * 1.56, prompt ? (hot ? "#dc1935" : "#ffdb60") : "#110c10f5");
+  const lit = prompt && text !== "HOLD";
+  brush(c, span, size * 1.56, lit ? (hot ? "#dc1935" : ink) : "#110c10f5");
   c.save();
   c.translate(0, size * 0.61);
-  brush(c, span * 0.81, size * 0.1, prompt ? "#fff3c6" : ink);
+  if (charging && f) {
+    // Two approaching blades predict the leading edge of the release
+    // window. During the window their bright tails recede toward the point.
+    const fill = f.drawReady
+      ? 1 - clamp((f.drawTime - f.drawStart) / (f.drawEnd - f.drawStart), 0, 1)
+      : clamp(f.drawTime / f.drawStart, 0, 1);
+    c.scale(size, size);
+    c.strokeStyle = "#101420";
+    c.lineWidth = 0.055;
+    for (const side of [-1, 1]) {
+      c.save();
+      c.scale(side, 1);
+      const tip = f.drawReady ? -0.24 : 3.02 - 3.02 * fill;
+      const end = f.drawReady ? 0.27 + 3.2 * fill : tip + 1.93;
+      c.fillStyle = f.drawReady ? "#faffed" : mint;
+      c.beginPath();
+      c.moveTo(tip, -0.04);
+      c.quadraticCurveTo(tip + 0.32, 0.17, end, 0.15);
+      c.lineTo(end, 0.34);
+      c.quadraticCurveTo(tip + 0.19, 0.31, tip, -0.04);
+      c.stroke();
+      c.fill();
+      c.fillStyle = "#183735";
+      c.strokeStyle = f.drawReady ? "#fffcdb" : mint;
+      c.lineWidth = 0.055;
+      c.fillRect(end, 0.17, 0.59, 0.15);
+      c.strokeRect(end, 0.17, 0.59, 0.15);
+      c.beginPath();
+      c.ellipse(end, 0.245, 0.09, 0.24, 0, 0, Math.PI * 2);
+      c.stroke();
+      c.fill();
+      c.restore();
+    }
+  } else brush(c, span * 0.81, size * 0.1, prompt ? "#fff3c6" : ink);
   c.restore();
-  c.fillStyle = prompt ? (hot ? "#fff5df" : "#1f1316") : hot ? "#ffebd6" : "#ffe483";
+  c.fillStyle = lit ? (hot ? "#fff5df" : "#1f1316") : cross ? mint : hot ? "#ffebd6" : "#ffe483";
   c.fillText(text, 0, -size * 0.05);
   c.restore();
 }
@@ -79,9 +117,22 @@ function spray(v: View, { event: e, age, contact }: Cut) {
   const base = clamp(Math.abs(v.pixels(e)), 21, reach * 0.53);
   c.save();
   c.translate(p.x, p.z);
+  const cross = e.kind === "finisher" && e.size >= 3;
   c.rotate(goldHit ? 0.39 : -0.42);
   for (let i = 0; i < 2; i++) {
     c.rotate(Math.PI);
+    if (cross) {
+      c.save();
+      c.rotate(0.95);
+      c.globalAlpha = (1 - t) ** 2;
+      c.fillStyle = "#94ffed";
+      c.beginPath();
+      c.moveTo(base * 0.23, -1);
+      c.lineTo(reach * (0.66 + t), 0);
+      c.lineTo(base * 0.73, 4);
+      c.fill();
+      c.restore();
+    }
     for (let j = 0; j < 12; j++) {
       const k = i * 17 + j;
       const speed = 0.38 + 0.54 * Math.abs(Math.cos(k * 113));
@@ -90,7 +141,7 @@ function spray(v: View, { event: e, age, contact }: Cut) {
       const length = reach * (j ? 0.24 * speed ** 2 : 0.73) * (1 - t);
       const d = heading * r;
       c.globalAlpha = (1 - t) * (j ? 0.96 : 0.65);
-      c.fillStyle = j % 3 ? (goldHit ? gold : scarlet) : "#fff4cc";
+      c.fillStyle = j % 3 ? (goldHit ? gold : cross ? mint : scarlet) : "#fff4cc";
       c.beginPath();
       c.moveTo(r, d);
       c.lineTo(r + length, d + heading * length);
@@ -138,9 +189,22 @@ export class Ink {
     const boss = !!(f.boss || f.storm);
     // A fresh input always outranks the previous success.
     if (f.danger) callout(v, "DASH", 0, still, boss);
+    else if (f.canFlank && !f.dash && !f.buffered && !f.focus)
+      callout(v, "FLANK", 0, still, boss);
     else if (f.canParry) callout(v, "PARRY", 0, still, boss);
+    else if (chargeVisible(f)) callout(v, f.drawReady ? "RELEASE" : "HOLD", 0, still, boss, f);
     else if (final && !f.focus && !f.warning)
-      callout(v, final.event.kind === "parry" ? "PARRIED" : "FINISHER", final.age, still, boss);
+      callout(
+        v,
+        final.event.kind === "parry"
+          ? "PARRIED"
+          : final.event.size >= 3
+            ? "CROSSCUT"
+            : "FINISHER",
+        final.age,
+        still,
+        boss,
+      );
     if (f.combo > 0 && f.combo < 3 && !f.dash) {
       const p = v.screen(f.hero, 0.02);
       const scale = clamp(Math.abs(v.pixels(f.hero)) / 64, 1, 1.42);

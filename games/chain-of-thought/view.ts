@@ -120,7 +120,7 @@ export class View {
     this.hero.group.rotation.set(0, yaw, 0);
     this.hero.light.material.opacity = 0.6;
     pose(this.hero.rig, { step: 0, time, run: 0, wind: 0.17, victory: 1 });
-    this.scarf.update(this.hero.rig, time, dt);
+    this.scarf.update(this.hero.rig, time, dt, reduce);
     for (const t of this.scarf.tails) t.mesh.visible = true;
     this.shadows.start();
     this.shadows.cast(this.hero.rig);
@@ -413,25 +413,27 @@ export class View {
     const spawn = kind === "spawn";
     const cyan = kind === "fire" || spawn;
     const col =
-      kind === "parry" ||
-      kind === "clash" ||
-      kind === "spark" ||
-      kind === "draw" ||
-      kind === "guard" ||
-      kind === "reverse" ||
-      kind === "saved"
-        ? 0xffe858
-        : kind === "shatter" || kind === "slam"
-          ? 0xff3050
-          : kind === "thunder" || kind === "charge" || kind === "roar"
-            ? 0x42ffff
-            : kind === "echo"
-              ? 0xbf3bff
-              : cyan
-                ? 0x36ebff
-                : kind === "hurt"
-                  ? 0xff1414
-                  : 0xff5214;
+      kind === "finisher" && size >= 3
+        ? 0x71ffe1
+        : kind === "parry" ||
+            kind === "clash" ||
+            kind === "spark" ||
+            kind === "draw" ||
+            kind === "guard" ||
+            kind === "reverse" ||
+            kind === "saved"
+          ? 0xffe858
+          : kind === "shatter" || kind === "slam"
+            ? 0xff3050
+            : kind === "thunder" || kind === "charge" || kind === "roar"
+              ? 0x42ffff
+              : kind === "echo"
+                ? 0xbf3bff
+                : cyan
+                  ? 0x36ebff
+                  : kind === "hurt"
+                    ? 0xff1414
+                    : 0xff5214;
     if (attack || pulse || kind === "hurt") {
       this.shake = reduce ? 0 : pulse ? 0.23 : kind === "hurt" ? 0.21 : 0.139;
       this.impact = pulse ? 1.5 : 1;
@@ -655,7 +657,7 @@ export class View {
     } else this.pass.set(0, 0, 0);
     if (active && stroke > 0.4) this.ink.block = 0;
     this.wind += ((f.focus ? 0.93 : 0) - this.wind) * (1 - Math.exp(-real * 24));
-    if (active && f.run.duel && !f.fox && !clash && stroke < 0.83)
+    if (active && !f.crosscut && f.run.duel && !f.fox && !clash && stroke < 0.83)
       this.hero.group.rotation.y = turn(
         previousYaw,
         h.face,
@@ -669,7 +671,7 @@ export class View {
       this.trail.history = [];
       this.previousCut = f.lastCut;
     }
-    if (active) this.armed = f.combo === 2 && !f.strikes && f.marks.length === 1;
+    if (active) this.armed = f.crosscut || (f.combo === 2 && !f.strikes && f.marks.length === 1);
     pose(this.hero.rig, {
       step: h.step,
       elapsed: real,
@@ -695,6 +697,8 @@ export class View {
       run: this.walk,
       wind: active ? 0 : this.wind,
       finisher: this.armed && (active || (f.combo === 3 && h.cut > 0)),
+      drawLoad: T.MathUtils.smoothstep(f.drawTime, 0.09, f.drawStart),
+      traverse: f.dash?.cross?.turn ?? 0,
       // The Architect hovers. His last rendered waist is a stable sight
       // line for the cut, including while the spell is breaking.
       targetHeight:
@@ -712,7 +716,7 @@ export class View {
       hit: h.hurt / 0.36,
       blocking: Math.min(1, this.ink.block * 7),
     });
-    this.scarf.update(this.hero.rig, clock, dt);
+    this.scarf.update(this.hero.rig, clock, dt, reduce);
     if (this.hero.group.visible) this.shadows.cast(this.hero.rig);
     for (const tail of this.scarf.tails) tail.mesh.visible = this.hero.group.visible;
     this.trail.update(
@@ -804,7 +808,7 @@ export class View {
         retreat: f.fox?.retreat?.progress,
         time: clock,
         run: a.walk,
-        stunned: Math.min(1, u.stun * 5),
+        stunned: f.fox?.reading ? 0 : Math.min(1, u.stun * 5),
         reduced: reduce,
         judgement: u.kind === "god" ? f.judgement?.progress : undefined,
         direction:
@@ -813,7 +817,11 @@ export class View {
             : u.kind === "duelist" && (u.flurry + Number(u.wind > 0)) % 2
               ? -1
               : 1,
-        blocking: u.kind === "duelist" && !u.stun && !u.wind && !u.swing ? 0.67 : 0,
+        blocking: f.fox?.reading
+          ? 1
+          : u.kind === "duelist" && !u.stun && !u.wind && !u.swing
+            ? 0.67
+            : 0,
         wind: u.breach !== undefined ? clamp(1 - u.breach, 0, 1) : u.wind ? 1 - u.wind * 0.87 : 0,
         attack: u.swing > 0.147 ? Math.max(0.001, 1 - (u.swing - 0.147) / 0.163) : 0,
         recovery: clamp(u.swing / 0.147, 0, 1),

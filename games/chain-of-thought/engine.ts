@@ -27,6 +27,7 @@ type Core = {
     assist: boolean,
     phase: boolean,
     refund: boolean,
+    crosscut: boolean,
   ): number;
   hurt(piercing: boolean, dash: number, vault: boolean, soft: boolean): number;
   parry(
@@ -112,7 +113,15 @@ export function strike(f: Fight, u: Unit, damage: number, burst: boolean, single
   a[8] = f.chain;
   a[9] = r.high;
   a[10] = f.chainTime;
-  const events = core.strike(kind[u.kind], burst, single, r.assist, f.secondPhase, !!f.mod(7));
+  const events = core.strike(
+    kind[u.kind],
+    burst,
+    single,
+    r.assist,
+    f.secondPhase,
+    !!f.mod(7),
+    f.crosscut,
+  );
   u.hp = a[0];
   f.combo = a[3];
   f.comboTime = a[4];
@@ -136,7 +145,16 @@ export function hurt(f: Fight, piercing: boolean) {
   return true;
 }
 
-export const Path = { Dash: 0, Leap: 1, Retreat: 2, Sweep: 3, Thrust: 4, Bite: 5, Walk: 6 };
+export const Path = {
+  Dash: 0,
+  Leap: 1,
+  Retreat: 2,
+  Sweep: 3,
+  Thrust: 4,
+  Bite: 5,
+  Walk: 6,
+  Crosscut: 7,
+};
 export function travel(
   path: number,
   dt: number,

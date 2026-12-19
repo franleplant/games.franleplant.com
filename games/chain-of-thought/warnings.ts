@@ -1,4 +1,5 @@
 import { Vector3 } from "three";
+import { chargeVisible } from "./rhythm.ts";
 import { origin, radius } from "./memory.ts";
 
 import type { View } from "./view.ts";
@@ -6,6 +7,103 @@ import { type Fight, type Point, clamp } from "./combat.ts";
 
 const tau = Math.PI * 2;
 const head = new Vector3();
+const socket = new Vector3();
+
+// Project the landing the simulation would choose for a release right now.
+// A brushstroke at boot height keeps the path off the fighter's face.
+function drawLanding(v: View, f: Fight, pointer?: Point) {
+  const rival = f.crossTarget;
+  const exit = f.crossExit(pointer && v.ground(pointer));
+  if (!exit || !rival) return;
+  const c = v.ctx;
+  const to = v.screen(exit, 0.08);
+  const bearing = Math.atan2(f.hero.x - rival.x, f.hero.z - rival.z);
+  const angle = Math.atan2(exit.x - rival.x, exit.z - rival.z) - bearing;
+  const arc = Math.atan2(Math.sin(angle), Math.cos(angle));
+  const begin = Math.hypot(f.hero.x - rival.x, f.hero.z - rival.z);
+  const endRadius = Math.hypot(exit.x - rival.x, exit.z - rival.z);
+  const point = (u: number) => {
+    // Stormcoil's head hit launches a straight vault. Other attacks
+    // sweep around the defender's center, interpolating the radius.
+    if (f.storm)
+      return v.screen(
+        { x: rival.x + (exit.x - rival.x) * u, z: rival.z + (exit.z - rival.z) * u },
+        0.08,
+      );
+    const radius = begin + (endRadius - begin) * u;
+    const a = bearing + arc * u;
+    return v.screen(
+      { x: rival.x + Math.sin(a) * radius, z: rival.z + Math.cos(a) * radius },
+      0.08,
+    );
+  };
+  const r = Math.min(18, Math.max(10, v.pixels(exit) * 0.23));
+  const color = f.drawReady ? "#aeffdf" : "#7bffeb";
+  c.save();
+  c.beginPath();
+  for (let i = 3; i <= 22; i++) {
+    const p = point(i / 23);
+    c.lineTo(p.x, p.z);
+  }
+  c.setLineDash([8, 3]);
+  c.strokeStyle = "#10202693";
+  c.lineWidth = 4;
+  c.stroke();
+  c.strokeStyle = color;
+  c.lineWidth = f.drawReady ? 2.1 : 1.4;
+  c.stroke();
+  c.setLineDash([]);
+  const from = point(0.94);
+  c.translate(to.x, to.z);
+  c.rotate(Math.atan2(to.z - from.z, to.x - from.x));
+  c.strokeStyle = "#102026";
+  c.fillStyle = color;
+  c.lineWidth = 1.3;
+  c.beginPath();
+  c.moveTo(-r, -r * 0.51);
+  c.lineTo(2, 0);
+  c.lineTo(-r, r * 0.51);
+  c.lineTo(-r * 0.64, 0);
+  c.closePath();
+  c.stroke();
+  c.fill();
+  c.restore();
+
+  // The glint moves along the actual deformed weapon and reaches the tip
+  // on the release cue. No marker tracking a fixed hero-space offset.
+  const pos = (joint: typeof v.hero.rig.tip) => {
+    joint.getWorldPosition(socket);
+    return v.screen(socket, socket.y);
+  };
+  const h = pos(v.hero.rig.hilt),
+    tip = pos(v.hero.rig.tip);
+  const t = clamp(f.drawTime / f.drawStart, 0, 1);
+  c.save();
+  c.translate(h.x, h.z);
+  c.rotate(Math.atan2(tip.z - h.z, tip.x - h.x));
+  const end = t * Math.hypot(tip.z - h.z, tip.x - h.x);
+  c.globalCompositeOperation = "lighter";
+  for (let i = 0; i < 2; i++) {
+    c.strokeStyle = i ? "#baffeb" : "#47fadb55";
+    c.lineWidth = i ? 2.2 : 6;
+    c.beginPath();
+    c.moveTo(0, 0);
+    c.lineTo(end, 0);
+    c.stroke();
+  }
+  c.translate(end, 0);
+  c.fillStyle = f.drawReady ? "#e7fffa" : "#7efada";
+  const s = (f.drawReady ? 1.2 : 0.69) * r;
+  for (let i = 0; i < 4; i++) {
+    c.beginPath();
+    c.moveTo(-s * 0.14, 0);
+    c.lineTo(0, s * (i % 2 ? 2.1 : 1.06));
+    c.lineTo(s * 0.14, 0);
+    c.fill();
+    c.rotate(Math.PI / 2);
+  }
+  c.restore();
+}
 export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   const { width: w, height: h, ctx: c } = v;
   c.clearRect(0, 0, w, h);
@@ -36,7 +134,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     c.fillStyle = color;
     c.fillText(s, p.x, p.z);
   };
-  const aiming = f.focus && !(f.clash && f.hitstop > 0);
+  const aiming = f.focus && !f.drawTime && !(f.clash && f.hitstop > 0);
   const quickAim = aiming && f.run.duel && f.marks.length <= 1 && f.focus < 0.14;
   const hero = v.screen(v.hero.group.position, 1);
   const px = v.pixels(f.hero);
@@ -196,7 +294,10 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     for (const u of dragon.nodes) {
       const p = v.center(u),
         s = v.pixels(u);
-      if (u.id === dragon.guarded) {
+      if (dragon.groundable) {
+        ring(p, s * 0.77, "#ffd673", 2.4);
+        if (f.focus && !f.marks.includes(u.id)) ring(p, s * 0.81, "#fff8d8", 1.5);
+      } else if (u.id === dragon.guarded) {
         label("LOCKED", { x: p.x, z: p.z + s + 14 }, "#ffb9f2", 12);
       } else if (!dragon.shielded && !f.focus && !f.dash && !dragon.charge && !dragon.exposed) {
         const path = [p, crown];
@@ -422,9 +523,20 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       }
       if (u.kind !== "god" && u.kind !== "duelist") ring(p, r, "#ff953a", 2, 1 - u.wind);
     }
+    if (u.kind === "duelist" && u.wind && f.canFlank && !f.dash) {
+      groundArc(u, 1.1, u.face + Math.PI / 3, (tau * 2) / 3, "#6ffff0", 0.13);
+      groundArc(u, 1.2, u.face + Math.PI / 3, (tau * 2) / 3, "#e1fff3", 0.038);
+    }
     if (u.kind === "duelist" && u.stun) {
       const window = f.run.assist ? 2.35 : f.fox ? (f.secondPhase ? 1.32 : 1.6) : 1.8;
-      groundArc(u, 1.16, facing - 1.17, 5.92 * Math.min(1, u.stun / window), "#ffd375", 0.102);
+      groundArc(
+        u,
+        1.16,
+        facing - 1.17,
+        5.92 * Math.min(1, u.stun / window),
+        f.fox?.reading ? "#ff77ae" : "#ffd375",
+        0.102,
+      );
     }
     if (u.kind === "god" && f.shielded) {
       groundArc(u, 1.84, f.time, tau, "#ff629ca1", 0.097);
@@ -468,6 +580,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   if (
     f.dash &&
     !f.storm &&
+    !f.crosscut &&
     (f.trail.length > 1 ||
       Math.hypot(f.dash.to.x - f.dash.from.x, f.dash.to.z - f.dash.from.z) > 2.1)
   ) {
@@ -476,12 +589,18 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     line(path, "#ff4622", px * 0.115);
     line(path, "#fff4d5", px * 0.07);
   }
+  if (chargeVisible(f)) drawLanding(v, f, pointer);
+  const grounding = f.storm?.groundable && f.focus;
   const marks = f.marks.map((id) => f.units.find((u) => u.id === id)!).filter(Boolean);
   if (aiming || (!f.storm && !f.focus && marks.length && f.trail.length + marks.length > 2)) {
     const path = [hero, ...marks.map((u) => v.center(u))];
     if (f.focus && pointer) path.push(pointer);
     if (!quickAim || pointer) {
-      line(path, f.memory ? "#ffba337e" : f.dash ? "#fc31164b" : "#fc311693", f.dash ? 3 : 6);
+      line(
+        path,
+        grounding ? "#25f5c6db" : f.memory ? "#ffba337e" : f.dash ? "#fc31164b" : "#fc311693",
+        f.dash ? 3 : 6,
+      );
       line(path, f.dash ? "#fff5e980" : "#fff5e9", f.dash ? 1 : 1.65);
     }
     if (f.memory) {
@@ -506,7 +625,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         const full =
           i === marks.length - 1 && marks.length === Math.min(f.capacity, f.units.length);
         const span = held ? 0.92 : clamp(19 / r, 0.28, 0.7);
-        const tint = held ? (full ? "#ffb441" : "#ff4927") : "#ffde99";
+        const tint = grounding ? "#87ffdc" : held ? (full ? "#ffb441" : "#ff4927") : "#ffde99";
         for (const a of [0, Math.PI]) {
           c.beginPath();
           c.arc(p.x, p.z, r, a - span, a + span);
@@ -522,7 +641,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         const badge = { x: clamp(p.x + side * r, 14, w - 14), z: p.z };
         c.beginPath();
         c.arc(badge.x, badge.z, held ? 12 : 10, 0, tau);
-        c.fillStyle = held ? "#bf2215" : "#24131a";
+        c.fillStyle = grounding ? "#00493f" : held ? "#bf2215" : "#24131a";
         c.fill();
         c.strokeStyle = tint;
         c.lineWidth = 1.6;
@@ -551,11 +670,11 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         return;
       }
       ring(p, r, "#311915d9", 5);
-      ring(p, r, "#ff4927", 2.7);
+      ring(p, r, grounding ? "#87ffdc" : "#ff4927", 2.7);
       ring(p, r + 4, "#fff1da", 1);
       c.beginPath();
       c.arc(p.x, p.z - r, 12, 0, tau);
-      c.fillStyle = "#e32711";
+      c.fillStyle = grounding ? "#00493f" : "#e32711";
       c.fill();
       if (i === marks.length - 1 && marks.length === Math.min(f.capacity, f.units.length))
         ring(p, r + 7, "#ffb441", 2);
@@ -582,7 +701,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     line(marker, "#230e12", 6);
     line(marker, "#fff4cb", 2.9);
   }
-  if (parry) {
+  if (parry && !f.canFlank) {
     // Open at the sword hand and hat. The paired arcs are a readable cue
     // even on a small screen or when the gold lane points into the camera.
     const reach = clamp(Math.abs(px) * 0.94, 33, Math.min(w, h) * 0.152);

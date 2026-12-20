@@ -292,6 +292,23 @@ export function project(p: Vector3) {
   return { x: p.x, y: p.z * pitch - p.y * rise };
 }
 
+// Projected heights in standing rig units. Spend most of the sweep on
+// the fallen body, with extra reach at either end for weapons and wings.
+export function ashHeight(
+  kind: number,
+  keeper: number | undefined,
+  burn: number,
+) {
+  const crown =
+    kind === 6 ? (keeper === 2 ? 0.89 : 0.81) : kind === 3 ? 0.94 : 0.64;
+  const floor = kind === 1 ? -0.19 : -0.09;
+  return (
+    mix(floor, crown, burn) -
+    0.26 * clamp(1 - burn * 8) ** 2 +
+    0.22 * clamp((burn - 0.88) / 0.12) ** 2
+  );
+}
+
 // Use the same material response for the graphic and its reflected light.
 // A negative target is a killing blow, still on the same surface.
 export function contactType(m: Mark) {
@@ -2864,6 +2881,57 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     return { path, x: cos((a + b) * 0.5), y: sin((a + b) * 0.5) };
   });
 
+  const ashFlake = new Path2D("M-1 -.3 L.3 -.6 L1 .2 L-.45 .5Z");
+  function risingAsh(m: Mark, age: number, x: number, y: number, size: number) {
+    const kind = -m.target;
+    const boss = kind === 6;
+    // Match defeatStance's normalized fall clock. Each seed leaves the
+    // front once, then drifts independently through the end of the mark.
+    const start = boss
+      ? m.keeper === 2
+        ? 0.66
+        : 0.59
+      : kind === 4
+        ? 0.52
+        : 0.46;
+    if (age <= start) return;
+    const end = boss ? 0.92 : 0.78;
+    const count = boss ? 17 : 9;
+    const spread = kind === 2 ? 0.55 : boss ? 0.29 : 0.23;
+    c.save();
+    c.translate(x, y);
+    c.scale(size, size);
+    for (let i = 0; i < count; i++) {
+      const seed = m.id * 3.71 + i * 2.4;
+      const phase =
+        (kind === 1 ? 0.29 : 0.22) + (0.51 * (i + 0.2 * sin(seed))) / count;
+      const birth = mix(start, end, phase);
+      const life = (age - birth) / min(1 - birth, 0.23 + 0.05 * cos(seed));
+      if (life <= 0 || life >= 1) continue;
+      const burn = phase * phase * (3 - 2 * phase);
+      const dx = spread * sin(seed);
+      const height = ashHeight(kind, m.keeper, burn) + 0.18 * dx * dx;
+      const drift = 0.055 * (sin(seed + 4 * life) - sin(seed)) + life * 0.07;
+      const lift = life * (0.29 + 0.09 * cos(seed * 3));
+      const r = (0.011 + 0.003 * sin(seed * 7)) * (1 - 0.46 * life);
+      c.save();
+      c.translate(dx + drift, -height - lift);
+      c.globalAlpha *= 0.82 * clamp(life * 7) * (1 - life ** 2);
+      if (i % 2) {
+        c.rotate(seed + life * 3.7);
+        c.scale(1.55 * r, r);
+        c.fillStyle = "#211b2b";
+        c.fill(ashFlake);
+      } else {
+        const hot = i % 4 === 0;
+        glow(0, 0, r * 3.1, hot ? orange : "#e91c26");
+        ellipse(0, 0, r * 0.64, r, hot ? "#ffdf79" : "#ff4431", drift * 4);
+      }
+      c.restore();
+    }
+    c.restore();
+  }
+
   function defeat(
     m: Mark,
     t: number,
@@ -2891,7 +2959,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       c.restore();
       return;
     }
-    const age = (t - m.start) / (boss ? 0.945 : 0.81 + 0.052 * (m.id % 3));
+    const age = (t - m.start) / (boss ? 0.948 : 0.81 + 0.052 * (m.id % 3));
     if (age >= 1) return;
     const f = clamp(age),
       impact = clamp((f - 0.047) * 4);
@@ -2959,7 +3027,16 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         );
       c.restore();
     }
-    if (shatter < 1) {
+    if (!reduced) {
+      if (skeletal) {
+        // Kneeling torsos fold back over the contact point. The wolf
+        // and bat slide forward before settling onto the road.
+        const slide = m.target === -2 ? 0.36 : m.target === -3 ? 0.22 : 0;
+        const scale = boss ? ((m.keeper ?? 0) === 0 ? 1.24 : 1.12) : 1;
+        risingAsh(m, f, p.x + p.size * slide, p.depth ?? 0, p.size * scale);
+      } else risingAsh(m, f, x, y + size * squash * 0.5, size);
+    }
+    if (!skeletal && shatter < 1) {
       c.save();
       c.translate(x, y);
       c.scale(size, size * squash);
@@ -2975,11 +3052,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       if (!reduced) c.rotate(mix(p.angle, fall, swept ? impact : recoil));
       const a = 1 - shatter;
       c.globalAlpha = a;
-      if (skeletal) {
-        c.globalAlpha = sin(shatter * PI);
-        if (shatter && !reduced)
-          draw(cinders[4], 0.09, 0.47, 1 + shatter * 0.92);
-      } else if (!shatter || reduced) {
+      if (!shatter || reduced) {
         piece();
         c.globalAlpha = a * (0.045 + (boss ? 0.42 : 0.87) * clamp(1 - f * 13));
         piece(true);
@@ -3005,7 +3078,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         const debris = 1 + shatter * 0.92;
         draw(cinders[4], 0.09, 0.47, debris);
       }
-      if (!skeletal && f < 0.214 && m.kind !== fx.cut && m.kind !== fx.finish) {
+      if (f < 0.214 && m.kind !== fx.cut && m.kind !== fx.finish) {
         const sweep = ease(f * 5);
         c.rotate(
           m.kind === fx.bolt ? -1.34 : m.kind === fx.tide ? 0.63 : -0.82,

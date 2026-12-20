@@ -51,6 +51,36 @@ function smooth(x: number) {
   return f * f * (3 - 2 * f);
 }
 
+// Match road velocity on both sides of contact. Peel the heel up around
+// the ball of the sandal before the shin folds into the recovery swing.
+export function sprintFoot(cycle: number, stride: number) {
+  const t = cycle - Math.floor(cycle);
+  const support = 0.35;
+  const front = 0.16 * stride;
+  const peel = smooth((t - 0.245) / (support - 0.245));
+  const swing = clamp((t - support) / (1 - support));
+  const roll = 0.45 * peel * (1 - smooth((swing - 0.24) / 0.58));
+  const lift = sin(PI * swing) ** 2;
+  const x =
+    t <= support
+      ? front - stride * t
+      : clipArc(
+          t,
+          support,
+          1,
+          front - stride * support,
+          front,
+          -stride,
+          -stride,
+        );
+  const pitch = roll + 0.29 * lift;
+  return {
+    x: x + 0.091 * (1 - Math.cos(roll)) + 0.04 * sin(roll),
+    y: 0.091 * sin(pitch) + 0.04 * (Math.cos(pitch) - 1) + 0.057 * lift,
+    pitch: -pitch,
+  };
+}
+
 export const guardBeat = 2.62;
 // Step the rear foot out first. The shoulders turn against the belt,
 // then the lead heel rises around the ball as the point comes up.
@@ -58,7 +88,7 @@ export function guardCoil(progress: number) {
   const step = smooth(progress / 0.43);
   const load = smooth((progress - 0.12) / 0.73);
   const catchBlade = smooth((progress - 0.54) / 0.46);
-  return { step, load, catchBlade, roll: 0.32 * catchBlade };
+  return { step, load, catchBlade, roll: 0.23 * catchBlade };
 }
 
 // Keep both soles planted. Transfer weight over two breaths, with the
@@ -73,18 +103,18 @@ export function readyGuard(time: number, menu: boolean) {
   const settle = menu ? 0 : sin(0.31 * beat - 0.21);
   const wrist = menu ? 0 : sin(beat - 0.87);
   return {
-    right: -0.214,
-    left: 0.235,
-    shift: 0.046 + 0.023 * sway + 0.009 * settle,
+    right: -0.166,
+    left: 0.19,
+    shift: 0.018 + 0.014 * sway + 0.006 * settle,
     crouch:
-      (menu ? 0.103 : 0.133) - 0.011 * breath + 0.006 * sway + 0.005 * settle,
-    yaw: menu ? -0.53 : -0.4,
-    pelvis: -0.31 - 0.053 * sway,
-    twist: 0.435 + 0.077 * sway + 0.033 * follow,
-    bank: 0.083 + 0.023 * breath - 0.018 * settle,
-    lean: (menu ? 0.47 : 0.52) - 0.026 * breath + 0.032 * sway,
-    look: 0.085 - 0.009 * breath + 0.01 * sway,
-    headTurn: 0.031 * sway - 0.009 * follow,
+      (menu ? 0.052 : 0.066) - 0.006 * breath + 0.004 * sway + 0.003 * settle,
+    yaw: menu ? -0.49 : -0.36,
+    pelvis: -0.14 - 0.035 * sway,
+    twist: 0.21 + 0.041 * sway + 0.019 * follow,
+    bank: 0.042 + 0.015 * breath - 0.01 * settle,
+    lean: (menu ? 0.105 : 0.165) - 0.014 * breath + 0.018 * sway,
+    look: 0.041 - 0.005 * breath + 0.006 * sway,
+    headTurn: 0.02 * sway - 0.005 * follow,
     wind: 0.14 + 0.057 * follow,
     arm: (menu ? 0.95 : 0.78) + 0.026 * follow,
     elbow: 0.85 - 0.018 * breath,

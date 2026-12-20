@@ -11,6 +11,7 @@ import {
   SkinnedMesh,
   Vector2,
   Vector3,
+  Vector4,
   type BufferGeometry,
   type Material,
   type MeshStandardMaterial,
@@ -18,6 +19,7 @@ import {
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
+import { ashHeight, project } from "./combat-fx.ts";
 import type { Rig } from "./model-kit.ts";
 
 const models = new Map<number, string>([
@@ -130,6 +132,7 @@ function stageUniforms(enemy?: number, keeper?: number) {
     keyDir: { value: new Vector3(-0.46, 0.72, 0.52).normalize() },
     flash: { value: 0 },
     dissolve: { value: 0 },
+    ashFrame: { value: new Vector4(0, 0, 1, 0) },
     frost: { value: 0 },
     sky: { value: new Vector3(1, 1, 1) },
     sun: { value: new Vector3(1, 0.68, 0.36) },
@@ -437,6 +440,8 @@ const fragmentShader = `
     }
   #endif
   uniform float flash, frost, fracture, split, dissolve;
+  uniform vec4 ashFrame;
+  uniform float pixel;
   float band(float v, float edge) {
     float w = clamp(.52*fwidth(v), .002, .095);
     return smoothstep(edge-w, edge+w, v);
@@ -952,13 +957,32 @@ const fragmentShader = `
       hit *= 1.-armor*(.58+.21*greave);
       ink = mix(ink,vec3(1.,.86,.69),flash*hit*(1.-.72*head));
     #endif
-    if (split > 0. || dissolve > 0.) {
-      vec2 p = vRest.xy - vec2(0.,.48);
-      vec2 chip = floor(mat2(14.,-7.,3.,15.)*p);
-      float noise = fract(sin(dot(chip,vec2(12.9898,78.233)))*43758.5453);
-      float edge = abs(p.y+p.x*fracture)+.053*noise-dissolve*(.89+.62*abs(fracture));
+    if (dissolve > 0.) {
+      // After extrusion, paint and all three hulls see the same projected
+      // height at a pixel, even across overlapping limbs and loose cloth.
+      vec2 p = (-vViewPosition.xy-ashFrame.xy)*ashFrame.z;
+      float curl = .017*sin(11.*p.x-4.*dissolve)
+                 + .007*sin(27.*p.x+5.*dissolve);
+      // Lift the ends of the wave under outstretched tails and blades
+      // before their narrower attachments burn through.
+      float outer = max(abs(p.x)-.46,0.);
+      float sweep = .18*p.x*p.x + 2.8*outer*outer*smoothstep(0.,.34,dissolve);
+      float edge = p.y-ashFrame.w-sweep-curl;
       if (edge < 0. || dissolve >= 1.) discard;
-      ink = mix(ink,embers*1.3+.1,max(split,dissolve)*(1.-smoothstep(.025,.1,edge)));
+
+      // Keep a fine gold thread even on distant foes. Cool through red
+      // lacquer into soot, leaving the folds readable ahead of the line.
+      float width = max(.011,1.15*pixel*ashFrame.z);
+      vec3 gold = vec3(1.65,.63,.085);
+      vec3 coal = mix(gold,vec3(.64,.012,.022),smoothstep(.45,1.65,edge/width));
+      vec3 soot = ink*.27+vec3(.014,.009,.017);
+      ink = mix(soot,ink,smoothstep(.024,.145,edge));
+      ink = mix(coal,ink,smoothstep(1.6*width,1.6*width+.025,edge));
+    } else if (split > 0. && split < 1.) {
+      // The strike glints briefly, without cutting through the model.
+      vec2 p = vRest.xy - vec2(0.,.48);
+      float glint = 4.*split*(1.-split)*(1.-smoothstep(.004,.034,abs(p.y+p.x*fracture)));
+      ink = mix(ink,embers*1.3+.1,glint);
     }
     gl_FragColor = vec4(ink,diffuseColor.a);
     #include <colorspace_fragment>
@@ -1520,6 +1544,16 @@ export function createGlbActor(
     shader: shader!,
     syncPose: () => {
       for (const apply of updates) apply();
+      if (state.dissolve.value > 0) {
+        const { x, y } = project(root.position);
+        const { enemy, keeper } = root.userData;
+        state.ashFrame.value.set(
+          x,
+          -y,
+          1 / root.scale.y,
+          ashHeight(enemy ?? 6, keeper, state.dissolve.value),
+        );
+      }
     },
   };
 }

@@ -627,6 +627,18 @@ function paw(parent: T.Group, s: number) {
   return { s, shoulder, elbow, wrist, plant };
 }
 
+// Measure clearance from the eye-to-spine ray in world units. The orb's
+// radius is fixed, so the same test works across zooms and aspect ratios.
+const ray = xyz(),
+  offset = xyz();
+export function obstruction(eye: T.Vector3, spine: T.Vector3, orb: T.Vector3) {
+  ray.subVectors(eye, spine).normalize();
+  offset.subVectors(orb, spine);
+  const along = offset.dot(ray);
+  const clearance = offset.addScaledVector(ray, -along).length();
+  return ease((along + 0.62) / 0.6) * (1 - ease((clearance - 0.34) / 0.91));
+}
+
 function conductor(root: T.Group) {
   const pivot = joint(root),
     cage = joint(pivot),
@@ -652,7 +664,8 @@ function conductor(root: T.Group) {
     ]);
     p.orb(ivory, x * 0.704, 0.056, z * 0.704, 0.069, 0.069, 0.069);
   }
-  cage.add(p.mesh());
+  const cageMesh = p.mesh();
+  cage.add(cageMesh);
   for (let i = 0; i < 6; i++) {
     const a = (tau * i) / 6,
       x = cos(a),
@@ -664,16 +677,33 @@ function conductor(root: T.Group) {
       [0, 0.771, 0, 0],
     ]);
   }
-  seal.add(p.mesh());
+  const sealMesh = p.mesh();
+  seal.add(sealMesh);
+  // Each cage gets its own fade. All other armor uses the shared metal.
+  const metal = cageMesh.material.clone();
+  cageMesh.material = sealMesh.material = metal;
+  sun.material.transparent = metal.transparent = true;
   const orbit = new T.Mesh(new T.TorusGeometry(0.624, 0.034, 5, 36), sun.material);
   pivot.add(orbit);
-  return (u: Unit, locked: boolean, t: number, death: number, linked: number) => {
+  return (
+    u: Unit,
+    locked: boolean,
+    t: number,
+    death: number,
+    linked: number,
+    eye?: T.Vector3,
+    spine?: T.Vector3,
+  ) => {
     const hit = u.hit / 0.26;
     pivot.position.set(u.x, 1.16 + 0.078 * sin(t * 3 + u.x), u.z);
+    const fade = eye && spine ? obstruction(eye, spine, pivot.position) : 0;
+    metal.opacity = 1 - 0.86 * fade;
+    sun.material.opacity = 1 - 0.93 * fade;
+    metal.depthWrite = sun.material.depthWrite = fade < 0.08;
     pivot.visible = death < 0.58;
     pivot.scale.setScalar((1 + 0.104 * hit + 0.12 * linked) * (1 - ease(death / 0.58)));
     halo.material.color.setHex(locked ? 0xa43aff : 0xffb117);
-    halo.material.opacity = (locked ? 0.82 : 1.36) + hit + 0.58 * linked;
+    halo.material.opacity = ((locked ? 0.82 : 1.36) + hit + 0.58 * linked) * (1 - 0.93 * fade);
     sun.material.color.setHex(
       hit > 0.52 ? 0xffffff : locked ? 0xbd74ff : linked > 0 ? 0xfffbce : 0xffe87c,
     );
@@ -869,7 +899,15 @@ export class Dragon {
     });
   }
 
-  update(storm: Storm, bounds: Bounds, reduce: boolean, introTime = 0, finale = 0) {
+  update(
+    storm: Storm,
+    bounds: Bounds,
+    reduce: boolean,
+    introTime = 0,
+    finale = 0,
+    eye?: T.Vector3,
+    spine?: T.Vector3,
+  ) {
     const { head: h, charge, beam, collapse, exposed } = storm;
     const t = storm.age + introTime;
     const dead = ease((collapse - 0.23) / 0.68),
@@ -1100,13 +1138,18 @@ export class Dragon {
     this.skull.localToWorld(this.muzzle.set(0, -0.51, 1.73));
     for (let i = 0; i < 2; i++) {
       const u = storm.nodes[i];
-      const locked = storm.guarded === u.id;
+      const locked =
+        storm.shielded && storm.directed
+          ? !!storm.lead && storm.lead !== u
+          : storm.guarded === u.id;
       this.nodes[i](
         u,
         locked,
         t,
         Math.max(collapse, finale * 0.62),
         !locked && storm.lastNode === u.id ? storm.linkTime : 0,
+        eye,
+        spine,
       );
     }
     // The high loop to the left carries most of his weight. Running the

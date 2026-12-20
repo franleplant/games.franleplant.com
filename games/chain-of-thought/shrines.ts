@@ -50,25 +50,33 @@ export function procession(
     } else if (trial === 1) {
       // A fan of bent filaments rooted in mother-of-pearl eyespots.
       for (let feather = 0; feather < 6; feather++) {
-        const base = (0.61 + 0.147 * feather) * x;
-        const height = 2.55 + sin(feather * 1.5) * 0.71 + 0.51 * feather;
+        // Frame the far corners. The Moth crosses the gap in the middle
+        // during her dive and needs a clean patch of sky behind each wing.
+        const base = (1.57 + 0.132 * feather) * Math.max(7, x);
+        const height = 2.29 + sin(feather * 1.5) * 0.71 + 0.42 * feather;
         const eye = (t: number, v: number): Point => {
           const width = Math.min(1, x * 0.127) * sin(t * PI) * (0.26 + 0.74 * t);
+          const stem = (1 - t) ** 4;
           return [
-            sign * (base + (1.67 + feather * 0.25) * t * t + 0.26 * sin(t * PI) + v * width),
-            -2.28 + t * height,
+            sign *
+              (base * (1 - 0.64 * stem) +
+                (1.67 + feather * 0.25) * t * t +
+                0.26 * sin(t * PI) +
+                v * width),
+            -2.28 + t * height - 5 * stem,
             back - 1.65 + v * 0.34 - t * t,
           ];
         };
         silk.grid(12, 6, (u, v, i, j) => {
           const edge = Math.abs(v - 0.5) * 2;
-          const c = edge > 0.96 ? gold : edge > 0.6 ? 0x12636d : j === 3 ? 0x479ca4 : 0x173950;
+          const c =
+            edge > 0.96 ? 0x7094ab : edge > 0.6 ? 0x26395c : j === 3 ? 0x426c8a : 0x1b3248;
           silk.vertex(eye(u, 2 * v - 1), c, i % 2 ? 0.42 : 0.55);
         });
         for (let i = 0; i < 3; i++) {
           const radius = 0.63 - 0.214 * i;
           silk.tube(
-            i === 1 ? ink : 0x52b29c,
+            i === 1 ? ink : 0x4d859e,
             20,
             (t) => {
               const [a, h, c] = eye(0.68 + 0.26 * radius * sin(t * tau), radius * cos(t * tau));
@@ -77,7 +85,7 @@ export function procession(
             i === 1 ? 0.055 : 0.031,
           );
         }
-        frame.tube(gold, 12, (u) => eye(u, 1), 0.037, 0.009);
+        frame.tube(0x689aac, 12, (u) => eye(u, 1), 0.037, 0.009);
       }
       // Tiny paired wings drift on the same wind as the canopy.
       for (let k = 0; k < 38; k++) {
@@ -164,7 +172,8 @@ export function procession(
           frame.tube(
             paint,
             42,
-            (t) => point(0.09 + t * 1.3, 0.138 * cos(t * tau * 5), 0.138 * sin(t * tau * 5) * side),
+            (t) =>
+              point(0.09 + t * 1.3, 0.138 * cos(t * tau * 5), 0.138 * sin(t * tau * 5) * side),
             0.048,
           );
           frame.rod(ink, point(-0.14, 0.59 * side), point(0.11, 0.59 * side), 0.147, 0.106);
@@ -179,10 +188,11 @@ export function procession(
       }
     } else {
       // The twin bronze bells have a flared lip, raised bosses, glowing
-      // seams and suspended clappers. Both are visible in the wet floor.
-      const a = x * 0.446 * sign,
-        c = back - 0.4,
-        s = Math.min(1.58, x * 0.193);
+      // seams and suspended clappers. Hang each outside its gate. Even
+      // with the camera on a shoulder the mask clears the bell's rim.
+      const a = Math.max(x * 2.06, 13.5) * sign,
+        c = back - 0.28,
+        s = Math.min(1.42, 1 + x * 0.049);
       const at = (u: number, v: number, r: number): Point => [
         a + s * r * sin(v),
         s * u,

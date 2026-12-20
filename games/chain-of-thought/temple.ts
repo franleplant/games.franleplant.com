@@ -119,14 +119,76 @@ export class Carving {
     geo.setAttribute("position", new T.Float32BufferAttribute(this.xyz, 3));
     geo.setAttribute("color", new T.Float32BufferAttribute(this.rgb, 3));
     geo.setIndex(this.tris);
-    if (mat === lit) geo.computeVertexNormals();
+    if (mat instanceof T.MeshPhongMaterial) geo.computeVertexNormals();
     return new T.Mesh(geo, mat);
   }
 }
 
+// The stage, gates and processional sculpture are three depths of the
+// same set. A little coloured air separates their values. Compress high
+// notes in the centre of the camera's field, including lit paper and the
+// rear lanterns, so the moving weapon is the sharpest highlight there.
+// Run the attenuation per vertex in the existing scenery batches.
+const veil = `
+  float vista(vec4 screen, float z){
+    vec2 p=screen.xy/max(screen.w,.01);
+    float central=1.-smoothstep(.04,.87,dot(p,p));
+    float distant=smoothstep(.69,3.2,-z-mist.w);
+    return (.09+.37*central)+distant*(.45-.1*central);
+  }
+`;
+function atmosphere<M extends T.Material>(
+  mat: M,
+  mist: T.IUniform<T.Vector4>,
+  time?: T.IUniform<number>,
+) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.mist = mist;
+    if (time) {
+      shader.uniforms.clock = time;
+      shader.vertexShader =
+        "uniform float clock;\n" +
+        shader.vertexShader.replace(
+          "#include <begin_vertex>",
+          `
+          vec3 transformed=position;
+          float flex=smoothstep(.2,3.7,position.y);
+          transformed.x+=flex*(.055*sin(clock*1.9+position.z)+.03*sin(clock*2.9+position.x*2.4));
+          transformed.y+=flex*.07*sin(clock*2.4+position.x*1.1+position.z*3.1);
+        `,
+        );
+    }
+    const air = "uniform vec4 mist; varying float haze;\n";
+    shader.vertexShader =
+      air +
+      veil +
+      shader.vertexShader.replace(
+        "#include <project_vertex>",
+        "#include <project_vertex>\n haze=vista(gl_Position,position.z);",
+      );
+    shader.fragmentShader =
+      air +
+      shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        `
+        outgoingLight=mix(outgoingLight/(1.+haze*outgoingLight*1.3),mist.rgb,haze);
+        #include <opaque_fragment>
+      `,
+      );
+  };
+  mat.customProgramCacheKey = () => (time ? "leaves" : "temple");
+  return mat;
+}
+
 // A few dozen lights are batched into one camera-facing mesh. They share a
 // slow flicker with different phase offsets and no depth writes to the floor.
-function lanternLight(sources: Point[], radius: number[], tint: number, time: T.IUniform<number>) {
+function lanternLight(
+  sources: Point[],
+  radius: number[],
+  tint: number,
+  time: T.IUniform<number>,
+  mist: T.IUniform<T.Vector4>,
+) {
   const p: number[] = [],
     uv: number[] = [],
     r: number[] = [],
@@ -151,10 +213,13 @@ function lanternLight(sources: Point[], radius: number[], tint: number, time: T.
       transparent: true,
       blending: T.AdditiveBlending,
       depthWrite: false,
-      uniforms: { tint: { value: new T.Color(tint) }, time },
+      uniforms: { tint: { value: new T.Color(tint) }, time, mist },
       vertexShader: `
       attribute float radius;
       uniform float time;
+      uniform vec4 mist;
+      varying float energy;
+      ${veil}
       varying vec2 st;
       void main(){
         st=uv*2.-1.;
@@ -162,36 +227,19 @@ function lanternLight(sources: Point[], radius: number[], tint: number, time: T.
         p.xy+=st*radius*(1.+.046*sin(3.1*time+position.x*3.));
         p.z+=.23;
         gl_Position=projectionMatrix*p;
+        energy=1.-vista(gl_Position,position.z);
       }`,
       fragmentShader: `
       varying vec2 st;
       uniform vec3 tint;
+      varying float energy;
       void main(){
         float r=dot(st,st);
-        gl_FragColor=vec4(tint, .77*exp(-r*22.)+.13*exp(-r*5.));
+        gl_FragColor=vec4(tint,energy*energy*(.69*exp(-r*22.)+.12*exp(-r*5.)));
         #include <colorspace_fragment>
       }`,
     }),
   );
-}
-
-function foliage(time: T.IUniform<number>) {
-  const wind = unlit.clone();
-  wind.onBeforeCompile = (shader) => {
-    shader.uniforms.clock = time;
-    shader.vertexShader =
-      "uniform float clock;\n" +
-      shader.vertexShader.replace(
-        "#include <begin_vertex>",
-        `
-      vec3 transformed=position;
-      float flex=smoothstep(.2,3.7,position.y);
-      transformed.x+=flex*(.055*sin(clock*1.9+position.z)+.03*sin(clock*2.9+position.x*2.4));
-      transformed.y+=flex*.07*sin(clock*2.4+position.x*1.1+position.z*3.1);
-    `,
-      );
-  };
-  return wind;
 }
 
 // Projected against the sky, the outer sprays can have a distinct silhouette.
@@ -269,7 +317,10 @@ function maple(
 
 export class Temple extends T.Group {
   private time = { value: 0 };
-  private canopy = foliage(this.time);
+  private mist = { value: new T.Vector4() };
+  private carvings = atmosphere(lit.clone(), this.mist);
+  private lanterns = atmosphere(unlit.clone(), this.mist);
+  private canopy = atmosphere(unlit.clone(), this.mist, this.time);
   private lights?: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
   private underRoof?: T.Mesh;
   private previous = "";
@@ -293,6 +344,8 @@ export class Temple extends T.Group {
       paper = new Carving(),
       leaves = new Carving();
     const shrine = shrines[trial];
+    const air = new T.Color([0x62404a, 0x404867, 0x48355e, 0x78374b, 0x514659, 0x664248][stage]);
+    this.mist.value.set(air.r, air.g, air.b, z);
     const red =
       shrine?.paint ?? [0x943627, 0x263c53, 0x4f285a, 0x651d13, 0x9f6725, 0x9b3125][stage];
     const accent =
@@ -347,7 +400,14 @@ export class Temple extends T.Group {
         roof.tube(cedar, 20, (t) => at(t * 2 - 1, 0.97, -0.12), 0.14, 0.14, 8);
         for (let i = 1; i < n; i++) {
           const t = (i / n) * 2 - 1;
-          roof.rod(i % 3 ? tile : bronze, at(t, 0.96, 0.056), at(t, 1.05, 0.056), 0.119, 0.122, 8);
+          roof.rod(
+            i % 3 ? tile : bronze,
+            at(t, 0.96, 0.056),
+            at(t, 1.05, 0.056),
+            0.119,
+            0.122,
+            8,
+          );
           roof.rod(i % 3 ? jade : gold, at(t, 1.05, 0.056), at(t, 1.061, 0.056), 0.091, 0, 8);
         }
         // Staggered rafter ends and a second, darker, layer under the eave.
@@ -441,7 +501,7 @@ export class Temple extends T.Group {
     }
     for (const sign of [-1, 1]) {
       // Offset the veranda gates so the central avenue remains an open view.
-      const gate = sign * (x * 0.84),
+      const gate = sign * (x * (trial === 1 || trial === 4 ? 1.11 : 0.84)),
         half = Math.min(1.6, x * 0.235),
         back = -z - 0.72,
         peak = 4.12,
@@ -562,7 +622,7 @@ export class Temple extends T.Group {
         for (let i = 0; i < 16; i++)
           frame.rod(gold, ring(i / 16, 1.14), ring(i / 16, i % 2 ? 1.3 : 1.49), 0.035, 0.015);
       }
-      for (const t of [0.14, 0.57]) lantern(sign * t * x, 0.51, -z - 0.22, t > 0.2 ? 1.06 : 0.78);
+      for (const t of [0.34, 0.72]) lantern(sign * t * x, 0.46, -z - 0.22, t > 0.5 ? 0.95 : 0.68);
       for (const t of [-0.76, -0.26, 0.33, 0.8]) lantern(sign * (x + 0.21), 0.38, z * t, 0.87);
     }
     if (shrine) procession(trial, x, z, frame, paper, leaves, lantern, random);
@@ -572,10 +632,10 @@ export class Temple extends T.Group {
     };
     this.underRoof = roof.mesh(lit);
     add(this.underRoof);
-    add(frame.mesh(lit));
-    add(paper.mesh(unlit));
+    add(frame.mesh(this.carvings));
+    add(paper.mesh(this.lanterns));
     add(leaves.mesh(this.canopy));
-    this.lights = lanternLight(sources, radii, accent, this.time);
+    this.lights = lanternLight(sources, radii, accent, this.time, this.mist);
     add(this.lights);
   }
 }

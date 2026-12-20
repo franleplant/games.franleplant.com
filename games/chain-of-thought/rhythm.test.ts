@@ -1,11 +1,34 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Fight, start } from "./combat.ts";
-import { chargeVisible, duelHint } from "./rhythm.ts";
+import { chargeVisible, duelHint, primaryCue } from "./rhythm.ts";
 
 function duel(assist: boolean) {
   return new Fight({ ...start(assist, false, 4223), duel: true }, { x: 9, z: 5.48 });
 }
+
+test("a committed circuit clears old rewards and a recovering dash asks for movement", () => {
+  const f = new Fight({ ...start(false, false, 35), duel: true, stage: 1 }, { x: 4, z: 7 });
+  f.say("Overload  +500");
+  f.begin();
+  f.auto({ x: -1, z: 0 });
+  f.auto({ x: -1, z: 0 });
+  f.release();
+  assert.ok(f.dash);
+  assert.equal(duelHint(f, true), "");
+  const g = new Fight({ ...start(false, false, 35), duel: true, stage: 1 }, { x: 4, z: 7 });
+  g.storm!.bite = { from: g.storm!.head, to: { ...g.hero }, progress: 0.1 };
+  g.recovery = 0.23;
+  assert.equal(primaryCue(g), "MOVE");
+  assert.match(duelHint(g, true)!, /Slide out/);
+  assert.match(duelHint(g, false)!, /Move out/);
+  g.recovery = 0;
+  assert.equal(primaryCue(g), "DASH");
+  assert.match(duelHint(g, false)!, /Shift/);
+  g.evade({ x: g.hero.x + 3, z: g.hero.z });
+  assert.equal(primaryCue(g), undefined);
+  assert.equal(duelHint(g, true), "");
+});
 
 test("the first guard explains a blocked cut, then teaches the correct controls at each hit", () => {
   const f = new Fight(start(false, false, 4223), { x: 4.3, z: 7 });
@@ -44,7 +67,10 @@ test("a timed reversal outranks the Architect combo until a draw or gold cue tak
   const f = new Fight({ ...start(false, false, 4221), stage: 4, duel: true }, { x: 4, z: 7 });
   f.boss!.stun = 1;
   const echo = {
-    path: [{ x: -1, z: f.hero.z }, { x: 1, z: f.hero.z }],
+    path: [
+      { x: -1, z: f.hero.z },
+      { x: 1, z: f.hero.z },
+    ],
     time: 0.5,
     delay: 1,
     fired: false,

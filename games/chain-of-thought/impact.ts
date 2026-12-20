@@ -1,5 +1,6 @@
 import { clamp, type Effect, type Fight } from "./combat.ts";
-import { chargeVisible } from "./rhythm.ts";
+import { primaryCue } from "./rhythm.ts";
+import { large } from "./accessibility.ts";
 import type { View } from "./view.ts";
 
 type Context = CanvasRenderingContext2D;
@@ -8,11 +9,13 @@ type Call =
   | "PARRIED"
   | "FINISHER"
   | "DASH"
+  | "MOVE"
   | "CROSSCUT"
   | "FLANK"
   | "HOLD"
   | "RELEASE"
   | "RISE"
+  | "THRUST"
   | "PLUNGE"
   | "METEOR"
   | "WAIT"
@@ -48,20 +51,23 @@ function callout(v: View, text: Call, age: number, still: boolean, boss: boolean
   const { width: w, height: h, ctx: c } = v;
   const sky = f?.dash?.sky;
   const charging = text === "HOLD" || text === "RELEASE" || text === "WAIT" || text === "TAP";
-  const prompt = text === "PARRY" || text === "DASH" || charging || text === "FLANK";
-  const size = clamp(Math.min(w * 0.069, h * 0.045), 17, 42);
+  const follow = text === "THRUST" || text === "RISE";
+  const escape = text === "DASH" || text === "MOVE";
+  const prompt = text === "PARRY" || escape || charging || text === "FLANK" || follow;
+  const base = clamp(Math.min(w * 0.069, h * 0.045), 17, 42);
+  const size = (large ? Math.min(base * 1.26, w * 0.094) : base) * (prompt ? 1 : 0.77);
   // Keep the release cue in one place as the airborne camera tracks the hip.
   const bottom = sky || (boss && v.screen(v.hero.group.position, 1).z < h * 0.62);
   const y =
     w <= h && bottom
-      ? 0.734 * h
+      ? Math.max(h * 0.685, Math.min(h * 0.734, h - 176))
       : w > h
-        ? Math.max(64, h * 0.173)
-        : Math.min(h * 0.305, Math.max(149, h * 0.226));
-  const hot = text === "DASH" || text === "FINISHER";
+        ? Math.max(large ? 72 : 64, h * 0.173)
+        : Math.min(h * 0.305, Math.max(large ? 160 : 149, h * 0.226));
+  const hot = escape || text === "FINISHER";
   const cross = text === "CROSSCUT" || text === "FLANK" || charging;
   const ink =
-    sky || text === "METEOR" || text === "PLUNGE"
+    sky || text === "METEOR" || text === "PLUNGE" || text === "RISE"
       ? "#b4daff"
       : cross
         ? mint
@@ -69,11 +75,11 @@ function callout(v: View, text: Call, age: number, still: boolean, boss: boolean
           ? scarlet
           : gold;
   c.save();
-  const flank = (boss || text === "DASH") && w > h;
+  const flank = (boss || escape) && w > h;
   c.translate(w * (flank ? 0.218 : 0.5), flank ? Math.max(83, h * 0.227) : y);
   c.rotate(-0.055);
   if (!prompt) {
-    c.globalAlpha = clamp((0.54 - age) * 6, 0, 1);
+    c.globalAlpha = clamp((0.38 - age) * 7, 0, 1);
     const scale = still ? 1 : 1 + 0.18 * Math.exp(-age * 18);
     c.scale(scale, scale);
   }
@@ -207,7 +213,11 @@ export class Ink {
   }
   draw(v: View, f: Fight, still: boolean) {
     const c = v.ctx;
-    if (!still) for (const cut of this.cuts) spray(v, cut);
+    const action = primaryCue(f);
+    if (!still) {
+      const fresh = this.cuts.at(-1);
+      if (fresh && (!action || fresh.age < 0.085)) spray(v, fresh);
+    }
     const final = this.cuts.findLast(
       ({ event }) => event.kind === "parry" || event.kind === "finisher",
     );
@@ -225,12 +235,17 @@ export class Ink {
             ? "WAIT"
             : "RISE";
       callout(v, cue, 0, still, true, f);
-    } else if (f.danger) callout(v, "DASH", 0, still, boss);
-    else if (f.canFlank && !f.dash && !f.buffered && !f.focus)
-      callout(v, "FLANK", 0, still, boss);
-    else if (f.canParry) callout(v, "PARRY", 0, still, boss);
-    else if (chargeVisible(f)) callout(v, f.drawReady ? "RELEASE" : "HOLD", 0, still, boss, f);
-    else if (final && !f.focus && !f.warning)
+    } else if (action && action !== "REVERSE") {
+      callout(v, action, 0, still, boss, f);
+    } else if (
+      final &&
+      !action &&
+      !f.focus &&
+      !f.dash &&
+      !f.warning &&
+      !f.buffered &&
+      !f.crossTarget
+    )
       callout(
         v,
         final.event.kind === "parry"

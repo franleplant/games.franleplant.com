@@ -34,6 +34,7 @@ class Stage {
   rising = false;
   sliced = false;
   bait = false;
+  thrust = false;
   dash?: Fight["dash"];
   skipUntil = new Map<string, number>();
   constructor(ctx: AudioContext) {
@@ -128,6 +129,10 @@ export function swordSwing(dash: Fight["dash"]) {
   const m = mix;
   if (!m || !dash?.id || dash.time === 0 || m.dash === dash) return;
   m.dash = dash;
+  if (dash.thrust) {
+    m.play("shear", 0.32, 1.48, position(dash.from.x), 0, false, position(dash.to.x));
+    return;
+  }
   const length = Math.hypot(dash.to.x - dash.from.x, dash.to.z - dash.from.z);
   const weight = Math.min(1, length / 7);
   m.play(
@@ -180,7 +185,12 @@ export function bladeCue(f: Fight) {
   m.rising = !!sky;
   m.crest = !!sky?.ready;
   m.sliced = !!sky?.sliced;
-  const bait = !!f.fox?.reading;
+  if (f.canThrust && !m.thrust) {
+    m.play("harp", 0.24, pitch(12), p);
+    m.play("stick", 0.15, 1.22, p, 0.038);
+  }
+  m.thrust = f.canThrust;
+  const bait = !!(f.fox?.reading || f.prediction);
   if (bait && !m.bait) {
     m.play("block", 0.19, 0.83, -p);
     m.play("stick", 0.14, 1.67, -p, 0.07);

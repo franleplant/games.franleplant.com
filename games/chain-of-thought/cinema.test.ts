@@ -105,6 +105,29 @@ test("the Architect's opening formation leaves room for the six blades", () => {
   }
 });
 
+test("a rear flank stays in front of the Architect's blades on a guard break", () => {
+  const f = new Fight({ ...start(), stage: 4, duel: true }, roof);
+  const boss = f.boss!;
+  const lens = new BossCamera();
+  const camera = new PerspectiveCamera(35, 16 / 9);
+  const aim = new Vector3();
+  const step = () => lens.frame(camera, aim, f, 1 / 60, 0, 0);
+  step();
+  f.units = [boss];
+  f.bossTimer = 2;
+  boss.z = -1.42;
+  boss.stun = 0.9;
+  f.hero.x = 2.23;
+  f.hero.z = -2.79;
+  for (let i = 0; i < 36; i++) step();
+  camera.lookAt(aim);
+  camera.updateMatrixWorld();
+  const shoulder = new Vector3(f.hero.x, 1.65, f.hero.z).applyMatrix4(camera.matrixWorldInverse);
+  const waist = new Vector3(boss.x, 1.65, boss.z).applyMatrix4(camera.matrixWorldInverse);
+  assert.ok(shoulder.z - waist.z > 0.5);
+  assert.ok(shoulder.x - waist.x > 2.2);
+});
+
 test("a close pass in a portrait duel changes shoulders before the next wind-up", () => {
   for (const stage of [6, 9]) {
     const f = new Fight({ ...start(), stage, duel: true }, { x: 3.9, z: 7.4 });

@@ -16,13 +16,13 @@ import { pose } from "./poses.ts";
 import { cutPoint } from "./swordplay.ts";
 import { Roof } from "./rooftop.ts";
 import { drawWarnings } from "./warnings.ts";
+import { reduced as reduce } from "./accessibility.ts";
 
 const PI = Math.PI;
 const easeOut = (finish: number) => clamp((finish - 0.8) / 0.83, 0, 1);
 const vec = new T.Vector3();
 const plane = new T.Plane(new T.Vector3(0, 1, 0));
 const ray = new T.Raycaster();
-const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Pivot on the way out of a dodge or slam without snapping the cloth or
 // turning the blade around in one frame. Combat always uses the actual aim.
 function pivot(from: number, to: number, dt: number) {
@@ -48,7 +48,7 @@ function actor(kind: Model["kind"], style = 0, sovereign?: Unit["sovereign"]) {
     trail.color.setHex(
       sovereign === "moth" ? 0x66ffe9 : sovereign === "warden" ? 0xff5426 : 0xbc3aff,
     );
-  const blades = kind === "god" && !reduce ? rig.arms.map(() => new SwordTrail()) : [];
+  const blades = kind === "god" ? rig.arms.map(() => new SwordTrail()) : [];
   const light = glow(
     kind === "hero" ? armor[style].trim : kind === "guard" ? 0xff8a13 : 0x00bfff,
     2.1,
@@ -56,7 +56,7 @@ function actor(kind: Model["kind"], style = 0, sovereign?: Unit["sovereign"]) {
   );
   light.position.y = 0.12;
   group.add(rig.root, light);
-  return { rig, group, light, surface, trail, blades, spirit, walk: 0, step: 0 };
+  return { rig, group, light, surface, trail, blades, spirit, walk: 0, step: 0, landing: 0 };
 }
 type Spark = {
   x: number;
@@ -137,8 +137,10 @@ export class View {
   finalCut = new FinalCut();
   duel = new DuelCamera();
   bosses = new BossCamera();
+  private architectPrepared = false;
   opening = 1;
   close = 0;
+  private shoulder = 0;
   follow = new T.Vector3();
   dragon?: Dragon;
   lightning?: Discharge;
@@ -260,7 +262,9 @@ export class View {
     this.finalCut.played = false;
     this.duel = new DuelCamera();
     this.bosses = new BossCamera();
+    this.architectPrepared = false;
     this.close = 0;
+    this.shoulder = 0;
     this.hero.group.visible = true;
     this.follow.set(0, 1.03, 0);
     this.shards.chips = [];
@@ -277,12 +281,6 @@ export class View {
     }
     if (this.crane) this.crane.root.visible = stage === -1;
     this.roof.region(stage, this.bounds, this.camera.aspect);
-    if ((stage >= 2 || stage === -1) && !this.ghosts.length) {
-      const ghost = this.newGhost();
-      // Compile both solid and skinned passes during the stage intro.
-      void this.renderer.compileAsync(ghost.rig.root, this.camera, this.roof.scene);
-      ghost.rig.root.visible = false;
-    }
     for (const [id, a] of this.actors) this.recycle(id, a);
     this.scarf.clear();
     this.trail.history = [];
@@ -411,7 +409,7 @@ export class View {
       kind === "reverse" ||
       kind === "breach" ||
       kind === "saved";
-    if (kind === "kill" || kind === "armor" || kind === "shatter" || kind === "slam")
+    if (!reduce && (kind === "kill" || kind === "armor" || kind === "shatter" || kind === "slam"))
       this.shards.scatter(x, z, size);
     const spawn = kind === "spawn";
     const cyan = kind === "fire" || spawn;
@@ -442,7 +440,13 @@ export class View {
       this.impact = pulse ? 1.5 : 1;
       this.flash.position.set(x, 1, z);
     }
-    const n = attack ? 57 : pulse ? 123 : 22;
+    // Keep the initial spark fan on the blade. When a pulse and a new
+    // cut coincide, let the old embers die before they veil the hands.
+    if (attack || pulse) {
+      for (const s of this.sparks)
+        if (s.age > 0.06) s.life = Math.min(s.life, s.age + 0.09);
+    }
+    const n = reduce ? 0 : attack ? 42 : pulse ? 97 : 22;
     if (attack || pulse || kind === "dodge") {
       const arc = this.arcs.add(e, attack, pulse, attack ? armor[this.style].trim : col);
       if (kind === "impact" || kind === "kill" || kind === "finisher" || kind === "shatter") {
@@ -465,7 +469,7 @@ export class View {
         vx: Math.cos(theta) * v,
         vy: (Math.random() - 0.27) * 10,
         vz: Math.sin(theta) * v,
-        life: 0.2 + Math.random() * 0.53,
+        life: 0.2 + Math.random() * (attack || pulse ? 0.25 : 0.53),
         age: 0,
         c: new T.Color(i % 4 ? col : 0xfff5c5),
       });
@@ -537,11 +541,12 @@ export class View {
       this.spark = undefined;
     }
     this.ink.tick(real);
-    this.flash.material.opacity = Math.min(0.62, this.impact * 0.57);
+    this.flash.material.opacity = reduce ? 0 : Math.min(0.62, this.impact * 0.57);
     this.impact = Math.max(0, this.impact - dt * 6);
     this.shards.update(dt);
     this.zoom += ((f.focus ? 0.34 : f.dash ? 0.82 : 0) - this.zoom) * Math.min(1, real * 11);
-    this.shake *= Math.exp(-18 * real);
+    this.shake = reduce ? 0 : this.shake * Math.exp(-18 * real);
+    if (reduce) this.finalCut.time = 1;
     // Close in on a duel as the fighters converge, with enough margin for both blades.
     // Freezing the tracking during aim keeps pointer targets stable.
     const rival = f.rival;
@@ -564,6 +569,14 @@ export class View {
         cz = (Math.max(...z) + Math.min(...z)) * 0.5 * weight;
       }
       this.close += (weight - this.close) * speed;
+      // In First Breath a rear approach lines both masks up on a wide
+      // screen. Ease to the other shoulder as the Ronin runs past.
+      const rear =
+        close && !f.run.duel && !f.run.endless && f.run.stage === 0 && f.wave === 1
+          ? T.MathUtils.smoothstep(rival.z - h.z, 0.12, 1.57) *
+            T.MathUtils.smoothstep(rival.x - h.x, -0.24, 0.46)
+          : 0;
+      this.shoulder += (rear - this.shoulder) * speed;
       this.follow.lerp(vec.set(cx, 1.03, cz), speed);
     }
     const wide = clamp((this.camera.aspect - 0.62) / 0.85, 0, 1);
@@ -576,7 +589,7 @@ export class View {
           Math.sin((this.ink.punch / 0.36) * PI) * (1.05 + this.close * wide * 1.07));
     this.aim.copy(this.follow);
     const angle = this.angle - (0.067 + 0.137 * wide) * this.close;
-    const offset = this.close * wide * 0.21;
+    const offset = this.close * wide * (0.21 - this.shoulder * 0.53);
     this.camera.position.set(
       this.aim.x + distance * offset + (Math.random() - 0.5) * this.shake,
       this.aim.y + distance * Math.sin(angle) + (Math.random() - 0.5) * this.shake,
@@ -710,9 +723,12 @@ export class View {
         : 0,
       time: clock,
       draw: Math.min(1, this.opening * 1.44),
+      // A tightening stance telegraphs the threat. Only input drives guard and bind.
+      threat: rival?.wind ? 1 - T.MathUtils.smoothstep(rival.wind, 0.11, 0.56) : 0,
       run: this.walk,
       wind: active ? 0 : this.wind,
       finisher: this.armed && (active || (f.combo === 3 && h.cut > 0)),
+      thrust: active ? !!f.dash?.thrust : f.thrusting && h.cut > 0,
       drawLoad: T.MathUtils.smoothstep(f.drawTime, 0.09, f.drawStart),
       traverse: f.dash?.cross?.turn ?? 0,
       // The Architect hovers. His last rendered waist is a stable sight
@@ -781,7 +797,11 @@ export class View {
         this.roof.scene.add(this.dragon.root);
       }
       this.dragon.root.visible = !finish && this.opening >= 0.49;
-      this.dragon.update(f.storm, f.bounds, reduce, clock - f.time, this.finalCut.weight);
+      this.dragon.update(
+        f.storm, f.bounds, reduce, clock - f.time, this.finalCut.weight,
+        this.camera.position,
+        this.hero.group.visible ? this.hero.rig.body.getWorldPosition(vec) : undefined,
+      );
       this.lightning!.update(f.storm, this.dragon.muzzle, reduce);
     }
     for (const u of f.units) {
@@ -800,7 +820,17 @@ export class View {
       const { group, rig, light } = a;
       group.visible =
         this.opening > 0.695 || (this.opening >= 0.49 && (u === f.boss || u === f.rival));
+      // Let the first draw settle, then compile the Architect's two canvas
+      // programs while the camera still faces the Ronin.
+      if (
+        u.kind === "god" && !group.visible && !reduce &&
+        !this.architectPrepared && this.opening > 0.06
+      ) {
+        this.renderer.compile(group, this.camera, this.roof.scene);
+        this.architectPrepared = true;
+      }
       const bound = clash?.id === u.id;
+      const prediction = u === f.rival ? f.prediction : undefined;
       const lifted = f.dash?.id === u.id ? (sky?.enemyHeight ?? 0) : 0;
       const phrase = u.sovereign ? f.throne : undefined;
       const toll = phrase?.move === "quake" ? phrase.progress : 0;
@@ -814,9 +844,20 @@ export class View {
         group.position.x += (clash.from.x - u.x) * weight;
         group.position.z += (clash.from.z - u.z) * weight;
       }
+      // Hold the landing line through compression. Reacquiring a target
+      // behind the leap otherwise spins both planted feet on the same tick.
+      const jump = f.fox?.leap?.progress ?? dive;
+      if (jump > 0.78) a.landing = 0.133;
+      else a.landing = u.age ? Math.max(0, a.landing - real) : 0;
+      const turnRate =
+        u.kind === "god" ? 0.46 : 1 - 0.93 * T.MathUtils.smoothstep(a.landing, 0, 0.132);
       group.rotation.y =
         (f.fox || phrase || u.kind === "god") && (!bound || u.kind === "god") && real && u.age > 0
-          ? pivot(group.rotation.y, u.face, u.kind === "god" ? real * 0.46 : real)
+          ? pivot(
+              group.rotation.y,
+              prediction ? Math.atan2(h.x - u.x, h.z - u.z) : u.face,
+              real * turnRate,
+            )
           : u.face;
       group.scale.setScalar(scale(u));
       // Land at full size. The same fracture front used for a defeated
@@ -841,11 +882,13 @@ export class View {
           opponentGap: phrase ? Math.hypot(h.x - u.x, h.z - u.z) : undefined,
           elapsed: real,
           clash: bound ? contact : 0,
-          leap: f.fox?.leap?.progress ?? dive,
+          leap: jump,
           retreat: f.fox?.retreat?.progress,
           time: clock,
           run: a.walk,
-          stunned: f.fox?.reading ? 0 : Math.min(1, u.stun * 5),
+          stunned: f.fox?.reading || prediction ? 0 : Math.min(1, u.stun * 5),
+          highGuard: prediction === "Meteor",
+          coveredSide: u === f.rival ? f.coveredSide : 0,
           reduced: reduce,
           judgement: u.kind === "god" ? f.judgement?.progress : undefined,
           direction:
@@ -854,11 +897,12 @@ export class View {
               : u.kind === "duelist" && (u.flurry + Number(u.wind > 0)) % 2
                 ? -1
                 : 1,
-          blocking: f.fox?.reading
-            ? 1
-            : u.kind === "duelist" && !u.stun && !u.wind && !u.swing && !toll && !dive
-              ? 0.67
-              : 0,
+          blocking:
+            f.fox?.reading || prediction
+              ? 1
+              : u.kind === "duelist" && !u.stun && !u.wind && !u.swing && !toll && !dive
+                ? 0.67
+                : 0,
           wind:
             u.breach !== undefined
               ? clamp(1 - u.breach, 0, 1)
@@ -888,16 +932,23 @@ export class View {
             (bound && contact < 0.95)) &&
             !u.stun,
         );
-      if (a.blades.length && !reduce) {
+      if (a.blades.length) {
         const cut = f.judgement;
         const strike = cut ? cut.progress > 0.56 && cut.progress < 0.88 : u.swing > 0.13;
         for (const [i, trail] of a.blades.entries()) {
           trail.color.setHex(cut?.red ? 0xff0923 : i % 3 === 1 ? 0xffac2b : 0xff5719);
-          trail.update(rig, dt, strike || (bound && clash.time < 0.063), rig.arms[i].hand);
+          trail.update(rig, dt, !reduce && (strike || (bound && clash.time < 0.063)), rig.arms[i].hand);
         }
       }
       if (group.visible && appear < 0.32) this.shadows.cast(rig, scale(u));
     }
+    // Warm the screen and linear reflection shaders in the first stage
+    // draw, before combat starts even when the entrance is skipped.
+    const hideGhost =
+      f.time === 0 && !reduce && !finish && !this.ghosts.length &&
+      !f.throne && (f.run.stage >= 2 || f.memory)
+        ? this.newGhost().prime()
+        : undefined;
     this.roof.render(
       this.renderer,
       this.camera,
@@ -908,6 +959,7 @@ export class View {
         !finish &&
         !this.finalCut.weight,
     );
+    hideGhost?.();
     if (this.opening < 1) matte(this.ctx, this.width, this.height, this.opening);
     else if (this.finalCut.weight > 0.47) {
       // Leave the actor silhouettes and the travelling blade unobstructed.

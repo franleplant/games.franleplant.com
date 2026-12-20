@@ -28,6 +28,7 @@ type Core = {
     phase: boolean,
     refund: boolean,
     crosscut: boolean,
+    predicted: boolean,
   ): number;
   hurt(piercing: boolean, dash: number, vault: boolean, soft: boolean): number;
   parry(
@@ -99,7 +100,14 @@ export function timers(f: Fight, real: number, dt: number) {
   h.cut = a[8];
   h.hurt = a[9];
 }
-export function strike(f: Fight, u: Unit, damage: number, burst: boolean, single: boolean) {
+export function strike(
+  f: Fight,
+  u: Unit,
+  damage: number,
+  burst: boolean,
+  single: boolean,
+  predicted: boolean,
+) {
   const a = packet,
     r = f.run;
   a[0] = u.hp;
@@ -121,16 +129,19 @@ export function strike(f: Fight, u: Unit, damage: number, burst: boolean, single
     f.secondPhase,
     !!f.mod(7),
     f.crosscut,
+    predicted,
   );
   u.hp = a[0];
   f.combo = a[3];
   f.comboTime = a[4];
   r.charge = a[5];
-  r.score = a[6];
   f.strikes = a[7];
-  f.chain = a[8];
-  r.high = a[9];
-  f.chainTime = a[10];
+  if (!u.summoned) {
+    r.score = a[6];
+    f.chain = a[8];
+    r.high = a[9];
+    f.chainTime = a[10];
+  }
   return events;
 }
 export function hurt(f: Fight, piercing: boolean) {
@@ -212,7 +223,10 @@ export function opponents(f: Fight, dt: number, clock: number, only?: Unit) {
     a[k + 15] = u.aim.z;
     a[k + 16] = +!!u.landed;
     a[k + 17] = +(!!f.dash && f.marks.includes(u.id));
-    a[k + 18] = +(flank && u.kind === "blade");
+    a[k + 18] = +(
+      flank &&
+      (u.kind === "blade" || (u.kind === "duelist" && !f.run.duel && !f.memory))
+    );
   }
   core.enemies(units.length, f.hero.x, f.hero.z, f.bounds.x, f.bounds.z, dt);
   for (let i = 0; i < units.length; i++) {

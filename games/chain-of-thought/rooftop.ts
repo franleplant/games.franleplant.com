@@ -44,11 +44,23 @@ function evening() {
     uniform sampler2D day, night;
     void main(){
       vec2 p=screen*crop+shift;
+      vec2 offset=screen-vec2(.5,.58);
+      float focus=1.-smoothstep(.015,.29,dot(offset,offset));
+      if(court==5.){
+        // Let the distant idol recede behind a cool bank of cloud.
+        // Keep the temple's gilded detail at the edges of the painting.
+        vec3 sky=texture2D(day,p,.38+1.48*focus).rgb;
+        vec3 steel=mix(vec3(.10,.084,.117),vec3(.019,.036,.102),screen.y);
+        vec3 col=mix(sky/(1.+.72*sky),steel,.18+.49*focus);
+        gl_FragColor=vec4(col,1.);
+        #include <colorspace_fragment>
+        return;
+      }
       if(court>=0. && court!=3.){
         // The moon behind the Veil, violet choir and furnace each have
         // their own shadow, fog and highlight pigments. Wind through the
         // ridges modulates a subtle luminous curtain in the upper sky.
-        vec3 sky=texture2D(day,p).rgb;
+        vec3 sky=texture2D(day,p,.27+1.26*focus).rgb;
         float luma=sqrt(dot(sky,vec3(.22,.64,.14)));
         vec3 fog = court==0. ? vec3(.66,.174,.051) :
                    court==1. ? vec3(.02,.48,.39) :
@@ -60,7 +72,17 @@ function evening() {
         float haze=.034+.02*sin(ray)+.012*sin(ray*3.1);
         vec3 tint=vec3(.009,.004,.024)+fog*(haze+smoothstep(.04,.61,luma)*.53);
         tint=mix(tint,light,smoothstep(.48,.99,luma));
-        gl_FragColor=vec4(mix(tint,sky,.21),1.);
+        vec3 col=mix(tint,sky,.21);
+        // Indigo moonlight behind the pearl wings, plum smoke behind
+        // the cleavers. Leave the strongest saturation to the figures.
+        if(court==1. || court==4.){
+          vec3 air = court==1. ? mix(vec3(.064,.156,.221),vec3(.029,.023,.123),screen.y)
+                               : mix(vec3(.25,.057,.035),vec3(.047,.014,.054),screen.y);
+          float veil=.18+.44*focus;
+          vec3 pigment = court==1. ? vec3(.77,.94,1.27) : vec3(1.13,.86,.85);
+          col=mix(pigment*col/(1.+col*(court==1. ? .87 : .49)),air,veil);
+        }
+        gl_FragColor=vec4(col,1.);
         #include <colorspace_fragment>
         return;
       }
@@ -187,15 +209,19 @@ void main(){
   float leaf=texture2D(goldLeaf,p/7.55+.5).a;
   float scar=clamp(.22+.64*wood+.52*grain,.22,1.);
   vec3 base=mix(vec3(.011,.019,.030),vec3(.043,.036,.037),wood*.49+surface*.47);
-  base*=.65+.53*grain+.36*surface;
-  base+=env*(.009+.088*wet)*vec3(.78,.93,1.22);
-  base+=tint*.17*exp(-abs(p.x+.24*ripple.x)*1.21)*(.14+.52*wet)*(.57+.46*ripple.y);
+  base*=vec3(.54,.63,.81)*(.66+.42*grain+.28*surface);
+  // The overhead view mostly sees into the wood. At a grazing angle
+  // the same boards pick up longer sky streaks and clearer silhouettes.
+  vec3 eye=normalize(cameraPosition-world);
+  float sheenAngle=1.-smoothstep(.09,.85,eye.y);
+  base+=env*(.006+.044*wet*sheenAngle)*vec3(.78,.93,1.22);
+  base+=tint*.089*exp(-abs(p.x+.24*ripple.x)*1.21)*(.14+.52*wet)*(.57+.46*ripple.y);
   if(court>=0.){
     // A low sheen of colored lacquer picks out the engraved trial seal.
     float d=length(p);
     float sheen=pow(.5+.5*cos(d*3.-time*1.65),5.);
     base*=.66;
-    base+=tint*wet*(.013+.043*rough);
+    base+=tint*wet*(.006+.022*rough);
     base+=(tint*(.095+.061*sheen+.21*toll)+vec3(.068,.053,.034))*leaf*scar;
     base+=tint*.029*wet*exp(-abs(d-3.38)*4.);
   }else base+=vec3(.167,.095,.043)*leaf*scar;
@@ -207,7 +233,8 @@ void main(){
   base=mix(base,vec3(.36,.205,.064),clamp(inset*scar*.62,0.,1.));
   base*=.52+.48*smoothstep(.18,.76,rim);
   base+=tint*.42*exp(-1.65*rim)*(.33+wet)*(.24+.76*pow(abs(cos((boundary.x<boundary.y?p.y:p.x)*.72)),6.));
-  base=mix(base,reflected.rgb*.41,min(.72,reflected.a*(.27+wet*.44)));
+  float glaze=(.16+.17*sheenAngle)*(.49+.51*wet);
+  base=mix(base,reflected.rgb*glaze,min(.66,reflected.a*(.24+wet*.42)));
   gl_FragColor=vec4(base,1.);
   #include <colorspace_fragment>
 }`;
@@ -254,12 +281,13 @@ export class Roof {
     this.sky =
       this.stage === 5 ? (this.grove ??= loader.load(grove)) : this.stage ? atlas : original;
     this.sky.colorSpace = T.SRGBColorSpace;
-    if (shrine) this.prepareSky();
+    const monument = this.stage === 4;
+    if (shrine || monument) this.prepareSky();
     if (this.dusk) {
-      this.dusk.visible = !!shrine;
+      this.dusk.visible = !!shrine || monument;
       const u = this.dusk.material.uniforms;
       u.amount.value = trial === 3 ? 0.28 : 0;
-      u.court.value = trial;
+      u.court.value = monument ? 5 : trial;
       u.day.value = this.sky;
       u.shift.value = this.sky.offset;
       u.crop.value = this.sky.repeat;
@@ -302,7 +330,7 @@ export class Roof {
   constructor() {
     this.floor.rotation.x = -Math.PI / 2;
     this.rim.position.set(1, 4, -5);
-    this.fill.position.set(-4, 7, 3);
+    this.fill.position.set(-5, 6, 4);
     this.scene.add(
       this.floor,
       this.frame,

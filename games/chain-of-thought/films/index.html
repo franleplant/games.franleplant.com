@@ -2,11 +2,14 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <meta name="theme-color" content="#111014" />
     <meta
       name="description"
-      content="Watch Chain of Thought in motion. Face Veil Moth and the Bell Warden in Act II, learn the Meteor combo and see the boss models in the round."
+      content="Watch a five-boss Ghost Run, learn the Meteor combo and compare the original and revised Chain of Thought character models in motion."
     />
     <link
       rel="icon"
@@ -21,13 +24,18 @@
         <svg viewBox="0 0 36 36" aria-hidden="true">
           <circle cx="18" cy="18" r="14" stroke-width="2" />
           <circle cx="18" cy="18" r="10" />
-          <path fill="currentColor" d="M0 32 36 2 21 19 14 21ZM3 35l18-14-8 10Z" />
+          <path
+            fill="currentColor"
+            d="M0 32 36 2 21 19 14 21ZM3 35l18-14-8 10Z"
+          />
         </svg>
         Chain of Thought <span>Films</span>
       </h1>
       <a href="../" class="play">
         Play game
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h19m-7-7 7 7-7 7" /></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M2 12h19m-7-7 7 7-7 7" />
+        </svg>
       </a>
     </header>
     <main>
@@ -39,23 +47,25 @@
             playsinline
             loop
             preload="none"
-            poster="act-ii.jpg"
-            src="act-ii.mp4"
+            poster="ghost-run.jpg"
+            src="ghost-run.mp4"
             aria-labelledby="title"
           ></video>
-          <button id="start" hidden aria-label="Watch Act II">
-            <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M16 8 41 24 16 40Z" /></svg>
+          <button id="start" hidden aria-label="Watch Ghost Run">
+            <svg viewBox="0 0 48 48" aria-hidden="true">
+              <path d="M16 8 41 24 16 40Z" />
+            </svg>
           </button>
         </div>
         <div id="failure" role="status" hidden>
-          Playback stopped. <a id="direct" href="act-ii.mp4">Open the MP4</a>
+          Playback stopped. <a id="direct" href="ghost-run.mp4">Open the MP4</a>
         </div>
         <div class="caption">
           <div aria-live="polite">
-            <p id="format">Gameplay</p>
-            <h2 id="title">Act II</h2>
+            <p id="format">Highlights</p>
+            <h2 id="title">Ghost Run</h2>
           </div>
-          <a href="act-ii.mp4" id="save" download>
+          <a href="ghost-run.mp4" id="save" download>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5" />
             </svg>
@@ -63,16 +73,103 @@
           </a>
         </div>
         <p id="description">
-          Fight through Lantern Court, dodge Veil Moth’s dive and turn the Bell Warden’s own echo
-          against him.
+          Race your best time across five bosses on one life bar. Slip a thrust
+          between parries, switch sides against Stormcoil and reverse the
+          Warden’s bells.
         </p>
+        <div
+          data-chapters="ghost-run"
+          role="group"
+          aria-label="Jump to a boss"
+          hidden
+        >
+          <button data-at="0">Fox</button>
+          <button data-at="4.17">Stormcoil</button>
+          <button data-at="14.87">Architect</button>
+          <button data-at="18">Moth</button>
+          <button data-at="22.64">Warden</button>
+        </div>
+        <div
+          data-chapters="chime"
+          role="group"
+          aria-label="Jump to a speed"
+          hidden
+        >
+          <button data-at="0">Full speed</button>
+          <button data-at="13">Slow replay</button>
+        </div>
+        <div
+          data-chapters="fox"
+          role="group"
+          aria-label="Jump to a move"
+          hidden
+        >
+          <button data-at="0">Parry</button>
+          <button data-at="5.54">Leap</button>
+        </div>
+        <div
+          data-chapters="practice"
+          role="group"
+          aria-label="Jump to a drill"
+          hidden
+        >
+          <button data-at="1.54">First guard</button>
+          <button data-at="7.5">Crosscut</button>
+          <button data-at="12.57">Meteor</button>
+          <button data-at="19.14">Reversal</button>
+        </div>
+        <div
+          data-chapters="sculpt"
+          role="group"
+          aria-label="Jump to a model"
+          hidden
+        >
+          <button data-at="0">Veil Moth</button>
+          <button data-at="9">Bell Warden</button>
+        </div>
       </section>
       <nav aria-label="Choose a film">
-        <h2>Film selection</h2>
+        <h2>Combat</h2>
+        <a
+          data-film="ghost-run"
+          href="ghost-run.mp4"
+          aria-current="true"
+          data-summary="Race your best time across five bosses on one life bar. Slip a thrust between parries, switch sides against Stormcoil and reverse the Warden’s bells."
+        >
+          <img src="ghost-run.jpg" alt="" width="160" height="90" />
+          <span>
+            <small>Highlights</small>
+            <strong>Ghost Run</strong>
+            <time datetime="PT32S">0:32</time>
+          </span>
+        </a>
+        <a
+          data-film="chime"
+          href="chime.mp4"
+          data-summary="On wave two of First Breath, hold Space to mark the upper-right blade. Add S and A to aim down-left. Release all three keys when the line turns gold for +650."
+        >
+          <img src="chime.jpg" alt="" width="160" height="90" />
+          <span>
+            <small>Input guide</small>
+            <strong>Chime</strong>
+            <time datetime="PT24S">0:24</time>
+          </span>
+        </a>
+        <a
+          data-film="practice"
+          href="practice.mp4"
+          data-summary="Open How to play and choose Practice. Follow the four drills at Guided speed. The game slows down when it’s time to parry, launch or reverse."
+        >
+          <img src="practice.jpg" alt="" width="160" height="90" />
+          <span>
+            <small>Four drills</small>
+            <strong>Practice</strong>
+            <time datetime="PT24S">0:24</time>
+          </span>
+        </a>
         <a
           data-film="act-ii"
           href="act-ii.mp4"
-          aria-current="true"
           data-summary="Fight through Lantern Court, dodge Veil Moth’s dive and turn the Bell Warden’s own echo against him."
         >
           <img src="act-ii.jpg" alt="" width="160" height="90" />
@@ -88,13 +185,51 @@
         >
           <img src="meteor.jpg" alt="" width="160" height="90" />
           <span
-            ><small>Combo</small><strong>Meteor</strong><time datetime="PT8S">0:08</time></span
+            ><small>Combo</small><strong>Meteor</strong
+            ><time datetime="PT8S">0:08</time></span
           >
+        </a>
+        <h2>Studio <span>Silent films</span></h2>
+        <a
+          data-film="fox"
+          href="fox.mp4"
+          data-summary="Compare the Fox’s parry and leap at full speed and quarter speed. Watch the rear hip shift before the step and the nine tails settle after landing."
+        >
+          <img src="fox.jpg" alt="" width="160" height="90" />
+          <span>
+            <small>Motion · Silent</small>
+            <strong>The Fox</strong>
+            <time datetime="PT10S">0:10</time>
+          </span>
+        </a>
+        <a
+          data-film="sculpt"
+          href="sculpt.mp4"
+          data-summary="Compare the two generations of Veil Moth and the Bell Warden. Follow the changes from the masks and gauntlets out to the tips of the wings."
+        >
+          <img src="sculpt.jpg" alt="" width="160" height="90" />
+          <span>
+            <small>Blender · Silent</small>
+            <strong>Sculpts</strong>
+            <time datetime="PT18S">0:18</time>
+          </span>
+        </a>
+        <a
+          data-film="hands"
+          href="hands.mp4"
+          data-summary="Slow motion at 40% speed. Watch the thumb close around the hilt, the sleeve fold at the elbow and the heel lift into a two-handed strike."
+        >
+          <img src="hands.jpg" alt="" width="160" height="90" />
+          <span>
+            <small>Animation · Silent</small>
+            <strong>Sword grip</strong>
+            <time datetime="PT12S">0:12</time>
+          </span>
         </a>
         <a
           data-film="sovereigns"
           href="sovereigns.mp4"
-          data-summary="A silent turntable study of the two new bosses. Watch how Veil Moth’s twin sickles and the Warden’s bell armor change their silhouettes as they turn."
+          data-summary="The original Veil Moth and Bell Warden turntables. Watch how the twin sickles and bell armor change each boss’s silhouette."
         >
           <img src="sovereigns.jpg" alt="" width="160" height="90" />
           <span

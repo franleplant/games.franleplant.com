@@ -36,7 +36,7 @@ function tails() {
     transparent: true,
     depthWrite: true,
     uniforms: {
-      inertia: { value: 0 },
+      sweep: { value: Array.from({ length: 9 }, () => new T.Vector3(0, 0, 1)) },
       age: { value: 0 },
       time: { value: 0 },
       pulse: { value: 0 },
@@ -44,7 +44,8 @@ function tails() {
       droop: { value: 0 },
     },
     vertexShader: `
-      uniform float age,time,pulse,air,droop,inertia;
+      uniform float age,time,pulse,air,droop;
+      uniform vec3 sweep[9];
       attribute vec4 mantle;
       varying vec4 strand;
       varying vec3 lighting;
@@ -64,11 +65,14 @@ function tails() {
         // distinct swathes of colour, including in the charged vault.
         float z=-(1.98-.419*q)*t-.19*arc+.254*swing*sin(k*2.4+.34);
         z+=.151*sin(2.01*k+6.*t)*t-.133*hook*cos(2.4*k+time*2.03);
-        x+=t*(.147*sin(wave)+.51*inertia*t)+.248*hook*cos(wave)+.105*sin(k+8.*t)*t;
+        vec3 drag=sweep[int(k+4.)];
+        x+=t*(.147*sin(wave)+.51*drag.x*t)+.248*hook*cos(wave)+.105*sin(k+8.*t)*t;
         y+=t*(.168*cos(wave)+.121*sin(k*2.3-3.7*t))+.513*hook;
         y+=.24*t*pulse-(.32*droop+.64*air)*(1.-q*.79)*swing;
         z-=(.099*sin(wave*.74)+.46*air)*t;
-        return vec3(.027*k,1.12,-.151)+vec3(x,y,z)*reach;
+        // Bend progressively so the roots stay seated in the belt.
+        vec2 arcEnd = vec2(y*drag.z-z*drag.y, z*drag.z+y*drag.y);
+        return vec3(.027*k,1.12,-.151)+vec3(x,mix(vec2(y,z),arcEnd,swing))*reach;
       }
       void main(){
         float k=position.x, f=position.y;
@@ -145,6 +149,7 @@ export class SpiritFan {
   root = new T.Group();
   private fan?: ReturnType<typeof tails>;
   private previousYaw = 0;
+  private heights = new Float32Array(9);
   // Fold the outer tails first, then extinguish the last one before the
   // fighter's dissolve finishes. Reuse the same geometry for the next duel.
   collapse(fraction: number) {
@@ -173,9 +178,23 @@ export class SpiritFan {
       reduce || !elapsed || !m.age.value
         ? 0
         : T.MathUtils.clamp(Math.atan2(Math.sin(arc), Math.cos(arc)) / (elapsed * 8), -1, 1);
-    m.inertia.value = !m.age.value
-      ? 0
-      : T.MathUtils.lerp(m.inertia.value, velocity, 1 - Math.exp(-8 * elapsed));
+    // A long central plume trails the pelvis through takeoff and keeps
+    // rising as the body brakes. The shorter flanks catch up first.
+    const height = this.root.position.y + (f.fox?.height ?? 0);
+    for (const [i, drag] of m.sweep.value.entries()) {
+      const flank = Math.abs(i - 4) / 4;
+      const rate = 6.5 + 10 * flank + (i % 2) * 3;
+      const decay = reduce || !m.age.value ? 0 : Math.exp(-rate * elapsed);
+      this.heights[i] = height + (this.heights[i] - height) * decay;
+      const pitch = reduce ? 0 : T.MathUtils.clamp(
+        (this.heights[i] - height) * 0.36, -0.43, 0.39,
+      );
+      drag.set(
+        velocity + (drag.x - velocity) * decay,
+        Math.sin(pitch),
+        Math.cos(pitch),
+      );
+    }
     this.previousYaw = yaw;
     m.age.value = reduce ? 1 : Math.min(1, m.age.value + elapsed);
     m.time.value = reduce ? 0 : f.time;

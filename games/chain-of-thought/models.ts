@@ -408,12 +408,12 @@ function warrior(kind: Role, style: number) {
         lower: knee.name,
         ...legSkin,
         ...coat,
-        ...tailor.cuff(p, knee, true, legSkin.joint),
+        ...tailor.cuff(p, knee, true, legSkin.joint, legSkin.base),
       });
     if (god) greave(p, s);
     flush(knee);
     const foot = joint(knee, "foot" + s, 0, -0.555);
-    boot(p, s, hero, god);
+    boot(p, s, hero, god, fox);
     if (god) sabaton(p, s);
     flush(foot);
     for (let k = 0; k < (god ? 3 : 1); k++) {
@@ -425,14 +425,16 @@ function warrior(kind: Role, style: number) {
       flush(arm);
       const elbow = joint(arm, "elbow" + id, 0, -0.419);
       bracer(p, suit, s);
-      const calf = armSkin ? tailor?.cuff(p, elbow, false, armSkin.joint) : undefined;
+      const calf = armSkin
+        ? tailor?.cuff(p, elbow, false, armSkin.joint, armSkin.base)
+        : undefined;
       if (god) vambrace(p, s);
       flush(elbow);
       const hand = joint(elbow, "hand" + id, 0, -0.391);
       const sword = s < 0 || mirror || god || fox;
       const fingers = god ? gauntlet(p, s) : 0;
       if (armSkin && tailor) {
-        const digits = god ? undefined : tailor.hand(p, hand, s, sword, hero);
+        const digits = god ? undefined : tailor.hand(p, hand, s, suit);
         root.userData.bindings.push({
           s,
           leg: false,

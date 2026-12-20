@@ -7,7 +7,8 @@
  * feed actual rAF spacing to the adaptive resolution controller.
  * Chrome's portrait layout here is a viewport test on the same host GPU.
  * By default advance the game 1/60 s per requestAnimationFrame callback.
- * rAF intervals measure wall time, independent of game time. GPU timings
+ * Each row records the rAF timestamp interval and actual callback spacing.
+ * Inspect spacing in the row after ghostVisible first becomes true. GPU timings
  * require EXT_disjoint_timer_query_webgl2 and are omitted if unavailable.
  * All durations are in milliseconds. "load" includes navigation to the
  * in-memory HTML fixture. "launch" runs from boss selection through the
@@ -78,9 +79,9 @@ async function fixture(root: string) {
                     "function originalPose(",
                   ) +
                   `
-        export function pose(m,frame) {
+        export function pose(m,frame,...rest) {
           const t=performance.now();
-          originalPose(m,frame);
+          originalPose(m,frame,...rest);
           window.poseTime+=performance.now()-t;
         }`;
               }
@@ -197,6 +198,7 @@ async function profile({
   const raf = () =>
     new Promise<number>((resolve) => requestAnimationFrame(resolve));
   let previous = 0,
+    lastBegin = 0,
     gold = 0,
     red = 0,
     release = 0,
@@ -204,6 +206,9 @@ async function profile({
   const rows = [];
   for (; i < frames + warmup; i++) {
     const stamp = await raf();
+    const begin = now();
+    const spacing = begin - lastBegin;
+    lastBegin = begin;
     const interval = stamp - previous;
     previous = stamp;
     poll();
@@ -241,6 +246,8 @@ async function profile({
         frame: i + 1,
         programs: draw.info.programs?.length,
         ghosts: view.ghosts.length,
+        ghostVisible: !!view.ghosts[0]?.rig.root.visible,
+        spacing,
         interval,
         cpu,
         sim,
@@ -351,6 +358,7 @@ try {
           backingMiB: heap.backingStorageSize / 1048576,
           cpu: stats(rows.map((r) => r.cpu)),
           interval: stats(rows.map((r) => r.interval)),
+          spacing: stats(rows.map((r) => r.spacing)),
           sim: stats(rows.map((r) => r.sim)),
           pose: stats(rows.map((r) => r.pose)),
           render: stats(rows.map((r) => r.render)),

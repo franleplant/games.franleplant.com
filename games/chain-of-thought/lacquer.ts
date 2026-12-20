@@ -239,6 +239,25 @@ export function shoulder(p: Parts, s: number, c: Suit) {
     );
     p.orb(deep, s * 0.015, 0.004, 0, 0.159, 0.139, 0.163);
   }
+  if (dressed) {
+    // Tuck gathered leather between the inner rim and the moving
+    // deltoid. A bias-cut welt rolls under the arm at either end.
+    const pad = (u: number, v: number, d = 0): P3 => {
+      const a = (u - 0.5) * 4.25;
+      const span = c.hero && s < 0 ? 0.251 : c.fox ? 0.162 : 0.114;
+      const padding = 0.5 + 0.5 * cos(11 * a + 1.13 * v);
+      const r = 0.115 + (0.049 + 0.01 * padding) * sin(PI * v) ** 0.72 + d;
+      return [
+        s * (0.014 + cos(a) * r),
+        -0.024 - span * v - (c.fox ? 0.095 : 0.052) * sin(a) ** 2 + 0.012 * sin(3 * a) * v,
+        1.12 * r * sin(a),
+      ];
+    };
+    surface(p, c.fox ? 0x5c2535 : 0x402732, 40, 9, (u, v) => pad(u, v));
+    surface(p, c.fox ? 0x933f48 : 0x71463d, 40, 3, (u, v) =>
+      pad(u, 0.743 + 0.095 * v, 0.004 + 0.003 * sin(PI * v)),
+    );
+  }
   if (c.hero) return shoulderWing(p, s, c);
   const layers = 3;
   for (let i = 0; i < layers; i++) {
@@ -385,13 +404,20 @@ export function bracer(p: Parts, c: Suit, s: number) {
     // silk backing returns inside the cuff at both ends.
     const sleeve = (u: number, v: number, d = 0): P3 => {
       const a = tau * (u - 0.5);
-      const r = 0.118 - 0.042 * v + 0.002 * sin(PI * v) + d;
-      return [s * r * cos(a), -0.01 - 0.315 * v - 0.012 * sin(a), (r + 0.002) * sin(a)];
+      const r = 0.107 - 0.032 * v + 0.012 * sin(1.34 * PI * v) + d;
+      const top = (0.019 * sin(a) + 0.023 * cos(2 * a + 0.22)) * (1 - v);
+      return [
+        s * (r * cos(a) + 0.005 * sin(PI * v)),
+        -0.088 - 0.238 * v - top,
+        (r + 0.01) * sin(a) - 0.006,
+      ];
     };
-    surface(p, deep, 18, 5, (u, v) => sleeve(u, v));
+    surface(p, deep, 24, 8, (u, v) => sleeve(u, v));
     for (const t of [0, 1]) {
-      surface(p, copper, 18, 1, (u, v) => sleeve(u, t, -0.026 * v));
-      surface(p, gold, 18, 2, (u, v) =>
+      surface(p, 0x492232, 24, 4, (u, v) =>
+        sleeve(u, t + (t ? 1 : -1) * 0.035 * sin(v * PI), -0.039 * v + 0.005 * sin(PI * v)),
+      );
+      surface(p, t ? gold : copper, 24, 2, (u, v) =>
         sleeve(u, 0.953 * t + 0.047 * v, 0.002 + 0.003 * sin(PI * v)),
       );
     }
@@ -403,7 +429,7 @@ export function bracer(p: Parts, c: Suit, s: number) {
           0.004 + 0.006 * v + d,
         );
       surface(p, j === 2 ? 0x492339 : c.shell, 14, 4, (u, v) => edge(u, v), true);
-      surface(p, gold, 14, 1, (u, v) => edge(u, 0.92 + 0.08 * v, 0.002));
+      surface(p, j === 2 ? gold : copper, 14, 1, (u, v) => edge(u, 0.92 + 0.08 * v, 0.002));
       surface(p, copper, 14, 1, (u, v) => edge(u, 1, -0.012 * v));
       for (const t of [0, 1]) {
         surface(p, copper, 1, 4, (u, v) => edge(t, v, -0.013 * u));
@@ -618,7 +644,8 @@ export function shin(p: Parts, c: Suit, s: number) {
     );
 }
 
-export function boot(p: Parts, s: number, hero: boolean, armored: boolean) {
+export function boot(p: Parts, s: number, hero: boolean, armored: boolean, fox = false) {
+  if (fox) return foxBoot(p, s);
   if (hero) return tabi(p, s);
   form(
     p,
@@ -748,6 +775,112 @@ export function katana(p: Parts, l: Parts, c: Suit, length: number) {
   }
 }
 
+// A recurved leather fox slipper, with a narrow waist, full ball and
+// raised point. The flat outsole rolls on the foot solver's exact pivots.
+function foxBoot(p: Parts, s: number) {
+  const sole = (u: number, v: number): P3 => {
+    const a = tau * u,
+      t = cos(a);
+    const width =
+      0.084 + 0.012 * t + 0.013 * t * t - 0.013 * Math.exp(-((t + 0.21) ** 2) / 0.086);
+    return [
+      s * (sin(a) * (width + 0.004 * sin(v * PI)) - 0.018 * t),
+      -0.118 + 0.032 * v + 0.018 * (1 - t * t) * Math.exp(-((t + 0.29) ** 2) / 0.1),
+      0.064 + 0.186 * t,
+    ];
+  };
+  surface(p, ink, 36, 4, sole);
+  surface(p, copper, 36, 1, (u, v) => sole(u, 0.56 + v * 0.147));
+  surface(p, ink, 36, 2, (u, v) => {
+    const [x, y, z] = sole(u, 0);
+    return [x * v, y, 0.064 + (z - 0.064) * v];
+  });
+  // Cross-sections run from the shaped heel past the metatarsals
+  // toward the swept tip. The collar narrows to nest in the shin.
+  form(
+    p,
+    0x331e2e,
+    [
+      [-0.1, 0.082, 0.156, 0.046],
+      [-0.085, 0.094, 0.182, 0.058],
+      [-0.067, 0.096, 0.184, 0.061],
+      [-0.031, 0.089, 0.154, 0.029],
+      [0.001, 0.081, 0.123, 0.004],
+      [0.038, 0.068, 0.099, -0.008],
+      [0.071, 0.065, 0.088, -0.004],
+      [0.111, 0.074, 0.081, -0.001],
+      [0.121, 0.062, 0.065],
+    ],
+    24,
+  );
+  const vamp = (u: number, v: number, d = 0): P3 => {
+    const a = (u - 0.5) * PI;
+    const r = 0.091 + 0.014 * sin(v * PI) - 0.086 * v ** 3 + d;
+    return [
+      s * (r * sin(a) - 0.023 * v),
+      -0.086 + (0.127 - 0.094 * v + 0.018 * v ** 7 + d) * cos(a) + 0.043 * v ** 6,
+      0.083 + 0.19 * v - 0.046 * (1 - v) * sin(a) ** 2,
+    ];
+  };
+  surface(p, 0x70233e, 24, 12, (u, v) => vamp(u, v));
+  for (const t of [0, 1])
+    surface(p, 0x45172e, 3, 12, (u, v) => {
+      const [x, y, z] = vamp(t, v);
+      return [x * (1 - u), y - 0.007 * sin(u * PI), z];
+    });
+  surface(p, 0x45172e, 24, 1, (u, v) => {
+    const [x, y, z] = vamp(u, 1);
+    return [x * (1 - v) - 0.023 * v, y - v * 0.008, z];
+  });
+  for (const j of sides) {
+    const flame = (u: number, v: number, depth = 0) => {
+      const center = 0.5 + j * (0.077 + 0.326 * v ** 1.2);
+      return vamp(
+        center + 0.176 * (u - 0.5) * sin(PI * v),
+        0.988 - 0.899 * v,
+        0.003 + 0.008 * sin(PI * u) * sin(PI * v) + depth,
+      );
+    };
+    surface(p, 0xc49677, 6, 11, (u, v) => flame(u, v));
+    surface(p, gold, 1, 11, (u, v) => flame(0.438 + u * 0.125, v, 0.002));
+  }
+  const backing = (u: number, v: number, d = 0): P3 => {
+    const a = (u - 0.5) * 3.82;
+    const r = 0.09 - 0.025 * v + 0.009 * sin(v * PI) + d;
+    return [
+      s * r * sin(a),
+      -0.075 + 0.156 * v + 0.04 * v * cos(a),
+      -0.024 - (r + 0.018) * cos(a),
+    ];
+  };
+  surface(p, 0x58253c, 20, 8, (u, v) => backing(u, v));
+  surface(p, copper, 20, 2, (u, v) => backing(u, 0.864 + 0.102 * v, 0.004));
+  // Slope the top seam into the ankle so the heel counter remains
+  // padded when the heel lifts and exposes its inside.
+  surface(p, 0x351a2a, 20, 4, (u, v) => {
+    const [x, y, z] = backing(u, 1, -0.032 * v);
+    return [x, y + 0.006 * sin(PI * v) - 0.015 * v, z + 0.025 * v];
+  });
+  for (const side of sides) {
+    line(
+      p,
+      0x8d3149,
+      [
+        [0.071, 0.051, -0.072, 0.009],
+        [0.088, 0.023, -0.008, 0.012],
+        [0.075, 0.012, 0.066, 0.012],
+        [0.009, 0.039, 0.111, 0.013],
+        [-0.054, -0.003, 0.129, 0.01],
+        [-0.086, -0.057, 0.15, 0.005],
+      ],
+      s * side,
+      7,
+      3,
+    );
+  }
+  stud(p, gold, 0, 0.041, 0.112, 0.016, 0.012, 0.018);
+}
+
 // Split-toed war tabi. The asymmetric sole rises gently at the toe.
 function tabi(p: Parts, s: number) {
   const sole = (u: number, v: number): P3 => {
@@ -756,8 +889,8 @@ function tabi(p: Parts, s: number) {
     const r = 0.095 + 0.011 * sin(v * PI) + 0.006 * z;
     return [
       s * (r * sin(a) - 0.013 * z),
-      -0.118 + 0.045 * v + 0.027 * Math.max(0, z) ** 6,
-      0.075 + 0.191 * z,
+      -0.118 + 0.045 * v + 0.012 * Math.max(0, z) ** 14,
+      0.072 + 0.194 * z,
     ];
   };
   surface(p, ink, 24, 4, sole);
@@ -846,10 +979,15 @@ function greave(p: Parts, s: number, c: Suit) {
       (0.035 + r) * cos(a) - 0.009 - 0.015 * v,
     ];
   };
-  surface(p, 0x2f3748, 24, 10, (u, v) => plate(u, v));
-  surface(p, c.shell, 14, 8, (u, v) => plate(0.28 + 0.44 * u, v, 0.006), true);
+  surface(p, c.fox ? 0x482338 : 0x2f3748, 24, 10, (u, v) => plate(u, v));
+  surface(p, c.shell, 14, 8, (u, v) => plate(0.28 + 0.44 * u, v, 0.006), !c.fox);
+  // Fold the steel lip into a russet leather well at either end.
+  for (const t of [0, 1])
+    surface(p, 0x402232, 24, 4, (u, v) =>
+      plate(u, t + (t ? 1 : -1) * 0.026 * sin(PI * v), 0.004 - 0.044 * v),
+    );
   for (const j of sides) {
-    surface(p, gold, 1, 10, (u, v) => plate(0.5 + j * (0.213 + 0.026 * u), v, 0.008));
+    surface(p, copper, 1, 10, (u, v) => plate(0.5 + j * (0.213 + 0.02 * u), v, 0.008));
     surface(p, copper, 1, 10, (u, v) => plate(0.5 + j * (0.474 + 0.026 * u), v, 0.002));
   }
   for (let i = 0; i < 2; i++) {
@@ -859,22 +997,61 @@ function greave(p: Parts, s: number, c: Suit) {
       return wrap(a, v0 + 0.067 * v - 0.06 * sin(a) * (i ? -1 : 1), 0.008 + 0.004 * sin(v * PI));
     };
     surface(p, 0x512426, 22, 3, strap);
-    surface(p, gold, 22, 1, (u, v) => strap(u, 0.78 + 0.14 * v));
+    surface(p, copper, 22, 1, (u, v) => strap(u, 0.78 + 0.14 * v));
     stud(p, gold, ...strap(0.73, 0.47), 0.014, 0.022, 0.021);
   }
-  const cup = (u: number, v: number, d = 0): P3 => {
-    const a = (u - 0.5) * 3.77,
-      taper = 0.111 + 0.017 * sin(PI * v) - 0.074 * v ** 5 + d;
+  // Recess the ankle into a flared collar. Two laced half-lames cover
+  // the Achilles with an opening for full plantar flexion at toe-off.
+  const heel = (u: number, v: number, d = 0): P3 => {
+    const a = (u - 0.5) * tau;
+    const r = 0.075 + 0.01 * sin(v * PI) + 0.008 * v * v + d;
     return [
-      s * taper * sin(a),
-      0.087 - 0.183 * v - 0.066 * cos(a) * v - 0.023 * sin(a) ** 2,
-      0.051 + taper * cos(a) - 0.051 * (1 - v) ** 3 + 0.018 * v,
+      s * r * sin(a),
+      -0.388 - 0.109 * v - 0.017 * sin(2 * a) * v,
+      (r + 0.018) * cos(a) - 0.01,
     ];
   };
-  surface(p, c.shell, 18, 8, (u, v) => cup(u, v));
+  surface(p, deep, 24, 6, (u, v) => heel(u, v));
+  for (const j of [0, 1]) {
+    const lame = (u: number, v: number, d = 0) =>
+      heel(
+        u,
+        0.14 + 0.325 * j + 0.322 * v + 0.064 * cos(tau * u),
+        0.005 + 0.005 * sin(v * PI) + d,
+      );
+    surface(p, j === 1 ? 0x2f1c26 : c.fox ? 0x652237 : slate, 24, 4, (u, v) => lame(u, v));
+    surface(p, j === 1 ? copper : ink, 24, 1, (u, v) => lame(u, 0.744 + 0.126 * v, 0.002));
+  }
+  // Starting at the flexible backing, the entire knee assembly slides
+  // toward the thigh as the joint bends.
+  const first = p.pieces.length;
+  const cup = (u: number, v: number, d = 0): P3 => {
+    const a = (u - 0.5) * 4.38,
+      taper = 0.117 + 0.013 * sin(PI * v) - 0.044 * v ** 4 + d;
+    return [
+      s * taper * sin(a),
+      0.103 -
+        0.193 * v -
+        0.064 * cos(a) * v -
+        0.046 * sin(a) ** 2 * (1 - v) +
+        (c.fox ? 0.018 : 0.006) * cos(3 * a) * (1 - v) ** 2,
+      0.032 + taper * cos(a) - 0.019 * (1 - v) ** 3 + 0.027 * v,
+    ];
+  };
+  surface(p, 0x35212a, 26, 7, (u, v) => cup(u, 1.04 * v - 0.062, -0.008));
+  surface(p, c.fox ? 0x8a2844 : c.shell, 26, 11, (u, v) => cup(u, v));
   // A lower lip and an inward roll keep the cup closed as the knee folds.
-  surface(p, copper, 18, 2, (u, v) => cup(u, 0, -0.058 * v));
-  for (const edge of [0, 1]) surface(p, ink, 1, 8, (u, v) => cup(edge, v, -0.037 * u));
+  for (const t of [0, 1])
+    surface(p, t ? deep : copper, 26, 4, (u, v) =>
+      cup(u, t + (t ? 1 : -1) * 0.021 * sin(PI * v), -0.048 * v),
+    );
+  for (const edge of [0, 1]) {
+    surface(p, ink, 2, 8, (u, v) => cup(edge, v, -0.037 * u));
+    const [x, y, z] = cup(edge ? 0.847 : 0.153, 0.391);
+    stud(p, 0x4b2933, x, y, z, 0.015, 0.039, 0.037);
+    stud(p, copper, x + s * (edge ? 1 : -1) * 0.011, y, z, 0.014, 0.025, 0.025);
+    stud(p, gold, x + s * (edge ? 1 : -1) * 0.021, y, z, 0.008, 0.011, 0.011);
+  }
   for (const i of [0, 1]) {
     const wing = (u: number, v: number, d = 0) =>
       cup(
@@ -885,40 +1062,17 @@ function greave(p: Parts, s: number, c: Suit) {
     surface(p, c.fox ? gold : slate, 4, 8, (u, v) => wing(u, v));
     surface(p, gold, 1, 8, (u, v) => wing(0.414 + 0.172 * u, v, 0.003));
   }
-  for (let j = 0; j < 3; j++) {
-    surface(p, j === 2 ? gold : j === 1 ? ink : slate, 18, 2, (u, v) =>
+  for (let j = 0; j < 2; j++) {
+    surface(p, j === 1 ? ink : c.fox ? 0x532338 : slate, 26, 2, (u, v) =>
       cup(u, 0.489 + 0.128 * j + 0.118 * v + 0.135 * cos(u * tau), 0.008 + 0.006 * sin(PI * v)),
     );
   }
-  for (const v0 of [0, 0.919]) surface(p, gold, 18, 1, (u, v) => cup(u, v0 + v * 0.081, 0.004));
-  line(
-    p,
-    gold,
-    [
-      [0, 0.08, 0.121, 0.003],
-      [0, 0.008, 0.182, 0.009],
-      [0, -0.099, 0.181, 0.008],
-      [0, -0.175, 0.154, 0.007],
-      [0.007, -0.29, 0.117, 0.006],
-      [0, -0.39, 0.101, 0],
-    ],
-    s,
-    5,
+  for (const v0 of [0, 0.946])
+    surface(p, v0 ? copper : gold, 26, 1, (u, v) => cup(u, v0 + v * 0.054, 0.004));
+  surface(p, copper, 4, 14, (u, v) =>
+    cup(0.5 + 0.032 * (u - 0.5) * sin(PI * v), v, 0.004 + 0.014 * sin(PI * v) * sin(PI * u)),
   );
-  for (let i = 0; i < 4; i++)
-    p.drum(
-      i === 1 ? gold : deep,
-      0,
-      -0.402 - i * 0.027,
-      0,
-      0.088,
-      0.081,
-      0.028,
-      12,
-      0.07,
-      0,
-      0.14 * s,
-    );
+  for (let i = first; i < p.pieces.length; i++) p.pieces[i].userData.poleyn = true;
 }
 
 function firesteel(p: Parts, l: Parts, c: Suit, length: number) {
@@ -1076,10 +1230,23 @@ function shoulderWing(p: Parts, s: number, c: Suit) {
 function kote(p: Parts, s: number, c: Suit) {
   const cuff = (u: number, v: number, d = 0): P3 => {
     const a = (u - 0.5) * tau,
-      r = 0.11 - 0.032 * v + 0.006 * sin(PI * v) + d;
-    return [s * r * cos(a), -0.009 - 0.316 * v + 0.013 * sin(a), (0.009 + r) * sin(a)];
+      r = 0.109 - 0.033 * v + 0.012 * sin(1.1 * PI * v) + d;
+    const bias = (0.025 * sin(a) - 0.014 * cos(2 * a)) * (1 - v);
+    return [
+      s * (r * cos(a) + 0.006 * sin(PI * v)),
+      -0.093 - 0.231 * v - bias,
+      (0.01 + r) * sin(a) - 0.008,
+    ];
   };
-  surface(p, slate, 18, 6, (u, v) => cuff(u, v));
+  surface(p, slate, 28, 7, (u, v) => cuff(u, v));
+  for (const t of [0, 1]) {
+    surface(p, deep, 28, 4, (u, v) =>
+      cuff(u, t + (t ? 1 : -1) * 0.046 * sin(PI * v), 0.005 - 0.039 * v + 0.005 * sin(PI * v)),
+    );
+    surface(p, 0x763739, 28, 2, (u, v) =>
+      cuff(u, t ? 1 - 0.045 * v : 0.045 * v, 0.005 + 0.003 * sin(PI * v)),
+    );
+  }
   for (let j = 0; j < 3; j++) {
     const edge = (u: number, v: number, d = 0): P3 =>
       cuff(
@@ -1088,7 +1255,7 @@ function kote(p: Parts, s: number, c: Suit) {
         0.004 + 0.004 * sin(PI * v) + d,
       );
     surface(p, j === 2 ? deep : c.shell, 14, 4, (u, v) => edge(u, v), true);
-    surface(p, gold, 14, 1, (u, v) => edge(u, 0.9 + 0.1 * v, 0.002));
+    surface(p, j === 2 ? gold : copper, 14, 1, (u, v) => edge(u, 0.91 + 0.09 * v, 0.002));
   }
   surface(p, gold, 1, 8, (u, v) => cuff(0.617 + 0.019 * u, 0.021 + 0.922 * v, 0.011));
   for (let j = 0; j < 3; j++) {

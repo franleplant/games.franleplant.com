@@ -98,7 +98,12 @@ fn advance(b: &mut Body, index: usize, all: &[Body], h: Point, bounds: Point, dt
         _ => 3.25,
     };
     let mut v = Point::default();
-    if eye
+    if rival && b.flank > 0. && b.delay > 0. && dt > 0. {
+        // First Breath. Make room for a sword between the two fighters
+        // before planting the feet. A close dodge can force a backstep.
+        let pace = ((distance - 1.68) / dt).clamp(-speed, speed);
+        v = v.offset(b.face, pace);
+    } else if eye
         || distance
             > (if b.flank > 0. && b.delay > 0. {
                 3.65

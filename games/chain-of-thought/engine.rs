@@ -163,18 +163,20 @@ pub extern "C" fn travel(kind: i32, dt: f64) -> i32 {
             (t, p)
         }
         _ => {
-            // walking, end is a direction
+            // The stick carries speed as well as bearing. Cap diagonals
+            // from the keyboard and scale footfalls with distance travelled.
             let d = end.d(Point::default());
+            let limit = d.max(1.);
             let p = if d > 0.0 {
                 yaw = end.x.atan2(end.z);
                 Point {
-                    x: start.x + end.x * dt * 7. / d,
-                    z: start.z + end.z * dt * 7. / d,
+                    x: start.x + end.x * dt * 7. / limit,
+                    z: start.z + end.z * dt * 7. / limit,
                 }
             } else {
                 start
             };
-            (prev + dt * 18., p)
+            (prev + dt * 18. * d.min(1.), p)
         }
     };
     a[0] = point.x;
@@ -199,6 +201,7 @@ pub extern "C" fn strike(
     phase: bool,
     refund: bool,
     crosscut: bool,
+    predicted: bool,
 ) -> i32 {
     let a = unsafe { &mut *(&raw mut PACKET) };
     let mut dmg = a[2];
@@ -215,6 +218,11 @@ pub extern "C" fn strike(
             } else {
                 dmg * 2.
             };
+            // A crossed guard absorbs two points of the repeated finisher.
+            // Apply it before the phase and kill tests, never after a death.
+            if predicted {
+                dmg = (dmg - 2.).max(1.);
+            }
             a[5] = (a[5] + 1.).min(8.);
             a[6] += 250.;
             events |= 1;

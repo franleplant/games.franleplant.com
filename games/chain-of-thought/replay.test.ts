@@ -34,8 +34,12 @@ function replay(stage: number, mode: string) {
       if (f.run.charge >= f.cost && (!f.storm || f.storm.charge > 0)) f.burst();
       else {
         f.begin();
-        const n = f.storm ? (f.storm.exposed ? 1 : 2) : f.rival || f.boss?.stun ? 1 : 4;
-        for (let i = 0; i < n; i++) f.auto(move);
+        const w = f.storm;
+        const n = w ? (w.exposed ? 1 : w.groundable ? 3 : 2) : f.rival || f.boss?.stun ? 1 : 4;
+        // Take the live entry side in the Stormcoil duel. Repeating a
+        // neutral hold is covered separately by the blind cadence tests.
+        const aim = w?.directed ? { x: w.side === "right" ? 1 : -1, z: 0 } : move;
+        for (let i = 0; i < n; i++) f.auto(aim);
         f.release();
       }
     }
@@ -65,20 +69,22 @@ function replay(stage: number, mode: string) {
     );
     f.events.length = 0;
   }
+  if (mode === "duel" && stage === 1) assert.equal(f.result, "clear");
   return trace.digest("hex");
 }
 
 const cases: [number, string, string][] = [
-  // Duel exchanges now include guard reads, overloads and overextended
-  // thrusts. Campaign 0 starts with a solo rival and an extended first
-  // parry cue. Other fixed scripts retain their pre-migration snapshots.
-  [0, "duel", "17c94321b156cb4e72236ea89e4f110cbfea1e1bcb076d304c32643dcb586616"],
-  [1, "duel", "a1a9079360bc2e275ec88ed1ea24fa5a2d6958372bd702f723201811e03df3ab"],
-  [4, "duel", "d2a0f0bdacb0dede454251cef132abcfd3699e8434f83092f9c52b560993a8b6"],
-  [0, "campaign", "6743e6c502e57abfbbdedb1a64840458399e32129f53cbf9182df81c9de25082"],
-  [2, "campaign", "c010ee248efbb05ed87c1215a8022948e2e26adb3648cc804499b6cfb6110920"],
-  [5, "endless", "84d583c0b963e77eb31bbf1292f7b85fe45924cc393201bbb666af4e5beeca69"],
-  [0, "memory", "d60d7c0becbcd56da3d0512c82c4d35576e44beb4c9db077e2adab9c416f93b9"],
+  // Scores include counters on contact and clear bonuses. Renewable
+  // summons never advance the scored chain. The first and third trials
+  // exercise the shared guard and its reaction to isolated cuts.
+  [0, "duel", "24a27d5775800a2f67001e6993365930b9435bbdd0f65874dd0ae0da0052f3b4"],
+  [1, "duel", "9c27f30af2cde34e20890146b4a460e2c347cd1ceb70738e240ee65ddd01047f"],
+  [4, "duel", "2fda64d98b42f9a63464e4eeeca5b6f983850a17ae02d0ca68212046975522d8"],
+  [0, "campaign", "9aa57db18597feff2fe7181307263fd8189637cba507bdeae7052174f6fd1025"],
+  [2, "campaign", "e770344b1cb720ae2062e82b48bcb0d940b12ddf70e56d9e3fcc1b1ec24445a2"],
+  // The endless trace includes partial stick deflections and full diagonals.
+  [5, "endless", "38ab05902c8019e51162d82dc67508e490b8d6d0493d179b6a0ff120d42d9b83"],
+  [0, "memory", "04ce60a79c888f7f500b759438410a196a3a8176e17f9aca88b8b21ea12d64b8"],
 ];
 for (const [stage, mode, digest] of cases)
   test(`120 Hz replay of ${mode} stage ${stage} matches its reference trace`, () => {

@@ -53,7 +53,7 @@ function smooth(x: number) {
 
 // Match road velocity on both sides of contact. Peel the heel up around
 // the ball of the sandal before the shin folds into the recovery swing.
-export function sprintFoot(cycle: number, stride: number) {
+export function sprintFoot(cycle: number, stride: number, yaw = 0) {
   const t = cycle - Math.floor(cycle);
   const support = 0.35;
   const front = 0.16 * stride;
@@ -75,7 +75,10 @@ export function sprintFoot(cycle: number, stride: number) {
         );
   const pitch = roll + 0.29 * lift;
   return {
-    x: x + 0.091 * (1 - Math.cos(roll)) + 0.04 * sin(roll),
+    // Road travel is world-aligned. The heel rotates in the sandal's
+    // own plane, so only the travel needs the inverse actor yaw.
+    x: x * Math.cos(yaw) + 0.091 * (1 - Math.cos(roll)) + 0.04 * sin(roll),
+    z: x * sin(yaw),
     y: 0.091 * sin(pitch) + 0.04 * (Math.cos(pitch) - 1) + 0.057 * lift,
     pitch: -pitch,
   };
@@ -205,7 +208,14 @@ export function dashPhase(t: number) {
       0.46 * sin(PI * clamp((t - returnEnd + 0.034) / 0.069)) ** 2,
     hop: smooth(hop),
     recoil: sin(PI * hop) ** 2,
-    settle: sin(PI * clamp((t - returnEnd + 0.016) / 0.051)) ** 2,
+    // Load the knees as the sandals meet the road. The shoulders
+    // continue down for another half frame before rising into guard.
+    settle:
+      smooth((t - returnEnd + 0.018) / 0.021) *
+      (1 - smooth((t - returnEnd - 0.008) / 0.027)),
+    fold:
+      smooth((t - returnEnd + 0.009) / 0.021) *
+      (1 - smooth((t - returnEnd - 0.013) / 0.022)),
   };
 }
 
@@ -375,7 +385,10 @@ export function recoveryPhase(age: number, phase: number) {
   return {
     gather,
     spring: sin(PI * gather),
-    land: smooth((age - 0.206) / 0.06) * (1 - smooth((age - 0.289) / 0.055)),
+    // Reach down to touchdown at .255, then take the weight through
+    // the knee first. The chest folds later and unwinds last.
+    land: smooth((age - 0.237) / 0.047) * (1 - smooth((age - 0.294) / 0.056)),
+    fold: smooth((age - 0.248) / 0.05) * (1 - smooth((age - 0.306) / 0.044)),
     wide: smooth((age - 0.193) / 0.062) * (1 - smooth((age - 0.29) / 0.054)),
     // Keep a bend after the returning foot touches down, even with haste.
     settle: smooth((age - 0.27) / 0.044) * (1 - smooth((age - 0.319) / 0.031)),

@@ -2882,50 +2882,74 @@ export function canvasArt(c: Gfx, reduced: boolean) {
   });
 
   const ashFlake = new Path2D("M-1 -.3 L.3 -.6 L1 .2 L-.45 .5Z");
+  const ashWisp = new Path2D(
+    "M0 0 C-.8 -.17 .64 -.41 .12 -.64 Q-.31 -.85 .38 -1 " +
+      "Q.03 -.84 .46 -.64 C1 -.36 -.24 -.23 0 0",
+  );
   function risingAsh(m: Mark, age: number, x: number, y: number, size: number) {
     const kind = -m.target;
     const boss = kind === 6;
-    // Match defeatStance's normalized fall clock. Each seed leaves the
-    // front once, then drifts independently through the end of the mark.
-    const start = boss
-      ? m.keeper === 2
-        ? 0.66
-        : 0.59
-      : kind === 4
-        ? 0.52
-        : 0.46;
+    const lord = boss && m.keeper === 2;
+    // Match defeatStance's normalized fall clock. Birth time and position
+    // are independent so every wave sheds ash from the entire pose.
+    const start = lord ? 0.66 : boss ? 0.59 : kind === 4 ? 0.52 : 0.46;
     if (age <= start) return;
     const end = boss ? 0.92 : 0.78;
-    const count = boss ? 17 : 9;
-    const spread = kind === 2 ? 0.55 : boss ? 0.29 : 0.23;
+    const count = boss ? 100 : kind === 4 ? 75 : 40;
+    const spread = kind === 2 ? 0.55 : boss || kind === 4 ? 0.21 : 0.17;
+    const crown = lord ? 0.87 : boss ? 0.76 : kind === 2 ? 0.32 : 0.59;
     c.save();
     c.translate(x, y);
     c.scale(size, size);
     for (let i = 0; i < count; i++) {
       const seed = m.id * 3.71 + i * 2.4;
-      const phase =
-        (kind === 1 ? 0.29 : 0.22) + (0.51 * (i + 0.2 * sin(seed))) / count;
+      const phase = 0.03 + (0.92 * (i + 0.35 * sin(seed))) / count;
       const birth = mix(start, end, phase);
-      const life = (age - birth) / min(1 - birth, 0.23 + 0.05 * cos(seed));
+      const life = (age - birth) / min(1 - birth, 0.25 + 0.055 * cos(seed));
       if (life <= 0 || life >= 1) continue;
-      const burn = phase * phase * (3 - 2 * phase);
-      const dx = spread * sin(seed);
-      const height = ashHeight(kind, m.keeper, burn) + 0.18 * dx * dx;
-      const drift = 0.055 * (sin(seed + 4 * life) - sin(seed)) + life * 0.07;
-      const lift = life * (0.29 + 0.09 * cos(seed * 3));
-      const r = (0.011 + 0.003 * sin(seed * 7)) * (1 - 0.46 * life);
+      const band = (i * 0.414214 + m.id * 0.13) % 1;
+      let dx = spread * sin(seed);
+      let height = mix(0.035, crown, band);
+      // The cleaver and odachi plant to the left. The train streams
+      // right and the Lord's swept mane rises above his bowed head.
+      if (lord || kind === 4) {
+        if (i % 4 === 0) {
+          const reach = (lord ? 0.77 : 0.36) * band;
+          dx = (i % 8 ? 1 : -1) * (0.17 + reach);
+          height = (lord ? 0.48 : 0.35) - (dx < 0 ? 0.65 : 0.31) * reach;
+        } else if (lord && band > 0.65) dx = 0.09 + dx * 0.7;
+      }
+      const curl = sin(seed + 5 * life) - sin(seed);
+      const drift = 0.048 * curl + life * (0.14 + 0.09 * sin(seed));
+      const lift = life * (0.34 + 0.16 * cos(seed * 3));
+      const r = (0.009 + 0.003 * sin(seed * 7)) * (1 - 0.46 * life);
       c.save();
       c.translate(dx + drift, -height - lift);
-      c.globalAlpha *= 0.82 * clamp(life * 7) * (1 - life ** 2);
-      if (i % 2) {
-        c.rotate(seed + life * 3.7);
-        c.scale(1.55 * r, r);
-        c.fillStyle = "#211b2b";
+      c.globalAlpha *= clamp(life * 8) * (1 - life ** 2);
+      if (i % 5 === 0) {
+        c.rotate(0.24 + 0.18 * curl);
+        c.scale((i % 2 ? -1 : 1) * (0.048 + 0.12 * life), 0.09 + 0.64 * lift);
+        c.fillStyle = "#1a152843";
+        c.fill(ashWisp);
+        c.rotate(0.11 * curl);
+        c.scale(0.55, 0.81);
+        c.fill(ashWisp);
+      } else if (i % 5 < 3) {
+        c.rotate(seed + life * 5.7);
+        c.scale(1.55 * r, r * (0.4 + 0.8 * Math.abs(cos(seed + life * 7))));
+        c.fillStyle = i % 3 ? "#211b2b" : "#b1a29a";
         c.fill(ashFlake);
       } else {
-        const hot = i % 4 === 0;
-        glow(0, 0, r * 3.1, hot ? orange : "#e91c26");
-        ellipse(0, 0, r * 0.64, r, hot ? "#ffdf79" : "#ff4431", drift * 4);
+        const hot = i % 2 === 0;
+        glow(0, 0, r * 3.5, hot ? orange : "#e91c26");
+        ellipse(
+          0,
+          0,
+          r * 0.65,
+          r * 1.55,
+          hot ? "#ffdf79" : "#ff4431",
+          drift * 4,
+        );
       }
       c.restore();
     }

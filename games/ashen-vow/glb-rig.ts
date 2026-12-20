@@ -958,26 +958,37 @@ const fragmentShader = `
       ink = mix(ink,vec3(1.,.86,.69),flash*hit*(1.-.72*head));
     #endif
     if (dissolve > 0.) {
-      // After extrusion, paint and all three hulls see the same projected
-      // height at a pixel, even across overlapping limbs and loose cloth.
-      vec2 p = (-vViewPosition.xy-ashFrame.xy)*ashFrame.z;
-      float curl = .017*sin(11.*p.x-4.*dissolve)
-                 + .007*sin(27.*p.x+5.*dissolve);
-      // Lift the ends of the wave under outstretched tails and blades
-      // before their narrower attachments burn through.
-      float outer = max(abs(p.x)-.46,0.);
-      float sweep = .18*p.x*p.x + 2.8*outer*outer*smoothstep(0.,.34,dissolve);
-      float edge = p.y-ashFrame.w-sweep-curl;
-      if (edge < 0. || dissolve >= 1.) discard;
+      // Compress even emissive paint and white hair into the same range
+      // of charcoal values while retaining the underlying cel shading.
+      float burn = smoothstep(0.,.42,dissolve);
+      float light = max(0.,dot(ink,vec3(.213,.715,.072)));
+      ink = mix(ink,vec3(light),burn);
+      vec3 coal = vec3(.006,.005,.009)+vec3(.029,.032,.041)*light/(.23+light);
+      #ifdef HULL
+        const float gone = .83;
+      #else
+        const float gone = 1.;
+        // Warp the seams in bind space so they bend with the skin. The
+        // hottest points sit in occluded folds and on grazing facets.
+        vec3 rock = vRest*32.;
+        vec3 fault = sin(rock + 1.8*sin(rock.yzx*1.73+rock.zxy*.64));
+        float vein = stripe(dot(fault,vec3(.78,.68,.57)),.094);
+        float fold = max(recess,1.-ao);
+        float heat = vein*(.35+.65*fold)+.48*fresnel+.12*fold;
+        float glow = smoothstep(0.,.24,dissolve)*(1.-smoothstep(.48,.95,dissolve));
+        coal += glow*heat*mix(vec3(.83,.051,.006),vec3(1.45,.57,.065),
+                              smoothstep(.29,.86,heat));
+      #endif
+      ink = mix(ink,coal,burn);
 
-      // Keep a fine gold thread even on distant foes. Cool through red
-      // lacquer into soot, leaving the folds readable ahead of the line.
-      float width = max(.011,1.15*pixel*ashFrame.z);
-      vec3 gold = vec3(1.65,.63,.085);
-      vec3 coal = mix(gold,vec3(.64,.012,.022),smoothstep(.45,1.65,edge/width));
-      vec3 soot = ink*.27+vec3(.014,.009,.017);
-      ink = mix(soot,ink,smoothstep(.024,.145,edge));
-      ink = mix(coal,ink,smoothstep(1.6*width,1.6*width+.025,edge));
+      // Hash the pixel once per pass, independent of depth and material.
+      // A hull can only survive where paint would too.
+      if (dissolve > .42) {
+        vec3 seed = fract(floor(gl_FragCoord.xyx)*vec3(.1031,.1030,.0973));
+        seed += dot(seed,seed.yzx+33.33);
+        float grain = fract((seed.x+seed.y)*seed.z);
+        if (grain < smoothstep(.42,gone,dissolve)) discard;
+      }
     } else if (split > 0. && split < 1.) {
       // The strike glints briefly, without cutting through the model.
       vec2 p = vRest.xy - vec2(0.,.48);

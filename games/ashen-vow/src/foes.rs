@@ -64,6 +64,14 @@ fn beat(n: f64) -> f64 {
     n - n.floor()
 }
 
+// One continuous clock for suspension, wing joints and the fallback cels.
+// The small frequency variation keeps neighbours from repeating a formation.
+pub(crate) fn bat_phase(time: f64, id: f64) -> f64 {
+    let offset = 2. * PI * beat(id * 0.38196601125);
+    let phase = offset + time * (16.4 + 0.61 * offset.cos());
+    phase + 0.105 * phase.sin() + 0.13 * (2.4 * time + offset).sin()
+}
+
 #[derive(Default, Copy, Clone)]
 struct Enemy {
     id: usize,
@@ -325,8 +333,11 @@ pub fn enemy_pose(m: &JsValue) -> Object {
 // step is the last one on a seal break. Leave the optional fourteenth and
 // the subsequent walk in road coordinates.
 pub(crate) fn retreat_progress(x: f64, mark: f64) -> f64 {
-    let u = clamp((x - mark) / (13. * 17.));
-    let ramp = 0.18;
+    ramped_travel((x - mark) / (13. * 17.), 0.18)
+}
+
+fn ramped_travel(u: f64, ramp: f64) -> f64 {
+    let u = clamp(u);
     let end = u.min(1. - u);
     let travel = if end < ramp {
         end * end / (2. * ramp)
@@ -340,10 +351,13 @@ pub(crate) fn retreat_progress(x: f64, mark: f64) -> f64 {
     }
 }
 
+// Stage units are hero heights. Leave a little margin below 0.14 per 40 ms.
+pub(crate) const ONI_RETREAT_SPEED: f64 = 3.45;
+
 pub(crate) fn oni_wave_step(elapsed: f64, chained: bool) -> f64 {
-    // Keep the slam planted through compression. Walk back as the club
-    // clears the stone, with no separate hop at the end of the chain.
-    clamp((elapsed - if chained { 4.35 } else { 0. }) / 15.)
+    // Keep the slam planted through compression. A long constant-speed
+    // middle leaves time for both boots before the wave lands.
+    ramped_travel((elapsed - if chained { 4.35 } else { 0. }) / 20., 0.16)
 }
 
 fn pose(e: Enemy, m: Motion) -> Pose {
@@ -384,7 +398,11 @@ fn pose(e: Enemy, m: Motion) -> Pose {
         0.
     };
     let speed = [2.35, 2.62, 4.9, 1.31, 1., 1.52][sprite];
-    let phase = beat(time * speed * if e.soaked { 0.68 } else { 1. } + e.id as f64 * 0.38197);
+    let phase = if sprite == 2 {
+        beat(bat_phase(time, e.id as f64) / (2. * PI))
+    } else {
+        beat(time * speed * if e.soaked { 0.68 } else { 1. } + e.id as f64 * 0.38197)
+    };
     let cycle = (phase * 4.).floor() as usize;
     let walking =
         !tell && e.retreat == 0. && e.stun == 0. && !e.open && prev.is_none_or(|(x, _)| x > e.x);
@@ -437,12 +455,25 @@ fn pose(e: Enemy, m: Motion) -> Pose {
     } else {
         0.
     };
-    let impact = if committed {
+    let impact = if boss && skeletal && boss_id == 0 && committed && !tell {
+        // Do not release the entire guard-to-road gap on the first few
+        // ticks of the cubic recoil. Wait for the loaded leg to push off.
+        let guard = if rush { 1.28 } else { 1.07 };
+        let duration = ((rest - guard) / (ONI_RETREAT_SPEED * 0.84)).clamp(0.24, 0.84);
+        1. - ramped_travel((incoming - 0.12) / duration, 0.16)
+    } else if committed {
         1. - ease((incoming - 0.055) / 0.26)
     } else {
         0.
     };
-    let contact = attack.max(impact);
+    // The bat closes over the full ten-tick trajectory. Round both ends
+    // of the swoop and let the braking stroke carry it back up.
+    let contact = if sprite == 2 && committed {
+        let descent = if tell { smooth(1. - left / 10.) } else { 0. };
+        descent.max(1. - smooth(incoming / 0.32))
+    } else {
+        attack.max(impact)
+    };
     // Register the leading edge, muzzle, wing or haft at the guard.
     let target = match sprite {
         _ if boss && skeletal => {
@@ -470,7 +501,13 @@ fn pose(e: Enemy, m: Motion) -> Pose {
     };
     let mut x =
         mix(rest, target, contact) + recoil * if boss { 0.078 } else { 0.15 } * (1. - contact);
-    let mut y = -leap - step * if sprite == 3 { 0.037 } else { 0.072 };
+    // Pounce leap is a ground launch. Applying it to a flying bat made
+    // it jump upwards just as the shoulders tucked for the descent.
+    let mut y = if sprite == 2 {
+        0.
+    } else {
+        -leap - step * if sprite == 3 { 0.037 } else { 0.072 }
+    };
     let mut angle = 0.;
     let mut frame = 0;
     let mut scale = if boss && sprite != 5 {
@@ -489,7 +526,7 @@ fn pose(e: Enemy, m: Motion) -> Pose {
         let chained = e.windup <= 32. && e.x <= 270.;
         let step = oni_wave_step(e.windup - left, chained);
         let start = if chained { 1.07 } else { rest };
-        x = mix(start, rest.max(2.86), smooth(step));
+        x = mix(start, rest.max(2.86), step);
     } else if boss && wave {
         if backstep < 1. {
             let start = match (skeletal, sprite) {
@@ -527,6 +564,8 @@ fn pose(e: Enemy, m: Motion) -> Pose {
         y -= altitude
             + if reduced {
                 0.
+            } else if sprite == 2 {
+                (time * 2.4 + e.id as f64).sin() * 0.034
             } else {
                 (time * 4. + e.id as f64).sin() * 0.084
             };
@@ -963,6 +1002,58 @@ mod tests {
         }
     }
     #[test]
+    fn bat_phase_has_independent_offsets_and_continuous_speed() {
+        for id in 0..16 {
+            let phase = |time| bat_phase(time, id as f64);
+            for other in 0..id {
+                let diff = phase(0.) - bat_phase(0., other as f64);
+                assert!(diff.cos() < 0.99, "{id} {other}");
+            }
+            for ms in 0..1000 {
+                let t = ms as f64 / 1000.;
+                let speed = (phase(t + 0.001) - phase(t)) * 1000.;
+                assert!((13. ..20.).contains(&speed));
+            }
+        }
+    }
+
+    #[test]
+    fn bat_swoop_ignores_ground_leap_and_brakes_at_contact() {
+        let sample = |ms: i32| {
+            let time = ms as f64 * 0.001;
+            let remaining = (-time * crate::FPS as f64).max(0.);
+            pose(
+                Enemy {
+                    kind: 3,
+                    id: 14,
+                    attack: POUNCE,
+                    x: 164. + 7.9 * remaining,
+                    leap: 33.,
+                    tell: remaining.ceil(),
+                    windup: 19.,
+                    ..Default::default()
+                },
+                Motion {
+                    time,
+                    fraction: remaining.ceil() - remaining,
+                    ratio: 0.00966,
+                    skeletal: true,
+                    incoming: if ms < 0 { 1. } else { time },
+                    ..Default::default()
+                },
+            )
+        };
+        for ms in -320..=280 {
+            let a = sample(ms);
+            let b = sample(ms + 40);
+            assert!((b.x - a.x).abs() < 0.35, "bat horizontal jump at {ms}");
+            assert!((b.y - a.y).abs() < 0.16, "bat vertical jump at {ms}");
+        }
+        assert!(sample(-160).y < sample(0).y && sample(160).y < sample(0).y);
+        assert!((sample(1).y - sample(-1).y).abs() < 0.001);
+    }
+
+    #[test]
     fn bat_dives_to_wing_contact() {
         let p = contact(3, POUNCE, false);
         assert_eq!((p.sprite, p.frame, p.size, p.angle), (2, 0, 0.62, -0.43));
@@ -995,13 +1086,13 @@ mod tests {
                 )
             };
             assert_eq!(sample(140).x, 1.07);
-            for ms in 0..650 {
+            for ms in 0..820 {
                 let a = sample(ms);
                 let b = sample(ms + 40);
                 assert_eq!((a.y, b.y), (0., 0.));
-                assert!((0. ..=0.22).contains(&(b.x - a.x)), "{ratio} {ms}");
+                assert!((0. ..=0.14).contains(&(b.x - a.x)), "{ratio} {ms}");
             }
-            assert!((sample(690).x - (263. * ratio).max(2.86)).abs() < 1e-9);
+            assert!((sample(820).x - (263. * ratio).max(2.86)).abs() < 1e-9);
         }
     }
 

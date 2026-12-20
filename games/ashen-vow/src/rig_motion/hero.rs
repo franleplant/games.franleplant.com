@@ -17,12 +17,12 @@ fn sprint(p: &mut Stance, phase: f64, stride: f64) {
     let load = pulse(step, 0.0, 0.22, 0.24, 0.78);
     let drive = f64::sin(TAU * (step - 0.14));
     let support = f64::cos(TAU * (phase - 0.1));
-    p.shift = 0.048 + 0.016 * drive;
+    p.shift = 0.069 + 0.019 * drive;
     p.sway = 0.017 * support;
     p.crouch = 0.039 + 0.035 * load + 0.011 * (TAU * (step - 0.23)).cos();
-    p.lean = (21. + 1.6 * drive).to_radians();
+    p.lean = (22.6 + 1.3 * drive).to_radians();
     let ribs = (TAU * (phase + 0.014)).cos();
-    p.pelvis = 10_f64.to_radians() * (TAU * (phase + 0.055)).cos();
+    p.pelvis = 12_f64.to_radians() * (TAU * (phase + 0.055)).cos();
     // Twist is local to the pelvis. Cancel it before applying the opposite yaw.
     p.twist = -p.pelvis - 10_f64.to_radians() * ribs;
     p.bank = 0.049 * support;
@@ -405,15 +405,10 @@ fn strike(p: &mut Stance, f: HeroFrame, release: f64) {
     {
         let amount = weight;
         if amount > 0.0 {
-            p.blade = mix(
-                p.blade,
-                if active(p.link) {
-                    p.blade
-                } else {
-                    blade_pitch(rotations)
-                },
-                amount,
-            );
+            if !active(p.link) {
+                let turn = blade_pitch(rotations) - p.blade;
+                p.blade += amount * turn.sin().atan2(turn.cos());
+            }
             p.shift = mix(p.shift, positions[0], amount);
             p.crouch = mix(p.crouch, 0.53 - positions[1], amount);
             p.look = mix(p.look, high * 0.18, amount);

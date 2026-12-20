@@ -383,7 +383,7 @@ pub(crate) fn sprint_foot(cycle: f64, stride: f64, yaw: f64) -> SprintFoot {
     let catch_toe = 1.0 - smooth(t / 0.105) + smooth((t - 0.88) / 0.12);
     let peel = smooth((t - 0.29) / (support - 0.29));
     let fold = smooth((t - support) / 0.157) * (1.0 - smooth((t - 0.667) / 0.24));
-    let roll = 0.12 * catch_toe + 0.52 * peel * (1.0 - smooth((t - support) / 0.31));
+    let roll = 0.12 * catch_toe + 0.64 * peel * (1.0 - smooth((t - support) / 0.31));
     let pitch = roll + 0.35 * fold;
     // The heel leads the knee. Keep it behind the belt at maximum flexion,
     // then open the shin and sweep back into the next contact.

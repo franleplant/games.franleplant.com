@@ -429,11 +429,9 @@ nav {
 }
 #journey {
   padding-top: var(--top);
-  transition: opacity 0.15s;
   gap: 7px;
 }
 #journey::before,
-#herald::before,
 #dock::before {
   content: "";
   position: absolute;
@@ -441,8 +439,7 @@ nav {
   inset: 0 -24% -16px;
   mask-image: linear-gradient(90deg, transparent, black 24% 76%, transparent);
 }
-#journey::before,
-#herald::before {
+#journey::before {
   background: radial-gradient(
     ellipse 65% 100% at 50% 0,
     #060910f7 30%,
@@ -451,7 +448,16 @@ nav {
   );
   clip-path: polygon(0 0, 100% 0, 88% 100%, 12% 100%);
 }
-#journey.quiet {
+/* The rail stays mounted across the challenge, seals and victory. */
+#journey:is(.boss, .quiet)::before {
+  min-height: calc(var(--top) + clamp(112px, 18dvh, 162px));
+}
+#journey > *,
+#herald > * {
+  transition: opacity 160ms ease-in-out;
+}
+#journey.quiet > *,
+#journey:not(.quiet) + #herald > * {
   opacity: 0;
 }
 .route {
@@ -674,13 +680,19 @@ nav {
 .reaction:has(span:empty) {
   display: none;
 }
-#herald {
+#hud #herald {
   grid-template-columns: auto auto;
   justify-content: center;
   align-items: center;
   gap: 1em;
   padding-top: var(--top);
-  animation: rise 0.28s ease-out;
+  /* Override the scene's injected whole-banner entrance animation. */
+  animation: none !important;
+}
+@starting-style {
+  #herald > * {
+    opacity: 0;
+  }
 }
 #herald .visor {
   width: clamp(54px, 10dvh, 100px);
@@ -2416,8 +2428,7 @@ h2,
   #herald {
     top: calc(var(--top) + 48px);
   }
-  #journey::before,
-  #herald::before {
+  #journey::before {
     top: -90px;
   }
   #enemyFace {

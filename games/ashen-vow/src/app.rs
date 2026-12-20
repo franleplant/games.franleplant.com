@@ -877,7 +877,12 @@ impl App {
             return;
         }
         f.banner = next;
-        d.hide("herald", next.is_none());
+        // Leave the outgoing title mounted for the crossfade. The rail
+        // owns the background throughout the encounter.
+        if next.is_some() {
+            d.hide("herald", false);
+        }
+        attr(d.el("herald"), "aria-hidden", next.is_none());
         d.class("journey", "quiet", next.is_some());
         let Some(e) = next else { return };
         let id = e.keeper as usize;
@@ -2027,11 +2032,7 @@ impl App {
                 self.view.paint(&self.s.raw, 0., 0.)
             }
         }
-        let dt = if self.last == 0. {
-            0.
-        } else {
-            ((ms - self.last) / 1000.).min(0.13)
-        };
+        let dt = frame_delta(self.last, ms);
         self.last = ms;
         if self.page == Playing {
             self.fraction += dt * FPS as f64;
@@ -2044,6 +2045,15 @@ impl App {
             self.view.title(ms / 1000.)
         }
     }
+}
+
+// A stalled RAF has no intervening paints. Discard excess wall time here,
+// before both the fixed-step simulation and the fractional render clock.
+pub(crate) fn frame_delta(last: f64, ms: f64) -> f64 {
+    if last == 0. {
+        return 0.;
+    }
+    ((ms - last) / 1000.).clamp(0., 0.040)
 }
 
 // One controller and animation callback per document. Event targets retain
@@ -2438,6 +2448,24 @@ pub fn start_app(sim: Battle, view: Renderer, count_play: Function, bridge: AppB
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stalled_launch_discards_time_without_a_catch_up_frame() {
+        let mut last = 4680.;
+        let mut fraction = 0.91;
+        let mut tick = 0;
+        for ms in [4680., 4680., 4680., 4680., 4880., 4920., 4936.] {
+            let before = tick as f64 + fraction;
+            fraction += frame_delta(last, ms) * FPS as f64;
+            while fraction >= 1. {
+                fraction -= 1.;
+                tick += 1;
+            }
+            let advance = (tick as f64 + fraction - before) / FPS as f64;
+            assert!((advance - ((ms - last) / 1000.).min(0.04)).abs() < 1e-10);
+            last = ms;
+        }
+        assert!((tick as f64 + fraction - 0.91 - 0.096 * FPS as f64).abs() < 1e-10);
+    }
     #[test]
     fn checkpoint_follows_road_and_leaves_trials_alone() {
         for page in [Playing, Pause, Quit, Upgrade, Guide] {

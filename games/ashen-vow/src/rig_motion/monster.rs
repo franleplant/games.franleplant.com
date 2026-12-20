@@ -49,35 +49,33 @@ fn slam_recovery(t: f64, oni: bool) -> f64 {
     clip_arc(t, 0.15, 0.45, 0.79, 1.0, 0.93, 0.0)
 }
 
-// Back boot reaches first. Leave a short double support interval before
-// dragging the lead boot into guard. Excess travel becomes a skid rather
-// than stretching the legs past their reach or lifting both soles.
+// Move each ankle from its own mark to the new guard. Compensate for
+// the travelling belt on both axes so the boots stay in their lanes.
 fn corrective_step(p: &mut Stance, phase: f64, stride: f64) {
-    let rear = clamp(phase / 0.46);
-    let front = clamp((phase - 0.52) / 0.48);
-    let stride = stride.clamp(0., 0.26);
-    let right = stride * (smooth(phase) - smooth(rear));
-    // The leading boot skids inward under the retreating hips before
-    // picking up. A wider split here would straighten the loaded knee.
-    let left = -0.43 * stride * (smooth(rear) - smooth(front));
+    let rear = clamp(phase / 0.42);
+    let front = clamp((phase - 0.54) / 0.46);
+    let stride = stride.clamp(0., 0.21);
+    let transfer = smooth((phase - 0.12) / 0.68);
+    let right = stride * (transfer - smooth(rear));
+    let left = 0.5 * stride * (transfer - smooth(front));
     p.right += right * f64::cos(p.yaw);
-    p.right_z += 0.3 * right * f64::sin(p.yaw);
+    p.right_z += right * f64::sin(p.yaw);
     p.left += left * f64::cos(p.yaw);
-    p.left_z += 0.3 * left * f64::sin(p.yaw);
+    p.left_z += left * f64::sin(p.yaw);
     let catch = arc(rear).powi(2);
-    let drag = arc(front).powi(2);
-    p.heel += 0.074 * catch;
-    p.toe += 0.055 * drag;
-    p.right_pitch -= 0.31 * catch;
-    p.left_pitch -= 0.21 * drag;
-    p.shift += 0.036 * catch - 0.049 * drag;
+    let pickup = arc(front).powi(2);
+    p.heel += 0.099 * catch;
+    p.toe += 0.072 * pickup;
+    p.right_pitch -= 0.42 * catch;
+    p.left_pitch -= 0.33 * pickup;
+    p.shift += 0.031 * catch - 0.045 * pickup;
     p.crouch += 0.035 * arc(phase).powi(4);
-    p.bank += 0.085 * (catch - drag);
+    p.bank += 0.085 * (catch - pickup);
 }
 
 fn step_back(p: &mut Stance, distance: f64, size: f64, phase: f64) -> f64 {
     corrective_step(p, phase, distance / size);
-    distance * (1.0 - smooth(phase))
+    distance * (1.0 - smooth((phase - 0.12) / 0.68))
 }
 
 // The Lord's sprite sways over the road during the tell. Release that
@@ -1912,6 +1910,58 @@ fn armour_hit(p: &mut Stance, m: MonsterFrame, force: f64) {
     }
 }
 
+// Bat channels are paired by joint. Arm/elbow/blade are the local flap
+// angles, sweep/spread/off are their respective fore-aft sweeps, and
+// bend rolls the distal membrane around the extended fingers.
+fn bat_flight(p: &mut Stance, m: MonsterFrame) {
+    let id = m.e.id;
+    let phase = crate::foes::bat_phase(m.time, id);
+    let (stroke, speed) = phase.sin_cos();
+    let fold = smooth((-speed + 0.13) / 1.13);
+    let power = smooth((speed + 0.1) / 1.1);
+    let turn = (2.4 * m.time + id).sin();
+    let amplitude = if m.reduced { 0.28 } else { 1. };
+    // At mid-downstroke the shoulder leads. The wrist is still high,
+    // then overtakes the elbow as the membrane loads near the bottom.
+    p.arm = 0.17 + amplitude * 0.73 * stroke;
+    p.elbow = 0.41 + amplitude * (0.19 * (phase - 0.54).sin() - 0.46 * fold);
+    p.blade = amplitude * (0.31 * (phase - 1.08).sin() + 0.19 * stroke * power);
+    p.sweep = amplitude * (0.31 * power - 0.49 * fold);
+    p.spread = amplitude * (0.67 * fold - 0.21 * power);
+    p.off = amplitude * (-0.37 * fold + 0.1 * (phase - 0.73).sin());
+    p.bend = amplitude * (0.24 * power - 0.19 * fold);
+    p.lift = amplitude * (0.099 * stroke + 0.022 * speed);
+    p.lean = 0.39 + amplitude * (0.107 * speed - 0.049 * stroke);
+    p.look = 0.31 * p.lean - 0.07;
+    p.bank = amplitude * 0.16 * turn;
+    p.roll = amplitude * 0.052 * speed + 0.24 * p.bank;
+    p.yaw = -1.045 + 0.63 * p.bank;
+    p.twist = 0.;
+
+    let t = if active(m.e.tell) {
+        (m.fraction - m.e.tell) / FPS
+    } else {
+        m.incoming
+    };
+    if !(-0.39..0.27).contains(&t) {
+        return;
+    }
+    p.meta.dive = t;
+    let load = pulse(t, -0.39, -0.29, -0.25, -0.13);
+    let tuck = pulse(t, -0.26, -0.093, 0., 0.118);
+    let brake = pulse(t, 0., 0.104, 0.15, 0.27);
+    let bank = pulse(t, -0.36, -0.23, -0.18, -0.02) - 0.7 * brake;
+    let w = dive_weight(t);
+    p.lean = mix(p.lean, 0.37 - 0.22 * load + 0.66 * tuck - 0.32 * brake, w);
+    p.look = mix(p.look, 0.17 * tuck - 0.14 * load, w);
+    p.shift = mix(p.shift, 0.098 * tuck - 0.04 * brake, w);
+    p.open = mix(p.open, tuck, w);
+    p.bank = mix(p.bank, 0.32 * bank, w);
+    p.yaw = mix(p.yaw, -1.045 + 0.24 * bank, w);
+    p.roll = mix(p.roll, -0.14 * tuck + 0.12 * bank, w);
+    p.lift = mix(p.lift, 0.085 * load + 0.078 * brake, w);
+}
+
 pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
     let e = m.e;
     let time = m.time;
@@ -2336,65 +2386,15 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
             }
         }
     }
-    if e.kind == 3.0 || e.kind == 9.0 {
-        let beat = if e.kind == 3.0 {
-            bat_beat(time, if m.reduced { 0.0 } else { e.id })
-        } else {
-            TAU * offset + time * 18.0
-        };
-        let heading = (if e.kind == 3.0 { -1.045 } else { -0.91 }) + 0.1 * f64::sin(phase * 2.0);
-        p.yaw = heading;
-        if !m.reduced && (e.kind == 3.0 || !active(e.tell)) {
-            if e.kind == 3.0 {
-                // Positive flap drives the wings down. The breast rises through
-                // mid-stroke and coasts past the wrists before the slower return.
-                let turn = f64::sin(3.7 * time + TAU * offset);
-                let bank = turn * (0.27 + 0.13 * turn);
-                p.lift = 0.174 * f64::sin(beat - 0.54) - 0.036 * turn;
-                p.roll = 0.13 * f64::cos(beat) + 0.19 * bank;
-                p.bank = bank;
-                p.yaw += 0.37 * bank;
-                p.lean += 0.26 * f64::cos(beat - 0.34);
-                p.look += 0.12 * f64::cos(beat - 0.34);
-            } else {
-                p.roll = 0.079 * f64::cos(beat);
-                p.lift = 0.033 * f64::sin(beat - 0.6);
-            }
-        }
-        p.twist = 0.0;
-        if e.kind == 3.0 {
-            let t = if active(e.tell) {
-                (fraction - e.tell) / FPS
-            } else {
-                m.incoming
-            };
-            if t > -0.39 && t < 0.27 {
-                p.meta.dive = t;
-                let dive = pulse(t, -0.26, -0.07, 0.0, 0.144);
-                // The wing stroke drives the dive. Keep the muzzle on target.
-                let flare = pulse(t, -0.39, -0.307, -0.261, -0.132);
-                let recover = pulse(t, 0.0, 0.115, 0.15, 0.27);
-                let bank = pulse(t, -0.376, -0.222, -0.164, -0.034)
-                    - 0.81 * pulse(t, -0.08, 0.068, 0.091, 0.26);
-                // Transfer suspension and roll on the same envelope as the wings.
-                {
-                    let amount = dive_weight(t);
-                    if amount > 0.0 {
-                        p.lean = mix(
-                            p.lean,
-                            0.26 - 0.45 * flare + 0.81 * dive - 0.43 * recover,
-                            amount,
-                        );
-                        p.look = mix(p.look, 0.24 * dive - 0.21 * flare, amount);
-                        p.open = mix(p.open, dive, amount);
-                        p.bank = mix(p.bank, -0.26 * dive + 0.54 * bank, amount);
-                        p.yaw = mix(p.yaw, heading + 0.33 * bank, amount);
-                        p.roll = mix(p.roll, -0.28 * dive + 0.23 * bank, amount);
-                        p.lift = mix(p.lift, 0.071 * bank + 0.126 * flare, amount);
-                        p.pelvis = mix(p.pelvis, 0.0, amount);
-                    }
-                };
-            }
+    if e.kind == 3. {
+        bat_flight(&mut p, m);
+    } else if e.kind == 9. {
+        p.yaw = -0.91 + 0.1 * (phase * 2.).sin();
+        p.twist = 0.;
+        if !m.reduced && !active(e.tell) {
+            let beat = TAU * offset + time * 18.;
+            p.roll = 0.079 * beat.cos();
+            p.lift = 0.033 * (beat - 0.6).sin();
         }
     }
     if active(e.retreat) && !executing && !armoured {

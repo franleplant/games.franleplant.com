@@ -378,11 +378,22 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     for (const a of f.casts) {
       const age = t - a.start;
       if (a.kind === fx.tide) {
+        // Match the cast tick, including seal blocks with zero damage.
+        // Follow the moving keeper instead of the original impact point.
+        const hit = f.marks.find(
+          (m) =>
+            m.tick === a.start &&
+            m.kind === fx.tide &&
+            Math.abs(m.target) === 6,
+        );
+        const keeper =
+          hit && (f.actors.find(({ e }) => e.id === hit.id)?.p ?? hit.pose);
         const front = breaker(
           age,
           waveFront(age, f.edge),
           a.lift,
           waveFront(1, f.edge) - waveFront(0, f.edge),
+          keeper,
         );
         if (front && front.power > (tide?.power ?? 0.025))
           tide = { ...front, rgb: 0x22f6ff, radius: 1.25 };

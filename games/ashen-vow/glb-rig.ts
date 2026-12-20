@@ -174,12 +174,13 @@ const vertexShader = `
     #ifdef FORM
       attribute vec3 form;
     #endif
-    attribute vec4 smoothNormal;
+    #ifdef HULL
+      attribute vec4 smoothNormal;
+    #endif
   #endif
   #ifdef HULL
     varying float vKey, vMane, vHead;
   #else
-    varying vec3 vCelNormal;
     uniform vec3 bladeAxis, hairAxis, drapeAxis;
     varying vec3 vRegion;
     varying vec2 vSeam;
@@ -300,13 +301,11 @@ const vertexShader = `
         if (region.z < 1.5) vForm.xyz = pose * form / max(size,.0001);
       #endif
       #ifdef USE_SKINNING
-        vCelNormal = normalMatrix * mat3(skinMatrix) * smoothNormal.xyz;
         vRegion = region.xyz;
         vSeam = vec2(position.y,seam);
         vec3 axis = region.x > .5 ? hairAxis : region.z < -.5 ? drapeAxis : bladeAxis;
         vBlade.xyz = mat3(modelViewMatrix) * mat3(skinMatrix) * axis;
       #else
-        vCelNormal = transformedNormal;
         vRegion = vec3(0.);
         vSeam = vec2(0.);
         vBlade.xyz = mat3(modelViewMatrix) * bladeAxis;
@@ -337,7 +336,6 @@ const fragmentShader = `
   #ifdef HULL
     varying float vKey, vMane, vHead;
   #else
-    varying vec3 vCelNormal;
     varying vec3 vRegion;
     varying vec2 vSeam;
     varying vec4 vBlade;
@@ -397,11 +395,18 @@ const fragmentShader = `
   // mane. Use bind coordinates so the tips stay registered as locks bend.
   float maneShadow(vec2 uv, float along) {
     float x = uv.x-1.;
-    float y = uv.y+.048*along;
-    float slash = y+.34*x-.092;
-    float wedge = .17-.22*x-abs(slash);
-    float notch = .24*(x-.31)-abs(y-.38*x+.34);
-    float under = -.26+.16*x-y;
+    #ifdef ODACHI
+      // Leave a channel of light between the root and the trailing locks.
+      float y = uv.y;
+      float wedge = .127-.19*x-abs(y+.29*x-.086);
+      float notch = .135*(x-.35)-abs(y-.32*x+.26);
+      float under = -.33+.13*x-y;
+    #else
+      float y = uv.y+.048*along;
+      float wedge = .17-.22*x-abs(y+.34*x-.092);
+      float notch = .24*(x-.31)-abs(y-.38*x+.34);
+      float under = -.26+.16*x-y;
+    #endif
     return band(max(max(wedge,notch),under),0.);
   }
   float contactAO(vec2 seam, float hard, float up) {
@@ -501,47 +506,30 @@ const fragmentShader = `
         cavity = 1.-vColor.r;
       #endif
 
-      // Reconstruct the visible hemisphere per fragment from the posed
-      // brow center. The muzzle and inset paint share the same projected
-      // XY; neither their depth nor their triangle normals break the arc.
+      // Keep the skinned GLB split normals on both sides of every cel
+      // cut, including the porcelain brow and the returns of each pleat.
       vec3 n = normal;
-      #ifdef PORCELAIN
-        vec2 face = vForm.xy;
-        vec3 sphere = normalize(vec3(face,sqrt(max(.001,1.-dot(face,face)))));
-        n = mix(normal,sphere,mask);
-      #endif
       float small = vForm.w;
       float detail = 1.-small;
       vec3 view = isOrthographic ? vec3(0.,0.,1.) : normalize(vViewPosition);
       vec3 halfDir = normalize(keyDir+view);
       float nh = dot(n,halfDir);
       float nv = abs(dot(n,view));
-      // Smooth only diffuse lighting. Keep sharp normals for specular
-      // bands, the painted porcelain sphere and the two blade rails.
-      vec3 welded = vCelNormal / max(.0001,length(vCelNormal));
-      #ifdef DOUBLE_SIDED
-        welded *= faceDirection;
-      #endif
-      float blend = (.53+.19*small+.24*skin+.13*cloth)*(1.-mask)*(1.-blade)
-        *smoothstep(-.65,.12,dot(welded,n));
-      vec3 planeNormal = normalize(mix(n,welded,blend));
-      float nl = dot(planeNormal,keyDir);
+      float nl = dot(n,keyDir);
       float rim = 1.-band(nv,.25);
       vec3 cool = mix(vec3(.39,.48,.96),sky,.42);
       vec3 key = mix(vec3(1.66,1.31,1.02),sun,.32);
       vec3 amber = mix(vec3(1.,.46,.12),sun,.33);
-      float up = smoothstep(-.35,.68,planeNormal.y);
+      float up = smoothstep(-.35,.68,n.y);
       float low = 1.-smoothstep(.07,.58,-vViewPosition.y);
       float road = low * (.19+.81*smoothstep(-.26,.67,-n.y));
 
       // Four planes in linear light. Leave the midtone wide enough for
       // the front of a plate, with a narrow key across its turning edge.
-      float incidence = .89*nl + .11*planeNormal.y + .05*hair + .055;
+      float incidence = .89*nl + .11*n.y + .05*hair + .055;
       float terminator = .19+muscle*(.14+.34*cavity);
       float plateFinish = hard*(1.-blade);
-      float sharp = max(muscle,plateFinish);
-      float w = mix(.052+.032*small,.009+.009*small,sharp)
-        + min(.095,.5*fwidth(incidence));
+      float w = clamp(.5*fwidth(incidence),.005,.095);
       float fill = smoothstep(-.38-w,-.38+w,incidence);
       float mid = smoothstep(terminator-w,terminator+w,incidence);
       float lit = smoothstep(.66-w,.66+w,incidence);
@@ -576,7 +564,7 @@ const fragmentShader = `
       ink += oni*head*skin*bounceTint*(.24+.37*up);
 
       // Two broad dye values across the sleeves, pleats and train.
-      float plane = smoothstep(.08-w,.08+w,.78*nl+.22*planeNormal.y);
+      float plane = band(.78*nl+.22*n.y,.08);
       vec3 dye = mix(vec3(.32,.34,.52),vec3(1.04,.96,.94),plane);
       ink = mix(ink,base*dye+.004*cool,cloth);
       float body = max(0.,vRegion.y)*(1.-mane)*(1.-blade);
@@ -587,15 +575,27 @@ const fragmentShader = `
           *smoothstep(.002,.012,base.b-base.r);
         float pleat = band(vRegion.y,.5);
         vec3 haori = bounceTint*(.19+.64*plane) + base*(.31+.56*plane);
-        // Bias the cut into occluded valleys so the broad face of each
-        // fold stays indigo as the knees turn through the key.
-        float crease = .82*nl+.18*planeNormal.y-.38*cavity;
-        float openFold = band(crease,.29);
-        float ridge = band(crease,.68);
-        vec3 indigo = base*vec3(.14,.16,.32)+bounceTint*vec3(.24,.22,.36);
-        vec3 midFold = base*vec3(.79,.69,.73)+bounceTint*1.04+.015*key;
-        vec3 hakama = mix(indigo,midFold,openFold)
-          + ridge*(base*vec3(.44,.42,.38)+.038*key);
+        // Both legs share the same linen island. Follow its four
+        // valleys from obi to cuff, tapering alternate cuts at the knee.
+        float valley = 0.;
+        float wovenCrest = 0.;
+        #ifdef USE_MAP
+          vec2 clothUV = vMapUv;
+          float drop = clamp((clothUV.y-.87)/.12,0.,1.);
+          float u = clothUV.x;
+          float cutUV = max(max(.006+.004*drop-abs(u-.787),.009-.006*drop-abs(u-.8145)),
+            max(.014-.01*drop-abs(u-.883),.005+.006*drop-abs(u-.916)));
+          float panelUV = band(clothUV.y,.867);
+          valley = panelUV*band(cutUV*40.,0.);
+          wovenCrest = panelUV*band((.011-.01*drop-abs(u-.861))*40.,0.);
+        #endif
+        float crease = .86*nl+.14*n.y-.84*cavity;
+        float openFold = max(band(crease,.21),wovenCrest)*(1.-valley);
+        float ridge = max(band(crease,.67),wovenCrest*band(crease,-.24));
+        vec3 indigo = base*vec3(.09,.11,.29)+vec3(.008,.009,.047);
+        vec3 midFold = base*vec3(.69,.65,.84)+bounceTint*.88;
+        vec3 sunFold = midFold+base*vec3(.52,.44,.31)+vec3(.087,.067,.042)*key;
+        vec3 hakama = mix(indigo,mix(midFold,sunFold,ridge),openFold);
         ink = mix(ink,mix(haori,hakama,pleat),weave);
         // Ivory wraps and dark gloves share the hand joints. Give the
         // knuckles a slate return and keep the bindings warm.
@@ -611,7 +611,7 @@ const fragmentShader = `
       float grain = dot(halfDir,across)/max(length(across),.0001);
       float fold = stripe(grain-.08,.205)*smoothstep(-.42,.51,nl);
       ink += silk*(base*.32+vec3(.074,.017,.014))*fold;
-      float velvet = 1.-smoothstep(.03,.53,abs(dot(planeNormal,view)));
+      float velvet = 1.-smoothstep(.03,.53,nv);
       ink += cloth*velvet*smoothstep(-.08,.74,nl)
         *(.085*cool+.26*base+.046*sun);
 
@@ -625,23 +625,18 @@ const fragmentShader = `
       float filament = stripe(halo+.37*ribbon,.34*ribbon)*mane*taper;
       float wedge = maneShadow(vRegion.xy,along)*mane;
       #ifdef ODACHI
-        // Keep both steps at play size. The bind-space cuts bias the
-        // terminator across locks without painting over their relief.
-        float flow = (.55-.18*small)*nl+.18*planeNormal.y
-          + (.58+.29*small)*vRegion.y-.84*cavity-.35*wedge;
-        vec3 slateLock = vec3(.085,.12,.24);
-        vec3 lavender = vec3(.37,.38,.60);
-        vec3 locks = mix(slateLock,lavender,band(flow,-.19));
-        locks = mix(locks,vec3(.76,.78,.90),band(flow,.24));
-        vec3 ash = locks*(.79+.21*base);
+        float flow = .61*nl+.13*n.y+.49*vRegion.y-.57*cavity;
+        float lightLock = band(flow,-.12)*(1.-wedge);
+        vec3 ash = mix(vec3(.132,.143,.293),vec3(.74,.76,.91),lightLock)
+          *(.82+.18*base);
         // Project the posed fiber onto each lock. Its half-vector response
         // modulates the common arc, keeping a connected pearl filament.
-        vec3 fiber = axis-planeNormal*dot(axis,planeNormal);
+        vec3 fiber = axis-n*dot(axis,n);
         float tilt = dot(halfDir,fiber)/max(length(fiber),.001);
         float lobe = 1.-smoothstep(.12,.83,abs(tilt));
-        float crest = (.58+.41*lobe)*sheen*(1.-.38*wedge)*(1.-cavity);
-        ash = mix(ash,vec3(.94,.99,1.13),crest);
-        ash += filament*vec3(.44,.34,.22)*(.43+.57*lobe)*(1.-.46*wedge);
+        float pearl = (.79+.21*lobe)*sheen*(1.-.69*wedge)*(1.-.45*cavity);
+        ash = mix(ash,vec3(1.,.98,1.04),pearl);
+        ash += filament*vec3(.39,.31,.21)*(.56+.44*lobe)*(1.-.72*wedge);
       #else
         vec3 pearl = mix(vec3(.93,.91,.89),sky,.16);
         vec3 ash = base*(vec3(.09,.12,.28)+.14*fill+.26*mid+.18*lit);
@@ -651,7 +646,7 @@ const fragmentShader = `
         float under = mane*(1.-band(vRegion.y+.24*(vRegion.x-1.5),-.09));
         vec3 crown = base*vec3(.49,.53,.69);
         vec3 mass = mix(crown,crown*shadowDye+.014*cool,under);
-        ash = mix(mass,ash,detail);
+        ash = mix(mass,ash,.66+.34*detail);
         float crest = (.56*sheen+.43*filament)*(1.-mix(under,.64*wedge,detail));
         ash = mix(ash,mix(vec3(.20,.27,.46),pearl,pale),crest);
       #endif
@@ -659,7 +654,7 @@ const fragmentShader = `
       float ivory = smoothstep(.28,.70,base.g);
       // Keep a single cool cheek below a warm brow, even on snow. Give
       // the inset ivory a dark return where the mask crosses the mane.
-      float faceLight = smoothstep(-.33,.76,nl+.19*n.y);
+      float faceLight = band(nl+.19*n.y,.11);
       vec3 glaze = base*mix(vec3(.35,.43,.66),vec3(1.07,1.,.89),faceLight);
       glaze += ivory*(.13*cool*(1.-nv)+.14*smoothstep(.84,.994,nh));
       // Recover vermilion coverage where the markings filter into ivory.
@@ -752,9 +747,6 @@ const fragmentShader = `
         + cotton*(base+.045) + skin*vec3(.45,.19,.12));
       ink *= 1.-lord*body*.14*cotton;
       #ifdef ODACHI
-        // Keep the fire on the articulated masses, off the mane and train.
-        vec3 formNormal = vForm.xyz / max(.001,length(vForm.xyz));
-        vec3 plate = normalize(mix(n,formNormal,.56+.27*small));
         // Catch light on the turning bevel independently of the broad
         // sky panel. Gold gets a hot edge above its darker bronze return.
         float bevelLight = (1.-band(nv,.22))*smoothstep(-.18,.54,nl)*resolve;
@@ -763,12 +755,12 @@ const fragmentShader = `
         ink *= 1.-armor*.11*greave*hard;
         // The broad reflection follows the joint. A separate grazing
         // catch runs across individual plate tops and gauntlet fingers.
-        float rake = stripe(dot(planeNormal,halfDir)-.81,.044+.012*small);
+        float rake = stripe(nh-.81,.044+.012*small);
         ink += group*polish*rake*mid*(1.-skyBand)
           *(lacquer*vec3(.14,.21,.32)+gold*vec3(.29,.18,.052));
         ink += group*polish*(1.-skyBand)*(.58*lacquer*vec3(.53,.69,.96)*catchLight
           + gold*vec3(1.,.79,.28)*.45*bevelLight);
-        ink += fireSpill(plate,gold,steel)*hard*(1.-.31*body)*.73
+        ink += fireSpill(n,gold,steel)*hard*(1.-.31*body)*.73
           *(1.-armor*(.44+.23*greave));
         float visor = head*(1.-smoothstep(.012,.024,abs(-vRegion.x-.905)));
         ink *= 1.-visor*(1.-.8*gold)*(.79+.16*small);
@@ -785,7 +777,7 @@ const fragmentShader = `
       if (tide.z > 0.) {
         vec2 d = tide.xy + vViewPosition.xy;
         float reach = max(0.,1.-dot(d,d)*.64);
-        float facing = dot(planeNormal,normalize(vec3(d,.18)));
+        float facing = dot(n,normalize(vec3(d,.18)));
         float wash = smoothstep(.06,.77,facing)*reach*reach*tide.z;
         float response = .18*cloth+.14*hair+.12*skin+.08*mask*ivory
           + hard*(.23+.23*reflection);
@@ -1005,12 +997,6 @@ function markRegions(mesh: SkinnedMesh, key?: string) {
       // Negative X identifies the helmet. Store bind height in its
       // magnitude so the visor and eyes follow even a deeply bowed head.
       if (regions[bone][0] === -1) data[i * 4] = -point.y;
-    } else if (form && data[i * 4] === -1) {
-      // A common sphere under the brow, in bind-space head units.
-      form.set(
-        [(point.x - 0.018) / 0.083, (point.y - 0.9) / 0.083, point.z / 0.083],
-        i * 3,
-      );
     }
     if (data[i * 4 + 2] === 1) {
       const x = station(i);
@@ -1082,8 +1068,8 @@ function markRegions(mesh: SkinnedMesh, key?: string) {
   if (form) geometry.setAttribute("form", new Float32BufferAttribute(form, 3));
 }
 
-// The hull and diffuse terminator share welded normals across UV islands.
-// Preserve authored normals for metal reflections and sharp bevels.
+// Weld only the extruded ink hull across UV islands. The surface shader
+// reads the original normal attribute, including coincident split vertices.
 function smoothNormals(geometry: BufferGeometry) {
   if (geometry.hasAttribute("smoothNormal")) return;
   const positions = geometry.getAttribute("position");
@@ -1214,8 +1200,8 @@ export async function loadGlbRig(
       );
       if (mesh instanceof SkinnedMesh) {
         mesh.frustumCulled = false;
-        smoothNormals(mesh.geometry);
         if (width > 0) {
+          smoothNormals(mesh.geometry);
           for (const pass of ["CONTOUR", "RIM", "SILHOUETTE"] as const) {
             const hull = new SkinnedMesh(
               mesh.geometry,

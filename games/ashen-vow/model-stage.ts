@@ -34,7 +34,7 @@ import {
   recoilDuration,
   monsterStance,
   wolfGait,
-  wolfStride,
+  wolfStrideFor,
   defeatStance,
   type MonsterFrame,
   type HeroFrame,
@@ -414,6 +414,8 @@ export function modelStage(
       for (const key in p) {
         const k = key as keyof Stance;
         if (k === "roll" || abs(p[k] - prev[k]) > PI) continue;
+        // Wing joints are sampled directly on the beat below.
+        if (k === "lift" && m.rig.root.userData.enemy === 3) continue;
         if (plant && footChannels.has(k)) continue;
         p[k] = mix(prev[k], p[k], f);
       }
@@ -664,7 +666,7 @@ export function modelStage(
       const dt = max(0, clock - gait.clock);
       const wolf = e.kind === 2;
       if (dt && moving) {
-        const stride = wolf ? wolfStride : roadStride(e.kind);
+        const stride = wolf ? wolfStrideFor(e.id) : roadStride(e.kind);
         gait.phase += (distance - gait.distance) / (p.size * stride);
       }
       gait.distance = distance;
@@ -686,6 +688,7 @@ export function modelStage(
         launch,
         0,
         cutPitch.engine,
+        e.id,
       );
       footing(
         model.rig,
@@ -1238,6 +1241,18 @@ export function modelStage(
         ...motion,
         p: { ...motion.p, size: motion.p.size * keeperScale(motion.bossId) },
       };
+    // Stagger mixed ranks along the road, fading out before melee.
+    // Feed the displayed position to the stride solver and shadow too.
+    const kind = motion.e.kind;
+    if (!motion.e.leader && (kind === 1 || kind === 2 || kind === 4)) {
+      const p = motion.p;
+      const spread = clamp((p.x - 0.88) / 0.86);
+      const offset = kind === 4 ? 0.102 : kind === 2 ? -0.094 : -0.022;
+      motion = {
+        ...motion,
+        p: { ...p, x: p.x + offset * spread * spread * (3 - 2 * spread) },
+      };
+    }
     const { e, p, time: clock, bossId, locked } = motion;
     const m = acquire(e.kind, bossId, e.id);
     const lord = e.kind === 6 && bossId === 2;
@@ -1310,9 +1325,17 @@ export function modelStage(
     const elapsed = chainedBlow
       ? (e.windup - e.tell + motion.fraction) / fps
       : motion.incoming;
-    const poseAge = blow
-      ? checkedTime(elapsed, 0, chainedBlow ? 0.15 : 0.29, impactDuration(blow))
-      : elapsed;
+    // The pinned kanabo supplies its own hold. Let the knees keep
+    // absorbing the landing during hit-stop, including a chained wave.
+    const poseAge =
+      blow && !(bossId === 0 && blow.attack === move.slam)
+        ? checkedTime(
+            elapsed,
+            0,
+            chainedBlow ? 0.15 : 0.29,
+            impactDuration(blow),
+          )
+        : elapsed;
     const delay = elapsed - poseAge;
     // On a counter the interrupted attack still supplies the base of the
     // recoil. Hold that base with the wound until the armour starts moving.
@@ -1544,6 +1567,7 @@ export function modelStage(
         0,
         clamp((fallAge - 0.074) / 0.223),
         cutPitch.engine,
+        m.id,
       );
     else
       creature(

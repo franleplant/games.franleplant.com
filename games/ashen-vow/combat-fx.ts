@@ -718,7 +718,7 @@ export function tideCrest(c: Gfx, reduced: boolean) {
     const t = clamp((age - from) / (to - from));
     return t * t * (3 - 2 * t);
   }
-  function print(path: Path2D, color: string, width = 0) {
+  function print(path: Path2D, color: string | CanvasGradient, width = 0) {
     if (width) {
       c.strokeStyle = "#102048";
       c.lineWidth = width;
@@ -727,7 +727,13 @@ export function tideCrest(c: Gfx, reduced: boolean) {
     c.fillStyle = color;
     c.fill(path);
   }
-  return (age: number, x: number, lift: number, speed = 0) => {
+  return (
+    age: number,
+    x: number,
+    lift: number,
+    speed = 0,
+    keeper?: Pick<Pose, "x" | "y" | "size">,
+  ) => {
     if (age <= 0 || age >= 0.446) return;
     // Gather along the road, then lift the current into the barrel.
     const form = phase(age, 0.048, 0.106);
@@ -751,20 +757,57 @@ export function tideCrest(c: Gfx, reduced: boolean) {
     c.lineJoin = "round";
     c.save();
     c.globalAlpha *= form * (1 - scatter);
-    print(shadow, "#142960eb", 0.017);
-    print(current, "#008fa9");
-    print(light, "#54e9e2");
-    print(front, "#21dedf", 0.016);
-    print(lip, "#f1fffb");
+    // The model is composited over two water layers. Open the block print
+    // around the shoulders so the translucent sea below shows through.
+    // Keep the ink contour solid and cool the white underprint at the lip.
+    const dx = keeper
+      ? (keeper.x + 0.12 * keeper.size - max(0.05, x)) / height
+      : 0;
+    const dy = keeper ? (keeper.y - 0.6 * keeper.size - 0.012) / height : 0;
+    const radius = keeper ? (0.53 * keeper.size) / height : 0;
+    const overlap =
+      radius > 0 &&
+      dx < radius &&
+      dx > -1.5 - radius &&
+      form > 0 &&
+      scatter < 1;
+    function glass(color: string, center: string) {
+      if (!overlap) return color;
+      const tint = c.createRadialGradient(
+        dx,
+        dy,
+        0.38 * radius,
+        dx,
+        dy,
+        radius,
+      );
+      tint.addColorStop(0, center);
+      tint.addColorStop(1, color);
+      return tint;
+    }
+    print(shadow, glass("#142960eb", "#16366840"), 0.017);
+    print(current, glass("#008fa9", "#068ca83d"));
+    print(light, glass("#54e9e2", "#54e9e23d"));
+    print(front, glass("#21dedf", "#21dedf53"), 0.016);
+    print(lip, glass("#f1fffb", "#bfffff73"));
     c.save();
     c.globalAlpha *= phase(age, 0.055, 0.108);
     c.translate(-0.46, -0.83);
     c.rotate(-0.14 * sin(PI * curl) + 0.29 * crash);
     c.scale(0.81 + 0.24 * curl, 1 + 0.095 * curl - 0.27 * crash);
     c.translate(0.46, 0.83);
-    print(cap, "#fffef3", 0.014);
-    print(hook, "#53dadd");
-    print(lace, "#169db8");
+    print(cap, glass("#fffef3", "#27779599"), 0.014);
+    print(hook, glass("#53dadd", "#53dadd80"));
+    print(lace, glass("#169db8", "#169db891"));
+    if (overlap) {
+      // Retain a narrow white rim on the fingers inside the window.
+      c.save();
+      c.clip(cap);
+      c.lineWidth = 0.023;
+      c.strokeStyle = glass("#fffef300", "#fffef3");
+      c.stroke(cap);
+      c.restore();
+    }
     // Shed paired beads throughout the rise. The small bead lags its
     // parent, and both follow the cap's rotation as the lip turns over.
     if (!reduced) {
@@ -1722,6 +1765,8 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         inkCut(age);
         break;
       case "magic":
+        // Leave the keeper's hands visible during the first guard beat.
+        if (k === fx.tide && m.target === 6) c.scale(0.62, 0.78);
         spellFlash(age, water);
         break;
       default: {

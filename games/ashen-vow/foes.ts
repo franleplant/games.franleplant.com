@@ -423,7 +423,9 @@ export function enemyPose({
     y -= depth;
     scale *= 1 - depth;
   }
-  const [height, anchor] = registration[sprite][frame];
+  const frames = registration[sprite] ?? registration[0];
+  const safeFrame = frame >= 0 && frame < frames.length ? frame : 0;
+  const [height, anchor] = frames[safeFrame] ?? frames[0];
   // A rig never changes scale when bending or drawing a weapon.
   const rigSize = boss
     ? ([1.48, 1.31, 1.43, 1.34, 1.35, 1.52, 1.28, 1.44, 1.39][bossId] ?? 1.41)

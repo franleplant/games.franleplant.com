@@ -68,23 +68,28 @@ export function readyGuard(time: number, menu: boolean) {
   const sway = (menu ? 0.32 : 1) * sin(0.5 * beat - 0.38);
   const breath = sin(beat) + 0.14 * sin(2 * beat);
   const follow = sin(beat - 0.52);
+  // Let the point finish rising after the ribs. A slower transfer
+  // through the knees keeps successive breaths from tracing one loop.
+  const settle = menu ? 0 : sin(0.31 * beat - 0.21);
+  const wrist = menu ? 0 : sin(beat - 0.87);
   return {
     right: -0.214,
     left: 0.235,
-    shift: 0.046 + 0.023 * sway,
-    crouch: (menu ? 0.103 : 0.133) - 0.011 * breath + 0.006 * sway,
+    shift: 0.046 + 0.023 * sway + 0.009 * settle,
+    crouch:
+      (menu ? 0.103 : 0.133) - 0.011 * breath + 0.006 * sway + 0.005 * settle,
     yaw: menu ? -0.53 : -0.4,
     pelvis: -0.31 - 0.053 * sway,
     twist: 0.435 + 0.077 * sway + 0.033 * follow,
-    bank: 0.083 + 0.023 * breath,
+    bank: 0.083 + 0.023 * breath - 0.018 * settle,
     lean: (menu ? 0.47 : 0.52) - 0.026 * breath + 0.032 * sway,
     look: 0.085 - 0.009 * breath + 0.01 * sway,
     headTurn: 0.031 * sway - 0.009 * follow,
     wind: 0.14 + 0.057 * follow,
     arm: (menu ? 0.95 : 0.78) + 0.026 * follow,
     elbow: 0.85 - 0.018 * breath,
-    blade: (menu ? 0.47 : 0.39) + 0.018 * follow,
-    sweep: menu ? 0.12 : 0.07,
+    blade: (menu ? 0.47 : 0.39) + 0.018 * follow + 0.023 * wrist,
+    sweep: menu ? 0.12 : 0.07 - 0.034 * settle,
     spread: 0.13,
     off: 0.18 + 0.016 * follow,
     bend: 1.25 - 0.022 * breath,
@@ -107,7 +112,8 @@ export function parryPhase(age: number) {
   const shock =
     smooth((age + 0.008) * 60) * (1 - smooth((age - 0.048) / 0.041));
   const load = smooth(age / 0.082) * (1 - smooth((age - 0.09) / 0.055));
-  const answer = sin(PI * clamp((age - 0.096) / 0.125)) ** 2;
+  const answer =
+    smooth((age - 0.108) / 0.038) * (1 - smooth((age - 0.16) / 0.061));
   // Meet the blow on the first displayed frame. Let the gauntlets
   // stay vertical for two frames before yielding to the impact.
   const phase =

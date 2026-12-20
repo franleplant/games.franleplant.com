@@ -9,6 +9,7 @@ import {
   canTarget,
   fps,
   fx,
+  outcome,
   gate,
   bossNames,
   signatureNames,
@@ -41,27 +42,25 @@ import { measure } from "../../arcade/metrics.ts";
 
 const countPlay = measure("ashen-vow");
 
+const bloomCounter =
+  "Your first block or reflection triggers a shockwave, +18 Signature charge and a 35% cooldown refund on Dash, Tide and Bolt.";
 const spells = [
   [
     "Dash",
-    "Dodge in the last 0.5s to heal 8% and halve the cooldown. After Tide, break a dark ritual.",
+    "Blink-slash through foes. Kill or dodge to refund 60% of Dash’s cooldown once per cast. Dodge in the last 0.5s to heal 8%.",
     "0 0",
   ],
   [
     "Tide",
-    "Break shield walls and soak foes. Parry a boss, then cast Bolt within 0.6s.",
+    "A Hokusai wave soaks foes and breaks shield walls. Hit 2+ foes or interrupt an attack to refund 50% of Bolt’s cooldown.",
     "100% 0",
   ],
   [
     "Bolt",
-    "Hit soaked foes and the strongest. Scatter Crossfire in the last 0.8s.",
+    "Chain lightning hits the strongest foe and all soaked foes. Soaked hits trigger Overload for splash damage and a 40% cooldown refund on Dash and Tide.",
     "0 100%",
   ],
-  [
-    "Bloom",
-    "Heal and reflect shots, lantern barrages and Skyfall.",
-    "100% 100%",
-  ],
+  ["Bloom", "Heal and reflect shots. " + bloomCounter, "100% 100%"],
   [
     signatureNames[0],
     "Slash twice as fast across the road. Each swing heals up to 1% of max HP.",
@@ -162,6 +161,27 @@ const sim = battle(bytes),
 let seed = 0;
 let s = sim.read();
 const base = s.duration;
+function spellTip(i: number, ticks: number, timing: string) {
+  return `${spells[i][0]} · ${Number((ticks / fps).toFixed(1))}s ${timing} — ${spells[i][1]}`;
+}
+
+// Keep the talent's purchase effect intact and show its base spell alongside it.
+const skillEffect = el("skillEffect");
+const baseSpell = document.createElement("p");
+baseSpell.className = "baseSpell";
+skillEffect.after(baseSpell);
+for (let i = 0; i < base.length; i++) {
+  const root = document.querySelector<HTMLButtonElement>(
+    `#tree [data-node="${i}"]`,
+  )!;
+  root.title = spellTip(i, base[i], "base cooldown");
+}
+new MutationObserver(() => {
+  const selected = document.querySelector<HTMLButtonElement>(
+    '#tree [aria-pressed="true"]',
+  );
+  baseSpell.textContent = selected?.title ?? "";
+}).observe(skillEffect, { childList: true });
 let view: Awaited<ReturnType<typeof scene>>;
 const auto = el<HTMLInputElement>("auto"),
   panel = el<HTMLDialogElement>("panel"),
@@ -355,12 +375,21 @@ const accents = [
   "#ffcc6a",
 ];
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-const buttons = spells.map(([name, description], i) => {
+const buttons = spells.map(([name], i) => {
   const b = document.createElement("button");
   b.className = "spell";
   b.setAttribute("aria-label", name);
   b.setAttribute("aria-keyshortcuts", String(i + 1));
-  b.title = description;
+  if (i >= 4) b.title = spellTip(i, signatureTicks[i - 4], "duration");
+  let lastDuration = 0,
+    tip = "";
+  function coreTip(duration: number) {
+    if (duration !== lastDuration) {
+      lastDuration = duration;
+      tip = spellTip(i, duration, "cooldown");
+    }
+    return tip;
+  }
   b.innerHTML = `<em></em>${icon(i, true)}<span class="spellLabel">${name}</span>`;
   b.style.setProperty("--accent", accents[i]);
   b.onpointerdown = (e) => {
@@ -394,6 +423,7 @@ const buttons = spells.map(([name, description], i) => {
   return {
     b,
     flash,
+    coreTip,
     sweep,
     caption: b.querySelector(".spellLabel")!,
     timer: face.querySelector("b")!,
@@ -504,6 +534,7 @@ function encounterCue(boss: Enemy | undefined, cue: Cue, broken: boolean) {
 }
 // Kill chains are presentation only. Simulation time holds them during menus.
 const streak = el("streak").querySelector("strong")!;
+const streakLabel = streak.querySelector("span")!;
 let chainKills = 0,
   lastKill = 0,
   streakUntil = 0;
@@ -519,24 +550,76 @@ function updateStreak(previous: typeof s) {
       (chainKills >= 10 ? "Unstoppable" : "Massacre") + " ×" + chainKills + "!";
   else if (s.effects.some((e) => e.kind === fx.fox) && s.foxCombo === 0)
     call = "Nine Tails!";
-  else if (
-    s.effects.some(
-      (e) =>
-        e.kind === fx.bolt &&
-        previous.enemies.some((foe) => foe.id === e.id && foe.soaked > 1),
-    )
-  )
-    call = "Overload!";
   if (call) {
-    streak.textContent = call;
-    hide("streak", false);
+    streakLabel.textContent = call;
+    streak.hidden = false;
     streakUntil = s.tick + fps * 1.6;
     if (!reducedMotion.matches)
       streak.animate(
         { transform: ["scale(1.28)", "scale(0.96)", "scale(1)"] },
         { duration: 310, easing: "ease-out" },
       );
-  } else if (s.tick >= streakUntil) hide("streak", true);
+  } else if (!streak.hidden && s.tick >= streakUntil) streak.hidden = true;
+}
+
+// Share one narrow slot. A single Bolt can both overload and break a seal.
+const reaction = el("streak").querySelector<HTMLElement>(".reaction")!;
+const reactions = {
+  blink: "Blink Reset!",
+  overload: "Overload!",
+  blossom: "Counter Blossom!",
+  seal: "Seal Shattered!",
+};
+type Reaction = keyof typeof reactions;
+const pendingReactions = new Set<Reaction>();
+let reactionAt = -Infinity,
+  sealAt = -1;
+function updateReactions(delays: number[]) {
+  if (s.outcomes & outcome.dashReset) pendingReactions.add("blink");
+  if (s.outcomes & outcome.overload) pendingReactions.add("overload");
+  if (s.outcomes & outcome.blossom) pendingReactions.add("blossom");
+  // The final seal emits a lethal keeper hit instead of a retreat.
+  const seal = s.effects.findIndex(
+    (e) => e.kind === fx.break || e.target === -6,
+  );
+  if (seal >= 0) sealAt = s.tick + Math.round(delays[seal] * fps);
+  if (s.tick === sealAt) pendingReactions.add("seal");
+
+  const age = s.tick - reactionAt;
+  if (pendingReactions.size && age >= fps * 0.55) {
+    const next = pendingReactions.values().next().value!;
+    pendingReactions.delete(next);
+    reactionAt = s.tick;
+    reaction.dataset.kind = next;
+    reaction.textContent = reactions[next];
+    if (!reducedMotion.matches)
+      reaction.animate(
+        {
+          transform: ["scale(1.14)", "scale(1)"],
+          filter: ["brightness(2)", "brightness(1)"],
+        },
+        { duration: 200, easing: "ease-out" },
+      );
+  } else if (age >= fps * 1.35 && reaction.textContent)
+    reaction.textContent = "";
+}
+
+function roman(n: number) {
+  if (n > 99) return String(n);
+  const tens = ["", "X", "XX", "XXX", "XL", "L", "LX", "LXX", "LXXX", "XC"];
+  const ones = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"];
+  return tens[Math.floor(n / 10)] + ones[n % 10];
+}
+const torment = el("journey").querySelector<HTMLElement>(".torment")!;
+let lastTier = 0;
+function updateTier() {
+  const tier = trial ? 0 : Math.floor((s.stage - 1) / 3);
+  if (tier === lastTier) return;
+  lastTier = tier;
+  torment.hidden = !tier;
+  torment.textContent = tier
+    ? `Act ${roman(tier + 1)} · Torment ${roman(tier)}`
+    : "";
 }
 let portraitId = -1;
 function hud() {
@@ -578,6 +661,7 @@ function hud() {
     el("enemyFace").style.backgroundPosition = portrait(portraitId);
   }
   write("area", atGate ? bossNames[s.bossId] : s.stage + " · " + areas[r]);
+  updateTier();
   hide("rules", !s.rule);
   if (s.rule)
     write(
@@ -618,14 +702,12 @@ function hud() {
   if (foxReady && cue.slot === s.foxSlot)
     cue = { slot: s.foxSlot, message: foxName };
   else if (cue.action === "Heal") cue.message = "Bloom to heal";
-  else if (lead?.open && cue.slot === 2)
-    cue.message = cue.action === "Combo" ? "Bolt to combo" : "Bolt to strike";
   else if (cue.message === "Any signature" && cue.slot !== undefined)
     cue.message = spells[cue.slot][0];
   encounterCue(lead, cue, broken);
   hide("cue", atGate || !!lead);
   if (foxReady) {
-    const prefix = ["Perfect dodge", "Parry", "Combo", "Reflected"][s.foxSlot];
+    const prefix = ["Perfect dodge", "Parry", "Bolt", "Counter"][s.foxSlot];
     const input = touch ? "Tap " : "Press " + (s.foxSlot + 1) + " for ";
     write("cue", prefix + " · " + input + foxName);
     until = s.tick + 1;
@@ -662,8 +744,12 @@ function hud() {
   if (deniedButton && s.tick - lastDenied > 15) clearDenial();
   // A visible encounter instruction needs only an icon highlight below.
   // Keep the dock verb for road suggestions with no encounter banner.
-  const dockAction = lead ? "" : (cue.action ?? "");
-  buttons.forEach(({ b, caption, timer, hint, sweep }, i) => {
+  const dockAction = lead
+    ? ""
+    : cue.action === "Combo"
+      ? "Overload"
+      : (cue.action ?? "");
+  buttons.forEach(({ b, caption, timer, hint, sweep, coreTip }, i) => {
     if (i >= 4) {
       const running = signature === i - 4;
       b.classList.toggle("active", running);
@@ -716,11 +802,7 @@ function hud() {
       return;
     }
     const cd = s.cooldown[i],
-      display = cd
-        ? cd < fps
-          ? Math.max(0.1, cd / fps).toFixed(1)
-          : String(Math.ceil(cd / fps))
-        : "";
+      display = cd ? (Math.ceil((cd * 10) / fps) / 10).toFixed(1) : "";
     const available = canCast(s, i);
     b.classList.toggle("cool", !!cd);
     b.classList.toggle("ready", available);
@@ -729,7 +811,8 @@ function hud() {
     b.classList.toggle("dormant", inactive);
     if (b.getAttribute("aria-disabled") !== String(!available))
       b.setAttribute("aria-disabled", String(!available));
-    const title = inactive ? "No target in range" : spells[i][1];
+    const title =
+      (inactive ? "No target in range. " : "") + coreTip(s.duration[i]);
     if (b.title !== title) b.title = title;
     const suggested = available && cue.slot === i;
     const text = suggested ? dockAction : "";
@@ -834,7 +917,8 @@ function help() {
             (paused && [s.rule, s.secondRule].includes(2) ? 2 : 1) +
           "%. Reflect shots, barrages and Skyfall for " +
           (2 + ranks[3]) +
-          "s."
+          "s. " +
+          bloomCounter
         : desc) +
       "</div></div>",
   );
@@ -843,8 +927,12 @@ function help() {
   el("actions").innerHTML =
     rows.slice(0, 4).join("") +
     chapter(
+      "Chain your skills",
+      "Parry with Tide, then cast Bolt within 0.6s for Overload before the automatic riposte. Use Tide then Dash to break a dark ritual. Cast Bolt in the last 0.8s of Crossfire to scatter the pack.",
+    ) +
+    chapter(
       "Fox Spirit",
-      "Dodge at the last instant, parry with Tide, hit a soaked foe with Bolt, reflect with Bloom or scatter a formation. " +
+      "Dodge at the last instant, parry with Tide, trigger Overload, block or reflect with Bloom or scatter a formation. " +
         (touch ? "Tap the glowing fox" : "Press the same skill key again") +
         " before the ring runs out. Your cooldown keeps ticking. Three calls in a row unleash Nine Tails for double damage. Miss a call and the chain resets.",
     ) +
@@ -858,7 +946,7 @@ function help() {
     (!trial
       ? chapter(
           "Gate rules",
-          "From gate 10, each road has a special rule. Two apply from gate 37. Pause to check their effects.",
+          "Torment I begins at gate 4. Each three-gate act raises the tier. From gate 10, each road has a special rule. Two apply from gate 37. Pause to check their effects.",
         )
       : "") +
     chapter(
@@ -977,7 +1065,11 @@ function start(restore = false, challenge?: Trial) {
     sim.reset(seed, tree.stats().ranks);
   } else seed = sim.save().seed;
   chainKills = lastKill = streakUntil = 0;
-  hide("streak", true);
+  streak.hidden = true;
+  pendingReactions.clear();
+  reaction.textContent = "";
+  reactionAt = -Infinity;
+  sealAt = -1;
   opening = cancelUntil = cancelAt = 0;
   banner = undefined;
   clearDenial();
@@ -1168,6 +1260,7 @@ function tick() {
   const delays = view.update(s, previous);
   sound.score(s, delays);
   updateStreak(previous);
+  updateReactions(delays);
   const chain = previous.enemies.find((e) => e.kind === 6)?.chain;
   if (chain && chainStopped(chain, s.effects, s.dash)) {
     const counter = s.effects.findIndex((e) =>
@@ -1209,7 +1302,9 @@ function tick() {
     notice(
       [s.rule, s.secondRule].includes(4)
         ? "Perfect dodge · +8% HP · Dash ready"
-        : "Perfect dodge · +8% HP · ½ cooldown",
+        : s.outcomes & outcome.dashReset
+          ? "Perfect dodge · +8% HP · 60% Dash refund"
+          : "Perfect dodge · +8% HP",
       1.3,
     );
   if (s.effects.some((e) => e.kind === fx.reflect)) notice("Reflected", 1);

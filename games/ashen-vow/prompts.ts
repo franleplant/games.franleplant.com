@@ -103,11 +103,11 @@ function formationCue(s: Combat, lead: Enemy): Cue {
   } else if (lead.move === move.barrage) {
     if (blocks) return { message: "Reflecting" };
     if (lead.soaked > 1 && canCast(s, 2))
-      best = counter(s, lead, 2, "Bolt now", "Combo");
+      best = counter(s, lead, 2, "Bolt to overload", "Combo");
     if (!best && canCast(s, 3))
       best = counter(s, lead, 3, "Bloom to reflect", "Reflect");
     if (!best && lead.soaked > 1)
-      best = counter(s, lead, 2, "Bolt now", "Combo");
+      best = counter(s, lead, 2, "Bolt to overload", "Combo");
     if (
       !best &&
       lead.soaked <= 1 &&
@@ -242,7 +242,7 @@ export function promptFor(s: Combat, boss?: Enemy): Cue {
       (wet || boltPrimary(s.enemies)?.id === boss.id)
     )
       return {
-        message: "Strike with Bolt",
+        message: wet ? "Bolt to overload" : "Strike with Bolt",
         action: wet ? "Combo" : "Strike",
         slot: 2,
       };

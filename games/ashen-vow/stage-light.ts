@@ -29,6 +29,7 @@ import {
   impactVignette,
   pitch,
   rise,
+  signatureShade,
   snowStage,
   tideReflection,
 } from "./stage.ts";
@@ -36,7 +37,7 @@ import type { Rig } from "./model-kit.ts";
 import type { BladeSample } from "./model-stage.ts";
 import { groundLane } from "./foes.ts";
 import { soleHeight, type HeroFrame } from "./rig-motion.ts";
-import { dashPose, waveFront } from "./hero-motion.ts";
+import { dashPose, duelDashOffset, waveFront } from "./hero-motion.ts";
 import { fps, fx, move } from "./sim.ts";
 
 const { max, min, sin, cos, abs, PI } = Math;
@@ -116,8 +117,8 @@ const swatch: Record<number, number> = {
   [fx.cut]: katana,
   [fx.finish]: katana,
   [fx.riposte]: gold,
-  [fx.dash]: 0xff261a,
-  [fx.tide]: ice,
+  [fx.dash]: 0xff1234,
+  [fx.tide]: 0x22f6ff,
   [fx.bolt]: lightning,
   [fx.bloom]: jade,
   [fx.fury]: blood,
@@ -143,11 +144,22 @@ const guardian = [
   fire,
 ];
 
-export function impactHue(m: Mark) {
+function impactElement(m: Mark) {
+  if (m.cause === fx.fury && m.damage) return fx.fury;
+  if (m.kind === fx.reflect || (m.kind === fx.hit && !m.damage))
+    return fx.bloom;
+  if (
+    (m.kind >= fx.dash && m.kind <= fx.bloom) ||
+    m.kind === fx.shatter ||
+    m.kind === fx.star
+  )
+    return m.kind;
+}
+
+export function impactHue(m: Mark, element = impactElement(m)) {
+  if (element === fx.bolt && m.held?.soaked) return 0x31eeff;
+  if (element) return swatch[element];
   if (m.target === -6) return guardian[m.keeper ?? 0];
-  if (m.kind === fx.star) return star;
-  if (m.kind === fx.bolt) return m.held?.soaked ? 0x31eeff : lightning;
-  if (m.cause === fx.fury && m.damage) return blood;
   switch (contactType(m)) {
     case "steel":
     case "armor":
@@ -194,7 +206,23 @@ type Lamp = {
   rgb: number;
   power: number;
   radius: number;
+  element?: number;
 };
+
+// The same reflected hue reaches the paving and the underside of armor.
+// Separate Bolt's hot core from its opposing fringe on wet and dry hits.
+function reflectedHue(lamp: Lamp) {
+  if (lamp.element !== fx.bolt) return lamp.rgb;
+  return lamp.rgb === lightning ? 0x32dcff : lightning;
+}
+
+function roadPower(lamp: Lamp) {
+  const height = abs(lamp.y) / lamp.radius;
+  return (
+    lamp.power *
+    (lamp.element ? 1 / (1 + 1.65 * height * height) : clamp(1 - height / 1.26))
+  );
+}
 type Point = { x: number; y: number };
 
 // The painted light enters from the left in the pass, snow and dusk valleys.
@@ -308,9 +336,10 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     rgb: number,
     power: number,
     radius: number,
+    element?: number,
   ) {
     if (power <= 0.025) return;
-    const lamp = { x, y, rgb, power, radius };
+    const lamp = { x, y, rgb, power, radius, element };
     lamps.push(lamp);
     return lamp;
   }
@@ -376,14 +405,33 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     eclipse =
       ease((duration - left + f.fraction) / 6) * clamp((left - f.fraction) / 8);
     accent = s.fury ? blood : s.frost ? ice : star;
+    signatureShade(
+      c,
+      s.fury ? "#460019" : s.frost ? "#061937" : "#31102a",
+      eclipse * (s.fury ? 0.29 : 0.12) * (reduced ? 0.45 : 1),
+    );
     if (s.fury) {
       bloodMoon(f);
-      add(hero.x - 0.36, hero.y - 1.24, blood, 0.73 * eclipse, 1.66);
+      add(hero.x - 0.36, hero.y - 1.24, blood, 0.73 * eclipse, 1.66, fx.fury);
     } else if (s.frost || s.storm) {
-      add(hero.x, hero.y - 0.02, accent, 0.92 * eclipse, 1.27);
+      add(
+        hero.x,
+        hero.y - 0.02,
+        accent,
+        0.92 * eclipse,
+        1.27,
+        s.frost ? fx.frost : fx.storm,
+      );
     }
     if (s.shield)
-      add(hero.x + 0.35, hero.y - 0.28, jade, 0.62 * clamp(s.shield / 6), 1.25);
+      add(
+        hero.x + 0.35,
+        hero.y - 0.28,
+        jade,
+        0.62 * clamp(s.shield / 6),
+        1.25,
+        fx.bloom,
+      );
     if (s.foxTails) {
       const age = s.foxAge + t * fps - s.tick;
       const through = (age - 4) / 13;
@@ -428,7 +476,12 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           keeper,
         );
         if (front && front.power > (tide?.power ?? 0.025))
-          tide = { ...front, rgb: 0x22f6ff, radius: 1.25 };
+          tide = {
+            ...front,
+            rgb: swatch[fx.tide],
+            radius: 1.25,
+            element: fx.tide,
+          };
         continue;
       }
       const source = a.kind === fx.bloom ? f.sockets?.palm : f.sockets?.tip;
@@ -443,6 +496,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         color,
         power,
         1.25,
+        a.kind,
       );
     }
     // Keep a regular lamp for procedural rigs while the GLBs load.
@@ -531,6 +585,11 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         m.x = hit.x / ratio;
         m.y = hit.y;
       }
+      const { weight, slam, sweep } = impactWeight(m);
+      // A seal break owns the single contact lamp. Keep the element of
+      // the hit that broke it, including a soaked target's cyan core.
+      const strike = m === seal && sealHit ? sealHit : m;
+      const element = impactElement(strike);
       if (
         (m.kind === fx.riposte || m.kind === fx.parry || m.kind === fx.break) &&
         !ending
@@ -538,9 +597,10 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         const lamp = add(
           m.x * ratio,
           m.y,
-          gold,
+          element ? impactHue(strike, element) : gold,
           1.12 * (1 - ease(age / 0.145)),
-          0.64,
+          element ? 1.03 : 0.64,
+          element,
         );
         contactLamps.set(m, lamp);
         continue;
@@ -552,7 +612,6 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         ? 1.63 * clamp(1.52 - age * 1.87)
         : (1 - ease(age / 0.285)) *
           (m.damage < 0 || m.target < 0 ? 1.19 : 0.87);
-      const { weight, slam, sweep } = impactWeight(m);
       // Fold the heavy accent into the material's own light. Stacking
       // white, gold and red here washed the plate out beneath the spark.
       const pulse =
@@ -567,9 +626,10 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       const lamp = add(
         guard ? 0.62 : (m.contact?.x ?? x),
         guard ? -0.5 : (m.contact?.y ?? y),
-        impactHue(m),
+        impactHue(strike, element),
         gain * (power + pulse),
-        ending ? 2.18 : 0.91,
+        ending ? 2.18 : element ? 1.24 : 0.91,
+        element,
       );
       if (m.kind !== fx.evade && m.target > 0) contactLamps.set(m, lamp);
     }
@@ -741,8 +801,28 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       u.sky.value.lerp(hue, strength * 0.22);
       u.paving.value.lerp(hue, strength * 0.29);
       if (heroX === undefined) u.sun.value.lerp(hue, strength * 0.46);
+      else
+        u.sun.value
+          .lerp(hue, strength * 0.23)
+          .multiplyScalar(1 - 0.13 * strength);
     }
     u.bloodRim.value = x === heroX ? eclipse * (reduced ? 0.56 : 1) : 0;
+    // One bounce per actor, independent of how many chain targets overlap.
+    let bounce = 0;
+    let pool: Lamp | undefined;
+    for (const lamp of lamps) {
+      if (!lamp.element) continue;
+      const dx = (lamp.x - x) / lamp.radius;
+      const spill = roadPower(lamp) * clamp(1 - dx * dx) ** 2;
+      if (spill > bounce) {
+        bounce = spill;
+        pool = lamp;
+      }
+    }
+    if (pool) {
+      setRgb(color, reflectedHue(pool)).multiplyScalar(1.42);
+      u.paving.value.lerp(color, clamp(bounce) * (reduced ? 0.29 : 0.71));
+    }
     for (const { side, center, tint } of lobes) {
       center.set(0, 0, 0);
       tint.set(0, 0, 0);
@@ -1132,27 +1212,41 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         );
       }
       c.globalAlpha = 1;
-      if (!reduced)
+      if (!reduced) {
+        for (const a of frame.casts) {
+          if (a.kind !== fx.dash) continue;
+          const age = t - a.start;
+          // Mirror the Lord's extended passing step and the return plant.
+          const duel =
+            frame.s.bossId === 2 &&
+            (actors.some(({ e }) => e.kind === 6) ||
+              marks.some((m) => m.target === -6 && m.start >= a.start));
+          const pass = duel ? duelDashOffset(0.246, a.end, ratio) : 0;
+          impact.landing(age - 0.246, a.end + pass + 0.074, 1);
+          impact.landing(age - 0.465, 0, -1);
+        }
         for (const m of marks) {
           const age = t - m.start;
           if (age < 0 || age > 0.42 || !m.target) continue;
           const incoming = m.kind === fx.hit || m.kind === fx.evade;
           c.globalAlpha = trailOpacity(m);
           if (!c.globalAlpha) continue;
-          impact(
+          impact.hit(
             m,
             age,
             m.contact?.x ?? (incoming ? hero.x : m.x * ratio),
             m.contact?.y ?? (incoming ? hero.y - 0.53 : m.y),
           );
         }
+      }
     }
     c.globalCompositeOperation = "screen";
     if (tide) reflectTide(tide.x, tide.power);
     for (const lamp of lamps) {
       if (lamp === tide) continue;
-      const { x, y, power, rgb, radius } = lamp;
-      const k = power * clamp(1 - abs(y) / (radius * 1.26));
+      const { x, radius, element } = lamp;
+      const rgb = reflectedHue(lamp);
+      const k = roadPower(lamp);
       if (k < 0.02) continue;
       let image = glints.get(rgb);
       if (!image) {
@@ -1182,10 +1276,17 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         }
         glints.set(rgb, image);
       }
-      const w = radius * 0.56,
-        h = min(0.28, radius * 0.19);
-      c.globalAlpha = min(0.49, k * (reduced ? 0.28 : 0.51));
+      const w = radius * (element === fx.dash ? 0.91 : element ? 0.68 : 0.56),
+        h = min(0.28, radius * (element === fx.dash ? 0.087 : 0.19));
+      c.globalAlpha = min(
+        element ? 0.68 : 0.49,
+        k * (reduced ? 0.28 : element ? 0.76 : 0.51),
+      );
       c.drawImage(image, x - w, -h * 0.92, w * 2, h * 2);
+      if (element) {
+        // Stretch the hot seam toward the viewer, clear of sole shadows.
+        c.drawImage(image, x - w * 1.14, h * 0.09, w * 2.28, h * 0.47);
+      }
     }
     c.restore();
     for (const shader of contacts) plant(shader);

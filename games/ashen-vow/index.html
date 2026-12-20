@@ -43,12 +43,18 @@
             d="M3 3l4 1 12 13-2 2L4 7zM15 20l5-5m-2 3 3 3M3 21l6-6m6-6 6-6-1 4-4 4M4 15l5 5"
           />
         </symbol>
-        <linearGradient id="bronze" x2="0" y2="1">
-          <stop stop-color="#fff1b7" />
-          <stop offset=".28" stop-color="#bc7a38" />
-          <stop offset=".46" stop-color="#593321" />
-          <stop offset=".7" stop-color="#ffc977" />
-          <stop offset="1" stop-color="#703d21" />
+        <linearGradient id="bronze" x2=".38" y2="1">
+          <stop stop-color="#603820" />
+          <stop offset=".14" stop-color="#dba165" />
+          <stop offset=".21" stop-color="#fff2bb" />
+          <stop offset=".26" stop-color="#e1ae67" />
+          <stop offset=".44" stop-color="#86532e" />
+          <stop offset=".49" stop-color="#39201a" />
+          <stop offset=".54" stop-color="#21191a" />
+          <stop offset=".69" stop-color="#a86530" />
+          <stop offset=".78" stop-color="#f6c476" />
+          <stop offset=".84" stop-color="#8b5028" />
+          <stop offset="1" stop-color="#381910" />
         </linearGradient>
         <!-- Paired horns, brow and cheek guards of the oni crest. -->
         <g id="guard" stroke-linejoin="miter" stroke-width="1.3">
@@ -63,7 +69,13 @@
             stroke-width=".7"
             d="M60 22 54 27Q26 22 14 3Q21 27 47 30L57 35 60 32"
           />
-          <path stroke="#ffdf9b" stroke-width=".7" d="M17 10Q26 22 50 27" />
+          <path
+            fill="#2b1615"
+            stroke="none"
+            d="M16 8Q27 25 54 29L58 34 47 29Q25 26 16 8"
+          />
+          <path stroke="#fff1bc" stroke-width=".85" d="M16 7Q26 22 50 27" />
+          <path stroke="#b67b43" stroke-width=".55" d="M25 21Q34 27 46 28" />
           <path
             fill="url(#bronze)"
             stroke="#40281b"
@@ -83,7 +95,12 @@
           <path
             fill="url(#bronze)"
             stroke="none"
-            d="M3 60 15 82 25 100 13 90 18 91 7 78ZM11 92 36 111 25 107Z"
+            d="M30 35Q9 45 14 74L17 57 14 56Q17 45 30 35ZM3 60 15 82 25 100 13 90 18 91 7 78ZM11 92 36 111 25 107Z"
+          />
+          <path
+            stroke="#0c090a"
+            stroke-width="1"
+            d="M6 68 12 80 17 85M17 98 26 105"
           />
           <path
             stroke="#ffdc94"
@@ -117,6 +134,16 @@
             fill="url(#bronze)"
             stroke="none"
             d="M45 7 31 22 39 19 27 30 39 41 31 38 45 53 25 40 27 39 10 30 27 21 25 20Z"
+          />
+          <path
+            stroke="#ffedb6"
+            stroke-width="1.2"
+            d="M44 6 25 20 27 21 10 30M31 22 39 19"
+          />
+          <path
+            stroke="#351e19"
+            stroke-width="1.5"
+            d="M35 24 26 30 35 36M24 36 39 47"
           />
           <path
             fill="#880f0b"
@@ -162,9 +189,13 @@
         </div>
       </section>
       <section id="hud" hidden>
-        <div id="streak" hidden><strong></strong></div>
+        <div id="streak">
+          <strong hidden><span></span></strong>
+          <span class="reaction" role="status"></span>
+        </div>
         <div id="journey">
           <div class="route">
+            <span class="torment" hidden></span>
             <strong id="area"></strong>
             <div class="track">
               <i id="progress"></i

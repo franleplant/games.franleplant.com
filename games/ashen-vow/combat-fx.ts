@@ -2,7 +2,7 @@ import { CatmullRomCurve3, Quaternion, Vector3 } from "three";
 import type { BladeSample } from "./model-stage.ts";
 import type { Rig } from "./model-kit.ts";
 import type { OverlayFrame } from "./overlays.ts";
-import { pitch, rise } from "./stage.ts";
+import { dustBank, pitch, rise, roadDebris } from "./stage.ts";
 import type { keeperSprites } from "./keeper-cels.ts";
 import { fx, move, type Enemy, type Effect } from "./sim.ts";
 
@@ -150,14 +150,18 @@ export function impactWeight(m: Mark) {
     m.keeper === 2 &&
     (m.attack === move.rush || m.attack === move.feint);
   const slam = incoming && (m.attack === move.slam || m.attack === move.wall);
+  const overload = m.kind === fx.bolt && !!m.held?.soaked;
+  const moon = m.cause === fx.fury && !!m.damage && bladeStrike(m.kind);
   let weight = 0;
   if (slam) weight = boss && m.keeper === 0 ? 1 : 0.66;
   else if (sweep) weight = 0.85;
   else if (m.target === -6 || m.kind === fx.break) weight = 1;
+  else if (m.kind === fx.star || overload) weight = 0.78;
+  else if (moon || m.kind === fx.shatter) weight = 0.7;
   else if (m.damage < 0 || m.kind === fx.riposte || m.kind === fx.reflect)
     weight = 0.66;
   else if (m.kind === fx.finish) weight = 0.48;
-  return { weight, slam, sweep };
+  return { weight, slam, sweep, overload, moon };
 }
 
 export function bladeStrike(k: number) {
@@ -784,6 +788,23 @@ function blossom(c: Gfx, reduced: boolean) {
       const u = age / 0.72;
       if (u <= 0 || u >= 1) return;
       const r = ease(u * 3);
+      // A low spiral draws petals into the ward before the crown opens.
+      if (!reduced && u < 0.81) {
+        c.save();
+        c.translate(hero.x, hero.y);
+        for (let i = 0; i < 12; i++) {
+          const t = (u - (i % 6) * 0.047) / 0.57;
+          if (t <= 0 || t >= 1) continue;
+          const a = i * PI + 6.7 * t + i * 0.32;
+          const radius = 0.82 - 0.61 * t * t;
+          c.save();
+          c.translate(radius * cos(a), -0.06 - t + radius * 0.19 * sin(a));
+          c.rotate(Math.atan2(-5.2 * radius * sin(a), 1 - radius * cos(a)));
+          leaf((0.17 + 0.055 * sin(a)) * sin(PI * t), i % 3 === 0, i % 3 === 0);
+          c.restore();
+        }
+        c.restore();
+      }
       c.save();
       c.translate(
         mix(palm.x, hero.x, ease(u * 2)),
@@ -813,7 +834,12 @@ function blossom(c: Gfx, reduced: boolean) {
         c.rotate((i * tau) / 5);
         c.translate(0, -0.024 - 0.32 * fan * fan);
         c.scale(1.37, 1);
-        leaf((0.22 + 0.32 * fan) * (1 - u * u), false, true);
+        const height = (0.22 + 0.32 * fan) * (1 - u * u);
+        c.save();
+        leaf(height, false, true);
+        c.restore();
+        c.scale(0.48, 1);
+        leaf(height * 0.74, true);
         c.restore();
       }
       c.fillStyle = "#fff8ac";
@@ -850,6 +876,30 @@ const forked = plate(
   "M0 0 L.16 .14 .13 .19 .42 .26 .34 .28 .71 .54 " +
     "M.42 .26 L.52 .21 .64 .29 M.16 .14 L.24 .12 .34 .18",
 );
+// Cross-links share the endpoints of the radial cracks. Keep the bends
+// fixed through hit-stop, even as the outer tips spread apart.
+const fractureWeb = plate(
+  "M0 0 L.24 -.08 .35 -.03 .55 -.15 .51 -.09 .91 -.19 " +
+    "M.35 -.03 L.44 .09 .61 .12 .77 .24 M.24 -.08 L.28 -.27 .41 -.42 " +
+    "M.55 -.15 L.48 -.26 .51 -.34 .36 -.47 .145 -.551",
+);
+function spiderweb(c: Gfx, seed: number, age: number, wet: boolean) {
+  c.save();
+  const reach = (wet ? 1.15 : 0.84) * (0.37 + 0.63 * ease(age / 0.14));
+  c.globalAlpha *= clamp(1.4 - age * 7);
+  c.rotate(seed * 2.37);
+  c.scale(reach, reach);
+  for (let i = 0; i < 6; i++) {
+    lightning(
+      c,
+      fractureWeb(),
+      0.42 - 0.19 * clamp(age / 0.2),
+      i % 2 ? violet : aqua,
+    );
+    c.rotate(PI / 3);
+  }
+  c.restore();
+}
 function forkAt(c: Gfx, x: number, y: number, side: number, angle: number) {
   c.save();
   c.translate(x, y);
@@ -946,16 +996,28 @@ export function blinkPrint(c: Gfx) {
       "M.24 -.14 L-1.65 -.19 -.38 -.19Z M-.24 -.63 L-1.43 -.72 -.78 -.64Z " +
       "M-.35 -.28 L-2.17 -.25 -.64 -.31Z",
   );
+  const tear = new Path2D(
+    "M-2.06 -.32 L-.83 -.435 -.98 -.46 .62 -.49 .28 -.432 " +
+      "L1.18 -.486 -.13 -.32 .01 -.358 -.68 -.316 -.56 -.35Z",
+  );
+  const seam = new Path2D(
+    "M-2.04 -.32 L-.59 -.428 .19 -.416 1.2 -.487 -.08 -.364 -.3 -.395Z " +
+      "M-.77 -.3 L.67 -.411 .03 -.323Z",
+  );
   return (p: Point, tail: Point, opacity: number, leading: boolean) => {
     c.save();
     c.translate(p.x, p.y);
     c.globalAlpha *= opacity;
     c.save();
     c.rotate(Math.atan2(p.y - tail.y, p.x - tail.x));
+    if (leading) {
+      printCel(c, tear, "#10091f", "#ff103e", 0.041);
+      printCel(c, seam, "#fff6eb", "#ff2042", 0.019);
+    }
     c.fillStyle = ink;
     c.fill(rush);
     c.translate(0, -0.022);
-    c.fillStyle = "#ffefba";
+    c.fillStyle = leading ? "#ff183a" : "#ffbda7";
     c.fill(rush);
     c.restore();
     printCel(c, phantom, "#340f30", "#ff4930", 0.032);
@@ -963,10 +1025,6 @@ export function blinkPrint(c: Gfx) {
     c.fill(silk);
     c.fillStyle = "#fff7c0";
     c.fillRect(0.16, -0.545, 0.17, 0.022);
-    if (leading) {
-      c.translate(0.46, -0.32);
-      slashArc(c, 0.97, 1.09, false);
-    }
     c.restore();
   };
 }
@@ -1003,6 +1061,41 @@ export function skillPlates(c: Gfx, reduced: boolean) {
   const sunfire = new Path2D(
     "M0 0 Q-.146 -.05 -.092 -.64 L-.051 -.47 0 -2.58 .061 -.67 .12 -.87 Q.12 -.17 0 0Z",
   );
+  function splash(age: number) {
+    // Thin sheets torn from the barrel. Trace the leading bead and
+    // trailing edge along the same parabola as gravity takes over.
+    for (let i = 0; i < 4; i++) {
+      const u = (age - i * 0.012) / 0.29;
+      if (u <= 0 || u >= 1) continue;
+      const width = i === 1 ? -0.67 : 0.94 - 0.14 * i;
+      const arc = 1.54 + 0.68 * sin(i * 7.4);
+      const y = (t: number) => t * (arc * (t - 1) + 0.36 * t);
+      const tail = u * u;
+      const mid = (tail + u) * 0.5;
+      const bend = 2 * y(mid) - 0.5 * (y(tail) + y(u));
+      const sheet = new Path2D();
+      sheet.moveTo(width * tail, y(tail));
+      sheet.quadraticCurveTo(
+        width * mid,
+        bend - 0.095 * sin(PI * u),
+        width * u,
+        y(u),
+      );
+      sheet.quadraticCurveTo(width * mid, bend, width * tail, y(tail));
+      c.save();
+      c.globalAlpha *= clamp((1 - u) * 4);
+      printCel(c, sheet, "#e9ffff", "#008abe", 0.019);
+      c.beginPath();
+      c.arc(width * u, y(u), 0.031 * sin(PI * u), 0, tau);
+      c.fill();
+      c.restore();
+    }
+  }
+  function eclipseCuts(u: number) {
+    slashArc(c, 0.94 + 0.56 * u, 1.76 - 1.06 * u, true);
+    c.rotate(PI + 0.92);
+    slashArc(c, 0.76 + 0.61 * u, 1.39 - 0.86 * u, true);
+  }
   function shatter(u: number, seed: number) {
     const front = reduced ? 0.46 : ease(u * 1.16);
     const size = (1 - u * u) * (0.56 + 0.36 * front);
@@ -1017,6 +1110,14 @@ export function skillPlates(c: Gfx, reduced: boolean) {
       c.fill(facet);
       c.fillStyle = "#eaffff";
       c.fill(glint);
+      if (!reduced && !(i % 2)) {
+        c.translate(0, -0.52);
+        c.rotate(0.73);
+        c.scale(0.52, 0.46);
+        printCel(c, crystal, "#bdffff", "#275399", 0.046);
+        c.fillStyle = "#fff";
+        c.fill(glint);
+      }
       c.restore();
     }
   }
@@ -1035,7 +1136,14 @@ export function skillPlates(c: Gfx, reduced: boolean) {
       c.restore();
     }
     if (age < 0) return;
-    const r = reduced ? 0.48 : 0.26 + 0.73 * ease(age / 0.31);
+    const r = reduced ? 0.48 : 0.26 + 0.89 * ease(age / 0.31);
+    if (!reduced && age < 0.27) {
+      c.save();
+      c.translate(0, (m.before?.depth ?? 0) - m.y);
+      c.scale(1, pitch);
+      corona(c, 1.38 * r, "#ff6512", "#fff694", 0.16 * (1 - age / 0.27));
+      c.restore();
+    }
     c.rotate(-0.15);
     c.scale(1, 0.48);
     corona(c, r, "#ff9517", "#fffcbb", 0.102);
@@ -1060,6 +1168,11 @@ export function skillPlates(c: Gfx, reduced: boolean) {
         corona(c, 1.13 * r, "#b50634", "#ff875b", 0.143);
         c.rotate(0.79);
         corona(c, 0.83 * r, "#fe1833", "#ffe2ab", 0.084);
+        if (!reduced && u < 0.58) {
+          c.rotate(-0.61);
+          c.globalAlpha *= sin((PI * u) / 0.58);
+          eclipseCuts(r);
+        }
       }
       c.restore();
     }
@@ -1067,7 +1180,13 @@ export function skillPlates(c: Gfx, reduced: boolean) {
       const age = f.t - m.start;
       if (f.t < m.tick || age >= 0.38 || (age < 0 && m.kind !== fx.star))
         continue;
-      const moon = m.cause === fx.fury && m.damage && bladeStrike(m.kind);
+      const { moon, overload } = impactWeight(m);
+      if (m.kind === fx.tide && m.target && !reduced) {
+        c.save();
+        c.translate(m.x * f.ratio, m.y);
+        splash(age);
+        c.restore();
+      }
       if (
         !moon &&
         m.kind !== fx.bolt &&
@@ -1079,15 +1198,19 @@ export function skillPlates(c: Gfx, reduced: boolean) {
       c.globalAlpha *= (reduced ? 0.56 : 1) * clamp((0.38 - age) * 5);
       if (m.kind === fx.bolt) {
         c.globalAlpha *= clamp(1.33 - age * 5.6);
-        if (age < 0.24 && m.target) chain(c, f, m, reduced);
+        if (age < 0.24 && m.target) {
+          chain(c, f, m, reduced);
+          if (!reduced) {
+            c.translate(m.x * f.ratio, m.y);
+            spiderweb(c, m.id, age, overload);
+          }
+        }
       } else {
         c.translate(m.x * f.ratio, m.y);
         if (moon) {
           const u = reduced ? 0.5 : ease(age / 0.32);
           c.rotate((m.contact?.angle ?? -0.34) - 0.21 * u);
-          slashArc(c, 0.75 + 0.43 * u, 1.63 - 1.08 * u, true);
-          c.rotate(PI + 0.86);
-          slashArc(c, 0.59 + 0.26 * u, 0.92 - 0.55 * u, true);
+          eclipseCuts(u);
         } else if (m.kind === fx.shatter) shatter(age / 0.38, m.id);
         else starfall(m, age);
       }
@@ -1207,11 +1330,15 @@ export function tideCrest(c: Gfx, reduced: boolean) {
     c.lineJoin = "round";
     c.save();
     c.globalAlpha *= form * (1 - scatter);
+    // Widen the undertow as the crown collapses. Pin the lip to x=0
+    // and compensate the keeper window for the horizontal stretch.
+    const spread = 1 + 0.13 * curl + 0.24 * crash;
+    c.scale(spread, 1);
     // The model is composited over two water layers. Open the block print
     // around the shoulders so the translucent sea below shows through.
     // Keep the ink contour solid and cool the white underprint at the lip.
     const dx = keeper
-      ? (keeper.x + 0.12 * keeper.size - max(0.05, x)) / height
+      ? (keeper.x + 0.12 * keeper.size - max(0.05, x)) / (height * spread)
       : 0;
     const dy = keeper ? (keeper.y - 0.6 * keeper.size - 0.012) / height : 0;
     const radius = keeper ? (0.53 * keeper.size) / height : 0;
@@ -1412,6 +1539,19 @@ function heaveRoad(c: Gfx, age: number) {
 // Stone and shock rings start after the release drawing clears.
 export function rearImpact(c: Gfx) {
   const stones = stoneChips(c);
+  const scatter = roadDebris(c);
+  function landing(age: number, x: number, side: number) {
+    const u = age / 0.32;
+    if (u < 0 || u >= 1) return;
+    c.save();
+    c.translate(x, 0);
+    const scale = side > 0 ? 0.77 : 0.54;
+    c.scale(scale, scale);
+    c.globalAlpha *= clamp((1 - u) * 3);
+    scatter(u, side, side);
+    stones(u, 8, side, side);
+    c.restore();
+  }
   const shard = new Path2D("M-1 .28L-.53 -.49L.34 -.38L1 .07L.43 .46Z");
   const facet = new Path2D("M-1 .28L-.53 -.49L.34 -.38L.06 -.04Z");
   function kanabo(f: number, seed: number) {
@@ -1445,21 +1585,16 @@ export function rearImpact(c: Gfx) {
       c.restore();
     }
   }
-  return (m: Mark, age: number, x: number, y: number) => {
-    // The counter already has a foreground flash and sparks at the wound.
-    if (m.kind === fx.riposte || m.breaksSeal) return;
-    const { weight, slam, sweep } = impactWeight(m);
+  function hit(m: Mark, age: number, x: number, y: number) {
+    if (m.breaksSeal) return;
+    const { weight, slam, sweep, moon } = impactWeight(m);
     const f = aftermath(age, 0.24 + 0.18 * weight);
     if (age < 0 || f >= 1) return;
-    const cut = bladeStrike(m.kind) && !!m.target;
-    if (f >= 0 && cut && m.cause === fx.fury && m.damage && age < 0.23) {
+    if (f >= 0 && moon && age < 0.23) {
       const wave = aftermath(age, 0.23);
       bloodShock(c, x, y, 0.16 + 0.42 * ease(wave), 0.86 * (1 - wave * wave));
     }
-    if (
-      f >= 0 &&
-      (slam || sweep || (cut && grounded(m.before) && weight > 0))
-    ) {
+    if (f >= 0 && (slam || sweep || (grounded(m.before) && weight > 0))) {
       const scale = 0.38 + 0.76 * weight;
       c.save();
       c.translate(
@@ -1468,20 +1603,24 @@ export function rearImpact(c: Gfx) {
           ? max(-0.06, min(0.04, m.slam?.y ?? 0))
           : sweep
             ? 0
-            : (m.before?.y ?? 0),
+            : (m.before?.depth ?? 0),
       );
       c.globalAlpha *= clamp((1 - f) * 3);
       if (slam && m.target === 6 && m.keeper === 0 && m.attack === move.slam) {
         heaveRoad(c, age);
+        scatter(f, -1, m.id);
         kanabo(f, m.id);
         stones(f, 7, -1, m.id);
       } else {
         c.scale(scale, scale * (sweep ? 0.58 : 1));
-        stones(f, Math.round(4 + 12 * weight), slam ? 0 : sweep ? -1 : 1, m.id);
+        const side = sweep ? -1 : bladeStrike(m.kind) ? 1 : 0;
+        scatter(f, side, m.id);
+        stones(f, Math.round(4 + 12 * weight), side, m.id);
       }
       c.restore();
     }
-  };
+  }
+  return { hit, landing };
 }
 
 export function canvasArt(c: Gfx, reduced: boolean) {
@@ -1666,9 +1805,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
   }
 
   const stones = stoneChips(c);
-  const dust = new Path2D(
-    "M0 0Q.39 -.06 .6 -.49Q.65 -.63 .75 -.49C.86 -1.05 1.29 -.76 .97 -.37Q1.22 -.13 1.46 -.23Q1.14 .15 0 0",
-  );
+  const dust = dustBank();
   // The broken fault stays in the paving. Only the pressure front expands.
   const fault = new Path2D();
   for (let i = 0; i < 7; i++) {
@@ -2224,14 +2361,14 @@ export function canvasArt(c: Gfx, reduced: boolean) {
   function overload(age: number, x: number, y: number) {
     const u = age / 0.34;
     const front = reduced ? 0.48 : ease(u);
-    const r = 0.24 + 0.72 * front;
+    const r = 0.24 + 0.84 * front;
     c.save();
     c.translate(x, y);
     c.rotate(-0.33 + front * 0.74);
     c.globalAlpha *= (reduced ? 0.55 : 1) * clamp((1 - u) * 2.24);
     corona(c, r, "#22edff", "#f4ffff", 0.089 * (1 - u));
     c.rotate(0.59);
-    corona(c, r * 0.81, "#8424f9", "#efdbff", 0.063);
+    corona(c, r * (0.63 + 0.22 * front), "#8424f9", "#efdbff", 0.063);
     if (!reduced) {
       for (let i = 0; i < 6; i++) {
         c.save();
@@ -2271,14 +2408,14 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.globalAlpha *= (reduced ? 0.72 : 1) * clamp((1 - u) * 2.4);
     c.save();
     c.translate(point.x, point.y);
-    c.scale(1.38 + 0.84 * open, 1.29 + 1.18 * open);
+    c.scale(1.38 + 1.16 * open, 1.29 + 1.42 * open);
     c.rotate(-0.13);
-    printCel(c, hiss, "#8adbf7", "#102048", 0.023);
+    printCel(c, hiss, "#c1f7ff", "#102048", 0.026);
     c.fillStyle = "#ffffff";
     c.fill(billow);
     // Split the two banks at the hot seam. The center stays white as
     // the leading roll peels back over the breaker.
-    filament(0, 0, -0.062, -0.238, 0.038, 0.057, "#ffffff");
+    filament(0, 0, -0.062, -0.238, 0.038, 0.089, "#ffffff");
     filament(-0.014, -0.034, -0.279, -0.211, 0.052, 0.018, "#eaffff");
     filament(0.024, -0.032, 0.178, -0.193, -0.05, 0.022, "#ffffff");
     star(0, 0, 0.106 * (1 - u), "#ffdb69", -0.19);
@@ -2311,15 +2448,15 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     slashArc(c, 0.65 + 0.34 * u, 1.04 - 0.61 * u, false);
     if (!reduced)
       for (let i = 0; i < 9; i++) {
-        const a = i * 2.4 + 0.28;
+        const a = (i - 4) * 0.145 + 0.059 * sin(i * 13);
         const d = (0.24 + u * 0.62) * (1 + 0.27 * sin(i * 13));
         brush(
           d * cos(a),
           d * sin(a),
           a,
-          0.28 - u * 0.19,
-          0.087 - u * 0.05,
-          i % 2 ? gold : red,
+          0.36 - u * 0.26,
+          0.052 - u * 0.033,
+          i % 2 ? gold : "#ff1234",
         );
       }
     const size = 0.53 - 0.32 * u;
@@ -2367,7 +2504,13 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const size = (reduced ? 0.67 : 1) * (0.84 + 0.32 * weight);
     c.scale(size, size);
     c.globalAlpha *= (reduced ? 0.62 : 1) * (1 - ease((age - 0.078) / 0.125));
-    if (k === fx.dash && age < 0.18) dashBurst(age);
+    if (k === fx.dash && age < 0.18) {
+      c.save();
+      // Carry sparks with the moving body even if the blade rolls back.
+      c.rotate(strikeAngle(k, false) - axis);
+      dashBurst(age);
+      c.restore();
+    }
     switch (type) {
       case "steel":
         steel(age, k === fx.parry);

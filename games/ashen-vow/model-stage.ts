@@ -753,7 +753,14 @@ export function modelStage(
       gait.run = mix(gait.run, Number(moving), 1 - exp(-dt * 24));
       if (!wolf) {
         roadGait(model.rig, model.stance!, gait.phase, cutPitch.engine);
-        footing(model.rig, p.x, p.y, p.size, false, p.depth ?? groundLane(e));
+        footing(
+          model.rig,
+          model.rig.root.position.x,
+          p.y,
+          p.size,
+          false,
+          p.depth ?? groundLane(e),
+        );
         continue;
       }
       const launch = e.tell
@@ -773,7 +780,7 @@ export function modelStage(
       );
       footing(
         model.rig,
-        p.x,
+        model.rig.root.position.x,
         p.y,
         p.size,
         false,
@@ -838,6 +845,18 @@ export function modelStage(
     }
     const dash = f.dash >= 0,
       slash = f.cut >= -0.125 && f.cut < 0.35;
+    if (dash && !reduced) {
+      const start = time - f.dash;
+      const evade = marks.findLast(
+        (mark) =>
+          mark.kind === fx.evade &&
+          mark.tick >= start - 1e-6 &&
+          mark.start <= time,
+      );
+      // Store the event on the dash clock so sub-frame blade samples
+      // see the same tuck and release as the displayed skeleton.
+      if (evade) f = { ...f, evadeAt: evade.start - start };
+    }
     // The scene supplies the jump as a half sine. Retain its target
     // height, holding the travelling root together with the sword arm.
     // Keep the mark through recovery so the passing foot can finish
@@ -1489,6 +1508,9 @@ export function modelStage(
       combo: m.combo,
       slamChain: m.slamChain,
     });
+    // Apply Tide after sampling the road stride. Keep its displacement
+    // out of the simulation and the next stride's distance clock.
+    const x = p.x + q.knockback * p.size;
     const cutAge = lordCutAge(motion);
     const odachi = cutAge !== undefined;
     // The sprite's rush and wave arcs include a hop. The armoured rig
@@ -1535,7 +1557,7 @@ export function modelStage(
     place(
       m,
       q,
-      p.x,
+      x,
       y,
       z,
       p.size,
@@ -1583,7 +1605,7 @@ export function modelStage(
       m.gait = undefined;
       footing(
         m.rig,
-        p.x,
+        x,
         y,
         p.size,
         air,

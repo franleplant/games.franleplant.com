@@ -9,6 +9,82 @@ export function snowStage(area: number) {
 export const pitch = Math.sin((14 * Math.PI) / 180);
 export const rise = Math.cos((14 * Math.PI) / 180);
 
+// Paint only the scenery. Rig exposure is handled by the same envelope
+// in stage-light, leaving the blade, warning marks and HUD at full value.
+export function signatureShade(
+  c: CanvasRenderingContext2D,
+  tint: string,
+  strength: number,
+) {
+  if (strength <= 0) return;
+  c.save();
+  c.resetTransform();
+  c.fillStyle = tint;
+  c.globalAlpha *= strength;
+  c.fillRect(0, 0, c.canvas.width, c.canvas.height);
+  c.restore();
+}
+
+export function dustBank() {
+  return new Path2D(
+    "M0 0Q.39 -.06 .6 -.49Q.65 -.63 .75 -.49C.86 -1.05 1.29 -.76 .97 -.37Q1.22 -.13 1.46 -.23Q1.14 .15 0 0",
+  );
+}
+
+// Local road coordinates. The bank rolls out first, then caught leaves
+// flutter down on different arcs as the pressure front loses speed.
+export function roadDebris(c: CanvasRenderingContext2D) {
+  const dust = dustBank();
+  const maple = new Path2D(
+    "M0 .51 L-.76 .64 -.6 .36 -1 -.04 -.59 -.03 -.64 -.46 -.26 -.23 " +
+      "L-.32 -.82 -.13 -.67 0 -1.19 .17 -.66 .36 -.8 .25 -.22 " +
+      "L.68 -.5 .57 -.05 1 -.1 .63 .34 .79 .63 .08 .51 .13 1.04 .04 1Z",
+  );
+  const vein = new Path2D(
+    "M.03 .54 L-.06 .18 -.52 -.01 -.07 .08 0 -.81 .07 .14 .51 .01 .07 .27Z",
+  );
+  return (u: number, side: number, seed: number) => {
+    const front = 1 - (1 - u) ** 3;
+    for (let i = 0; i < 6; i++) {
+      const j = seed + i;
+      const dir = side && i % 3 ? side : i % 2 ? 1 : -1;
+      const reach = 0.64 + 0.24 * Math.sin(j * 17);
+      if (i < 4 && u < 0.68) {
+        c.save();
+        c.globalAlpha *= 0.61 * (1 - u / 0.68) ** 2;
+        c.translate(dir * front * reach, 0.04 * Math.cos(j * 4));
+        c.scale(dir * (0.13 + front * 0.39), 0.04 + front * 0.24 * reach);
+        c.fillStyle = i % 2 ? "#ffe0b9" : "#c18d72";
+        c.fill(dust);
+        c.restore();
+      }
+      const flight = Math.sin(Math.PI * u);
+      const turn = j * 3.1 + dir * u * 8;
+      const x =
+        dir * (0.09 + front * reach * 1.34) + 0.11 * flight * Math.sin(turn);
+      const z = 0.08 * Math.cos(j * 7);
+      const h =
+        flight * (0.32 + 0.18 * Math.cos(5 * j) + 0.06 * Math.cos(turn));
+      const r = 0.041 + 0.012 * Math.sin(j);
+      c.save();
+      c.translate(x, z);
+      c.fillStyle = "#27152965";
+      c.fillRect(-r, 0, 2 * r, 0.012);
+      c.translate(0, -h);
+      c.rotate(turn);
+      c.scale(r, r * (0.58 + 0.42 * Math.sin(turn * 1.4)));
+      c.fillStyle = i % 3 ? "#e34617" : "#ff991d";
+      c.strokeStyle = "#6e1920";
+      c.lineWidth = 0.17;
+      c.stroke(maple);
+      c.fill(maple);
+      c.fillStyle = "#ffe39a";
+      c.fill(vein);
+      c.restore();
+    }
+  };
+}
+
 // Bake a long, diffuse wake and broken reflections of the white lip.
 // The caller screens these onto the paving before the sole shadows.
 export function tideReflection(c: CanvasRenderingContext2D) {

@@ -23,7 +23,6 @@ import eclipse from "./eclipse.webp";
 import { modelStage, roadShadow } from "./model-stage.ts";
 import { heroCels } from "./hero-cels.ts";
 import { terrain } from "./terrain.ts";
-import * as kitsune from "./kitsune.ts";
 import { decodeImages } from "./images.ts";
 import type { Enemy, State } from "./sim.ts";
 import type { visibleBoss } from "./foes.ts";
@@ -91,7 +90,6 @@ export async function scene(canvas: HTMLCanvasElement, rigBytes: Uint8Array<Arra
     roadShadow(c),
     landscape,
     images,
-    kitsune,
     reduced,
   );
   let sprites = initial;

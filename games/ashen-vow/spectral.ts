@@ -11,7 +11,7 @@ export function spiritRig(
   reduced: boolean,
 ): (frame?: OverlayFrame) => void {
   wasm.ensureWasm();
-  return wasm.spiritRig(scene, pitch, rise, reduced, kitsune.createKitsune(), kitsune);
+  return wasm.spiritRig(scene, pitch, rise, reduced, kitsune.createKitsune());
 }
 export function spectral(
   c: CanvasRenderingContext2D,
@@ -22,5 +22,5 @@ export function spectral(
   front(frame: OverlayFrame, skeletal?: boolean): void;
 } {
   wasm.ensureWasm();
-  return wasm.spectral(c, v, reduced, kitsune);
+  return wasm.spectral(c, v, reduced);
 }

@@ -150,3 +150,60 @@ impl ClothSolver {
         [x as f64, y as f64, z as f64, w as f64]
     }
 }
+
+// The native model builders share the same scratch mesh as the standalone
+// ABI. Keep access scoped to the RefCell borrow, even across memory growth.
+pub(crate) fn bind_points() -> [[f64; 3]; JOINTS] {
+    BIND.map(|V(x, y, z)| [x as f64, y as f64, z as f64])
+}
+
+pub(crate) fn read_part() -> crate::models::kit::Part {
+    use crate::models::kit::{Part, Sample};
+    MESH.with_borrow(|m| {
+        let xyz = |V(x, y, z)| [x, y, z];
+        Part {
+            vertices: (0..m.count)
+                .map(|i| Sample {
+                    pos: xyz(m.pos[i]),
+                    normal: xyz(m.normal[i]),
+                    color: xyz(m.color[i]),
+                    surface: xyz(m.surface[i]),
+                    joints: m.bones[i],
+                    weights: m.weights[i],
+                })
+                .collect(),
+            triangles: m.indices[..m.used].to_vec(),
+            contours: Some(m.next[..m.count].to_vec()),
+        }
+    })
+}
+
+pub(crate) fn profile(p: &crate::models::kit::Profile, sections: &[[f64; 6]]) {
+    let v = |[x, y, z]: [f64; 3]| V(x as f32, y as f32, z as f32);
+    MESH.with_borrow_mut(|m| {
+        let c = &mut m.command;
+        c.axis = v(p.axis);
+        c.color = v(crate::models::kit::rgb(p.color));
+        c.gloss = p.gloss as f32;
+        c.material = p.material as f32;
+        c.crease = p.crease.to_radians().cos() as f32;
+        c.thickness = p.thickness as f32;
+        c.arc = p.arc as f32;
+        c.pleats = p.pleats as f32;
+        c.amplitude = p.amplitude as f32;
+        c.bevel = p.bevel as f32;
+        c.bone = p.bone as f32;
+        c.zones = [[0.; 3]; 8];
+        for (i, zone) in p.joints.iter().enumerate() {
+            c.zones[i] = zone.map(|n| n as f32);
+        }
+        for (i, &[x, y, z, w, d, skew]) in sections.iter().enumerate() {
+            c.controls[i] = Section {
+                center: v([x / 1000., y / 1000., z / 1000.]),
+                width: (w / 1000.) as f32,
+                depth: (d / 1000.) as f32,
+                skew: skew as f32,
+            };
+        }
+    });
+}

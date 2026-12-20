@@ -7,6 +7,7 @@ pub mod foes;
 pub mod herald;
 pub mod hero_motion;
 pub mod mastery;
+pub mod models;
 pub mod rig;
 pub mod rig_motion;
 pub mod stage_camera;

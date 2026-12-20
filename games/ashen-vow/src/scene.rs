@@ -365,7 +365,6 @@ impl Scene {
         imprint: J,
         landscape: J,
         images: Array,
-        kit: J,
         reduced: bool,
     ) -> Scene {
         let props = images.get(0);
@@ -398,7 +397,7 @@ impl Scene {
         let mut scene = Scene {
             mist: crate::terrain::battle_mist(c.clone()),
             impacts: combat_fx::impact_track(reduced),
-            spirit: crate::spectral::Spirit::new(&kit),
+            spirit: crate::spectral::Spirit::new(),
             c,
             models,
             preference,

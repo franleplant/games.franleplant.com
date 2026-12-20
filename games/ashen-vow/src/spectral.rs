@@ -3,6 +3,7 @@ use crate::{
     canvas::*,
     combat_fx::{clamp, ease, mix},
     fx,
+    models::kitsune,
 };
 const GOLD: &str = "#ffb829";
 const HOT: &str = "#fffccd";
@@ -16,7 +17,6 @@ struct Point {
 }
 
 struct Motion {
-    raw: J,
     x: f64,
     y: f64,
     size: f64,
@@ -34,14 +34,14 @@ struct Motion {
 
 impl Motion {
     fn body(&self) -> [f64; 6] {
-        let f = self;
-        let t = if f.reduced { 11.0 } else { f.age };
-        let thrust = if f.reduced { 0.0 } else { 0.25 * cos(PI * f.u) };
-        let spring = sin(PI * f.charge);
-        let arc = if f.reduced { 0.0 } else { sin(2.0 * PI * f.u) };
-        let hip = thrust - 0.12 * spring + 0.041 * arc;
-        let yaw = -0.21 + 0.14 * f.release - 0.19 * f.rise;
-        [t, thrust, spring, arc, hip, yaw]
+        kitsune::body(
+            self.age,
+            self.u,
+            self.charge,
+            self.release,
+            self.rise,
+            self.reduced,
+        )
     }
     // Recover the registered nose at impact even after the rig passes the victim.
     fn muzzle(&self) -> Point {
@@ -60,43 +60,29 @@ impl Motion {
     }
 }
 pub(crate) struct Spirit {
-    flight: J,
     plumes: Vec<[f64; 6]>,
     brush: f64,
     palette: Vec<String>,
 }
 
 impl Spirit {
-    pub fn new(kit: &J) -> Self {
-        let plumes = items(&get(kit, "plumes"))
-            .map(|p| std::array::from_fn(|i| num(&at(&p, i as f64))))
-            .collect();
-        let palette = items(&get(kit, "magic"))
-            .map(|v| format!("#{:06x}", num(&v) as u32))
-            .collect();
+    pub fn new() -> Self {
         Self {
-            flight: get(kit, "flight"),
-            plumes,
-            brush: scalar(kit, "brush"),
-            palette,
+            plumes: kitsune::PLUMES.to_vec(),
+            brush: kitsune::BRUSH as f64,
+            palette: kitsune::MAGIC.map(|v| format!("#{v:06x}")).to_vec(),
         }
     }
 
     fn pounce(&self, age: f64, ratio: f64, slot: f64, nine: bool, reduced: bool) -> Motion {
-        let raw = invoke(
-            &self.flight,
-            &[js(age), js(ratio), js(slot), js(nine), js(reduced)],
-        );
+        let [x, y, size, release, charge, u, rise, fan, fire] =
+            kitsune::trajectory(age, ratio, nine, reduced);
         let gather = pow(sin(PI * clamp(age / 4.0)), 2.0);
         let land = pow(sin(PI * clamp((age - 15.6) / 3.8)), 2.0);
         let spring = pow(sin(PI * clamp((age - 18.2) / 4.6)), 2.0);
         let weight = (if nine { 1.0 } else { 0.78 }) * (if reduced { 0.24 } else { 1.0 });
-        let y = scalar(&raw, "y") + weight * (0.089 * gather + 0.104 * land - 0.042 * spring);
-        put(&raw, "y", y);
-        let [x, size, u, rise, charge, release, fan, fire] =
-            ["x", "size", "u", "rise", "charge", "release", "fan", "fire"].map(|k| scalar(&raw, k));
+        let y = y + weight * (0.089 * gather + 0.104 * land - 0.042 * spring);
         Motion {
-            raw,
             x,
             y,
             size,
@@ -570,8 +556,8 @@ impl Spirit {
 }
 
 #[wasm_bindgen(js_name=spiritRig)]
-pub fn spirit_rig(scene: J, pitch: f64, rise: f64, reduced: bool, model: J, kit: J) -> J {
-    let spirit = Spirit::new(&kit);
+pub fn spirit_rig(scene: J, pitch: f64, rise: f64, reduced: bool, model: J) -> J {
+    let spirit = Spirit::new();
     let pose = move |frame: J| {
         let Some(f) = spirit.frame(&frame, reduced) else {
             return;
@@ -590,14 +576,30 @@ pub fn spirit_rig(scene: J, pitch: f64, rise: f64, reduced: bool, model: J, kit:
             (-f.y + pitch * z) / rise,
             z
         );
-        call!(&model, "pose", f.raw);
+        let pose = kitsune::pose(
+            f.age,
+            f.u,
+            f.charge,
+            f.release,
+            f.rise,
+            f.reduced,
+            f.slot as usize,
+        );
+        call!(
+            &model,
+            "applyPose",
+            f.size,
+            f.fan,
+            f.fire,
+            js_sys::Float64Array::from(pose.as_slice())
+        );
     };
     Closure::wrap(Box::new(pose) as Box<dyn Fn(J)>).into_js_value()
 }
 
 #[wasm_bindgen]
-pub fn spectral(c: Context, v: J, reduced: bool, kit: J) -> J {
-    let spirit = Rc::new(Spirit::new(&kit));
+pub fn spectral(c: Context, v: J, reduced: bool) -> J {
+    let spirit = Rc::new(Spirit::new());
     let back = {
         let spirit = spirit.clone();
         let c = c.clone();

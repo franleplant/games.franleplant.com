@@ -22,6 +22,7 @@ import {
   encounter,
   moves,
   promptFor,
+  reactions,
   chainStopped,
   type Cue,
 } from "./prompts.ts";
@@ -556,7 +557,7 @@ function updateStreak(previous: typeof s) {
     streakUntil = s.tick + fps * 1.6;
     if (!reducedMotion.matches)
       streak.animate(
-        { transform: ["scale(1.28)", "scale(0.96)", "scale(1)"] },
+        { transform: ["scale(1.04)", "scale(0.98)", "scale(1)"] },
         { duration: 310, easing: "ease-out" },
       );
   } else if (!streak.hidden && s.tick >= streakUntil) streak.hidden = true;
@@ -565,17 +566,12 @@ function updateStreak(previous: typeof s) {
 // Share one narrow slot. A single Bolt can both overload and break a seal.
 const reaction = el("streak").querySelector<HTMLElement>(".reaction")!;
 const reactionLabel = reaction.querySelector("span")!;
-const reactions = {
-  blink: "Blink Reset!",
-  overload: "Overload!",
-  blossom: "Counter Blossom!",
-  seal: "Seal Shattered!",
-};
 type Reaction = keyof typeof reactions;
 const pendingReactions = new Set<Reaction>();
 let reactionAt = -Infinity,
   sealAt = -1;
 function updateReactions(delays: number[]) {
+  if (s.outcomes & outcome.resonance) pendingReactions.add("resonance");
   if (s.outcomes & outcome.dashReset) pendingReactions.add("blink");
   if (s.outcomes & outcome.overload) pendingReactions.add("overload");
   if (s.outcomes & outcome.blossom) pendingReactions.add("blossom");
@@ -588,7 +584,9 @@ function updateReactions(delays: number[]) {
 
   const age = s.tick - reactionAt;
   if (pendingReactions.size && age >= fps * 0.55) {
-    const next = pendingReactions.values().next().value!;
+    const next = pendingReactions.has("resonance")
+      ? "resonance"
+      : pendingReactions.values().next().value!;
     pendingReactions.delete(next);
     reactionAt = s.tick;
     reaction.dataset.kind = next;
@@ -626,6 +624,7 @@ let portraitId = -1;
 function hud() {
   write("level", String(s.level));
   write("hp", s.hp + " / " + s.maxHp);
+  el("hp").classList.toggle("compact", s.maxHp >= 1000);
   write(
     "meters",
     trial
@@ -929,7 +928,7 @@ function help() {
     rows.slice(0, 4).join("") +
     chapter(
       "Chain your skills",
-      "Parry with Tide, then cast Bolt within 0.6s for Overload before the automatic riposte. Use Tide then Dash to break a dark ritual. Cast Bolt in the last 0.8s of Crossfire to scatter the pack.",
+      "Pair two different core skills within 2.6s for Resonance Surge. The pulse hits nearby foes, cuts active cooldowns by 0.35s and grants 6 Signature charge. Parry with Tide, then cast Bolt within 0.6s for Overload. Tide then Dash breaks a dark ritual. Bolt scatters Crossfire in its last 0.8s.",
     ) +
     chapter(
       "Fox Spirit",
@@ -941,13 +940,13 @@ function help() {
       "Signatures",
       "Hits, kills and counters fill one shared meter. At 100%, " +
         (touch ? "tap a signature" : "press 5, 6 or 7") +
-        " to cast. Any signature breaks a dark ritual. Charge resumes when the effect ends.",
+        " to cast. Any signature breaks a dark ritual. Only Surge bonuses charge the meter during a signature.",
     ) +
     rows.slice(4).join("") +
     (!trial
       ? chapter(
           "Gate rules",
-          "Torment I begins at gate 4. Each three-gate act raises the tier. From gate 10, each road has a special rule. Two apply from gate 37. Pause to check their effects.",
+          "From gate 4, scatter a formation for Torment Surge, an extra 4 run XP and 4 Signature charge. Each three-gate act raises the tier. Special rules start at gate 10 and stack from gate 37. Pause to check their effects.",
         )
       : "") +
     chapter(
@@ -1315,7 +1314,12 @@ function tick() {
     sound.chime();
   }
   const levelled = tree.earn(s, seed) > 0;
-  if (s.effects.some((e) => e.kind === fx.rout && e.target > 0))
+  if (s.outcomes & outcome.torment)
+    notice(
+      "Torment Surge · +8 XP · +4 charge" + (levelled ? " · Mastery up" : ""),
+      1.4,
+    );
+  else if (s.effects.some((e) => e.kind === fx.rout && e.target > 0))
     notice(
       levelled ? "Pack scattered · Mastery up" : "Pack scattered · +4 run XP",
       1.4,

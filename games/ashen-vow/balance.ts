@@ -22,6 +22,7 @@ import {
   fx,
   gate,
   move,
+  outcome,
   type State,
 } from "./sim.ts";
 
@@ -295,6 +296,8 @@ export function simulate(
     formationCount = 0,
     lastCaptain = 0,
     routs = 0,
+    surges = 0,
+    torment = 0,
     road = 0,
     empty = 0,
     peak = 0;
@@ -319,6 +322,8 @@ export function simulate(
   for (;;) {
     const s = game.read();
     observe?.(s);
+    if (s.outcomes & outcome.resonance) surges++;
+    if (s.outcomes & outcome.torment) torment++;
     for (const e of s.effects) {
       if (e.kind >= fx.fury && e.kind <= fx.storm)
         signatures[e.kind - fx.fury]++;
@@ -383,6 +388,8 @@ export function simulate(
         earlyHits,
         formationCount,
         routs,
+        surges,
+        torment,
         empty: empty / road,
         peak,
         gates,
@@ -464,6 +471,8 @@ if (import.meta.main) {
       peakPct: Math.round(100 * Math.max(...runs.map((r) => r.peak))),
       firstLevelSec: average(runs.map((r) => r.first)),
       tapsPerMin: average(runs.map((r) => (r.taps * 60) / r.seconds)),
+      surgesPerMin: average(runs.map((r) => (r.surges * 60) / r.seconds)),
+      torment: average(runs.map((r) => r.torment)),
       powers: average(runs.map((r) => r.signatures.reduce((a, b) => a + b))),
       foxes: average(runs.map((r) => r.foxes.reduce((a, b) => a + b))),
       nineTails: average(runs.map((r) => r.nineTails)),

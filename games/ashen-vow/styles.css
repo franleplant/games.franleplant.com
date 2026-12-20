@@ -1297,6 +1297,37 @@ h2 {
 
 /* Combat status. Keep artwork outside the centered text and meter tracks. */
 #hud {
+  /* One light source across the brow, bezels and recessed button lips. */
+  --metal: linear-gradient(
+    116deg,
+    #35221b 1%,
+    #b77740 9%,
+    #ffdb93 14%,
+    #fffbd5 15%,
+    #a06336 18%,
+    #392721 29%,
+    #16191a 35%,
+    #65402a 38%,
+    #ce9050 47%,
+    #664127 52%,
+    #32221e 61%,
+    #101617 68%,
+    #46332a 71%,
+    #986337 83%,
+    #e2ac68 88%,
+    #663818 91%,
+    #271714
+  );
+  --forged:
+    radial-gradient(ellipse 19% 5% at 16% 0, #fff8c2, transparent),
+    linear-gradient(
+      156deg,
+      #ffe1a042,
+      transparent 30%,
+      #07090c80 82%,
+      #d36e251f
+    ),
+    var(--grain), var(--brushwork), var(--metal);
   --glint: #fffef1 0.7px, #ffe5a8 18%, #ffa53766 47%, transparent;
   --digits: 0 1px 0 #11070a, 0 0 2px #0a0308, 0 1px 4px #0a0308;
   --avatar: clamp(50px, 8vh, 72px);
@@ -1362,11 +1393,10 @@ h2 {
   z-index: -2;
   background:
     radial-gradient(ellipse 15px 3px at 16% 1px, var(--glint)),
-    radial-gradient(ellipse 9px 2px at 84% 1px, var(--glint)),
-    radial-gradient(ellipse 12px 2px at 85% 99%, var(--glint)), var(--forged);
+    radial-gradient(ellipse 6px 2px at 47% 1px, var(--glint)), var(--forged);
   box-shadow:
-    inset 0 1px #ffdf9d,
-    inset 0 -1px #512d1d;
+    inset 0 1px #ffdf9d80,
+    inset 0 -1px #291713;
   clip-path: polygon(
     0 6%,
     14% 6%,
@@ -1399,7 +1429,7 @@ h2 {
     inset 0 3px #a57645,
     inset 0 6px 5px #07050b,
     inset 0 -2px #100c0c,
-    inset 0 -3px #b37a45;
+    inset 0 -3px #795033;
 }
 #health {
   grid-area: hp;
@@ -1429,16 +1459,16 @@ h2 {
     conic-gradient(
       from -70deg,
       #492a1d,
-      #df9e52 6%,
+      #9e6135 6%,
       #fff5c5 10%,
-      #af7136 16%,
-      #493023 24%,
+      #af7136 13%,
+      #24201c 22%,
       #190f12 32%,
       #bf8446 38%,
       #613b21 43%,
       #281815 52%,
       #d1954f 60%,
-      #ffdf93 65%,
+      #d8a160 65%,
       #9a5529 69%,
       #3e2319 75%,
       #1a1112 85%,
@@ -1469,8 +1499,14 @@ h2 {
   isolation: isolate;
   border: 2px solid #180f11;
   background:
-    radial-gradient(ellipse 64% 46% at 42% 100%, var(--deep), transparent),
-    radial-gradient(circle at 40% 24%, #27253b, #080713 54%, #020108);
+    radial-gradient(ellipse 71% 44% at 64% 103%, var(--deep), transparent),
+    radial-gradient(
+      circle at 36% 23%,
+      #39364d,
+      #131424 34%,
+      #04030e 65%,
+      #010105
+    );
   box-shadow:
     0 -1px 1px 1px #170f10,
     0 1px #fac77b;
@@ -1494,6 +1530,10 @@ h2 {
   -webkit-text-stroke: 0.115em #12070c;
   font-variant-numeric: lining-nums tabular-nums;
 }
+#hp.compact {
+  font-size: 0.78em;
+  word-spacing: -0.13em;
+}
 .glass i {
   position: absolute;
   z-index: -2;
@@ -1501,41 +1541,44 @@ h2 {
   height: var(--hp-pct, var(--sig-pct));
   transition: height 160ms ease-out;
   overflow: hidden;
-  border-radius: 50% 50% 0 0 / 4% 4% 0 0;
+  border-radius: 50% 50% 0 0 / 2px 2px 0 0;
   background:
-    radial-gradient(ellipse 20% 48% at 19% 55%, var(--fire) -50%, transparent),
-    radial-gradient(ellipse 45% 23% at 63% 86%, var(--light), transparent),
+    radial-gradient(ellipse 33% 12% at 67% 84%, var(--light), transparent),
+    radial-gradient(ellipse 14% 46% at 18% 52%, var(--fire) -20%, transparent),
     radial-gradient(
-      ellipse 59% 89% at 57% 77%,
-      var(--light) -18%,
-      var(--fire) 34%,
-      var(--deep) 75%,
-      #11051c
+      ellipse 61% 84% at 56% 73%,
+      var(--light) -25%,
+      var(--fire) 29%,
+      var(--deep) 67%,
+      #090312 94%
     );
-  box-shadow: inset 0 3px 7px var(--fire);
+  box-shadow:
+    inset 0 3px 7px var(--fire),
+    inset 0 -5px 8px #0c011981;
 }
 .glass i::before {
   content: "";
   position: absolute;
-  inset: calc(var(--orb) * -0.065) -4% auto;
-  height: calc(var(--orb) * 0.14);
+  inset: calc(var(--orb) * -0.055) -2% auto;
+  height: calc(var(--orb) * 0.11);
   border-radius: 50%;
   background:
-    radial-gradient(ellipse 24% 20% at 32% 93%, #fffef0, transparent),
-    linear-gradient(175deg, var(--deep) 32%, var(--fire) 66%, var(--light));
+    radial-gradient(ellipse 26% 18% at 29% 90%, #fffef0 10%, transparent),
+    linear-gradient(178deg, var(--deep) 48%, var(--fire) 70%, var(--light));
   box-shadow:
-    inset 0 -1px var(--light),
-    inset 0 -2px 2px #fff6,
-    0 1px 1px var(--deep),
-    0 2px 6px var(--fire);
+    inset 0 -1px #fffde9,
+    inset 0 -2px 2px var(--light),
+    0 1px 1px var(--light),
+    0 2px 5px var(--fire),
+    0 4px 3px var(--deep);
   animation: ripple 1.65s ease-in-out infinite alternate;
 }
 @keyframes ripple {
   from {
-    transform: rotate(-5deg) translateY(1px);
+    transform: rotate(-2deg) translateY(0.5px);
   }
   to {
-    transform: rotate(5deg) translateY(-1px);
+    transform: rotate(2deg) translateY(-0.5px);
   }
 }
 .glass i::after {
@@ -1575,15 +1618,23 @@ h2 {
 .glass::before {
   content: "";
   position: absolute;
-  inset: 10%;
+  inset: 6%;
   z-index: -1;
   transform: rotate(-39deg);
   border-radius: 50%;
   background:
-    radial-gradient(ellipse 7% 4% at 43% 6%, #fff 50%, transparent),
-    radial-gradient(ellipse 40% 22% at 50% 0%, #fff9, #fff2 78%, transparent);
-  box-shadow: inset 0 2.5px 0.5px #fffde4;
-  mask: radial-gradient(ellipse 43% 36% at 47% 0%, black 35%, transparent 95%);
+    radial-gradient(ellipse 8% 3% at 43% 8%, white 39%, transparent),
+    radial-gradient(ellipse 3% 2% at 56% 7%, #fffe, transparent),
+    radial-gradient(
+      ellipse 54% 46% at 49% 56%,
+      transparent 79%,
+      #fff3e838 81%,
+      #fff9 99%
+    );
+  box-shadow:
+    inset 0 2px 0.5px #fffde4,
+    inset 0 5px 5px #ffeed94a;
+  mask: radial-gradient(ellipse 53% 38% at 49% 0%, black 32%, transparent 95%);
 }
 .glass::after {
   content: "";
@@ -1593,19 +1644,27 @@ h2 {
   border-radius: inherit;
   background:
     radial-gradient(ellipse 6% 2.5% at 62% 11%, #fffe, transparent),
-    radial-gradient(ellipse 3% 16% at 92% 48%, #fff8, transparent),
-    radial-gradient(ellipse 28% 9% at 55% 92%, var(--light), transparent),
+    radial-gradient(ellipse 2% 13% at 93% 48%, #fff7, transparent),
+    radial-gradient(ellipse 6% 2% at 70% 88%, #fff, transparent),
+    radial-gradient(
+        circle calc(var(--orb) * 0.4) at 0 0,
+        transparent 96%,
+        var(--light) 99%,
+        transparent 103%
+      )
+      bottom right / 50% 50% no-repeat,
+    radial-gradient(ellipse 24% 12% at 69% 86%, var(--light) -28%, transparent),
     radial-gradient(
       circle closest-side,
-      transparent 54%,
-      #0d021847 72%,
-      #070311c9 86%,
-      #fff5e340 90%,
-      #060213c9 94%,
-      #150a1a
+      transparent 49%,
+      #0d021855 68%,
+      #070311b8 82%,
+      #fff5e355 89%,
+      #100425ab 93%,
+      #070316 99%
     );
   box-shadow:
-    inset 0 -2px 2px var(--light),
+    inset -2px -2px 1px var(--deep),
     inset 1px 1px 1px #ffefdd77,
     inset -3px 4px 7px #070415;
 }
@@ -1646,16 +1705,16 @@ h2 {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: clamp(12px, calc(var(--cell) * 0.175), 15px);
+  font-size: clamp(12px, calc(var(--cell) * 0.16), 14px);
 }
 .rankLabel,
 .counters {
   white-space: nowrap;
   padding: 2px 9px;
   border: 1px solid;
-  border-color: #cf9b57 #765135 #a4743e;
-  background: linear-gradient(#402b21, #130d10);
-  color: var(--gold);
+  border-color: #96693e #3d2a21 #63412b #765135;
+  background: linear-gradient(#271c19, #100c10);
+  color: #e1c698;
   border-radius: 2px 2px 10px 10px;
   box-shadow: 0 1px 3px #000;
   font-weight: 900;
@@ -1746,6 +1805,7 @@ h2 {
   color: var(--gold);
 }
 #meters {
+  font-weight: 600;
   border-left: 1px solid var(--hairline);
   padding-left: 0.74em;
   margin-left: 0.22em;
@@ -2148,6 +2208,9 @@ h2 {
   grid-row: 2;
   text-shadow: 0 1px 3px black;
 }
+#signatures .spellLabel {
+  font-size: 0.93em;
+}
 .spell em,
 .spell.refused:not(.prompt, .active, .fox)::after {
   position: absolute;
@@ -2208,7 +2271,7 @@ h2 {
   outline-offset: 1px;
   background:
     radial-gradient(ellipse 6px 3px at 9% 1px, var(--glint)), var(--forged);
-  border-color: #ffedb2 #744729 #492719 #d59d58;
+  border-color: #e2b579 #483022 #2a1815 #be874e;
   box-shadow:
     0 0 0 2px #0b090c,
     0 1px 0 3px #6d4a30,
@@ -2249,7 +2312,8 @@ h2 {
   contain: layout size;
 }
 .cool .icon b {
-  font-size: clamp(14px, calc(var(--size) * 0.39), 31px);
+  font-size: clamp(14px, calc(var(--size) * 0.35), 26px);
+  padding-top: 0.1em;
   text-shadow: var(--digits);
 }
 kbd {
@@ -2276,8 +2340,8 @@ kbd {
     0 0 0 1px #100b09,
     0 2px 4px #000;
   color: #fff0cc;
-  border-color: #ffeeac #ab783d #dfad60;
-  font-size: clamp(11px, calc(var(--cell) * 0.19), 16px);
+  border-color: #ffdfa1 #68412d #8b5730 #c7955a;
+  font-size: clamp(11px, calc(var(--cell) * 0.17), 14px);
 }
 .signature kbd {
   border-radius: 50%;
@@ -2384,32 +2448,72 @@ kbd {
 }
 #streak strong,
 .reaction {
+  --trim: polygon(
+    0 50%,
+    0.31em 10%,
+    0.58em 10%,
+    0.73em 0,
+    calc(100% - 0.73em) 0,
+    calc(100% - 0.58em) 10%,
+    calc(100% - 0.31em) 10%,
+    100% 50%,
+    calc(100% - 0.31em) 90%,
+    calc(100% - 0.58em) 90%,
+    calc(100% - 0.73em) 100%,
+    0.73em 100%,
+    0.58em 90%,
+    0.31em 90%
+  );
+  --ember: #e9501770;
   position: relative;
-  filter: drop-shadow(0 1px 1px #130507) drop-shadow(0 1px 4px #bf380885);
+  filter: drop-shadow(0 1px 0 #080609) drop-shadow(0 3px 3px #080410be);
   transform-origin: left;
 }
 #streak strong::before,
-.reaction::before {
+.reaction::before,
+#streak strong::after,
+.reaction::after {
   content: "";
   position: absolute;
-  z-index: -1;
-  inset: -10% -8%;
+  clip-path: var(--trim);
+  z-index: -2;
+  inset: 0;
   background:
-    linear-gradient(90deg, transparent, #211014ad 18% 81%, transparent),
-    linear-gradient(
-      #ffe09a 5%,
-      #a84717 9%,
-      #381510 17%,
-      #190e12 66%,
-      #651e0d 86%,
-      #ff9e43 93%
-    );
-  mask: url("./brush.svg") center/100% 100%;
+    radial-gradient(ellipse 0.54em 2px at 15% 1px, var(--glint)), var(--forged);
+  box-shadow:
+    inset 0 1px #fff5c380,
+    inset 0 -1px #a36938;
+}
+#streak strong::after,
+.reaction::after {
+  inset: 2px 3px;
+  z-index: -1;
+  background:
+    radial-gradient(
+      circle 0.19em at 0.36em 50%,
+      #fff6c8,
+      #bd8044 48%,
+      #1d1010 68%,
+      transparent
+    ),
+    radial-gradient(
+      circle 0.19em at calc(100% - 0.36em) 50%,
+      #ffd791,
+      #986136 48%,
+      #1d1010 68%,
+      transparent
+    ),
+    radial-gradient(ellipse 60% 55% at 45% 110%, var(--ember), transparent),
+    linear-gradient(164deg, #ffffff12, transparent 37%), var(--waves),
+    var(--iron);
+  box-shadow:
+    inset 0 2px 3px #05040a,
+    inset 0 -1px #ffb76663;
 }
 #streak strong {
   display: block;
-  rotate: -3deg;
-  letter-spacing: 0.04em;
+  padding-inline: 0.8em;
+  letter-spacing: 0.015em;
 }
 #streak strong span,
 .reaction span {
@@ -2422,14 +2526,23 @@ kbd {
   );
   background-clip: text;
   color: transparent;
+  filter: drop-shadow(0 1px 0 #4b1e0a) drop-shadow(0 2px 1px #050205);
 }
 .reaction {
-  padding: 0.25em 0.5em 0.32em;
+  padding: 0.31em 0.9em 0.34em;
   font: bold clamp(11px, 1.15vw, 17px) / 1 var(--display);
   letter-spacing: 0.045em;
 }
-.reaction::before {
-  inset: 0 -4%;
+.reaction[data-kind="resonance"] {
+  --ember: #31bdf6ad;
+}
+.reaction[data-kind="resonance"] span {
+  background-image: linear-gradient(
+    #ffe4af 8%,
+    #fffdf1 36%,
+    #b9fbff 55%,
+    #48c5f6 85%
+  );
 }
 .reaction:has(span:empty),
 .baseSpell:empty {
@@ -2502,6 +2615,18 @@ kbd {
     min-height: 44px;
   }
 }
+@media (orientation: portrait) and (max-width: 360px) {
+  #hud:has(#upgrade:not([hidden])) #streak {
+    gap: 5px;
+    font-family: Barlow, sans-serif;
+    font-weight: 900;
+  }
+  .reaction {
+    font:
+      900 11px/1 Barlow,
+      sans-serif;
+  }
+}
 @media (orientation: landscape) and (max-height: 550px) {
   :root {
     --top: max(7px, env(safe-area-inset-top));
@@ -2545,7 +2670,7 @@ kbd {
   }
   .reaction {
     font-size: 10px;
-    padding: 0.2em 0.6em;
+    padding: 0.26em 0.9em;
     letter-spacing: 0.03em;
   }
 }

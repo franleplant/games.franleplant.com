@@ -34,6 +34,10 @@ const DASH_RESET: i32 = 1;
 const CONDUIT: i32 = 2;
 const OVERLOAD: i32 = 4;
 const BLOSSOM: i32 = 8;
+const RESONANCE: i32 = 16;
+const TORMENT: i32 = 32;
+const RESONANCE_WINDOW: i32 = 78;
+const SURGE_IMPACT: usize = 3; // Shatter's 100 ms contact frame.
 const FOX_WINDOW: i32 = 75;
 const FOX_CAST: usize = 7;
 const IMP: i32 = 1;
@@ -169,6 +173,10 @@ struct Run {
     events: [Spark; 128],
     outcomes: i32,
     core_cast: i32,
+    primer: i32,
+    primer_tick: i32,
+    surge_refund: i32,
+    refunds: [[i32; 4]; SURGE_IMPACT],
     rng: u32,
     serial: i32,
     spawn: i32,
@@ -242,6 +250,10 @@ impl Run {
             events: [Spark::default(); 128],
             outcomes: 0,
             core_cast: -1,
+            primer: -1,
+            primer_tick: 0,
+            surge_refund: 11,
+            refunds: [[0; 4]; SURGE_IMPACT],
             rng: seed.max(1),
             serial: 0,
             spawn: 24,
@@ -376,7 +388,7 @@ impl Run {
         }
         self.last_pack = deck[choice];
         // Introduce one new threat per road, then draw from the mixed deck.
-        if self.stage >= 4 && self.rand(10) < (self.stage + 1).min(7) {
+        if self.stage >= 4 && self.rand(10) < (self.stage + 2).min(8) {
             self.last_pack = 12 + self.rand(((self.stage - 3) * 2).min(8)) as usize;
         }
         let group: &[i32] = match self.last_pack {
@@ -441,7 +453,7 @@ impl Run {
         }
         self.spawn = 53 - self.stage.min(30) + self.rand(22) + (group.len() as i32 - 3) * 8;
         if self.stage >= 4 {
-            self.spawn = (self.spawn - 16).max(32);
+            self.spawn = (self.spawn - 21).max(30);
         }
         if self.stage >= 55 && group.len() >= 4 {
             // Compress the long gaps after large waves, preserving the
@@ -514,8 +526,8 @@ impl Run {
         if self.stage >= 4 {
             // A separate attacker follows the captain. Routing the line
             // leaves the escort's own tell intact for a second counter.
-            self.ambush = 155 - (self.stage - 4).min(43) + self.rand(32);
-            self.spawn = 36;
+            self.ambush = 136 - (self.stage - 4).min(34) + self.rand(28);
+            self.spawn = 30;
             let escort = match attack {
                 HOWL | WALL => ARCHER,
                 CROSSFIRE | BARRAGE => WOLF,
@@ -571,6 +583,12 @@ impl Run {
         self.emit(Effect::Rout, captain, 0);
         self.xp += 4;
         self.charge(10);
+        // One Torment bounty per scattered line, never per escort.
+        if self.stage >= 4 {
+            self.outcomes |= TORMENT;
+            self.xp += 4;
+            self.charge = (self.charge + 4).min(100);
+        }
         for e in &mut self.foes {
             if e.hp <= 0 || e.leader != captain.id {
                 continue;
@@ -674,7 +692,7 @@ impl Run {
                 self.heal(self.max_hp / 4);
                 self.emit(Effect::Gate, Foe::default(), 0);
                 self.ambush = if self.stage >= 4 {
-                    95 + self.rand(30)
+                    77 + self.rand(24)
                 } else {
                     168 + self.rand(58)
                 };
@@ -1456,6 +1474,40 @@ impl Run {
         }
     }
 
+    fn resonate(&mut self, power: i32) {
+        let slot = self.core_cast;
+        if slot < 0 {
+            return;
+        }
+        // An instant reset and recast must not inherit a pending refund.
+        for pending in &mut self.refunds {
+            pending[slot as usize] = 0;
+        }
+        if self.primer < 0 || slot == self.primer || self.tick - self.primer_tick > RESONANCE_WINDOW
+        {
+            self.primer = slot;
+            self.primer_tick = self.tick;
+            return;
+        }
+        self.primer = -1;
+        self.outcomes |= RESONANCE;
+        self.charge = (self.charge + 6).min(100);
+        // Alternate whole ticks for 0.35 s at 30 Hz, on pulse contact.
+        for i in 0..4 {
+            if self.cooldown[i] > 0 {
+                self.refunds[self.tick as usize % SURGE_IMPACT][i] = self.surge_refund;
+            }
+        }
+        self.surge_refund = 21 - self.surge_refund;
+        // Reuse the elemental impact art without consuming Tide's soak.
+        for i in 0..PACK {
+            let e = &self.foes[i];
+            if Self::targetable(e, 2) && (e.kind != LORD || e.open > 0) {
+                self.hit(i, Effect::Shatter, power);
+            }
+        }
+    }
+
     fn cast(&mut self, skill: usize, power: i32) {
         if (4..=6).contains(&skill) {
             self.signature(skill);
@@ -1855,8 +1907,12 @@ impl Run {
         self.fury = (self.fury - 1).max(0);
         self.frost = (self.frost - 1).max(0);
         self.storm = (self.storm - 1).max(0);
-        for cd in &mut self.cooldown {
-            *cd = (*cd - 1).max(0)
+        let pending = std::mem::take(&mut self.refunds[self.tick as usize % SURGE_IMPACT]);
+        for (slot, refund) in pending.into_iter().enumerate() {
+            if refund > 0 {
+                self.recharge(slot, refund);
+            }
+            self.cooldown[slot] = (self.cooldown[slot] - 1).max(0);
         }
         self.march();
         let power = 29 + 3 * (self.level.min(512) - 1);
@@ -1864,6 +1920,7 @@ impl Run {
         self.hunt();
         self.fox_input(skill, power);
         self.cast(skill, spell);
+        self.resonate(spell);
         self.pulse(spell);
         self.sword(power);
         self.ember = (self.ember - 1).max(0);

@@ -222,6 +222,23 @@ function reflectedHue(lamp: Lamp) {
   return lamp.rgb === lightning ? 0x32dcff : lightning;
 }
 
+// Favor nearby spell colors over steel and ambient light in the two
+// shader slots. Keep the screen-blended reflection at its own exposure.
+function spellGain(element: number | undefined) {
+  switch (element) {
+    case fx.bolt:
+    case fx.dash:
+    case fx.fury:
+      return 1.68;
+    case fx.tide:
+    case fx.bloom:
+    case fx.ember:
+      return 1.48;
+    default:
+      return 1;
+  }
+}
+
 function roadPower(lamp: Lamp) {
   const height = abs(lamp.y) / lamp.radius;
   return (
@@ -560,7 +577,15 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           y = mix(y, -0.5, u) - 0.17 * sin(u * PI);
         }
       }
-      add(x, y, hue, amount * (e.kind === 6 ? 0.92 : 0.54), 1.34);
+      const oniFire = e.kind === 6 && s.bossId === 0 && hue === fire;
+      add(
+        x,
+        y,
+        hue,
+        amount * (e.kind === 6 ? 0.92 : 0.54),
+        1.34,
+        oniFire ? fx.ember : undefined,
+      );
     }
     if (tip) add(tip.x, tip.y, s.fury ? blood : katana, 0.74, 0.89);
     for (const m of f.marks) {
@@ -644,18 +669,29 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         !incoming || (m.kind === fx.hit && m.damage)
           ? weight * (1 - ease(age / 0.15)) * (reduced ? 0.36 : 0.86)
           : 0;
-      if (m.slam) add(m.slam.x, m.slam.y, fire, power * 0.66, 1.04);
+      const oni = m.target === 6 && m.keeper === 0;
+      if (m.slam)
+        add(
+          m.slam.x,
+          m.slam.y,
+          fire,
+          power * 0.66,
+          1.04,
+          oni ? fx.ember : undefined,
+        );
       // The shield uses a fixed arc. Keep spent light at the last
       // resolved wound once debris has separated from the fighter.
       const x = incoming ? hero.x + (sweep || slam ? 0.13 : 0) : m.x * ratio;
       const y = incoming ? hero.y - 0.54 : m.y;
+      const flame =
+        oni && incoming && !guard && (slam || m.attack === move.wave);
       const lamp = add(
         guard ? 0.62 : (m.contact?.x ?? x),
         guard ? -0.5 : (m.contact?.y ?? y),
-        impactHue(strike, element),
+        flame ? fire : impactHue(strike, element),
         gain * (power + pulse),
         ending ? 2.18 : element ? 1.24 : 0.91,
-        element,
+        flame ? fx.ember : element,
       );
       if (m.kind !== fx.evade && m.target > 0) contactLamps.set(m, lamp);
     }
@@ -785,7 +821,12 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       if (frame && contactLamps.size) focusContacts(frame, rig);
       u.screenPixel.value = screenPixel;
       // Canvas Y points down. The orthographic shader uses view-space Y.
-      if (tide) u.tide.value.set(tide.x, -tide.y, tide.power);
+      if (tide)
+        u.tide.value.set(
+          tide.x,
+          -tide.y,
+          tide.power * (reduced ? 1 : spellGain(fx.tide)),
+        );
       else u.tide.value.set(0, 0, 0);
       // Use projected standing height so a crouch cannot pop the ink.
       // Respect both the final camera push and the WebGL resolution cap.
@@ -798,6 +839,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       const close = clamp((height / screenPixel - 165) / 280);
       u.inkScale.value = 1 - 0.33 * close * close * (3 - 2 * close);
       if (portrait) u.bounceTint.value.copy(portrait.fill);
+      else u.bounceTint.value.set(0, 0, 0);
     }
     if (rig && rig.root.userData.enemy !== 3) {
       contacts.push(shader);
@@ -832,22 +874,31 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           .lerp(hue, strength * 0.23)
           .multiplyScalar(1 - 0.13 * strength);
     }
-    u.bloodRim.value = x === heroX ? eclipse * (reduced ? 0.56 : 1) : 0;
+    const hero = actor && !actor.enemy && actor.keeper === undefined;
+    u.bloodRim.value =
+      heroX !== undefined && (rig ? hero : x === heroX)
+        ? eclipse * (reduced ? 0.56 : 1)
+        : 0;
     // One bounce per actor, independent of how many chain targets overlap.
     let bounce = 0;
     let pool: Lamp | undefined;
     for (const lamp of lamps) {
       if (!lamp.element) continue;
       const dx = (lamp.x - x) / lamp.radius;
-      const spill = roadPower(lamp) * clamp(1 - dx * dx) ** 2;
+      const height = max(0, -y - 0.67) / lamp.radius;
+      const spill = roadPower(lamp) * clamp(1 - dx * dx - height * height) ** 2;
       if (spill > bounce) {
         bounce = spill;
         pool = lamp;
       }
     }
     if (pool) {
-      setRgb(color, reflectedHue(pool)).multiplyScalar(1.42);
-      u.paving.value.lerp(color, clamp(bounce) * (reduced ? 0.29 : 0.71));
+      const boost = !reduced && spellGain(pool.element) > 1;
+      const strength = clamp(bounce) * (reduced ? 0.29 : boost ? 0.79 : 0.71);
+      setRgb(color, reflectedHue(pool));
+      if (rig && boost)
+        u.bounceTint.value.addScaledVector(color, strength * 0.127);
+      u.paving.value.lerp(color.multiplyScalar(boost ? 1.72 : 1.42), strength);
     }
     for (const { side, center, tint } of lobes) {
       center.set(0, 0, 0);
@@ -859,7 +910,9 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           dy = l.y - y;
         const inv = 1 / (l.radius * l.radius);
         const near = clamp(1 - (dx * dx + dy * dy) * inv * 0.62);
-        const weight = l.power * near * near * clamp(0.5 + side * dx * 1.4);
+        const gain = reduced ? 1 : spellGain(l.element);
+        const weight =
+          gain * l.power * near * near * clamp(0.5 + side * dx * 1.4);
         if (!weight) continue;
         center.x += weight * l.x;
         center.y -= weight * l.y;
@@ -876,6 +929,12 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       }
       // A flash should register on the contact frame even at high FPS.
       power.lerp(tint, tint.lengthSq() > power.lengthSq() ? 1 : blend);
+    }
+    // Let the local color define a heavy hit instead of whitening all
+    // exposed planes while the wound and hot weapon overlap.
+    if (portrait) {
+      const exposure = max(u.lightA.value.length(), u.lightB.value.length());
+      u.flash.value *= 1 - 0.58 * clamp((exposure - 0.65) / 0.92);
     }
   }
   // WebGL resolves to LDR before compositing. Carry the heat outside the
@@ -981,18 +1040,12 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   shade.addColorStop(1, "#1a103400");
   brush.fillStyle = shade;
   brush.fillRect(0, 0, 2, 2);
-  const soleBrush = document.createElement("canvas");
-  soleBrush.width = 96;
-  soleBrush.height = 32;
-  const soleInk = soleBrush.getContext("2d")!;
-  soleInk.scale(48, 16);
-  const core = soleInk.createRadialGradient(1, 1, 0, 1, 1, 1);
-  core.addColorStop(0, "#03020b");
-  core.addColorStop(0.76, "#060413ff");
-  core.addColorStop(0.89, "#0a0619bb");
-  core.addColorStop(1, "#1a103400");
-  soleInk.fillStyle = core;
-  soleInk.fillRect(0, 0, 2, 2);
+  // Narrow instep, squared heel and rounded toe. The same print rolls
+  // onto either end as the ankle lifts.
+  const soleCore = new Path2D(
+    "M-.95 -.73Q-.6 -.98 -.24 -.64Q.13 -.48 .39 -.85" +
+      "Q1.04 -1.04 1 .06Q.94 1.16 .27 .93L-.86 .74Q-1.08 .09 -.95 -.73Z",
+  );
   const point = new Vector3();
   const heel = new Vector3();
   // Use the motion clock carried by the runner. Damage can be delayed
@@ -1136,7 +1189,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     );
     if (!enemy || root.userData.keeper === 2 || root.userData.enemy === 1)
       bladeContact(rig, floor, lift, opacity);
-    if (lift > size * 0.08) return;
+    if (lift > size * 0.17) return;
     const wolf = root.userData.enemy === 2;
     const soles = wolf
       ? [foot, offFoot, rig.hand, rig.offHand]
@@ -1144,7 +1197,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     const sole = soleHeight(rig);
     function pressure(y: number) {
       const height = lift + (y - root.position.y) * rise;
-      const f = clamp(1 - height / (size * 0.052));
+      const f = clamp(1 - height / (size * 0.062));
       return f * f * (3 - 2 * f);
     }
     for (const ankle of soles) {
@@ -1159,8 +1212,8 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         dy = (point.z - heel.z) * pitch;
       const center = front / (rear + front);
       const w =
-        size * 0.045 + (0.5 * Math.hypot(dx, dy) * min(front, rear)) / load;
-      const h = max(1.45 * screenPixel, size * (0.017 + 0.012 * (1 - load)));
+        size * 0.034 + (0.5 * Math.hypot(dx, dy) * min(front, rear)) / load;
+      const h = max(1.2 * screenPixel, size * 0.014) * (0.75 + 0.25 * load);
       c.save();
       c.translate(
         heel.x + dx * center,
@@ -1169,10 +1222,11 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       c.rotate(Math.atan2(dy, dx));
       // Soft occlusion extends a few pixels beyond the loaded half of
       // the foot. Keep the near-black core directly against the sole.
-      c.globalAlpha = 0.71 * load * opacity;
-      c.drawImage(contact, -w * 1.27, -h * 2.25, w * 2.54, h * 4.5);
-      c.globalAlpha = load * opacity;
-      c.drawImage(soleBrush, -w, -h, w * 2, h * 2);
+      c.globalAlpha *= load * opacity;
+      c.drawImage(contact, -w * 1.29, -h * 2.1, w * 2.58, h * 4.2);
+      c.scale(w, h);
+      c.fillStyle = "#060411f7";
+      c.fill(soleCore);
       c.restore();
     }
   }
@@ -1184,10 +1238,12 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     mass: number,
   ) {
     const lift = max(0, floor - y) / size;
-    const pressure = mass / (1 + lift * 6 + lift * lift * 8);
-    if (pressure < 0.025) return;
-    const w = size * (0.28 + 0.14 * mass + 0.17 * lift),
-      h = size * (0.048 + 0.038 * mass + 0.052 * lift);
+    const pressure = (0.64 * mass) / (1 + lift * 6 + lift * lift * 8);
+    if (pressure < 0.015) return;
+    const width = size / (1 + 1.6 * lift);
+    const w = width * (0.18 + 0.13 * mass),
+      h = width * (0.027 + 0.024 * mass);
+    x += w * sunlight[area].cast * 0.34;
     c.globalAlpha = pressure;
     c.drawImage(contact, x - w, floor - h, w * 2, h * 2);
   }
@@ -1300,7 +1356,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       const w = radius * (element === fx.dash ? 0.91 : element ? 0.68 : 0.56),
         h = min(0.28, radius * (element === fx.dash ? 0.087 : 0.19));
       c.globalAlpha = min(
-        element ? 0.68 : 0.49,
+        element === fx.ember ? 0.34 : element ? 0.68 : 0.49,
         k * (reduced ? 0.28 : element ? 0.76 : 0.51),
       );
       c.drawImage(image, x - w, -h * 0.92, w * 2, h * 2);

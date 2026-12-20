@@ -186,6 +186,8 @@ export const outcome = {
   conduit: 2,
   overload: 4,
   blossom: 8,
+  resonance: 16,
+  torment: 32,
 } as const;
 const header = 48,
   stride = 19,

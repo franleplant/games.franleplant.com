@@ -1513,12 +1513,20 @@ export function battlefield(
     radius: 0,
     seed: 0,
   }));
-  const leaves = roadDebris(c);
   const dust = dustBank();
-  const rock = new Path2D(
-    "M-1 .24L-.73 -.62L.38 -.83L1 -.14L.58 .53L-.36 .68Z",
-  );
+  const rock = new Path2D();
+  const corners = [
+    [-1, 0.24],
+    [-0.73, -0.62],
+    [0.38, -0.83],
+    [1, -0.14],
+    [0.58, 0.53],
+    [-0.36, 0.68],
+  ];
+  for (const [x, y] of corners) rock.lineTo(x, y);
+  rock.closePath();
   const facet = new Path2D("M-1 .24L-.73 -.62L.38 -.83L.18 -.15Z");
+  const spark = new Path2D("M-1 0L-.12 -.13 0 0 -.18 .12Z");
   const prism = new Path2D("M-.027 0L-.021 -.061L0 -.11L.024 -.035L.017 0Z");
   const glint = new Path2D(
     "M-.04 0L-.006 -.007L0 -.047L.007 -.007L.04 0L.006 .006L0 .047L-.006 .006Z",
@@ -1564,7 +1572,15 @@ export function battlefield(
       seen.add(a);
       if (a.kind === fx.dash) {
         const half = (a.end + dashPass(f, a)) / 2;
-        stamp(fx.dash, a.start + 0.246, 0.94, half, 0.05, half + 0.18);
+        stamp(
+          fx.dash,
+          a.start + 0.246,
+          0.94,
+          half,
+          0.05,
+          half + 0.18,
+          a.start * fps,
+        );
       } else if (a.kind === fx.bloom) {
         stamp(fx.bloom, a.start + 0.15, 1.15, 0, 0.045, 1.08);
       } else if (a.kind === fx.fury || a.kind === fx.frost) {
@@ -1660,15 +1676,36 @@ export function battlefield(
           0.48 * min(0.5, max(0, u - 1)) +
           0.21 * min(0.25, max(0, u - 1.5));
         const r = (0.14 + 0.69 * travel) * (1 + 0.26 * sin(a * 7));
-        const size = 0.046 + 0.019 * sin(a * 5);
+        const size = 0.023 + 0.069 * (0.5 + 0.5 * sin(a * 5)) ** 2;
+        const depth = size * (0.51 + 0.48 * cos(a * 11) ** 2);
+        const spin = (i % 2 ? -1 : 1) * (3.8 + 2.5 * sin(9 * a));
+        const angle = a + spin * min(1.75, u);
+        // Support the lowest rotated corner through each bounce.
+        const s = sin(angle),
+          co = cos(angle);
+        let bottom = 0,
+          contact = 0;
+        for (const [x, y] of corners) {
+          const offset = x * size * s + y * depth * co;
+          if (offset > bottom) {
+            bottom = offset;
+            contact = x * size * co - y * depth * s;
+          }
+        }
+        const load = size / (size + h * 2);
         c.translate(dx * r, dy * r);
-        c.fillStyle = "#180d22aa";
-        c.fillRect(-size, 0, 2 * size, 0.021);
-        c.translate(0, -h - size * 0.5);
-        c.rotate(a + min(1.75, u) * 4);
-        c.scale(size, size);
-        printCel(c, rock, "#665263", "#24142a", 0.21);
-        c.fillStyle = "#ffc78d";
+        c.save();
+        c.globalAlpha *= 0.14 + 0.78 * load;
+        c.translate(contact * load * 0.47, 0);
+        c.scale(size * (1.27 - 0.31 * load), size * (0.48 - 0.21 * load));
+        c.fillStyle = "#0d0815";
+        c.fill(rock);
+        c.restore();
+        c.translate(0, -h - bottom);
+        c.rotate(angle);
+        c.scale(size, depth);
+        printCel(c, rock, i % 3 ? "#665263" : "#45384a", "#24142a", 0.18);
+        c.fillStyle = i % 2 ? "#d4a07f" : "#b7938c";
         c.fill(facet);
       } else {
         const rise = u * 0.5;
@@ -1682,14 +1719,46 @@ export function battlefield(
     }
   }
 
-  function shimmer(kind: number, age: number, seed: number) {
-    for (let i = 0; i < 10; i++) {
+  function skidGrit(age: number, seed: number) {
+    if (age >= 0.42) return;
+    for (let i = 0; i < 18; i++) {
       const a = i * 2.4 + seed;
-      const ice = kind === fx.frost;
+      const track = (i / 18) ** 2;
+      const u = age / (0.29 + 0.13 * cos(a * 7));
+      if (u >= 1) continue;
+      const speed = 0.27 + 0.2 * cos(a * 9);
+      const arc = (0.42 + 0.3 * sin(a * 5)) * (1 - 0.57 * track);
+      const x = -0.92 + 1.57 * track;
+      const y = -x * 0.065 + 0.05 * sin(a);
+      const size = (1 - 0.59 * track) * (1 - u * u);
       c.save();
-      const r = 0.62 + 0.18 * cos(7 * a);
-      c.translate(r * cos(a), pitch * r * sin(a));
+      c.translate(x + speed * u, y - arc * u * (1 - u));
+      c.globalAlpha *= size;
+      if (i % 3 === 1) {
+        c.rotate(Math.atan2(arc * (2 * u - 1), speed));
+        c.scale(0.15 * size, 0.067 * size);
+        c.fillStyle = i % 2 ? "#ffc765" : "#ff5926";
+        c.fill(spark);
+      } else {
+        c.rotate(a + 7 * u);
+        c.scale(0.023 * size, 0.016 * size);
+        c.fillStyle = "#312435";
+        c.fill(rock);
+        c.fillStyle = "#d09c82";
+        c.fill(facet);
+      }
+      c.restore();
+    }
+  }
+
+  function shimmer(kind: number, age: number, seed: number) {
+    const ice = kind === fx.frost;
+    for (let i = 0; i < (ice ? 10 : 6); i++) {
+      const a = i * 2.4 + seed;
+      c.save();
       if (ice) {
+        const r = 0.62 + 0.18 * cos(7 * a);
+        c.translate(r * cos(a), pitch * r * sin(a));
         c.rotate(cos(a) * 0.69);
         c.scale(1, 0.76 + 0.42 * sin(a));
         printCel(c, prism, "#79dbff", "#dfffff", 0.012);
@@ -1700,9 +1769,14 @@ export function battlefield(
         c.lineTo(0.004, 0);
         c.fill();
         c.translate(0, -0.09);
-      } else if (kind === fx.tide) c.scale(2.7, 0.31);
+        c.fillStyle = "#fff";
+      } else {
+        const warm = i % 3 === 0;
+        c.translate((warm ? 0.41 : -0.32) + 0.1 * cos(a), 0.085 * sin(a));
+        c.scale(1.6 + 0.8 * cos(a), 0.21);
+        c.fillStyle = warm ? "#ffde98b8" : "#bcf2ffab";
+      }
       c.globalAlpha *= reduced ? 0.54 : (0.5 + 0.5 * sin(a + age * 13)) ** 3;
-      c.fillStyle = "#fff";
       c.fill(glint);
       c.restore();
     }
@@ -1740,17 +1814,13 @@ export function battlefield(
       const spread =
         !reduced && kind === fx.frost ? 0.21 + 0.79 * ease(age / 0.49) : 1;
       c.scale(radius * spread, kind === fx.dash ? 1 : radius * spread);
+      if (kind === fx.bolt) c.scale(seed % 2 ? -1 : 1, seed % 4 < 2 ? 1 : -1);
       c.drawImage(tile, -256 / 224, -72 / 224, 512 / 224, 144 / 224);
-      if (kind === fx.frost || kind === fx.tide || kind === fx.bolt)
-        shimmer(kind, age, seed);
+      if (kind === fx.frost || kind === fx.tide) shimmer(kind, age, seed);
       if (!reduced) {
         if (kind === fx.hit || kind === fx.star)
           ejecta(age, seed, kind === fx.hit);
-        if (kind === fx.dash) {
-          c.translate(-0.75, 0);
-          c.scale(0.91, 0.68);
-          leaves(clamp(age / 0.74), 1, seed);
-        }
+        if (kind === fx.dash) skidGrit(age, seed);
       }
       c.restore();
     }
@@ -1939,7 +2009,13 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.fill();
   }
   const haloes = new Map<string, HTMLCanvasElement>();
-  function glow(x: number, y: number, r: number, color: string) {
+  function glow(
+    x: number,
+    y: number,
+    r: number,
+    color: string,
+    warning = false,
+  ) {
     let img = haloes.get(color);
     if (!img) {
       img = document.createElement("canvas");
@@ -1954,7 +2030,13 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       g.fillRect(0, 0, 128, 128);
       haloes.set(color, img);
     }
+    // Preserve the pinprick at a clash. Large warm blooms share the
+    // foreground with the fighters and can stack with the flame cels.
+    const alpha = c.globalAlpha;
+    if (!warning && (color === orange || color === red || color === gold))
+      c.globalAlpha *= 1 - 0.63 * ease((r - 0.19) / 0.55);
     c.drawImage(img, x - r, y - r, r * 2, r * 2);
+    c.globalAlpha = alpha;
   }
   function star(x: number, y: number, r: number, color: string, rotation = 0) {
     c.save();
@@ -2107,15 +2189,16 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.save();
     c.scale(1, 0.18);
     const radius = faultRadius(front);
-    crescent(0, 0, 1.53, radius, 0.2 * (1 - f), "#ffeac2dc");
-    crescent(0, 0, -1.79, radius, 0.13 * (1 - f), orange);
+    c.globalAlpha *= slam ? 0.63 : 1;
+    crescent(0, 0, 1.53, radius, 0.14 * (1 - f), "#ffeac2dc");
+    crescent(0, 0, -1.79, radius, 0.09 * (1 - f), orange);
     c.restore();
     // Roll two banks out from the club, or sweep one forward in the
     // direction of the counter. Keep the rising dust below knee level.
     for (let i = 0; i < (slam ? 6 : 3); i++) {
       const side = slam && i % 2 ? -1 : 1;
       c.save();
-      c.globalAlpha *= 0.69 * (1 - f);
+      c.globalAlpha *= (slam ? 0.34 : 0.58) * (1 - f);
       c.translate(
         side * (0.09 + front * (0.24 + 0.17 * sin(i * 4))),
         0.024 * cos(i * 3),
@@ -2132,7 +2215,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     stones(f, slam ? 7 : 5, slam ? 0 : 1, 0);
     if (slam && f < 0.62) {
       const flash = 1 - f / 0.62;
-      star(0, 0, 0.25 * flash, "#fff0bc", -0.061);
+      star(0, 0, 0.16 * flash, "#fff0bc", -0.061);
       for (let i = 0; i < 8; i++) {
         const angle = -0.14 - 0.4 * i;
         const distance = (0.24 + front) * (0.66 + 0.35 * sin(i * 11));
@@ -2338,7 +2421,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
           draw(cinders[4], 0.09, 0.47, 1 + shatter * 0.92);
       } else if (!shatter || reduced) {
         piece();
-        c.globalAlpha = a * (0.045 + 0.87 * clamp(1 - f * 13));
+        c.globalAlpha = a * (0.045 + (boss ? 0.42 : 0.87) * clamp(1 - f * 13));
         piece(true);
       } else {
         for (const shard of fragments) {
@@ -2611,7 +2694,10 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     trace(start, -3.7, 0, 0, 0.237, 5, 1);
     lightning(c, leader, 1.17);
     const front = reduced ? 0.55 : ease(age / 0.22);
-    glow(0, 0, 0.42, violet);
+    c.save();
+    c.globalAlpha *= 0.52;
+    glow(0, 0, 0.31, violet);
+    c.restore();
     c.rotate(m.id + front);
     corona(c, 0.136 + 0.19 * front, "#8e42ff", "#edffff", 0.067);
     star(0, 0, 0.24 - 0.13 * front, "#fff");
@@ -2721,7 +2807,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
           i % 2 ? gold : "#ff1234",
         );
       }
-    const size = 0.53 - 0.32 * u;
+    const size = 0.36 - 0.19 * u;
     star(0, 0, size, "#630c30", 1.19);
     star(0, 0, size * 0.84, gold, 1.19);
     star(0, 0, size * 0.64, "#fffed3", 0.36);
@@ -2763,9 +2849,11 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.rotate(axis);
     c.lineJoin = "round";
     c.lineCap = "butt";
-    const size = (reduced ? 0.67 : 1) * (0.84 + 0.32 * weight);
+    const size = (reduced ? 0.67 : 1) * (0.84 + 0.17 * weight);
     c.scale(size, size);
     c.globalAlpha *= (reduced ? 0.62 : 1) * (1 - ease((age - 0.078) / 0.125));
+    c.save();
+    c.globalAlpha *= 1 - (slam ? 0.47 : 0.27) * weight;
     if (k === fx.dash && age < 0.18) {
       c.save();
       // Carry sparks with the moving body even if the blade rolls back.
@@ -2800,6 +2888,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         }
       }
     }
+    c.restore();
     // A small fixed pin holds the eye at the wound while debris departs.
     if (type === "steel" || type === "armor") {
       contactSpark(
@@ -2908,7 +2997,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.save();
     c.scale(extent, extent * 0.205);
     c.globalAlpha = (0.61 + 0.36 * f) * ease(f * 5);
-    glow(0, 0, 1.58, hue);
+    glow(0, 0, 1.58, hue, true);
     ellipse(0, 0, 1, 0.995, feint ? "#380b76ad" : "#70041294");
     ring(0, 0, 0.98, "#210920bc", 0.115);
     ring(0, 0, 0.99, hue, 0.077);
@@ -2990,7 +3079,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       const x =
         p.x - (rain ? 0 : wave ? 0.24 : p.frame === 1 ? 0.52 : 0.29) * p.size;
       const y = p.y - p.size * (rain ? 0.86 : wave ? 0.72 : 0.57);
-      glow(x, y, radius * 1.85, color);
+      glow(x, y, radius * 1.85, color, true);
       star(x, y, radius, "#fffdf0", t * 4);
       if (!reduced) {
         for (let j = 0; j < 8; j++) {
@@ -3043,7 +3132,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
             : color;
     if (urgent || e.chain) {
       c.globalAlpha = urgent ? 0.73 : 0.48;
-      glow(0, 0, 2.05, urgent ? red : accent);
+      glow(0, 0, 2.05, urgent ? red : accent, true);
       c.globalAlpha = 1;
     }
     if (e.chain || e.leader) {
@@ -3105,9 +3194,14 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       const x = fireWaveEdge(p.x, a);
       const rise = ease((1 - a) * 4);
       const size = 0.41 + 0.47 * rise + 0.044 * sin(t * 22);
-      glow(x + 0.31, -0.21, 0.5, orange);
+      // Keep the leading edge on the hit clock. Thin the trailing plume
+      // where the wave overlaps either fighter at launch and contact.
+      const clear = ease(min(a, 1 - a) / 0.31);
+      glow(x + 0.31, -0.21, 0.43, orange);
+      c.globalAlpha *= 0.63 + 0.29 * clear;
       draw(cinders[1], x, 0, size, 0);
-      draw(cinders[4], x + 0.49, 0.05, size * 1.19);
+      c.globalAlpha *= 0.48 + 0.28 * clear;
+      draw(cinders[4], x + 0.49, 0.05, size * 1.04);
       c.restore();
       return;
     }

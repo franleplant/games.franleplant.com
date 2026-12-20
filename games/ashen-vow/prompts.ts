@@ -35,6 +35,13 @@ type Combat = Pick<
   | "frost"
 >;
 export { moveNames as moves } from "./sim.ts";
+export const reactions = {
+  resonance: "RESONANCE SURGE!",
+  blink: "Blink Reset!",
+  overload: "Overload!",
+  blossom: "Counter Blossom!",
+  seal: "Seal Shattered!",
+};
 export function chainStopped(chain: number, effects: Effect[], dash = 0) {
   return effects.some((e) => {
     if (Math.abs(e.target) !== 6) return false;

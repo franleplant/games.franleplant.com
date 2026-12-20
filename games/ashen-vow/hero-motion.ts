@@ -153,6 +153,8 @@ export function dashPhase(t: number) {
   const vault = 1 - Math.abs(2 * hop - 1) ** 2.85;
   return {
     vault,
+    // Sit back for two drawings. Free the hip before the point extends.
+    coil: smooth(t / 0.016) * (1 - smooth((t - 0.03) / (launch - 0.03))),
     drive: smooth((t - launch + snap) / snap),
     flight:
       smooth((t - launch) / 0.036) *
@@ -464,7 +466,7 @@ export function swordPhase(
   const load = spin ? -0.091 : -0.066;
   // Spend the last part of the tell on the belt and ribs. Keep the
   // two-frame steel release independent of this earlier weight transfer.
-  const unwind = spin ? -0.082 : -0.058;
+  const unwind = spin ? -0.071 : -0.058;
   const lead = spin ? 0.316 : 0.292;
   if (t < load) return coil * stepped((t + 0.125) / (load + 0.125), 2);
   if (t < release) {

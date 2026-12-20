@@ -429,7 +429,7 @@ export function swordPhase(
   const load = spin ? -0.091 : -0.066;
   // Spend the last part of the tell on the belt and ribs. Keep the
   // two-frame steel release independent of this earlier weight transfer.
-  const unwind = spin ? -0.077 : -0.051;
+  const unwind = spin ? -0.082 : -0.058;
   const lead = spin ? 0.316 : 0.292;
   if (t < load) return coil * stepped((t + 0.125) / (load + 0.125), 2);
   if (t < release) {
@@ -449,25 +449,25 @@ export function swordPhase(
   // let the hips settle over the front foot before rising into guard.
   // The light cut's two-frame check is shared by all three lines.
   if (t < releaseHold) return 0.42;
-  const carry = spin ? 0.13 : 0.116;
+  const carry = spin ? 0.12 : 0.107;
   if (t < carry) {
     const f = (t - releaseHold) / (carry - releaseHold);
     return 0.42 + 0.112 * f * (1.62 - 0.62 * f);
   }
   if (t < 0.15) return mix(0.532, 0.64, smooth((t - carry) / (0.15 - carry)));
   if (t < 0.19) return mix(0.64, 0.67, stepped((t - 0.15) / 0.04, 1));
-  return 0.67 + 0.33 * smooth(stepped((t - 0.19) / 0.147, 5));
+  return 0.67 + 0.33 * smooth(stepped((t - 0.19) / 0.129, 5));
 }
 
-// The next tell spans four ticks. Spend its first third braking the old
+// The next tell spans four ticks. Spend its first tick braking the old
 // cut, even when haste shortens the time between contacts. Hold the low
 // or high finish until then, and let an unanswered cut unwind on its own.
 export function cutLink(age: number, windup: number) {
   const finish = smooth((age - releaseHold) / 0.065);
   return {
     hold: finish * (windup ? 1 : 1 - smooth((age - 0.34) / 0.145)),
-    release: finish * smooth(windup / 0.32),
-    load: clamp((windup - 0.32) / 0.68),
+    release: finish * smooth(windup / 0.25),
+    load: clamp((windup - 0.25) / 0.75),
   };
 }
 

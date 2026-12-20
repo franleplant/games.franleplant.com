@@ -86,6 +86,7 @@ type Model = {
     clock: number;
     spread: number;
     lane: number;
+    howl?: { end: number; pose: MonsterFrame["p"] };
   };
 };
 type Plant = {
@@ -664,31 +665,43 @@ export function modelStage(
   function spaceWolf(motion: MonsterFrame, model: Model, blend: number) {
     const { p, e, fraction } = motion;
     const gait = model.gait!;
-    let crowd = 0,
+    let rear = p.x,
+      crowd = 0,
       push = 0;
     for (const { motion: other } of pack) {
       if (other === motion || other.e.kind !== 2) continue;
+      if (other.e.move === move.howl) rear = max(rear, other.p.x);
       const gap = p.x - other.p.x;
-      const near = clamp((1.21 - abs(gap)) / 0.64);
+      const near = clamp((1.37 - abs(gap)) / 0.65);
       crowd = max(crowd, near);
       push += near * Math.sign(gap || e.id - other.e.id);
     }
     // The captain and escorts keep their order through the shared tell.
     // Loose pairs give each other room along their existing lanes.
-    const rank = e.leader && e.move === move.howl;
+    const escort =
+      e.move === move.howl &&
+      e.slot > 0 &&
+      (e.leader || (e.open && motion.incoming < 0.4));
+    const rank = escort || (e.leader && e.move === move.howl);
+    // Leave room for the last mane at the right edge on portrait screens.
+    const room = clamp((camera.right - rear) / 0.54);
     const spread = rank
-      ? crowd * (e.slot - 1.5) * 0.095
-      : 0.13 * max(-1, min(1, push));
+      ? crowd * mix((e.slot - 2.5) * 0.085, (e.slot - 1) * 0.183, room)
+      : 0.21 * max(-1, min(1, push));
     const depth = p.depth ?? groundLane(e);
     const lane =
-      crowd * (rank ? (e.slot % 2 ? 0.094 : -0.066) : Math.sign(depth) * 0.069);
+      crowd * (rank ? (e.slot % 2 ? 0.126 : -0.098) : Math.sign(depth) * 0.094);
     gait.spread = mix(gait.spread, spread, blend);
     gait.lane = mix(gait.lane, lane, blend);
-    const approach = clamp((p.x - 0.91) / 0.85);
-    const clear = e.tell
-      ? clamp((e.tell - fraction - (rank ? 15 : 10)) / 7)
-      : clamp((motion.incoming - 0.15) / 0.18);
-    const weight = approach * clear;
+    const approach = clamp((p.x - 0.73) / (rank ? 0.51 : 0.82));
+    // Hold the two ranks through takeoff. Converge on the captain's
+    // contact first, then let the rear pair finish their longer bounds.
+    const clear = escort
+      ? 1
+      : e.tell
+        ? clamp((e.tell - fraction) / 10)
+        : clamp((motion.incoming - 0.15) / 0.18);
+    const weight = approach * clear * clear * (3 - 2 * clear);
     const dx = gait.spread * weight,
       dy = gait.lane * weight;
     if (!dx && !dy) return p;
@@ -711,7 +724,10 @@ export function modelStage(
         !e.tell && !e.stun && !e.retreat && !e.open && (!prev || prev.x > e.x);
       const fresh = !model.gait;
       const gait = (model.gait ??= {
-        phase: (e.id * 0.381966 + (wolf && e.leader ? 0.09 * e.slot : 0)) % 1,
+        phase:
+          wolf && e.leader
+            ? (e.leader * 0.381966 + 0.25 * e.slot) % 1
+            : (e.id * 0.381966) % 1,
         distance: -motion.p.x - scroll,
         clock,
         run: Number(moving),
@@ -719,6 +735,11 @@ export function modelStage(
         lane: 0,
       });
       const dt = max(0, clock - gait.clock);
+      if (wolf && e.slot && e.leader && e.tell && e.move === move.howl)
+        model.gait.howl = {
+          end: clock + (e.tell - motion.fraction) / fps,
+          pose: motion.p,
+        };
       const p = wolf
         ? spaceWolf(motion, model, fresh ? 1 : 1 - exp(-dt * 16))
         : motion.p;
@@ -1323,8 +1344,42 @@ export function modelStage(
         p: { ...p, x: p.x + offset * spread * spread * (3 - 2 * spread) },
       };
     }
-    const { e, p, time: clock, bossId, locked } = motion;
+    const { e, time: clock, bossId, locked } = motion;
     const m = acquire(e.kind, bossId, e.id);
+    // Only the captain receives a hit mark. Carry the shared tell into
+    // each escort's landing after the simulation releases the formation.
+    const howl = m.gait?.howl;
+    if (
+      kind === 2 &&
+      e.slot &&
+      e.move === move.howl &&
+      !e.tell &&
+      e.open &&
+      howl &&
+      clock >= howl.end &&
+      clock - howl.end < 0.4
+    ) {
+      // Losing the leader also removes the escort's perspective scale
+      // and road lane. Change both as the paws come down together.
+      const incoming = clock - howl.end;
+      const f = clamp(incoming / (0.16 + 0.03 * e.slot));
+      const settle = f * f * (3 - 2 * f);
+      const live = motion.p;
+      const lane = live.depth ?? groundLane(e);
+      const depth = mix(howl.pose.depth ?? lane, lane, settle);
+      motion = {
+        ...motion,
+        incoming,
+        p: {
+          ...live,
+          depth,
+          x: mix(howl.pose.x, live.x, settle),
+          y: live.y + depth - lane,
+          size: mix(howl.pose.size, live.size, settle),
+        },
+      };
+    }
+    const p = motion.p;
     const lord = e.kind === 6 && bossId === 2;
     const reactionEnd = recoilDuration + (lord ? lordSettleDuration : 0);
     // The seal can absorb all damage from a cut or Tide. Animate the

@@ -179,9 +179,18 @@ export type Effect = {
   damage: number;
   id: number;
 };
+// The engine records accepted core inputs and per-cast outcomes separately
+// from damage effects, which can fan out to a whole formation.
+export const outcome = {
+  dashReset: 1,
+  conduit: 2,
+  overload: 4,
+  blossom: 8,
+} as const;
 const header = 48,
   stride = 19,
-  eventOffset = header + 20 * stride;
+  eventOffset = header + 20 * stride,
+  outcomeOffset = eventOffset + 1 + 128 * 5;
 const maxReplayTicks = 24 * 60 * 60 * fps;
 // Version 6 adds one distinct input for the free follow-up. A queued core
 // cast remains a core cast even if the fox lights up in the meantime.
@@ -196,11 +205,7 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
     talents: number[];
   let trial = false;
   function frame(address: number) {
-    return new Int32Array(
-      engine.memory.buffer,
-      address,
-      eventOffset + 1 + 128 * 5,
-    );
+    return new Int32Array(engine.memory.buffer, address, outcomeOffset + 2);
   }
   function startTrial(keeper: number) {
     if (!Number.isInteger(keeper) || keeper < 0 || keeper >= bossNames.length)
@@ -366,6 +371,8 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
       foxForm: data[45],
       foxAge: data[46],
       foxTails: data[47],
+      outcomes: data[outcomeOffset],
+      coreCast: data[outcomeOffset + 1],
       enemies,
       effects,
     };

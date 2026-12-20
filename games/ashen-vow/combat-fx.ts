@@ -1,6 +1,7 @@
 import { CatmullRomCurve3, Quaternion, Vector3 } from "three";
 import type { BladeSample } from "./model-stage.ts";
 import type { Rig } from "./model-kit.ts";
+import type { OverlayFrame } from "./overlays.ts";
 import { pitch, rise } from "./stage.ts";
 import type { keeperSprites } from "./keeper-cels.ts";
 import { fx, move, type Enemy, type Effect } from "./sim.ts";
@@ -10,7 +11,7 @@ const tau = PI * 2;
 // Hold the contact pose for 2–3 display frames at 60 Hz. Remap the
 // remaining lifetime so debris still clears at the original cutoff.
 export const debrisDelay = 2.5 / 60;
-export const steamDuration = 0.18;
+export const steamDuration = 0.265;
 function aftermath(age: number, duration: number) {
   return (age - debrisDelay) / (duration - debrisDelay);
 }
@@ -389,7 +390,7 @@ const strokes = {
   rising: katana,
   spin: { dye: "#bf2436", hot: "#ff7721", width: 0.52, frames: 3 },
   counter: { dye: "#bc062e", hot: "#ffc126", width: 0.39, frames: 2 },
-  dash: { dye: "#da1433", hot: "#ffb82e", width: 0.21, frames: 2 },
+  dash: { dye: "#ed1425", hot: "#ffb82e", width: 0.34, frames: 3 },
   odachi: { dye: "#d1220b", hot: "#ff9b16", width: 0.49, frames: 4 },
   slam: { dye: "#820c29", hot: "#ff4152", width: 0.43, frames: 3 },
 };
@@ -676,6 +677,54 @@ export function releaseSmear(c: Gfx) {
   return { draw, reset };
 }
 
+// Broken, tapered strokes leave windows onto the character inside the ring.
+const ink = "#180e2d";
+function corona(
+  c: Gfx,
+  radius: number,
+  dye: string,
+  edge: string,
+  width: number,
+) {
+  if (radius <= 0 || width <= 0) return;
+  c.save();
+  c.lineJoin = "round";
+  const w = min(radius * 0.38, width);
+  for (let i = 0; i < 3; i++) {
+    // Hook the inner edge, split the dry tip and let the pressure drop
+    // toward the tail. Vary the gap between successive brush passes.
+    const start = -1 + 0.084 * i;
+    const r = radius - w * (0.87 + i * 0.11);
+    c.beginPath();
+    c.arc(0, 0, radius, start, 1.03);
+    c.quadraticCurveTo(radius * 0.71, radius * 0.67, r * 0.75, r * 0.66);
+    c.lineTo(r * 0.59, r * 0.84);
+    c.quadraticCurveTo(r, r * 0.49, r, 0);
+    c.arc(0, 0, r, 0, -0.36, true);
+    c.quadraticCurveTo(
+      radius * 0.89,
+      -radius * 0.48,
+      radius * cos(start),
+      radius * sin(start),
+    );
+    c.closePath();
+    c.lineWidth = 0.023;
+    c.strokeStyle = ink;
+    c.stroke();
+    c.fillStyle = dye;
+    c.fill();
+    c.beginPath();
+    c.arc(0, 0, radius - 0.19 * w, -0.61, 0.88);
+    c.moveTo((radius + w * 0.42) * cos(0.26), (radius + w * 0.42) * sin(0.26));
+    c.arc(0, 0, radius + w * 0.42, 0.26, 0.92);
+    c.lineWidth = min(0.022, w * 0.29);
+    c.strokeStyle = edge;
+    c.stroke();
+    c.rotate(tau / 3);
+  }
+  c.restore();
+}
+
 // Register the opaque plates to the translucent petals in overlays.back.
 // The same split tip and curved vein open outwards on a reflected strike.
 function blossom(c: Gfx, reduced: boolean) {
@@ -689,15 +738,48 @@ function blossom(c: Gfx, reduced: boolean) {
   const vein = new Path2D(
     "M0 -.046 Q-.104 -.433 .099 -.769 Q.006 -.478 .07 -.364 L.176 -.496Z",
   );
-  function leaf(size: number, pale: boolean) {
+  const sakura = new Path2D(
+    "M0 0 C-.33 -.2 -.62 -.83 -.14 -1 L-.02 -.8 .14 -.99 C.61 -.85 .47 -.17 0 0Z",
+  );
+  function leaf(size: number, pale: boolean, gilded = false) {
     c.scale(size * 0.61, size);
-    printCel(c, petal, "#00685e", "#0b2034", 0.078);
-    c.fillStyle = pale ? "#c7fc87" : "#36e5a4";
+    printCel(c, petal, gilded ? "#ffb620" : "#00685e", "#0b2034", 0.102);
+    c.fillStyle = pale ? "#ffed8c" : "#39ffb1";
     c.fill(fold);
     c.fillStyle = "#fffeda";
     c.fill(vein);
   }
   return {
+    ward(hero: Point, t: number, strength: number) {
+      c.save();
+      c.translate(hero.x, hero.y - 0.48);
+      c.globalAlpha *= strength;
+      const spin = reduced ? 0 : t * 2.7;
+      c.rotate(spin * 0.48);
+      corona(c, 0.66, "#00cb89", "#fff186", 0.061);
+      c.rotate(spin * 0.52);
+      for (let i = 0; i < 10; i++) {
+        c.save();
+        c.rotate((i * tau) / 10);
+        const drift = sin(spin * 2 + i * 5);
+        c.translate(0, -0.65 - (i % 2 ? 0.15 + drift * 0.12 : 0));
+        c.rotate(1.08 + 0.56 * drift);
+        if (i % 2) {
+          c.scale(0.122 + 0.047 * drift, 0.17);
+          printCel(c, sakura, "#ffacb8", "#471340", 0.123);
+          c.fillStyle = "#fffce3";
+          c.fill(vein);
+        } else {
+          c.save();
+          c.rotate(-0.73);
+          leaf(0.14, true);
+          c.restore();
+          leaf(0.23, false, true);
+        }
+        c.restore();
+      }
+      c.restore();
+    },
     heal(age: number, palm: Point, hero: Point) {
       const u = age / 0.72;
       if (u <= 0 || u >= 1) return;
@@ -718,35 +800,63 @@ function blossom(c: Gfx, reduced: boolean) {
       c.restore();
     },
     reflect(age: number, x: number, y: number) {
-      const u = age / 0.21;
+      const u = age / 0.295;
       if (u < 0 || u >= 1) return;
       c.save();
       c.translate(x, y);
       c.globalAlpha *= clamp((1 - u) * 2);
-      const fan = reduced ? 0.55 : ease(u * 1.54);
-      for (let i = -2; i <= 2; i++) {
+      const fan = reduced ? 0.55 : ease(u * 1.42);
+      c.rotate(0.21 + fan * 0.29);
+      corona(c, 0.26 + 0.53 * fan, "#00e99c", "#fff5a1", 0.082 * (1 - u));
+      for (let i = 0; i < 5; i++) {
         c.save();
-        c.rotate(1.31 + i * (0.42 + 0.23 * fan));
-        c.translate(0, -0.043 - 0.19 * fan);
-        leaf((0.21 - 0.041 * Math.abs(i)) * (1 - u * u), i % 2 !== 0);
+        c.rotate((i * tau) / 5);
+        c.translate(0, -0.024 - 0.32 * fan * fan);
+        c.scale(1.37, 1);
+        leaf((0.22 + 0.32 * fan) * (1 - u * u), false, true);
         c.restore();
       }
+      c.fillStyle = "#fff8ac";
+      c.beginPath();
+      c.arc(0, 0, 0.105 * (1 - u), 0, tau);
+      c.fill();
       c.restore();
     },
   };
 }
 
-function lightning(c: Gfx, leader: Path2D) {
+function lightning(c: Gfx, leader: Path2D, weight = 1, hue = "#9045fc") {
   c.lineJoin = "bevel";
   c.strokeStyle = "#21113e";
-  c.lineWidth = 0.081;
+  c.lineWidth = 0.095 * weight;
   c.stroke(leader);
-  c.strokeStyle = "#9045fc";
-  c.lineWidth = 0.053;
+  c.strokeStyle = hue;
+  c.lineWidth = 0.065 * weight;
   c.stroke(leader);
   c.strokeStyle = "#fcffff";
-  c.lineWidth = 0.023;
+  c.lineWidth = 0.029 * weight;
   c.stroke(leader);
+}
+
+// Keep Canvas construction lazy for the shared simulation and camera modules.
+function plate(path: string) {
+  let cached: Path2D | undefined;
+  return () => (cached ??= new Path2D(path));
+}
+
+// Branch only from points on the conductor. Pre-cut the hooked forks so
+// the silhouettes hold still through a pause or a slow display frame.
+const forked = plate(
+  "M0 0 L.16 .14 .13 .19 .42 .26 .34 .28 .71 .54 " +
+    "M.42 .26 L.52 .21 .64 .29 M.16 .14 L.24 .12 .34 .18",
+);
+function forkAt(c: Gfx, x: number, y: number, side: number, angle: number) {
+  c.save();
+  c.translate(x, y);
+  c.scale(side, Math.abs(side));
+  c.rotate(angle);
+  lightning(c, forked(), 0.5, "#ac59ff");
+  c.restore();
 }
 
 export function castPrints(c: Gfx, reduced: boolean) {
@@ -762,14 +872,227 @@ export function castPrints(c: Gfx, reduced: boolean) {
     const leader = new Path2D();
     leader.moveTo(0, 0);
     for (let i = 1; i < 9; i++) {
-      leader.lineTo(
-        0.02 * i + 0.084 * sin(7 + i * 13.8),
-        (-age * 24 * i) / 9 + 0.118 * sin(7 + i * 22.7),
-      );
+      const x = 0.02 * i + 0.084 * sin(7 + i * 13.8);
+      const y = (-age * 24 * i) / 9 + 0.118 * sin(7 + i * 22.7);
+      leader.lineTo(x, y);
+      if (!reduced && (i === 2 || i === 4 || i === 7))
+        forkAt(c, x, y, (i === 4 ? 1 : -0.84) * ease(age * 16), -1.39);
     }
     leader.lineTo(0.18, -age * 24);
     lightning(c, leader);
     c.restore();
+  };
+}
+
+// Jump between consecutive contacts from the same cast. Sorting on the
+// scheduled arrival tick avoids swapping branches as actors recoil.
+function chain(c: Gfx, f: OverlayFrame, m: Mark, reduced: boolean) {
+  const prev = f.marks.reduce<Mark | undefined>((last, p) => {
+    if (
+      p.kind !== fx.bolt ||
+      p.tick !== m.tick ||
+      !p.target ||
+      p.start > m.start ||
+      (p.start === m.start && p.id >= m.id)
+    )
+      return last;
+    return !last ||
+      p.start > last.start ||
+      (p.start === last.start && p.id > last.id)
+      ? p
+      : last;
+  }, undefined);
+  if (!prev) return;
+  const dx = (m.x - prev.x) * f.ratio,
+    dy = m.y - prev.y;
+  const span = Math.hypot(dx, dy);
+  if (span < 0.16) return;
+  c.save();
+  c.translate(prev.x * f.ratio, prev.y);
+  c.rotate(Math.atan2(dy, dx));
+  const path = new Path2D();
+  path.moveTo(0, 0);
+  const steps = min(24, 4 + Math.ceil(span * 6));
+  for (let i = 1; i < steps; i++) {
+    const k = m.id * 13 + i;
+    const x = ((i + 0.59 * sin(k * 19.9)) * span) / steps;
+    const y = min(span * 0.25, 0.16) * sin(k * 4.1);
+    path.lineTo(x, y);
+    if (!reduced && i % 5 === 2) forkAt(c, x, y, 0.65, i % 2 ? 0.6 : -1.77);
+  }
+  path.lineTo(span, 0);
+  lightning(c, path, 0.93, "#703cff");
+  c.restore();
+}
+
+// Keep the afterimages on the traversed road, including airborne dashes.
+// The split topknot, scarf and low leading knee form one cutout per echo.
+export function blinkPrint(c: Gfx) {
+  const phantom = new Path2D(
+    "M.19 -.58 L.27 -.57 .25 -.51 .28 -.49 .24 -.42 .15 -.45 " +
+      "L.12 -.39 .29 -.36 .51 -.4 .53 -.34 .26 -.28 .04 -.29 " +
+      "L.19 -.22 .16 -.05 .26 -.01 .1 -.01 .07 -.15 -.12 -.18 " +
+      "L-.37 -.08 -.65 -.04 -.71 .02 -.74 -.09 -.46 -.16 -.32 -.28 " +
+      "L-.57 -.26 -.27 -.39 .04 -.51 Q.02 -.6 .1 -.63 " +
+      "Q-.08 -.59 -.16 -.75 Q-.08 -.69 -.06 -.73 L.08 -.71Z " +
+      "M.37 -.35 L1.13 -.48 .62 -.34Z",
+  );
+  const silk = new Path2D(
+    "M.14 -.46 Q-.12 -.35 -.35 -.5 L-.73 -.46 -.38 -.56 " +
+      "Q-.12 -.49 .04 -.53Z M-.03 -.38 L-.39 -.28 -.18 -.36Z",
+  );
+  const rush = new Path2D(
+    "M-.05 -.44 L-1.96 -.35 -.53 -.43 -1.44 -.46Z " +
+      "M.24 -.14 L-1.65 -.19 -.38 -.19Z M-.24 -.63 L-1.43 -.72 -.78 -.64Z " +
+      "M-.35 -.28 L-2.17 -.25 -.64 -.31Z",
+  );
+  return (p: Point, tail: Point, opacity: number, leading: boolean) => {
+    c.save();
+    c.translate(p.x, p.y);
+    c.globalAlpha *= opacity;
+    c.save();
+    c.rotate(Math.atan2(p.y - tail.y, p.x - tail.x));
+    c.fillStyle = ink;
+    c.fill(rush);
+    c.translate(0, -0.022);
+    c.fillStyle = "#ffefba";
+    c.fill(rush);
+    c.restore();
+    printCel(c, phantom, "#340f30", "#ff4930", 0.032);
+    c.fillStyle = "#fe162c";
+    c.fill(silk);
+    c.fillStyle = "#fff7c0";
+    c.fillRect(0.16, -0.545, 0.17, 0.022);
+    if (leading) {
+      c.translate(0.46, -0.32);
+      slashArc(c, 0.97, 1.09, false);
+    }
+    c.restore();
+  };
+}
+
+// A curved belly and a pair of dry tips leave a crisp white cutting edge.
+const slash = plate(
+  "M-1.62 -.28 Q-.77 .06 -.12 -.061 L-.29 -.008 " +
+    "Q.57 -.09 1.16 -.56 Q.77 -.09 .39 .026 L.68 -.034 " +
+    "Q-.19 .33 -1.29 -.105 L-.89 -.037Z",
+);
+const edge = plate(
+  "M-1.34 -.16 Q.03 .24 1.08 -.48 Q.39 .2 -.29 .082Z " +
+    "M-.73 .071 Q-.04 .26 .42 .106 Q.09 .29 -.73 .071Z",
+);
+function slashArc(c: Gfx, size: number, width: number, blood: boolean) {
+  c.save();
+  c.scale(size, width);
+  printCel(c, slash(), blood ? "#bd0033" : "#ff2616", "#230821", 0.056);
+  printCel(c, edge(), "#fffdeb", blood ? "#ff4556" : "#ff9a1e", 0.024);
+  c.restore();
+}
+
+// The wide plates go behind the actors after their contact sockets resolve.
+// Keep the smaller cutting edge, sparks and petals in the foreground.
+export function skillPlates(c: Gfx, reduced: boolean) {
+  const bloom = blossom(c, reduced);
+  const crystal = new Path2D("M0 0 L-.17 -.31 .04 -1 .16 -.41Z");
+  const facet = new Path2D("M0 0 L.04 -1 .16 -.41Z");
+  const glint = new Path2D("M-.17 -.31 L.04 -1 -.04 -.34 0 0Z");
+  const meteor = new Path2D(
+    "M0 .06 Q-.22 .01 -.17 -.32 L-.13 -.24 -.08 -1.41 -.04 -1.13 " +
+      "0 -3.42 .08 -1.21 .17 -1.72 .11 -.49 .2 -.61 Q.17 .01 0 .06Z",
+  );
+  const sunfire = new Path2D(
+    "M0 0 Q-.146 -.05 -.092 -.64 L-.051 -.47 0 -2.58 .061 -.67 .12 -.87 Q.12 -.17 0 0Z",
+  );
+  function shatter(u: number, seed: number) {
+    const front = reduced ? 0.46 : ease(u * 1.16);
+    const size = (1 - u * u) * (0.56 + 0.36 * front);
+    for (let i = 0; i < 12; i++) {
+      c.save();
+      c.rotate((i * PI) / 6 + seed * 0.42);
+      c.translate(0, -0.09 - front * (0.39 + 0.13 * sin(i * 7)));
+      const h = size * (i % 2 ? 0.42 : 0.82);
+      c.scale(h, h);
+      printCel(c, crystal, "#14baff", "#101447", 0.044);
+      c.fillStyle = "#3264c6";
+      c.fill(facet);
+      c.fillStyle = "#eaffff";
+      c.fill(glint);
+      c.restore();
+    }
+  }
+  function starfall(m: Mark, age: number) {
+    // Match the diagonal and quadratic approach of the existing comet.
+    const fall = clamp(-age / max(0.001, m.start - m.tick)) ** 2;
+    const dir = m.id % 2 ? -1 : 1;
+    if (!reduced && age < 0.22) {
+      c.save();
+      c.translate(dir * 1.31 * fall, -2.4 * fall);
+      c.rotate(dir * 0.5);
+      const core = 1 - clamp(age / 0.22);
+      c.scale(core, core);
+      printCel(c, meteor, "#ff7b0a", "#3c1235", 0.047);
+      printCel(c, sunfire, "#fffeda", "#ffda36", 0.044);
+      c.restore();
+    }
+    if (age < 0) return;
+    const r = reduced ? 0.48 : 0.26 + 0.73 * ease(age / 0.31);
+    c.rotate(-0.15);
+    c.scale(1, 0.48);
+    corona(c, r, "#ff9517", "#fffcbb", 0.102);
+    c.rotate(0.52);
+    corona(c, r * 0.69, "#ffe134", "#fff", 0.042);
+  }
+  return (f: OverlayFrame) => {
+    if (f.s.shield) bloom.ward(f.hero, f.t, clamp(f.s.shield / 5));
+    for (const cast of f.casts) {
+      if (cast.kind !== fx.frost && cast.kind !== fx.fury) continue;
+      const u = (f.t - cast.start) / 0.55;
+      if (u <= 0 || u >= 1) continue;
+      c.save();
+      c.globalAlpha *= (reduced ? 0.5 : 1) * clamp((1 - u) * 2.6);
+      if (cast.kind === fx.frost) {
+        c.translate(f.hero.x, f.hero.y - 0.55);
+        shatter(u, 0);
+      } else {
+        c.translate(f.hero.x - 0.36, f.hero.y - 1.24);
+        const r = reduced ? 0.7 : ease(u * 1.5);
+        c.rotate(-0.86 * r);
+        corona(c, 1.13 * r, "#b50634", "#ff875b", 0.143);
+        c.rotate(0.79);
+        corona(c, 0.83 * r, "#fe1833", "#ffe2ab", 0.084);
+      }
+      c.restore();
+    }
+    for (const m of f.marks) {
+      const age = f.t - m.start;
+      if (f.t < m.tick || age >= 0.38 || (age < 0 && m.kind !== fx.star))
+        continue;
+      const moon = m.cause === fx.fury && m.damage && bladeStrike(m.kind);
+      if (
+        !moon &&
+        m.kind !== fx.bolt &&
+        m.kind !== fx.shatter &&
+        m.kind !== fx.star
+      )
+        continue;
+      c.save();
+      c.globalAlpha *= (reduced ? 0.56 : 1) * clamp((0.38 - age) * 5);
+      if (m.kind === fx.bolt) {
+        c.globalAlpha *= clamp(1.33 - age * 5.6);
+        if (age < 0.24 && m.target) chain(c, f, m, reduced);
+      } else {
+        c.translate(m.x * f.ratio, m.y);
+        if (moon) {
+          const u = reduced ? 0.5 : ease(age / 0.32);
+          c.rotate((m.contact?.angle ?? -0.34) - 0.21 * u);
+          slashArc(c, 0.75 + 0.43 * u, 1.63 - 1.08 * u, true);
+          c.rotate(PI + 0.86);
+          slashArc(c, 0.59 + 0.26 * u, 0.92 - 0.55 * u, true);
+        } else if (m.kind === fx.shatter) shatter(age / 0.38, m.id);
+        else starfall(m, age);
+      }
+      c.restore();
+    }
   };
 }
 
@@ -1850,12 +2173,6 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     }
   }
 
-  const barb = new Path2D(
-    "M0 0 L.183 .048 .15 .103 .362 .237 .079 .128 .104 .079Z",
-  );
-  const spark = new Path2D(
-    "M0 .017 L.147 .059 .107 .112 .288 .2 .132 .106 .167 .054Z",
-  );
   function discharge(m: Mark, age: number, x: number, y: number) {
     // Stay on scene.arc's seeded midpoints, so the fine corona can
     // flicker behind a single inked leader even on a chained strike.
@@ -1877,26 +2194,55 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       const my =
         (ay + by) * 0.5 + sin(q * 8.12 + shimmer * 0.6) * spread * 0.55;
       trace(ax, ay, mx, my, spread * 0.59, depth - 1, id * 2);
-      if (depth === 3 && !reduced) {
-        c.save();
-        c.translate(mx, my);
-        c.scale(dx < 0 ? -1 : 1, 1);
-        c.rotate(0.26 * cos(q));
-        c.scale(0.84 + 0.33 * sin(q), (1 - age * 3) * (1 + 0.38 * cos(q)));
-        printCel(c, barb, "#994aff", "#21113e", 0.023);
-        c.fillStyle = "#edffff";
-        c.fill(spark);
-        c.restore();
-      }
+      if (depth === 3 && !reduced)
+        forkAt(
+          c,
+          mx,
+          my,
+          (id % 2 ? 1 : -1) * (1.06 + 0.21 * sin(q)),
+          0.49 * cos(q),
+        );
       trace(mx, my, bx, by, spread * 0.59, depth - 1, id * 2 + 1);
     }
     c.save();
     c.translate(x, y);
-    c.globalAlpha *= clamp(1.33 - age * 5.6);
+    c.globalAlpha *= (reduced ? 0.65 : 1) * clamp(1.33 - age * 5.6);
     const start = 0.56 * sin(m.id * 41.3);
     leader.moveTo(start, -3.7);
     trace(start, -3.7, 0, 0, 0.237, 5, 1);
-    lightning(c, leader);
+    lightning(c, leader, 1.17);
+    const front = reduced ? 0.55 : ease(age / 0.22);
+    glow(0, 0, 0.42, violet);
+    c.rotate(m.id + front);
+    corona(c, 0.136 + 0.19 * front, "#8e42ff", "#edffff", 0.067);
+    star(0, 0, 0.24 - 0.13 * front, "#fff");
+    c.restore();
+  }
+
+  // The held enemy is the snapshot from before damage. Overload can
+  // consume the soak or kill the target before the bolt reaches it.
+  function overload(age: number, x: number, y: number) {
+    const u = age / 0.34;
+    const front = reduced ? 0.48 : ease(u);
+    const r = 0.24 + 0.72 * front;
+    c.save();
+    c.translate(x, y);
+    c.rotate(-0.33 + front * 0.74);
+    c.globalAlpha *= (reduced ? 0.55 : 1) * clamp((1 - u) * 2.24);
+    corona(c, r, "#22edff", "#f4ffff", 0.089 * (1 - u));
+    c.rotate(0.59);
+    corona(c, r * 0.81, "#8424f9", "#efdbff", 0.063);
+    if (!reduced) {
+      for (let i = 0; i < 6; i++) {
+        c.save();
+        c.rotate((i * PI) / 3 + 0.24 * cos(8 * i));
+        c.translate(r * (0.74 + 0.12 * sin(i * 5)), 0);
+        c.rotate(-0.57 + 0.43 * sin(7 * i));
+        c.scale(0.67 - u * 0.43, 0.64 - u * 0.42);
+        lightning(c, forked(), 0.97, i % 2 ? aqua : violet);
+        c.restore();
+      }
+    }
     c.restore();
   }
 
@@ -1925,10 +2271,18 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.globalAlpha *= (reduced ? 0.72 : 1) * clamp((1 - u) * 2.4);
     c.save();
     c.translate(point.x, point.y);
-    c.scale(0.78 + 0.29 * open, 0.66 + 0.44 * open);
-    printCel(c, hiss, "#98dff0", "#102048", 0.026);
-    c.fillStyle = "#fffef4";
+    c.scale(1.38 + 0.84 * open, 1.29 + 1.18 * open);
+    c.rotate(-0.13);
+    printCel(c, hiss, "#8adbf7", "#102048", 0.023);
+    c.fillStyle = "#ffffff";
     c.fill(billow);
+    // Split the two banks at the hot seam. The center stays white as
+    // the leading roll peels back over the breaker.
+    filament(0, 0, -0.062, -0.238, 0.038, 0.057, "#ffffff");
+    filament(-0.014, -0.034, -0.279, -0.211, 0.052, 0.018, "#eaffff");
+    filament(0.024, -0.032, 0.178, -0.193, -0.05, 0.022, "#ffffff");
+    star(0, 0, 0.106 * (1 - u), "#ffdb69", -0.19);
+    star(0, 0, 0.075 * (1 - u), "#ffffff", -0.19);
     c.restore();
     if (!reduced) {
       // Spray separates on impact. Only the steam follows the hot
@@ -1938,7 +2292,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         const f = clamp((u + 0.09 - (i % 3) * 0.035) * 1.04);
         if (!f || f === 1) continue;
         const angle = -3.36 + i * 0.453 + 0.09 * sin(5 * i);
-        const r = (0.43 + 0.14 * sin(8 * i) - 0.34 * sin(angle)) * ease(f);
+        const r = (0.59 + 0.16 * sin(8 * i) - 0.54 * sin(angle)) * ease(f);
         const size = (0.62 + 0.22 * cos(4 * i)) * (1 - f * f);
         c.save();
         c.translate(r * cos(angle), r * sin(angle) + 0.16 * f * f);
@@ -1952,21 +2306,37 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     }
     c.restore();
   }
-  // The katana can cross a distant foe several frames after the wrist
-  // release. Print a second, straight cut on the sampled contact tangent.
-  const dashCut = new Path2D(
-    "M-.69 .069 Q-.26 -.034 .37 -.046 L.24 -.018 .61 -.041 " +
-      "Q.12 .046 -.43 .066 L-.29 .036Z M-.51 -.012 L-.13 -.064 -.24 -.034Z",
-  );
-  const dashEdge = new Path2D(
-    "M-.51 .038 Q-.04 -.025 .45 -.031 Q.14 .011 -.51 .038Z",
-  );
+  function dashBurst(age: number) {
+    const u = reduced ? 0.5 : ease(age / 0.18);
+    slashArc(c, 0.65 + 0.34 * u, 1.04 - 0.61 * u, false);
+    if (!reduced)
+      for (let i = 0; i < 9; i++) {
+        const a = i * 2.4 + 0.28;
+        const d = (0.24 + u * 0.62) * (1 + 0.27 * sin(i * 13));
+        brush(
+          d * cos(a),
+          d * sin(a),
+          a,
+          0.28 - u * 0.19,
+          0.087 - u * 0.05,
+          i % 2 ? gold : red,
+        );
+      }
+    const size = 0.53 - 0.32 * u;
+    star(0, 0, size, "#630c30", 1.19);
+    star(0, 0, size * 0.84, gold, 1.19);
+    star(0, 0, size * 0.64, "#fffed3", 0.36);
+  }
   function burst(m: Mark, t: number, x: number, y: number) {
     const age = t - m.start;
     if (m.steam && age >= 0 && age < steamDuration)
       vapor(m.steam, age / steamDuration);
-    if (m.kind === fx.reflect) bloom.reflect(age, x, y);
-    if (m.kind === fx.bolt && age >= 0 && age < 0.24) discharge(m, age, x, y);
+    if (m.kind === fx.reflect || (m.kind === fx.hit && !m.damage))
+      bloom.reflect(age, m.contact?.x ?? x, m.contact?.y ?? y);
+    if (m.kind === fx.bolt && age >= 0) {
+      if (m.held?.soaked && age < 0.34) overload(age, x, y);
+      if (age < 0.24) discharge(m, age, x, y);
+    }
     if (age < 0 || age >= 0.27 || !m.target || m.breaksSeal || m.parried)
       return;
     const k = m.kind;
@@ -1997,14 +2367,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const size = (reduced ? 0.67 : 1) * (0.84 + 0.32 * weight);
     c.scale(size, size);
     c.globalAlpha *= (reduced ? 0.62 : 1) * (1 - ease((age - 0.078) / 0.125));
-    if (k === fx.dash && age < debrisDelay) {
-      c.save();
-      const f = age / debrisDelay;
-      c.scale(0.86 + 0.24 * f, 1 - f * f);
-      printCel(c, dashCut, strokes.dash.dye, "#29071e", 0.032);
-      printCel(c, dashEdge, "#fffde0", strokes.dash.hot, 0.029);
-      c.restore();
-    }
+    if (k === fx.dash && age < 0.18) dashBurst(age);
     switch (type) {
       case "steel":
         steel(age, k === fx.parry);

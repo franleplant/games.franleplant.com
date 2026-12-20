@@ -17,6 +17,7 @@ import {
   battle,
   canCast,
   canFox,
+  canTarget,
   fps,
   fx,
   gate,
@@ -40,6 +41,7 @@ export const strategies = [
   "expert",
   "hunter",
   "mash",
+  "chain",
 ] as const;
 type Strategy = (typeof strategies)[number];
 
@@ -65,7 +67,64 @@ function pick(s: State, policy: Strategy) {
   return s.choices.findIndex((n) => score(n) === best);
 }
 
+// Untalented active play. Read one telegraph at a time, set up a wet
+// target before bursting and keep defensive casts for incoming hits.
+function chain(s: State): number {
+  const targets = s.enemies.filter((e) => canTarget(e, 0));
+  if (!targets.length) return -1;
+  const keeper = targets.find((e) => e.kind === 6);
+  const captain = targets.find((e) => e.leader === e.id);
+  const [dash, tide, bolt, bloom] = s.cooldown;
+  if (canCast(s, 4)) {
+    if (keeper?.tell) return 5;
+    if (s.hp < s.maxHp * 0.7 || targets.length >= 5) return 4;
+    if (targets.length >= 2 || keeper?.open) return 6;
+  }
+  if (captain) {
+    if (captain.move === move.wall && !tide) return 1;
+    if (captain.move === move.crossfire && !bolt && captain.tell <= 24)
+      return 2;
+    if (captain.move === move.ritual) {
+      if (captain.soaked && !dash) return 0;
+      if (!captain.soaked && !tide) return 1;
+    }
+    if (captain.move === move.howl && !dash && captain.tell <= 14) return 0;
+    if (captain.move === move.barrage && !bloom && !s.shield) return 3;
+  }
+  if (keeper?.tell) {
+    if (keeper.chain === 2 && !tide) return 1;
+    if (keeper.chain === 4 && !bloom && s.shield <= keeper.tell) return 3;
+    if (keeper.chain === 1 && !dash) return keeper.tell <= 14 ? 0 : -1;
+  }
+  const incoming = targets.some((e) => e.tell && e.tell <= 13);
+  // Give an incoming block time to land instead of killing its source.
+  if (incoming && s.shield && !s.dash && !captain) return -1;
+  if (incoming && !s.shield && !s.dash) {
+    if (!bloom) return 3;
+    if (!dash) return 0;
+  }
+  if (!bolt && targets.some((e) => e.soaked > 1 && canTarget(e, 2))) return 2;
+  if (
+    !tide &&
+    targets.some((e) => canTarget(e, 1)) &&
+    (targets.length >= 2 || keeper?.tell || targets.some((e) => e.tell))
+  )
+    return 1;
+  if (!bolt && keeper?.open) return 2;
+  if (canFox(s)) return 7;
+  if (
+    !dash &&
+    !captain &&
+    !s.dash &&
+    (keeper?.open || (!keeper && targets.length >= 2))
+  )
+    return 0;
+  if (!bloom && !s.shield && targets.some((e) => e.tell)) return 3;
+  return -1;
+}
+
 function cast(s: State, policy: Strategy): number {
+  if (policy === "chain") return chain(s);
   if (policy === "idle" || policy === "auto") return -1;
   if (policy === "mash") return canFox(s) ? 7 : cast(s, "spam");
   if (policy === "hunter") {
@@ -93,8 +152,7 @@ function cast(s: State, policy: Strategy): number {
     if (keeper?.tell && keeper.windup - keeper.tell >= 8 && keeper.tell > 4)
       return 5;
     if (ritual || (!keeper && nearby.length >= 3)) {
-      if (s.hp < s.maxHp * 0.78 || (!ritual && dash > 45 && tide > 40))
-        return 4;
+      if (s.hp < s.maxHp * 0.78 || (!ritual && nearby.length >= 6)) return 4;
       if (
         !s.shield &&
         !s.dash &&
@@ -211,7 +269,12 @@ function cast(s: State, policy: Strategy): number {
   return -1;
 }
 
-export function simulate(seed: number, policy: Strategy, seconds = 1800) {
+export function simulate(
+  seed: number,
+  policy: Strategy,
+  seconds = 1800,
+  observe?: (frame: State) => void,
+) {
   const game = battle(bytes);
   game.reset(
     seed,
@@ -255,6 +318,7 @@ export function simulate(seed: number, policy: Strategy, seconds = 1800) {
   let route = { bossId: 0, rule: 0, secondRule: 0 };
   for (;;) {
     const s = game.read();
+    observe?.(s);
     for (const e of s.effects) {
       if (e.kind >= fx.fury && e.kind <= fx.storm)
         signatures[e.kind - fx.fury]++;
@@ -346,9 +410,13 @@ export function simulate(seed: number, policy: Strategy, seconds = 1800) {
           ? fps * 6
           : skill < 0
             ? 5
-            : policy === "patient"
-              ? 35
-              : 15);
+            : policy === "chain"
+              ? 12
+              : policy === "hunter"
+                ? 9
+                : policy === "patient"
+                  ? 35
+                  : 15);
     }
     game.advance(skill);
   }

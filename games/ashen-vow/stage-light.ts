@@ -2,6 +2,7 @@ import { Vector3, type ShaderMaterial } from "three";
 import {
   anchorImpact,
   bladeStrike,
+  blinkPrint,
   bloodShock,
   castPrints,
   clamp,
@@ -14,6 +15,7 @@ import {
   project,
   rearImpact,
   releaseSmear,
+  skillPlates,
   steamDuration,
   tideCrest,
   type ImpactBlade,
@@ -34,7 +36,7 @@ import type { Rig } from "./model-kit.ts";
 import type { BladeSample } from "./model-stage.ts";
 import { groundLane } from "./foes.ts";
 import { soleHeight, type HeroFrame } from "./rig-motion.ts";
-import { waveFront } from "./hero-motion.ts";
+import { dashPose, waveFront } from "./hero-motion.ts";
 import { fps, fx, move } from "./sim.ts";
 
 const { max, min, sin, cos, abs, PI } = Math;
@@ -108,13 +110,13 @@ const fire = 0xff5515,
   ice = 0x25d5ff,
   lightning = 0xab55ff,
   jade = 0x30ff9c,
-  star = 0x71bdff,
+  star = 0xffbd39,
   gold = 0xffbe40;
 const swatch: Record<number, number> = {
   [fx.cut]: katana,
   [fx.finish]: katana,
   [fx.riposte]: gold,
-  [fx.dash]: fire,
+  [fx.dash]: 0xff261a,
   [fx.tide]: ice,
   [fx.bolt]: lightning,
   [fx.bloom]: jade,
@@ -136,13 +138,16 @@ const guardian = [
   0xff527d,
   lightning,
   gold,
-  star,
+  0x71bdff,
   0xff3675,
   fire,
 ];
 
 export function impactHue(m: Mark) {
   if (m.target === -6) return guardian[m.keeper ?? 0];
+  if (m.kind === fx.star) return star;
+  if (m.kind === fx.bolt) return m.held?.soaked ? 0x31eeff : lightning;
+  if (m.cause === fx.fury && m.damage) return blood;
   switch (contactType(m)) {
     case "steel":
     case "armor":
@@ -203,6 +208,8 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const impact = rearImpact(c);
   const breaker = tideCrest(c, reduced);
   const castInk = castPrints(c, reduced);
+  const blink = blinkPrint(c);
+  const plates = skillPlates(c, reduced);
   const reflectTide = tideReflection(c);
   let tide: Lamp | undefined;
   const katanaStroke = releaseSmear(c);
@@ -258,6 +265,18 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     c.save();
     c.globalAlpha *= clamp((f.s.fury - f.fraction) / 6);
     c.drawImage(lens, x - radius, y - radius, 2 * radius, 2 * radius);
+    const halo = c.createRadialGradient(x, y, 0, x, y, radius * 2.35);
+    halo.addColorStop(0, "#3a002694");
+    halo.addColorStop(0.37, "#90002250");
+    halo.addColorStop(0.48, "#fa002f88");
+    halo.addColorStop(1, "#c0002200");
+    c.fillStyle = halo;
+    c.fillRect(
+      x - radius * 2.35,
+      y - radius * 2.35,
+      radius * 4.7,
+      radius * 4.7,
+    );
     if (pulse > 0)
       bloodShock(
         c,
@@ -359,7 +378,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     accent = s.fury ? blood : s.frost ? ice : star;
     if (s.fury) {
       bloodMoon(f);
-      add(hero.x - 0.36, hero.y - 1.24, blood, 0.36 * eclipse, 1.39);
+      add(hero.x - 0.36, hero.y - 1.24, blood, 0.73 * eclipse, 1.66);
     } else if (s.frost || s.storm) {
       add(hero.x, hero.y - 0.02, accent, 0.92 * eclipse, 1.27);
     }
@@ -380,6 +399,16 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     }
     for (const a of f.casts) {
       const age = t - a.start;
+      if (a.kind === fx.dash && !reduced && age > 0.056 && age < 0.32) {
+        // Sample by cast time so the echoes survive skipped display frames.
+        for (let i = 3; i >= 1; i--) {
+          const at = age - i * 0.043;
+          if (at < 0.056 || at > 0.246) continue;
+          const p = dashPose(a, at, false);
+          const tail = dashPose(a, max(0.056, at - 0.038), false);
+          blink(p, tail, (0.98 - i * 0.19) * clamp((0.246 - at) * 29), i === 1);
+        }
+      }
       if (a.kind === fx.tide) {
         // Match the cast tick, including seal blocks with zero damage.
         // Follow the moving keeper instead of the original impact point.
@@ -1063,6 +1092,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     c.save();
     if (frame) {
       const { hero, actors, marks, ratio, t } = frame;
+      plates(frame);
       if (!reduced) {
         const contact = marks.findLast((m) => impactFrame(m, t - m.start));
         if (contact) impactVignette(c, contact.x * ratio, contact.y);

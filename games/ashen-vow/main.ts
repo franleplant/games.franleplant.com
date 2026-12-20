@@ -134,6 +134,15 @@ function fill(target: string | HTMLElement, ratio: number) {
   fills.set(node, ratio);
   node.style.transform = "scaleX(" + ratio + ")";
 }
+function liquid(id: "life" | "energy", ratio: number) {
+  const node = el(id);
+  if (fills.get(node) === ratio) return;
+  fills.set(node, ratio);
+  node.style.setProperty(
+    id === "life" ? "--hp-pct" : "--sig-pct",
+    ratio * 100 + "%",
+  );
+}
 const seals = document.querySelectorAll<HTMLElement>(".seals i");
 const cueKey = el("duel").querySelector("kbd")!;
 // Start with the primary pointer, then follow actual input on hybrid devices.
@@ -345,6 +354,7 @@ const accents = [
   "#85e8ff",
   "#ffcc6a",
 ];
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const buttons = spells.map(([name, description], i) => {
   const b = document.createElement("button");
   b.className = "spell";
@@ -367,7 +377,12 @@ const buttons = spells.map(([name, description], i) => {
   function flash() {
     flare?.cancel();
     flare = face.animate(
-      { outlineColor: ["#fffbea", "transparent"] },
+      {
+        outlineColor: ["#fffbea", "transparent"],
+        transform: reducedMotion.matches
+          ? "none"
+          : ["scale(0.92)", "scale(1.04)", "scale(1)"],
+      },
       { duration: 180, easing: "ease-out" },
     );
   }
@@ -487,6 +502,42 @@ function encounterCue(boss: Enemy | undefined, cue: Cue, broken: boolean) {
   const time = tell ? boss.tell / boss.windup : open ? boss.open / opening : 0;
   fill("clock", time);
 }
+// Kill chains are presentation only. Simulation time holds them during menus.
+const streak = el("streak").querySelector("strong")!;
+let chainKills = 0,
+  lastKill = 0,
+  streakUntil = 0;
+function updateStreak(previous: typeof s) {
+  const kills = s.kills - previous.kills;
+  if (kills > 0) {
+    chainKills = (s.tick - lastKill <= fps * 3.5 ? chainKills : 0) + kills;
+    lastKill = s.tick;
+  }
+  let call = "";
+  if (kills > 0 && chainKills >= 4)
+    call =
+      (chainKills >= 10 ? "Unstoppable" : "Massacre") + " ×" + chainKills + "!";
+  else if (s.effects.some((e) => e.kind === fx.fox) && s.foxCombo === 0)
+    call = "Nine Tails!";
+  else if (
+    s.effects.some(
+      (e) =>
+        e.kind === fx.bolt &&
+        previous.enemies.some((foe) => foe.id === e.id && foe.soaked > 1),
+    )
+  )
+    call = "Overload!";
+  if (call) {
+    streak.textContent = call;
+    hide("streak", false);
+    streakUntil = s.tick + fps * 1.6;
+    if (!reducedMotion.matches)
+      streak.animate(
+        { transform: ["scale(1.28)", "scale(0.96)", "scale(1)"] },
+        { duration: 310, easing: "ease-out" },
+      );
+  } else if (s.tick >= streakUntil) hide("streak", true);
+}
 let portraitId = -1;
 function hud() {
   write("level", String(s.level));
@@ -536,7 +587,7 @@ function hud() {
         .map((n) => ruleNames[n])
         .join(" · "),
     );
-  fill("life", s.hp / s.maxHp);
+  liquid("life", s.hp / s.maxHp);
   fill(
     "xp",
     trial
@@ -589,19 +640,10 @@ function hud() {
   const time = active[signature];
   const sig = el("signatures");
   sig.classList.toggle("charged", full);
-  sig.classList.toggle("running", signature >= 0);
-  if (
-    signature >= 0 &&
-    sig.style.getPropertyValue("--accent") !== accents[signature + 4]
-  )
-    sig.style.setProperty("--accent", accents[signature + 4]);
+  el("charge").classList.toggle("charged", full);
   write(
     "chargeHeading",
-    signature >= 0
-      ? signatureNames[signature]
-      : full
-        ? "Choose one"
-        : "Signature",
+    signature >= 0 ? signatureNames[signature] : full ? "Ready!" : "Signature",
   );
   write(
     "chargeLabel",
@@ -609,7 +651,7 @@ function hud() {
       ? (Math.ceil((10 * time) / fps) / 10).toFixed(1) + "s"
       : s.charge + "%",
   );
-  fill(
+  liquid(
     "energy",
     signature >= 0 ? time / signatureTicks[signature] : s.charge / 100,
   );
@@ -639,6 +681,17 @@ function hud() {
       caption.textContent = label;
       b.setAttribute("aria-label", label);
     }
+    b.classList.toggle(
+      "combo",
+      !fox &&
+        i === 2 &&
+        canCast(s, 2) &&
+        s.enemies.some((e) => e.soaked > 1 && canTarget(e, 2)),
+    );
+    b.classList.toggle(
+      "parry",
+      !fox && cue.slot === i && !!cue.action?.startsWith("Parry"),
+    );
     if (fox && !b.classList.contains("fox"))
       b.classList.remove("cool", "dormant", "ready", "prompt");
     b.classList.toggle("fox", fox);
@@ -923,6 +976,8 @@ function start(restore = false, challenge?: Trial) {
     seed = Math.floor(Math.random() * 0x100000000);
     sim.reset(seed, tree.stats().ranks);
   } else seed = sim.save().seed;
+  chainKills = lastKill = streakUntil = 0;
+  hide("streak", true);
   opening = cancelUntil = cancelAt = 0;
   banner = undefined;
   clearDenial();
@@ -968,20 +1023,8 @@ function choose() {
     const [name, , cap] = upgrades[n];
     const b = document.createElement("button");
     b.className = "choice";
-    b.style.setProperty(
-      "--choice",
-      [
-        "#b13620",
-        "#a85d0c",
-        "#944512",
-        "#086174",
-        "#08634e",
-        "#af2b2c",
-        "#814290",
-        "#245491",
-        "#c44c10",
-      ][n],
-    );
+    // Cosmetic trim identifies the three picks. Odds and perks are unchanged.
+    b.style.setProperty("--choice", ["#61cfff", "#ffca63", "#ff5461"][i]);
     const rank = s.ranks[n] + 1;
     const icon = (n % 3) * 50 + "% " + Math.floor(n / 3) * 50 + "%";
     b.innerHTML = `<span class="perk" style="background-position:${icon}"></span>
@@ -1124,6 +1167,7 @@ function tick() {
   s = sim.read();
   const delays = view.update(s, previous);
   sound.score(s, delays);
+  updateStreak(previous);
   const chain = previous.enemies.find((e) => e.kind === 6)?.chain;
   if (chain && chainStopped(chain, s.effects, s.dash)) {
     const counter = s.effects.findIndex((e) =>

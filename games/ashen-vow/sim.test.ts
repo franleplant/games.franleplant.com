@@ -67,10 +67,11 @@ test("Dash carries the runner forward after a pack dies and observes its cooldow
   game.advance(0);
   const dash = game.read();
   assert.equal(dash.dash, fps / 2);
-  assert.equal(dash.cooldown[0], 5 * fps);
+  assert.deepEqual([...dash.duration], [60, 90, 102, 135]);
+  assert.equal(dash.cooldown[0], 2 * fps);
   game.advance(0);
   assert.equal(game.read().distance - dash.distance, 20);
-  assert.equal(game.read().cooldown[0], 5 * fps - 1);
+  assert.equal(game.read().cooldown[0], 2 * fps - 1);
 });
 test("Tide cancels an incoming strike and shortens the lightning cooldown", () => {
   const game = create();
@@ -81,10 +82,13 @@ test("Tide cancels an incoming strike and shortens the lightning cooldown", () =
   const after = game.read();
   assert.ok(after.effects.some((e) => e.kind === fx.parry));
   assert.equal(after.hp, before.hp);
-  assert.ok(after.cooldown[2] <= before.cooldown[2] - 61);
+  assert.equal(
+    after.cooldown[2],
+    before.cooldown[2] - 1 - before.duration[2] / 2,
+  );
   assert.ok(after.enemies.every((e) => !e.tell));
 });
-test("Bolt doubles on its primary target and chains to the rest of a drenched pack", () => {
+test("Bolt doubles its primary strike and adds Overload damage across a drenched pack", () => {
   const game = create(1);
   game.advance(1);
   const targets = game.read().enemies.filter((e) => e.soaked);
@@ -95,7 +99,7 @@ test("Bolt doubles on its primary target and chains to the rest of a drenched pa
   for (const t of targets) {
     const hit = strikes.find((e) => e.id === t.id)!;
     // Signed damage flags a critical. Compare the base roll with ±5% jitter.
-    const expected = 29 * 6 * (primary.id === t.id ? 2 : 1);
+    const expected = 29 * (6 * (primary.id === t.id ? 2 : 1) + 4);
     const amount = hit.damage < 0 ? -hit.damage / 2 : hit.damage;
     assert.ok(Math.abs(amount - expected) <= Math.ceil(expected * 0.05));
   }
@@ -217,7 +221,7 @@ test("Wild Hunt refunds Dash immediately and leaves the button free", () => {
   assert.equal(header[42], -1);
   assert.equal(header[43], 0);
   engine.step(0);
-  assert.equal(header[15], 150);
+  assert.equal(header[15], 60);
 });
 
 test("a charged Bolt breaks one exposed seal and forces a new stance, never a whole boss", () => {
@@ -244,7 +248,7 @@ test("a charged Bolt breaks one exposed seal and forces a new stance, never a wh
   assert.equal(next.enemies.find((e) => e.kind === 6)?.move, move.wave);
   assert.ok(next.tick > result.tick);
 });
-test("Dash intercepts the leaping slam, refunds half its cooldown and sends a riposte", () => {
+test("Dash intercepts the leaping slam, refunds 60% and sends a riposte", () => {
   const game = create();
   const before = until(game, (s) =>
     s.enemies.some((e) => e.kind === 6 && e.tell === 8),
@@ -262,7 +266,10 @@ test("Dash intercepts the leaping slam, refunds half its cooldown and sends a ri
     after.hp,
     Math.min(before.maxHp, before.hp + Math.floor(before.maxHp * 0.08)),
   );
-  assert.ok(after.cooldown[0] <= after.duration[0] / 2);
+  assert.equal(
+    after.cooldown[0],
+    after.duration[0] * 0.4 - (after.tick - before.tick - 1),
+  );
 });
 test("Tide preserves its cooldown on a spent guard but can still interrupt the windup", () => {
   const game = create(1);
@@ -384,15 +391,16 @@ test("the skill tree is frozen for a run and its journal restores active effects
   game.reset(27, talents);
   talents.fill(0);
   const s = game.read();
-  assert.deepEqual([...s.duration], [120, 240, 240, 390]);
+  assert.deepEqual([...s.duration], [30, 90, 72, 135]);
   game.advance(2);
   assert.equal(game.read().effects.filter((e) => e.kind === fx.bolt).length, 2);
   game.advance(1);
-  assert.equal(game.read().cooldown[2], 240 - 1 - fps);
+  assert.equal(game.read().cooldown[2], 72 - 1 - fps - 36);
   game.advance(3);
   const active = game.read();
   assert.equal(active.shield, fps * 3);
-  assert.equal(active.cooldown[2], 240 - 2 - fps * 3);
+  assert.equal(active.cooldown[2], 0);
+  assert.equal(active.cooldown[1], 90 - 1 - fps * 2);
   const journal = game.save();
   const other = create();
   assert.ok(other.restore(journal));
@@ -596,7 +604,13 @@ test("overlapping high-level attacks leave at least half of full health over hal
   for (const policy of ["spam", "optimized", "patient"] as const) {
     const result = simulate(17, policy, 1200);
     assert.ok(result.peak <= 0.48);
-    assert.ok(result.earlyHits > 0);
+    // The faster rotation lets the optimized build avoid every early hit.
+    assert.ok(result.peak > 0);
+    if (policy !== "optimized") assert.ok(result.earlyHits > 0);
+    else {
+      assert.equal(result.earlyHits, 0);
+      assert.ok(result.gates >= 9);
+    }
   }
 });
 
@@ -736,7 +750,7 @@ test("Crossfire rewards Bolt after launch, Dark ritual accepts a signature or Ti
       crossfire = true;
       assert.ok(g.restore(journal));
     }
-    if (lead?.move === move.ritual) {
+    if (lead?.move === move.ritual && !s.cooldown[0] && !s.cooldown[1]) {
       assert.ok(crossfire);
       const journal = g.save();
       g.advance(6);

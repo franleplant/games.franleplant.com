@@ -224,8 +224,8 @@ const vertexShader = `
           vec3 stem = vec3(0.,h-.058,0.);
           vec2 root = eye.xy - (mat3(modelViewMatrix)*mat3(skinMatrix)*stem).xy;
           vec2 d = root-steam.xy;
-          float gustFront = steam.z*(1.-smoothstep(.012,.26,dot(d,d)));
-          eye.xy += vec2(.16+.026*eddy,.048+.032*gust)*freeTip*gustFront;
+          float gustFront = steam.z*(1.-smoothstep(.035,.36,dot(d,d)));
+          eye.xy += vec2(.22+.026*eddy,.082+.032*gust)*freeTip*gustFront;
         }
       }
     #endif
@@ -765,7 +765,7 @@ const fragmentShader = `
       float hairRim = hair*(1.-.82*lord)*detail;
       ink += edge*amber*(.24*hairRim+.68*hardRim+.08*mask*ivory);
       ink += rim*(.16*cool*smoothstep(.21,.82,-nl)*(hardRim+hairRim)
-        + bloodRim*vec3(.85,.018,.036));
+        + bloodRim*vec3(1.18,.009,.028));
       ink += .054*skin*skinRim*up*(1.-mid);
       vec3 spill = lamp(lampA,lightA,n)+lamp(lampB,lightB,n);
       ink += spill*(polish*(hard-.82*lacquer*group)+.34*silk+.13*hair+.06*mask*ivory
@@ -805,8 +805,8 @@ const fragmentShader = `
           ink = flame(vFire,base)*(1.-.52*counter);
           // Reserve white for the hiss. Keep the distant tip orange.
           vec2 d = steam.xy + vViewPosition.xy;
-          float wet = steam.z*(1.-smoothstep(.016,.39,dot(d,d)));
-          ink = mix(ink,ink*vec3(.35,.21,.18)+vec3(.022,.033,.064),wet);
+          float wet = steam.z*(1.-smoothstep(.04,.46,dot(d,d)));
+          ink = mix(ink,ink*vec3(.18,.15,.22)+vec3(.016,.048,.095),wet);
         } else if (head > .5 && (oni > .5 || -vRegion.x < .93))
           ink = vec3(1.5,.58,.035) + vec3(.0,.51,.46)*smoothstep(.1,.72,nv);
       #endif

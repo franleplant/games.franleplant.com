@@ -27,7 +27,13 @@ const MIRROR: i32 = 20;
 const ECLIPSE: i32 = 21;
 const CROSSFIRE: i32 = 22;
 const RITUAL: i32 = 23;
-const COOLDOWNS: [i32; 4] = [150, 240, 270, 390];
+const COOLDOWNS: [i32; 4] = [60, 90, 102, 135];
+// Per-tick combat outcomes shared with sim.ts. One award per cast, even
+// when the same strike kills several enemies or stops multiple attacks.
+const DASH_RESET: i32 = 1;
+const CONDUIT: i32 = 2;
+const OVERLOAD: i32 = 4;
+const BLOSSOM: i32 = 8;
 const FOX_WINDOW: i32 = 75;
 const FOX_CAST: usize = 7;
 const IMP: i32 = 1;
@@ -161,6 +167,8 @@ struct Run {
     foes: [Foe; PACK],
     count: i32,
     events: [Spark; 128],
+    outcomes: i32,
+    core_cast: i32,
     rng: u32,
     serial: i32,
     spawn: i32,
@@ -170,6 +178,10 @@ struct Run {
     last_pack: usize,
     talents: i32,
     dodge_reward: bool,
+    dash_refunded: bool,
+    charge_pool: i32,
+    kills_this_tick: i32,
+    crit_this_tick: bool,
     ambush: i32,
     formations: [i32; 3],
     order_rng: u32,
@@ -228,6 +240,8 @@ impl Run {
             foes: [Foe::default(); PACK],
             count: 0,
             events: [Spark::default(); 128],
+            outcomes: 0,
+            core_cast: -1,
             rng: seed.max(1),
             serial: 0,
             spawn: 24,
@@ -236,6 +250,10 @@ impl Run {
             ko: 0,
             last_pack: 0,
             dodge_reward: false,
+            dash_refunded: false,
+            charge_pool: 24,
+            kills_this_tick: 0,
+            crit_this_tick: false,
             ambush: 183 + (seed % 42) as i32,
             formations: [HOWL, WALL, BARRAGE],
             order_rng: seed.wrapping_mul(0x9e37_79b9).max(1),
@@ -358,7 +376,7 @@ impl Run {
         }
         self.last_pack = deck[choice];
         // Introduce one new threat per road, then draw from the mixed deck.
-        if self.stage >= 4 && self.rand(10) < (self.stage - 1).min(5) {
+        if self.stage >= 4 && self.rand(10) < (self.stage + 1).min(7) {
             self.last_pack = 12 + self.rand(((self.stage - 3) * 2).min(8)) as usize;
         }
         let group: &[i32] = match self.last_pack {
@@ -422,6 +440,9 @@ impl Run {
             self.add(rear, x + 158);
         }
         self.spawn = 53 - self.stage.min(30) + self.rand(22) + (group.len() as i32 - 3) * 8;
+        if self.stage >= 4 {
+            self.spawn = (self.spawn - 16).max(32);
+        }
         if self.stage >= 55 && group.len() >= 4 {
             // Compress the long gaps after large waves, preserving the
             // separate breathing room before each captain and gate entrance.
@@ -470,15 +491,15 @@ impl Run {
         let kinds = match attack {
             CROSSFIRE => [ARCHER, BAT, ARCHER, BAT],
             RITUAL => [WITCH, KNIGHT, WITCH, KNIGHT],
-            HOWL if self.stage >= 9 => [WOLF, WOLF, BAT, WOLF],
-            WALL if self.stage >= 9 => [OGRE, KNIGHT, WITCH, ARCHER],
-            BARRAGE if self.stage >= 9 => [MONK, ARCHER, MONK, WITCH],
+            HOWL if self.stage >= 4 => [WOLF, WOLF, BAT, ARCHER],
+            WALL if self.stage >= 6 => [OGRE, KNIGHT, WITCH, ARCHER],
+            BARRAGE if self.stage >= 6 => [MONK, ARCHER, MONK, WITCH],
             HOWL => [WOLF, WOLF, WOLF, WOLF],
             WALL => [OGRE, IMP, BAT, IMP],
             _ => [MONK, IMP, MONK, IMP],
         };
         let leader = self.serial + 1;
-        let windup = 39 + self.rand(10);
+        let windup = 39 + self.rand(10) - (self.stage / 5).min(8);
         for (slot, kind) in kinds.into_iter().enumerate() {
             let i = self.add(kind, 690 + slot as i32 * 96);
             let e = &mut self.foes[i];
@@ -490,6 +511,21 @@ impl Run {
         }
         self.ambush = 255 + self.rand(67);
         self.spawn = 55 + self.rand(13);
+        if self.stage >= 4 {
+            // A separate attacker follows the captain. Routing the line
+            // leaves the escort's own tell intact for a second counter.
+            self.ambush = 155 - (self.stage - 4).min(43) + self.rand(32);
+            self.spawn = 36;
+            let escort = match attack {
+                HOWL | WALL => ARCHER,
+                CROSSFIRE | BARRAGE => WOLF,
+                _ => OGRE,
+            };
+            self.add(escort, 825);
+            if self.stage >= 10 {
+                self.add(if escort == ARCHER { KNIGHT } else { WITCH }, 1040);
+            }
+        }
     }
 
     fn lineup(e: &mut Foe) {
@@ -579,7 +615,7 @@ impl Run {
             WALL => 16,
             _ => 14,
         };
-        self.take_hit(lead, base);
+        let counter = self.take_hit(lead, base);
         if self.stage >= 28 && self.dash == 0 && self.shield == 0 {
             // A missed late ambush signals the rear guard. Countering the
             // captain or avoiding impact denies this reinforcement.
@@ -596,7 +632,7 @@ impl Run {
             self.add(WITCH, 704);
             self.add(WOLF, 824);
         }
-        if self.dash > 0 {
+        if counter == 1 {
             self.reward_dodge(lead);
         }
     }
@@ -637,7 +673,11 @@ impl Run {
                 self.boss = false;
                 self.heal(self.max_hp / 4);
                 self.emit(Effect::Gate, Foe::default(), 0);
-                self.ambush = 168 + self.rand(58);
+                self.ambush = if self.stage >= 4 {
+                    95 + self.rand(30)
+                } else {
+                    168 + self.rand(58)
+                };
                 self.spawn = 8;
             }
             return;
@@ -655,12 +695,24 @@ impl Run {
         if !self.boss {
             self.spawn -= 1;
             self.ambush -= 1;
-            if self.ambush <= 0 && self.travel < GATE - 1220 && free >= 4 {
+            let reserve = if self.stage >= 10 {
+                6
+            } else if self.stage >= 4 {
+                5
+            } else {
+                4
+            };
+            if self.ambush <= 0
+                && self.travel < GATE - 1220
+                && free >= reserve
+                && !self.foes.iter().any(|f| f.hp > 0 && f.leader > 0)
+            {
                 self.formation();
-            } else if (self.ambush > 60 || self.travel >= GATE - 1220)
+            } else if (self.ambush > (if self.stage >= 4 { 30 } else { 60 })
+                || self.travel >= GATE - 1220)
                 && self.travel < GATE - 705
                 && free >= 8
-                && (self.spawn <= 0 || (self.spawn <= 30 && free == PACK))
+                && (self.spawn <= 0 || (free == PACK && (self.stage >= 4 || self.spawn <= 30)))
             {
                 self.pack();
             }
@@ -962,6 +1014,12 @@ impl Run {
             e.leap = 0;
             e.windup = 32 - ((self.stage - 4) / 3).min(6);
             e.tell = e.windup;
+            // Elite keepers break a mismatched guard. The follow-up
+            // still has its full windup for a fresh counter.
+            if self.stage >= 37 {
+                self.dash = 0;
+                self.shield = 0;
+            }
             return;
         }
         self.expose(i, counter != 0);
@@ -991,11 +1049,19 @@ impl Run {
     fn heal(&mut self, n: i32) {
         self.hp = (self.hp + n).min(self.max_hp)
     }
+    // Taper repeatable percentage heals as the endless waves accelerate.
+    // Gate recovery and fixed upgrade rewards always retain their value.
+    fn sustain(&mut self, n: i32) {
+        let recovery = 100 - ((self.stage - 46) * 2).clamp(0, 93);
+        self.heal((n * recovery / 100).max(1));
+    }
     fn charge(&mut self, n: i32) {
-        // Spending charge starts a fresh cycle after the power expires.
-        // Signature damage cannot immediately refill the same meter.
+        // Front-load charge for bursts, then pace sustained area damage.
+        // A signature cannot buy its own replacement.
         if self.fury + self.frost + self.storm == 0 {
-            self.charge = (self.charge + n).min(100);
+            let gain = n.min(self.charge_pool).min(100 - self.charge);
+            self.charge_pool -= gain;
+            self.charge += gain;
         }
     }
     fn hit(&mut self, i: usize, source: Effect, power: i32) {
@@ -1049,12 +1115,26 @@ impl Run {
         e.hp -= damage;
         e.flash = 4;
         let mut foe = *e;
+        if crit && damage > 0 && !self.crit_this_tick && !matches!(source, Effect::Rout) {
+            self.crit_this_tick = true;
+            self.charge(2 + self.ranks[CRIT] / 2);
+        }
         if foe.hp <= 0 {
             self.kills += 1;
             if !self.trial {
                 self.xp += [0, 1, 1, 1, 3, 2, 10, 2, 2, 2][foe.kind as usize];
+                if self.stage >= 4 && foe.kind >= OGRE {
+                    self.xp += 1 + (self.stage / 10).min(2);
+                }
             }
-            self.charge(if self.rule(BLOOD) { 4 } else { 2 });
+            self.kills_this_tick += 1;
+            self.charge(if self.rule(BLOOD) { 10 } else { 5 });
+            if self.kills_this_tick == 2 {
+                self.charge(5);
+            }
+            if matches!(source, Effect::Dash) {
+                self.refund_dash();
+            }
             if self.rule(REVENANTS) && self.kills % 6 == 0 && self.travel < GATE - 705 {
                 self.add(WOLF, 700);
             }
@@ -1090,16 +1170,13 @@ impl Run {
         {
             return;
         }
-        self.charge(1);
         self.combo = self.combo % 3 + 1;
         self.swing = 14 - self.ranks[HASTE];
         let finisher = self.combo == 3;
+        self.charge(if finisher { 5 + self.ranks[ECHO] } else { 2 });
         let reach = if self.fury > 0 {
             self.swing /= 2;
-            // Late acts taper the sustain of rapid full-lane sword swings
-            // from 1% to 0.5% per cut, retaining their full attack power.
-            let recovery = 100 - (self.stage - 72).clamp(0, 50);
-            self.heal((self.max_hp * recovery / 10_000).max(1));
+            self.sustain(self.max_hp / 100);
             665
         } else if finisher {
             336 + 65 * self.ranks[ECHO]
@@ -1152,15 +1229,34 @@ impl Run {
     fn offer_fox(&mut self, slot: usize) {
         // Don't move a lit button underneath the player's finger, and
         // award at most one follow-up for a volley of simultaneous hits.
-        if self.fox_slot < 0 && self.fox_form < 0 && self.cooldown[slot] >= 20 {
+        if self.fox_slot < 0 && self.fox_form < 0 && self.cooldown[slot] >= 8 {
             self.fox_slot = slot as i32;
             self.fox_ticks = FOX_WINDOW.min(self.cooldown[slot]);
+        }
+    }
+
+    fn refund(&mut self, slot: usize, percent: i32) {
+        self.recharge(slot, (self.duration[slot] * percent + 50) / 100);
+    }
+
+    fn refund_dash(&mut self) {
+        if !self.dash_refunded {
+            self.dash_refunded = true;
+            self.outcomes |= DASH_RESET;
+            self.refund(0, 60);
         }
     }
 
     fn reflection(&mut self) {
         if self.bloom_reward {
             self.bloom_reward = false;
+            self.outcomes |= BLOSSOM;
+            if self.fury + self.frost + self.storm == 0 {
+                self.charge = (self.charge + 18).min(100);
+            }
+            for slot in 0..3 {
+                self.refund(slot, 35);
+            }
             self.offer_fox(3);
         }
     }
@@ -1370,8 +1466,9 @@ impl Run {
         }
         if skill == 3 {
             let prev = self.hp;
+            self.core_cast = 3;
             self.last_skill = 3;
-            self.heal(
+            self.sustain(
                 self.max_hp * (40 + 15 * self.talent(10))
                     / if self.rule(BLOOD) { 200 } else { 100 },
             );
@@ -1394,6 +1491,7 @@ impl Run {
             if skill == 0 {
                 self.dash = 15;
                 self.dodge_reward = true;
+                self.dash_refunded = false;
                 if first.is_none() {
                     self.emit(Effect::Dash, Foe::default(), 0);
                 }
@@ -1401,9 +1499,40 @@ impl Run {
                 return;
             }
             self.last_skill = skill;
+            self.core_cast = skill as i32;
             self.cooldown[skill] = self.duration[skill];
+            // Snapshot before a rout removes the entire line from targeting.
+            let mut overload = None;
             if skill == 1 {
                 self.recharge(2, 30 * self.talent(7));
+                let mut targets = 0;
+                let mut interrupt = false;
+                let soak = 120 + 30 * self.talent(1);
+                for f in &mut self.foes {
+                    if Self::targetable(f, skill) {
+                        targets += 1;
+                        interrupt |= f.tell > 0 && (f.leader == 0 || f.attack == WALL);
+                        f.soaked = soak;
+                    }
+                }
+                if targets >= 2 || interrupt {
+                    self.outcomes |= CONDUIT;
+                    self.refund(2, 50);
+                }
+            } else if skill == 2 {
+                overload = self
+                    .foes
+                    .iter()
+                    .filter(|e| Self::targetable(e, skill) && e.soaked > 0)
+                    .max_by_key(|e| e.hp)
+                    .map(|e| e.x);
+                if overload.is_some() {
+                    self.outcomes |= OVERLOAD;
+                    self.refund(0, 40);
+                    self.refund(1, 40);
+                    self.charge(13);
+                    self.offer_fox(2);
+                }
             }
             if let Some(lead) = self
                 .foes
@@ -1427,7 +1556,6 @@ impl Run {
                     }
                     (WALL, 1) => {
                         self.emit(Effect::Parry, lead, 0);
-                        self.recharge(2, 60);
                         self.rout(lead, Effect::Tide);
                         self.offer_fox(1);
                     }
@@ -1456,15 +1584,13 @@ impl Run {
                     1 => {
                         let bonus = 15 * self.talent(6);
                         if f.leader > 0 {
-                            self.foes[i].soaked = 120 + 30 * self.talent(1);
                             self.hit(i, Effect::Tide, power);
                             continue;
                         }
                         if f.tell > 0 {
-                            self.charge(5);
+                            self.charge(13);
                             self.offer_fox(1);
                             self.emit(Effect::Parry, f, 0);
-                            self.recharge(2, 60);
                             self.defend(i, 2);
                             if self.foes[i].open > 0 {
                                 self.foes[i].open += bonus;
@@ -1479,24 +1605,27 @@ impl Run {
                         if f.kind != LORD {
                             self.foes[i].stun = 25 + bonus;
                         }
-                        self.foes[i].soaked = 120 + 30 * self.talent(1);
                         self.hit(i, Effect::Tide, power);
                     }
                     _ => {
                         let primary = first == Some(i);
                         let wet = f.soaked > 0;
-                        if !primary && !wet {
+                        let splash = overload
+                            .is_some_and(|x| (f.x - x).abs() <= 270 + 40 * self.ranks[ECHO]);
+                        if !primary && !wet && !splash {
                             if !fork {
                                 continue;
                             }
                             fork = false;
                         }
                         let base = if primary && wet { 12 } else { 6 };
-                        if wet && f.leader == 0 {
-                            self.offer_fox(2);
-                        }
                         let boost = if wet { 30 * self.talent(9) } else { 0 };
-                        self.hit(i, Effect::Bolt, power * base * (100 + boost) / 100);
+                        let chain = if splash { 4 + self.ranks[ECHO] } else { 0 };
+                        self.hit(
+                            i,
+                            Effect::Bolt,
+                            power * (base + chain) * (100 + boost) / 100,
+                        );
                     }
                 }
             }
@@ -1507,26 +1636,34 @@ impl Run {
         if self.dodge_reward {
             self.dodge_reward = false;
             self.emit(Effect::Evade, f, 0);
-            self.charge(5);
-            self.recharge(
-                0,
-                if self.rule(HUNT) {
-                    self.duration[0]
-                } else {
-                    self.duration[0] / 2
-                },
-            );
-            self.heal(self.max_hp * 8 / 100);
+            self.charge(13);
+            self.refund_dash();
+            if self.rule(HUNT) {
+                self.recharge(0, self.duration[0]);
+            }
+            self.sustain(self.max_hp * 8 / 100);
             self.offer_fox(0);
         }
     }
 
-    fn take_hit(&mut self, f: Foe, base: i32) {
-        if self.shield > 0 || self.dash > 0 {
+    // Return the successful defense, using the same one-based slots as chain.
+    fn take_hit(&mut self, f: Foe, base: i32) -> i32 {
+        let guarded = self.shield > 0 || self.dash > 0;
+        let counter = if self.dash > 0 { 1 } else { 4 };
+        // Scattering a captain or matching the keeper's double fully
+        // prevents damage. In later acts an unmatched guard lets part of
+        // the impact through. Never punish an input before the tell ends.
+        let pressure = if f.leader > 0 || (f.chain != 0 && f.chain != counter) {
+            ((self.stage - 9) / 3).clamp(0, 34)
+        } else {
+            0
+        };
+        if guarded && pressure == 0 {
             if self.dash == 0 {
                 self.emit(Effect::Hit, f, 0);
+                self.reflection();
             }
-            return;
+            return counter;
         }
         let n = (self.stage - 1).min(250);
         let raw = base * (100 + 18 * n + 8 * n * n) / 100;
@@ -1553,7 +1690,12 @@ impl Run {
         // Sum the last half second, including simultaneous hits. Even a
         // cluster of late attacks leaves time to read the next warning.
         let budget = (self.max_hp * 48 / 100 - self.wounds.iter().sum::<i32>()).max(0);
-        let damage = raw.min(cap).min(budget);
+        let damage = if guarded {
+            (self.max_hp * pressure / 100).min(cap)
+        } else {
+            raw.min(cap)
+        }
+        .min(budget);
         self.wounds[self.tick as usize % 16] += damage;
         self.hp = (self.hp - damage).max(0);
         if damage > 0 {
@@ -1575,12 +1717,13 @@ impl Run {
                 _ => {}
             }
         }
+        0
     }
 
     fn delay(&mut self, slot: usize, ticks: i32) {
         self.cooldown[slot] = (self.cooldown[slot] + ticks).min(self.duration[slot]);
     }
-    fn assault(&mut self, power: i32) {
+    fn assault(&mut self, power: i32, spell: i32) {
         if self.frost > 0 {
             return;
         }
@@ -1612,22 +1755,22 @@ impl Run {
             } else {
                 [0, 5, 6, 4, 9, 7, 0, 6, 9, 5][f.kind as usize]
             };
-            self.take_hit(f, base);
-            let counter = if self.dash > 0 {
-                1
-            } else if self.shield > 0 {
-                4
-            } else {
-                0
-            };
+            let counter = self.take_hit(f, base);
             self.defend(i, counter);
-            if self.dash > 0 {
+            if counter == 1 {
                 self.reward_dodge(f);
                 self.hit(i, Effect::Riposte, power * 3);
-            } else if self.shield > 0 && f.shot >= 0 {
-                self.charge(5);
-                self.reflection();
+            } else if counter == 4 && f.shot >= 0 && self.outcomes & BLOSSOM == 0 {
                 self.hit(i, Effect::Reflect, power * 3);
+            }
+        }
+        // Resolve after every simultaneous impact so array order cannot
+        // suppress a block or change which keeper stance is exposed.
+        if self.outcomes & BLOSSOM != 0 {
+            for i in 0..PACK {
+                if Self::targetable(&self.foes[i], 2) {
+                    self.hit(i, Effect::Reflect, spell * 4);
+                }
             }
         }
     }
@@ -1685,6 +1828,9 @@ impl Run {
             self.heal(74);
         }
         if rank == FOCUS {
+            for slot in 0..4 {
+                self.refund(slot, 8);
+            }
             self.update_durations();
         }
         self.bank -= 1;
@@ -1696,6 +1842,13 @@ impl Run {
             return;
         }
         self.tick += 1;
+        self.outcomes = 0;
+        self.core_cast = -1;
+        self.kills_this_tick = 0;
+        self.crit_this_tick = false;
+        if self.tick % 7 == 0 {
+            self.charge_pool = (self.charge_pool + 1).min(24);
+        }
         self.wounds[self.tick as usize % 16] = 0;
         self.shield = (self.shield - 1).max(0);
         self.dash = (self.dash - 1).max(0);
@@ -1733,7 +1886,7 @@ impl Run {
                 self.ember = 39;
             }
         }
-        self.assault(power);
+        self.assault(power, spell);
         if self.hp > 0 && self.xp >= self.goal {
             self.xp -= self.goal;
             self.level += 1;

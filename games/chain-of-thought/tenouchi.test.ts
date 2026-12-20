@@ -3,7 +3,7 @@ import { test } from "node:test";
 import * as T from "three";
 import { Parts } from "./models.ts";
 import { boot } from "./lacquer.ts";
-import { fitGlove, closeGlove, digits } from "./tenouchi.ts";
+import { fitGlove, closeGlove, digits, followGrip } from "./tenouchi.ts";
 import { tenouchi } from "./tenouchi-sculpt.ts";
 
 function hand(s: number) {
@@ -164,6 +164,60 @@ test("the thumb seats over the index and the outer fingers tighten first", () =>
     }
     assert.ok(gap > 0.0001 && gap < 0.002, "thumb pad lost the index saddle");
   }
+});
+
+test("the free thumb relaxes beside the palm as the fingers uncurl in sequence", () => {
+  const { mesh, adjust, indices } = hand(1);
+  for (const phase of [0.06, 0.16, 0.285]) {
+    adjust(phase, 0);
+    const tips = new Map<string, T.Box3>();
+    for (let i = 0; i < leather; i++) {
+      const name = digits[indices[i * 4]]?.name;
+      if (!name?.endsWith("3")) continue;
+      if (!tips.has(name)) tips.set(name, new T.Box3());
+      tips.get(name)!.expandByPoint(mesh.getVertexPosition(i, new T.Vector3()));
+    }
+    const thumb = tips.get("Thumb3")!;
+    const middle = tips.get("Middle3")!;
+    const ring = tips.get("Ring3")!;
+    const little = tips.get("Little3")!;
+    // Keep the released pad within the width of the palm. The old long
+    // hook reached 0.15 along the hilt and obscured the pommel in profile.
+    assert.ok(thumb.max.z < 0.113);
+    assert.ok(middle.min.y < ring.min.y && ring.min.y < little.min.y);
+    assert.ok(little.min.x < ring.min.x && ring.min.x < middle.min.x);
+  }
+});
+
+test("the support palm follows a tilted grip under the cuff and releases cleanly", () => {
+  const actor = new T.Group(),
+    wrist = new T.Group(),
+    sword = new T.Group();
+  const palm = new T.Group();
+  actor.rotation.set(-0.23, 2.1, 0.8);
+  actor.scale.setScalar(1.8);
+  actor.add(wrist, sword);
+  wrist.add(palm);
+  wrist.position.set(-0.014, -0.006, -0.197);
+  const check = (clasp: number) => {
+    followGrip(palm, sword, clasp);
+    assert.ok(palm.position.length() <= 0.030001);
+    assert.equal(sword.position.length(), 0);
+    return sword.worldToLocal(palm.getWorldPosition(new T.Vector3()));
+  };
+  const loaded = check(1);
+  assert.ok(Math.hypot(loaded.x, loaded.y) < 1e-6);
+  wrist.position.set(0.005, -0.007, -0.25);
+  wrist.rotation.y = 0.12;
+  const tilted = check(0.89);
+  assert.ok(Math.hypot(tilted.x, tilted.y) < 0.003);
+  wrist.position.set(0, 0, -0.37);
+  assert.ok(check(0.14).z < -0.39);
+  check(0);
+  assert.equal(palm.position.length(), 0);
+  wrist.position.set(0.35, 0.3, -0.24);
+  check(1);
+  assert.equal(palm.position.length(), 0);
 });
 
 test("the fox slipper rolls around the toe and heel used by footwork", () => {

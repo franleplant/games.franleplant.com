@@ -70,6 +70,13 @@ function replay(stage: number, mode: string) {
     f.events.length = 0;
   }
   if (mode === "duel" && stage === 1) assert.equal(f.result, "clear");
+  if (!stage && (mode === "duel" || mode === "campaign")) {
+    // Both stationary routes still clear through deliberate double parries.
+    assert.equal(f.result, "clear");
+    assert.equal(f.damageTaken, 0);
+    assert.equal(f.backcut.landed, 0);
+    assert.equal(f.parries, mode === "duel" ? 7 : 3);
+  }
   return trace.digest("hex");
 }
 
@@ -77,10 +84,12 @@ const cases: [number, string, string][] = [
   // Scores include counters on contact and clear bonuses. Renewable
   // summons never advance the scored chain. The first and third trials
   // exercise the shared guard and its reaction to isolated cuts.
-  [0, "duel", "24a27d5775800a2f67001e6993365930b9435bbdd0f65874dd0ae0da0052f3b4"],
+  // Round two's paired draw starts at tick 343 and lasts 910 ms.
+  [0, "duel", "6bc232ba04400e9cf18b589d958bc737d932c47cad1e14bec2c15b72926072a6"],
   [1, "duel", "9c27f30af2cde34e20890146b4a460e2c347cd1ceb70738e240ee65ddd01047f"],
   [4, "duel", "2fda64d98b42f9a63464e4eeeca5b6f983850a17ae02d0ca68212046975522d8"],
-  [0, "campaign", "9aa57db18597feff2fe7181307263fd8189637cba507bdeae7052174f6fd1025"],
+  // The returning Fox commits both swords at tick 603 in wave three.
+  [0, "campaign", "40bc187acfe057782ed6497a4fbd92e0d68a5f5290d5311fc5788f3458a1682d"],
   [2, "campaign", "e770344b1cb720ae2062e82b48bcb0d940b12ddf70e56d9e3fcc1b1ec24445a2"],
   // The endless trace includes partial stick deflections and full diagonals.
   [5, "endless", "38ab05902c8019e51162d82dc67508e490b8d6d0493d179b6a0ff120d42d9b83"],

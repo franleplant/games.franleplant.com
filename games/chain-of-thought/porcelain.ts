@@ -4,7 +4,7 @@ import { joinSeam, surface, type P3 } from "./forge.ts";
 import { sculpture } from "./sculpt.ts";
 import { fox, ronin, foxKey, roninKey } from "./masks-sculpt.ts";
 
-const { sin, cos, PI, max, min, abs } = Math;
+const { sin, PI, max, min, abs } = Math;
 const { smoothstep } = T.MathUtils;
 const ink = 0x100d1b;
 
@@ -134,7 +134,18 @@ export function porcelain(p: Parts, canine: boolean, hue: number) {
       (1 - smoothstep(abs(brow + 0.001), 0.022, 0.05));
     const roll = 1 - smoothstep(normal.getZ(i), -0.61, 0.09);
     shade.copy(enamel).lerp(black, max(roll, dark, orbit));
-    color.setXYZ(i, shade.r, shade.g, shade.b);
+
+    // Warm the undersides of the cheek hollows and soften the nacre
+    // as it turns away from the frontal planes.
+    const pocket = max(0, -normal.getY(i)) * smoothstep(z, 0.08, 0.21);
+    const returnEdge = (1 - smoothstep(z, 0.05, 0.2)) * smoothstep(x, 0.095, 0.202);
+    const glow = 0.26 * pocket + 0.21 * returnEdge;
+    color.setXYZ(
+      i,
+      shade.r * (1 - 0.61 * glow),
+      shade.g * (1 - 1.08 * glow),
+      shade.b * (1 - 0.74 * glow),
+    );
   }
   const { sample, conform } = projection(g, canine ? foxKey : roninKey);
   // Inlay from a quadratic centerline and a taper at each end. Keep a
@@ -180,56 +191,52 @@ export function eye(p: Parts, l: Parts, side: number, canine: boolean, trim: num
       socket(x) - 0.019 + (canine ? 0.019 : 0.034) * (1 - smoothstep(x, 0.012, 0.041)),
     ];
   });
-  const place = (x: number, y: number, d = 0): P3 => [
-    x * side,
-    lid(x, canine) + y,
-    socket(x) + d,
-  ];
-  surface(l, canine ? 0xff8429 : trim, 24, 4, (u, v) => {
-    const t = side > 0 ? u : 1 - u;
-    return place(
-      0.027 + 0.129 * t,
-      (v - 0.5) * (canine ? 0.041 : 0.018) * sin(t * PI) ** 0.84,
-      -0.009,
-    );
-  });
-  const band = l.pieces.at(-1)!.attributes,
-    streak = new T.Color(canine ? 0xff6820 : trim);
-  for (let i = 0; i < band.uv.count; i++) {
-    const h = sin(PI * band.uv.getY(i)),
-      t = sin(PI * band.uv.getX(i));
-    const shine = 0.24 + 0.83 * t * h;
-    band.color.setXYZ(i, streak.r * shine, streak.g * shine, streak.b * shine);
-  }
-  const iris = 0.081;
-  surface(l, trim, 32, 6, (u, v) => {
-    const a = u * PI * 2;
-    const x = (canine ? 0.019 : 0.014) * cos(a) * v;
-    return place(iris + x, 0.023 * sin(a) * v - 0.49 * x, -0.005 + 0.011 * (1 - v * v));
-  });
-  const { color, uv } = l.pieces.at(-1)!.attributes;
-  const amber = new T.Color(canine ? 0xffb022 : trim),
-    core = new T.Color(0xffdf88);
+  const place = (x: number, y: number, d = 0): P3 => [x * side, lid(x, canine) + y, socket(x) + d];
+  // Everything the viewer reads as the eye lies on one curved corneal
+  // surface. Even at a grazing angle the pupil stays behind the eyelid.
+  const from = 0.026,
+    width = 0.133,
+    iris = 0.081;
+  const radius = canine ? 0.022 : 0.016;
+  const aperture = (t: number) => (canine ? 0.023 : 0.016) * sin(PI * t) ** 0.82;
+  const lens = (t: number, v: number): P3 => {
+    const x = from + t * width;
+    const y = aperture(t) * (2 * v - 1);
+    const d = 0.012 * Math.exp(-((x - iris) ** 2 + y * y) / 0.00097);
+    return place(x, y, -0.009 + d);
+  };
+  surface(l, trim, 56, 14, (u, v) => lens(side > 0 ? u : 1 - u, v));
+  const { color, position, uv } = l.pieces.at(-1)!.attributes;
+  const outer = new T.Color(canine ? 0xe14812 : trim);
+  const irisColor = new T.Color(canine ? 0xffb12b : trim);
+  const flash = new T.Color(canine ? 0xffeda3 : 0xfff6cb);
+  const center = new T.Color(canine ? 0x140c1a : 0xfffae1);
   const c = new T.Color();
-  for (let i = 0; i < uv.count; i++) {
-    const a = uv.getX(i) * PI * 2,
-      r = uv.getY(i);
-    const light = 0.85 + 0.3 * sin(15 * a + sin(a * 5)) + 0.14 * sin(7 * a);
-    c.copy(core)
-      .lerp(amber, r)
-      .multiplyScalar(light * (1 - 0.86 * smoothstep(r, 0.73, 0.95)));
+  for (let i = 0; i < position.count; i++) {
+    const x = abs(position.getX(i)),
+      dx = x - iris;
+    const y = position.getY(i) - lid(iris, canine);
+    const t = uv.getY(i),
+      angle = Math.atan2(y, dx);
+    const r = Math.hypot(dx, y) / radius;
+    const fiber = 0.84 + 0.13 * sin(22 * angle + 3 * r) + 0.08 * sin(11 * angle);
+    const edge = sin(t * PI) ** 0.6;
+    const slit = Math.hypot(dx / 0.005, y / (radius * 0.81));
+    c.copy(outer).multiplyScalar((0.14 + 0.61 * edge) * (1 - 0.8 * t));
+    const rim = smoothstep(r, 0.82, 1.05) * (1 - smoothstep(r, 1.05, 1.28));
+    c.lerp(irisColor, 1 - smoothstep(r, 0.68, 1.02));
+    c.multiplyScalar((1 - 0.87 * rim) * fiber * (0.52 + 0.93 * edge));
+    c.lerp(flash, 1 - smoothstep(r, 0.34, 0.72));
+    c.lerp(center, 1 - smoothstep(slit, 0.78, 1.18));
+    c.lerp(flash, 1 - smoothstep(Math.hypot(dx * side - 0.006, y - 0.006), 0.002, 0.005));
     color.setXYZ(i, c.r, c.g, c.b);
   }
-  // Cut the pupil into the luminous layer using a dark center.
-  l.orb(
-    canine ? ink : 0xfffbd9,
-    ...place(iris, 0.001, 0.006),
-    canine ? 0.004 : 0.005,
-    0.016,
-    0.003,
-  );
-  l.orb(0xffffe4, ...place(iris + 0.004 * side, 0.008, 0.011), 0.004, 0.004, 0.002);
-
+  // The folded upper lid carries a continuous warm specular return.
+  surface(p, canine ? 0xc97b42 : 0xe5aa55, 26, 3, (u, v) => {
+    const t = side > 0 ? u : 1 - u;
+    const x = from + t * width;
+    return place(x, aperture(t) + 0.008 + 0.004 * v * sin(PI * t), -0.005 + 0.002 * sin(PI * v));
+  });
   return l.pieces.slice(start);
 }
 

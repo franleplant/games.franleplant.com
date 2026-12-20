@@ -77,12 +77,21 @@ export class Fox {
     u.flurry = this.remaining.length + 1;
     u.aim = pos(f.hero);
     u.stun = u.swing = u.wind = 0;
+    u.pursuit = undefined;
     if (beat === "leap") {
       this.leap = { from: pos(u), to: pos(f.hero), progress: 0 };
       f.say("Dash out of red!");
       f.effect("leap", u.aim, slamRadius, u.face);
     } else {
       u.wind = first ? (f.secondPhase ? 0.57 : 0.74) : f.secondPhase ? 0.49 : 0.57;
+      if (this.round > 1 && !f.run.assist && !f.run.practice) {
+        // The leading cut of a pair tracks a longer reach. Evading it
+        // laterally can open a backcut before the second blade comes in.
+        if (this.remaining[0] === "cut") {
+          u.pursuit = 1;
+          u.wind = Math.max(u.wind, f.secondPhase ? 0.76 : 0.91);
+        } else if (!first) u.pursuit = 2;
+      }
     }
     return true;
   }
@@ -95,6 +104,7 @@ export class Fox {
     if (u.wind) u.wind = 0.48;
   }
   open(f: Fight, u: Unit, flanked = false) {
+    u.pursuit = undefined;
     this.remaining = [];
     this.reading = this.learned && !flanked && !f.run.assist;
     this.riposte = false;

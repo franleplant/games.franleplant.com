@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from "three";
 import { pack } from "../../tools/cot-sculpt.ts";
 import { fox, ronin } from "./masks-sculpt.ts";
-import { porcelain } from "./porcelain.ts";
+import { lid, porcelain } from "./porcelain.ts";
 import { sculpture } from "./sculpt.ts";
 import { Parts } from "./models.ts";
 import { firebird } from "./ronin.ts";
@@ -45,6 +45,23 @@ test("both mask exports have real orbital apertures, a raised ridge and fitted t
     }
     assert.ok(depth(0, -0.078) > 0.321 && depth(0, -0.078) < 0.395);
     assert.ok(g.attributes.normal.array.every(Number.isFinite));
+  }
+});
+
+test("the bill curls below the upper jaw and both cheeks return into the fox muzzle", () => {
+  const material = new MeshBasicMaterial({ side: DoubleSide });
+  const bird = new Mesh(sculpture(ronin), material);
+  const canine = new Mesh(sculpture(fox), material);
+  const front = (mask: Mesh, x: number, y: number) => {
+    const ray = new Raycaster(new Vector3(x, y, 1), new Vector3(0, 0, -1));
+    return ray.intersectObject(mask, false)[0]?.point.z;
+  };
+  const hook = front(bird, 0, -0.165);
+  assert.ok(hook > 0.33 && hook - front(bird, 0, -0.18) > 0.1);
+  for (const side of [-1, 1]) {
+    const ridge = front(canine, 0.128 * side, -0.012);
+    const returnPlane = front(canine, 0.112 * side, -0.054);
+    assert.ok(ridge - returnPlane > 0.025 && ridge - returnPlane < 0.055);
   }
 });
 
@@ -110,6 +127,30 @@ const suit = {
   trim: 0xf00,
   silk: 0xd00,
 };
+
+test("each pupil sits on the continuous lens and withdraws into the socket on a blink", () => {
+  for (const canine of [true, false]) {
+    const eyes = new Parts();
+    if (canine) kitsune(new Parts(), eyes);
+    else firebird(new Parts(), eyes, new Parts(), suit);
+    const mesh = eyes.mesh(true);
+    const { position } = mesh.geometry.attributes;
+    const closed = mesh.geometry.morphAttributes.position![0];
+    for (const side of [-1, 1]) {
+      // Probe just off the vertical meridian to avoid shared triangle edges.
+      const origin = new Vector3(0.08213 * side, lid(0.081, canine) + 0.00247, 1);
+      const ray = new Raycaster(origin, new Vector3(0, 0, -1));
+      const hits = ray.intersectObject(mesh, false);
+      assert.equal(hits.length, 1, "pupil or highlight protrudes in front of lens");
+      assert.ok(hits[0].point.z > 0.187 && hits[0].point.z < 0.201);
+    }
+    for (let i = 0; i < position.count; i++) {
+      const x = Math.abs(position.getX(i));
+      assert.ok(Math.abs(closed.getY(i) - lid(x, canine)) < 1e-6);
+      assert.ok(closed.getZ(i) < position.getZ(i));
+    }
+  }
+});
 
 test("the snarl opens the lower jaw while the Ronin aperture closes on a blink", () => {
   const face = new Parts(),

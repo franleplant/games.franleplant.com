@@ -165,7 +165,7 @@ function dress(p: Parts, s: number, c: Suit, part: Region, flex: boolean) {
       : 1 - (arm ? 0.032 : 0.096) * gather;
     const inset = arm ? 0.13 : 0.096;
     const pull =
-      smoothstep(d, pivot + (arm ? 0.047 : 0.015), pivot + (arm ? 0.126 : 0.091)) * inset;
+      smoothstep(d, pivot + (arm ? 0.089 : 0.015), pivot + (arm ? 0.143 : 0.091)) * inset;
     // The outside of the thigh rolls under the leather tab sewn to
     // the waist. Retain the breadth of the seat behind it.
     const tuck = arm ? 0 : 0.22 * (1 - smoothstep(d, 0, 0.129)) * smoothstep(z, -0.11, 0.04);

@@ -4,7 +4,7 @@ import { Bone, Group, Vector3 } from "three";
 import { Parts } from "./models.ts";
 import { tailorCoat, Train, LoomLeg } from "./haori.ts";
 
-function fixture() {
+function fixture(fox = false) {
   const hips = new Group();
   hips.position.y = 1.1;
   const p = new Parts(),
@@ -12,8 +12,8 @@ function fixture() {
   const pattern = tailorCoat(
     p,
     {
-      hero: true,
-      fox: false,
+      hero: !fox,
+      fox,
       guard: false,
       god: false,
       mirror: false,
@@ -41,9 +41,19 @@ function fixture() {
     knee.add(foot);
     return new LoomLeg(femur, knee, foot);
   }
-  const train = new Train(bones, 1, leg(1), leg(-1));
+  const train = new Train(bones, 1, leg(1), leg(-1), fox);
   return { p, pattern, bones, hips, train };
 }
+test("the Fox keeps her embroidered center hanging when a heel lifts", () => {
+  function drape(fox: boolean) {
+    const { train, bones, hips } = fixture(fox);
+    const rear = hips.children.find((o) => o instanceof Group && o.position.x > 0)!;
+    rear.rotation.x = 1.04;
+    for (let i = 0; i < 50; i++) train.update(1 / 60, i / 60, i === 0, false, 0.41, 0.11);
+    return Math.min(...bones.slice(-6).map((b) => b.position.y));
+  }
+  assert.ok(drape(true) < drape(false) - 0.05);
+});
 test("lining, embroidery and folded silk share normalized, in-bounds patch weights", () => {
   const { p, pattern, bones } = fixture();
   const ids: [number, number, number, number] = [0, 0, 0, 0];

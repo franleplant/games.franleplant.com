@@ -3,7 +3,7 @@ import { tailorCoat, Train, LoomLeg } from "./haori.ts";
 import type { Parts } from "./models.ts";
 import type { Suit } from "./lacquer.ts";
 import type { Motion } from "./flow.ts";
-import { digits, fitGlove, closeGlove } from "./tenouchi.ts";
+import { digits, fitGlove, closeGlove, followGrip } from "./tenouchi.ts";
 import { lacquered, type P3 } from "./forge.ts";
 import { core, palette } from "./engine.ts";
 import { Antagonists, tension, weldHinge } from "./anatomy.ts";
@@ -152,9 +152,11 @@ export class Tailor {
         const shield = this.bone(upper, 0.055);
         // Compress the leather facing against the deltoid, then transfer
         // the rolled edge onto the rigid outer lames.
-        this.sew(p, 2, upper, [shield, base, socket, 0], (_x, y) => {
-          const hard = 0.2 + 0.72 * fade(y, -0.209, -0.019);
-          return [hard, (1 - hard) * 0.33, (1 - hard) * 0.67, 0];
+        const lining = p.pieces.filter((g) => g.userData.padding).length;
+        this.sew(p, lining, upper, [shield, base, socket, muscle], (_x, y) => {
+          const hard = 0.82 * fade(y, -0.194, -0.009);
+          const flex = 0.55 * (1 - fade(y, -0.212, -0.126));
+          return [hard, (1 - hard) * 0.33, (1 - hard) * (0.67 - flex), (1 - hard) * flex];
         });
         this.sew(p, p.pieces.length, upper, [shield, base, 0, 0], () => [1, 0, 0, 0]);
         return { base, muscle, joint, antagonist, socket, shield, approach };
@@ -252,7 +254,7 @@ export class Tailor {
   coat(p: Parts, hips: T.Group, s: number, c: Suit) {
     const { guides, weights } = tailorCoat(p, c, s, ([x, y, z]) => this.bone(hips, y, x, z));
     this.sew(p, p.pieces.length, hips, [0, 0, 0, 0], weights);
-    return { guides };
+    return { guides, splitTail: c.fox };
   }
   finish(p: Parts, root: T.Group) {
     let silk: T.MeshPhongMaterial | undefined;
@@ -291,6 +293,7 @@ type Binding = {
   approach?: number;
   depart?: number;
   guides?: number[];
+  splitTail?: boolean;
   fingers?: number[];
   open?: boolean;
 };
@@ -326,6 +329,7 @@ export function bindWeave(root: T.Group) {
     activation: new Antagonists(),
   }));
 
+  const swordHand = records.find((b) => b.fingers && !b.open)?.end;
   const spine = root.getObjectByName("spine");
   const trunk = spine?.userData.ribs
     ? new Trunk(
@@ -343,6 +347,7 @@ export function bindWeave(root: T.Group) {
         b.s,
         legs[i],
         legs[1 - i],
+        b.splitTail,
       ),
   );
   const state = new Float64Array(records.length * 2);
@@ -471,6 +476,7 @@ export function bindWeave(root: T.Group) {
             -limit,
             limit,
           );
+          if (b.open && swordHand) followGrip(b.glove, swordHand, this.clasp);
           const reach = b.open ? fade(this.clasp, 0.23, 0.992) : 1;
           const opposition = b.open
             ? reach + (1 - reach) * (0.06 + 0.225 * effort)

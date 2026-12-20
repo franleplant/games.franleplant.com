@@ -42,8 +42,8 @@ export function cuirass(p: Parts, c: Suit) {
   const panels = c.fox ? cuirasses.fox : cuirasses.ronin;
   const colors: Record<Layer, number> = {
     Fabric: c.fox ? 0x64213d : 0x232a44,
-    Plate: c.fox ? 0x923053 : c.shell,
-    Edge: 0xb77d3e,
+    Plate: c.fox ? 0x91264a : c.shell,
+    Edge: 0xd89b56,
     Crest: c.fox ? 0xffead2 : 0xffefcb,
     Piping: c.silk,
     Lining: c.fox ? 0x251328 : 0x161b32,
@@ -69,7 +69,17 @@ export function cuirass(p: Parts, c: Suit) {
           : sheen *
             (0.65 + 0.31 * smooth(y, 0.16, 0.44) + grain) *
             (1 - 0.26 * smooth(Math.abs(x), 0.17, 0.34));
-      color.setXYZ(i, color.getX(i) * shade, color.getY(i) * shade, color.getZ(i) * shade);
+      // Tint the hammered plate where it rolls under the armpit and
+      // brighten the upper facets of the exposed mother-of-pearl.
+      const flank =
+        layer === "Plate" ? smooth(Math.abs(x), 0.184, 0.362) * smooth(y, 0.082, 0.338) : 0;
+      const pearl = layer === "Crest" ? smooth(y, 0.327, 0.58) : 0;
+      color.setXYZ(
+        i,
+        color.getX(i) * shade * (1 - 0.56 * flank + 0.21 * pearl),
+        color.getY(i) * shade * (1 - 0.48 * flank + 0.22 * pearl),
+        color.getZ(i) * shade * (1 - 0.28 * flank + 0.42 * pearl),
+      );
       uv.setXY(i, 0.5 + x * 0.82 + z * 0.36, 0.12 + y * 0.91 + 0.14 * x);
     }
     if (layer === "Fabric") g.userData.detail = true;

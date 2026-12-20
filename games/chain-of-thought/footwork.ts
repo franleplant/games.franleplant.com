@@ -1,4 +1,4 @@
-import { Vector3, MathUtils } from "three";
+import { Vector3, MathUtils, type Object3D } from "three";
 import type { Model } from "./models.ts";
 
 const { sin, cos, max } = Math;
@@ -73,6 +73,52 @@ class Plant {
   private running = false;
   private gather = 0;
   private anchored = false;
+  collect = 0;
+
+  // A crossing cut can cover more than a boot length per tick. Reach
+  // toward the actual end of the arc in world space before contact.
+  // Store the new stance at neutral pitch so ordinary toe locks can
+  // take over without repositioning the ankle during the hit freeze.
+  cross(
+    foot: Sole,
+    landing: { x: number; z: number; yaw: number },
+    actor: Object3D,
+    phase: number,
+    rear: boolean,
+    riposte: boolean,
+  ) {
+    const open = smoothstep(phase, 0.06, 0.35);
+    const down = rear ? smoothstep(phase, 0.61, 0.883) : smoothstep(phase, 0.75, 0.978);
+    const c = cos(actor.rotation.y), s = sin(actor.rotation.y);
+    const dx = (landing.x - actor.position.x) / actor.scale.x;
+    const dz = (landing.z - actor.position.z) / actor.scale.x;
+    const angle = landing.yaw - actor.rotation.y;
+    const a = cos(angle), b = sin(angle);
+    const x = rear ? 0.369 : -0.346;
+    const z = rear ? -0.529 : 0.562;
+    const forward = dx * s + dz * c + z * a - x * b;
+    const outward = dx * c - dz * s + x * a + z * b;
+    const yaw = (rear ? 0.42 : -0.1) + Math.atan2(b, a) * down;
+    const roll = rear ? 0.775 - 0.2 * down : 0.422 * (1 - down);
+    const height = rear ? 0.084 : riposte ? 0.386 : 0.248;
+    const shift = 0.25 * (1 - cos(roll)) + 0.118 * sin(roll);
+    // The trailing shin extends while the other knee folds upward.
+    // Never sweep a foot across its partner to reach a distant mark.
+    const goalX = MathUtils.lerp(rear ? 0.145 : -0.454, MathUtils.clamp(outward, -0.584, 0.56), down);
+    const goalZ = MathUtils.lerp(rear ? -0.873 : 0.271, MathUtils.clamp(forward, -0.795, 0.704), down);
+    foot.x = MathUtils.lerp(foot.x, goalX + sin(yaw) * shift, open);
+    foot.z = MathUtils.lerp(foot.z, goalZ + cos(yaw) * shift, open);
+    foot.y = MathUtils.lerp(foot.y, 0.118 * cos(roll) + 0.25 * sin(roll) + height * (1 - down), open);
+    foot.pitch = MathUtils.lerp(foot.pitch, roll, open);
+    foot.yaw = MathUtils.lerp(foot.yaw, yaw, open);
+    if (down > 0.6) {
+      this.x = goalX;
+      this.z = goalZ;
+      this.yaw = yaw;
+      this.pitch = roll;
+      this.lift = this.adjust = this.collect = this.gather = 0;
+    }
+  }
 
   solve(
     foot: Sole,
@@ -81,7 +127,7 @@ class Plant {
     dt: number,
     stepping: boolean,
     running: boolean,
-    anchor = false,
+    anchor: false | "turn" | "hold" = false,
   ) {
     const dx = foot.x - this.x,
       dz = foot.z - this.z;
@@ -98,10 +144,11 @@ class Plant {
     const free = !dt || follow > 0.015 || (running ? lift + 0.118 - sole > 0.026 : lift > 0.01);
     // A foot stranded across the centre line when movement is cancelled
     // takes a short adjustment step back into guard.
-    if (free || running) this.gather = 0;
-    else if ((this.running || this.anchored && !anchor) && distance > 0.29) this.gather = 1;
+    if (free || running || anchor) this.gather = this.collect = 0;
+    else if (this.anchored && distance > 0.29) this.collect = 1;
+    else if (this.running && distance > 0.29) this.gather = 1;
     this.running = running;
-    this.anchored = anchor;
+    this.anchored = anchor === "turn";
     this.gather = max(0, this.gather - dt * 10);
     // During the first stride the planted boot is still in the wide
     // fighting stance. Ignore the narrower running track until toe-off.
@@ -117,7 +164,16 @@ class Plant {
           (dt * (stepping ? 12 : 8)) / max(0.001, distance),
           1 - Math.exp(-dt * (stepping ? 68 : 22 + 16 * follow)),
         );
-    if (anchor) {
+    if (this.collect) {
+      // The trailing foot is down. Let the knee clear the hem before
+      // drawing the other boot in, and finish the travel before contact.
+      const remaining = smoothstep(this.collect, 0.13, 0.91);
+      this.collect = max(0, this.collect - dt / 0.155);
+      const ratio = remaining ? 1 - smoothstep(this.collect, 0.13, 0.91) / remaining : 0;
+      this.x += dx * ratio;
+      this.z += dz * ratio;
+      this.yaw += angle * ratio;
+    } else if (anchor) {
       // Pivot around the ball of the loaded foot. Moving just the ankle
       // would swing the toe in a little arc across the roof.
       const next = this.yaw + angle * (1 - Math.exp(-dt * 39));
@@ -136,7 +192,8 @@ class Plant {
     const shift = tip * (1 - cos(this.pitch)) + 0.118 * sin(this.pitch);
     foot.x = this.x + sin(foot.yaw) * shift;
     foot.z = this.z + cos(foot.yaw) * shift;
-    foot.y = max(0.118 + this.lift, sole) + 0.088 * sin(Math.PI * max(this.gather, this.adjust));
+    foot.y = max(0.118 + this.lift, sole) + 0.088 * sin(Math.PI * max(this.gather, this.adjust))
+      + 0.185 * sin(Math.PI * this.collect);
   }
 }
 

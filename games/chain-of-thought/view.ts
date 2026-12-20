@@ -141,6 +141,7 @@ export class View {
   opening = 1;
   close = 0;
   private shoulder = 0;
+  private facingFlank = false;
   follow = new T.Vector3();
   dragon?: Dragon;
   lightning?: Discharge;
@@ -692,6 +693,18 @@ export class View {
       this.hero.group.rotation.y = turn(f.impactHeading, h.face, stroke / 0.48);
     if (f.run.duel && real && f.time > 0 && !finish && !clash)
       this.hero.group.rotation.y = pivot(previousYaw, this.hero.group.rotation.y, real * 1.18);
+    // While the flank is open, turn back toward the exposed shoulder
+    // independently of the movement stick. An immediate Backcut carries
+    // that turn into the arc. Ease back as well if the opening expires.
+    const watching = rival?.pursuit && (rival.wind || rival.swing) && !f.dash && !finish;
+    const flank = watching && !clash && f.backcut.side(f);
+    if (real && f.time > 0 && !finish &&
+      (watching || f.dash?.backcut || (this.facingFlank && !active && !clash))) {
+      const aim = watching ? Math.atan2(rival.x - h.x, rival.z - h.z) : this.hero.group.rotation.y;
+      const next = pivot(previousYaw, aim, real * (active ? 0.94 : 0.49));
+      this.hero.group.rotation.y = next;
+      this.facingFlank = !!watching || (!active && Math.abs(turn(next, aim, 1) - next) > 0.001);
+    } else this.facingFlank = false;
     if (active && this.previousCut !== f.lastCut) {
       this.trail.history = [];
       this.previousCut = f.lastCut;
@@ -700,8 +713,13 @@ export class View {
       this.armed = sky
         ? sky.diving && !sky.falling
         : f.crosscut || (f.combo === 2 && !f.strikes && f.marks.length === 1);
+    const landing = active && (f.dash?.backcut || f.dash?.riposte) ? f.dash.to : undefined;
     pose(this.hero.rig, {
       sky,
+      landingMark: landing && rival ? {
+        x: landing.x, z: landing.z,
+        yaw: Math.atan2(rival.x - landing.x, rival.z - landing.z),
+      } : undefined,
       step: h.step,
       elapsed: real,
       combo: f.combo,
@@ -731,6 +749,11 @@ export class View {
       thrust: active ? !!f.dash?.thrust : f.thrusting && h.cut > 0,
       drawLoad: T.MathUtils.smoothstep(f.drawTime, 0.09, f.drawStart),
       traverse: f.dash?.cross?.turn ?? 0,
+      feint: f.feint.incoming,
+      riposte: f.dash?.riposte,
+      backcut: f.dash?.backcut?.turn,
+      flank: flank || 0,
+      swingDuration: active ? f.dash?.length : undefined,
       // The Architect hovers. His last rendered waist is a stable sight
       // line for the cut, including while the spell is breaking.
       targetHeight:
@@ -759,10 +782,11 @@ export class View {
     this.scarf.update(this.hero.rig, clock, dt, reduce);
     if (this.hero.group.visible) this.shadows.cast(this.hero.rig);
     for (const tail of this.scarf.tails) tail.mesh.visible = this.hero.group.visible;
+    const drawing = (f.dash?.riposte && stroke < 0.27) || (f.dash?.backcut && stroke < 0.23);
     this.trail.update(
       this.hero.rig,
       dt,
-      !finish && (active || h.cut > 0.085 || (this.opening > 0.36 && this.opening < 0.54)),
+      !finish && !drawing && (active || h.cut > 0.085 || (this.opening > 0.36 && this.opening < 0.54)),
     );
     if (!this.hero.group.visible) this.trail.mesh.visible = false;
     this.placeCut(f);
@@ -849,8 +873,10 @@ export class View {
       const jump = f.fox?.leap?.progress ?? dive;
       if (jump > 0.78) a.landing = 0.133;
       else a.landing = u.age ? Math.max(0, a.landing - real) : 0;
-      const turnRate =
-        u.kind === "god" ? 0.46 : 1 - 0.93 * T.MathUtils.smoothstep(a.landing, 0, 0.132);
+      const retreat = f.fox?.retreat;
+      const turnRate = u.kind === "god" ? 0.46
+        : retreat?.struck ? T.MathUtils.smoothstep(retreat.progress, 0.04, 0.23)
+        : 1 - 0.93 * T.MathUtils.smoothstep(a.landing, 0, 0.132);
       group.rotation.y =
         (f.fox || phrase || u.kind === "god") && (!bound || u.kind === "god") && real && u.age > 0
           ? pivot(

@@ -290,6 +290,205 @@ for (const fps of [30, 60, 120]) {
     assert.ok(point(weapon.hand).distanceTo(point(free.hand)) < 1.35, "arms splayed");
   });
 
+  test(`the last live dash sample leaves clearance for a confirmed cleave at ${fps} Hz`, () => {
+    const rig = actor("hero");
+    pose(rig, idle);
+    const duration = 0.152;
+    const strike = Math.ceil(duration * fps);
+    let previous = Math.PI / 2;
+    for (let tick = 1; tick <= strike + Math.ceil(fps * 0.052); tick++) {
+      const time = tick / fps;
+      const live = tick < strike;
+      pose(rig, {
+        ...idle, time, elapsed: 1 / fps,
+        attack: live ? time / duration : 0, swingDuration: live ? duration : undefined,
+        recovery: live ? 0 : 1, combo: live ? 2 : 3, finisher: true,
+      });
+      const edge = point(rig.tip).sub(point(rig.hilt));
+      const pitch = Math.atan2(edge.y, Math.hypot(edge.z, edge.x));
+      if (time > 0.097) {
+        assert.ok(pitch <= previous + 0.01, "tip rebounded into the mask");
+        assert.ok((previous - pitch) * fps < 34, "uncontrolled wrist speed");
+      }
+      if (tick === strike - 1) assert.ok(pitch > 0.15, "edge arrived before the hit");
+      if (tick === strike) {
+        assert.ok(Math.abs(pitch) < 0.1 && point(rig.tip).z > 2.8, "contact missed");
+        assert.ok(Math.abs(sole(rig.legs[0].foot)) < 0.01, "unbraced strike");
+      }
+      previous = pitch;
+    }
+  });
+
+  test(`a Feint yields from the planted front toe and recovers under guard at ${fps} Hz`, () => {
+    const rig = actor("hero");
+    pose(rig, idle);
+    const toe = () => rig.legs[0].foot.localToWorld(new Vector3(0, -0.118, 0.25));
+    const from = toe();
+    const steps = Math.round(fps * 0.175);
+    for (let tick = 1; tick < fps * 0.46; tick++) {
+      const t = Math.min(1, tick / steps);
+      rig.root.parent!.position.z = -0.9 * t * t * (3 - 2 * t);
+      pose(rig, {
+        ...idle, time: tick / fps, dodge: t < 1 ? t : 0,
+        threat: Math.min(1, t * t * 0.6), feint: true,
+      });
+      if (t < 0.29) assert.ok(toe().distanceTo(from) < 0.002, "lead toe slid at push-off");
+      if (tick > steps + fps * 0.055)
+        assert.ok(point(rig.tip).y > 1.75, "point fell out of guard");
+    }
+    assert.ok(rig.legs.every(({ foot }) => Math.abs(sole(foot)) < 0.01));
+  });
+
+  test(`only an accepted parry closes the Feint opening at ${fps} Hz`, () => {
+    for (const guard of [false, true]) {
+      const rig = actor("hero");
+      pose(rig, idle);
+      const steps = Math.round(fps * 0.29);
+      for (let i = 1; i <= steps; i++) {
+        pose(rig, { ...idle, time: i / fps, feint: true, threat: Math.min(1, 1.7 * i / steps) });
+      }
+      assert.ok(point(rig.tip).y < point(rig.hilt).y, "point already crossed the attack line");
+      for (let i = 1; i <= Math.ceil(fps * 0.05); i++) {
+        pose(rig, {
+          ...idle, time: (steps + i) / fps,
+          clash: guard ? Math.min(1, i / (fps * 0.045)) : 0,
+          hit: guard ? 0 : 1 - i / (fps * 0.36),
+        });
+        if (!guard) {
+          const height = point(rig.tip).y;
+          assert.ok(height > 0 && height < point(rig.hilt).y, "false block during recoil");
+        }
+      }
+      if (guard) assert.ok(point(rig.tip).y > point(rig.hilt).y + 0.52, "late bind");
+    }
+  });
+
+  test(`crossing cuts land on the trailing toe before the forward knee loads at ${fps} Hz`, () => {
+    for (const arc of [1.18, 2.42, -2.42]) {
+      const rig = actor("hero");
+      const actorRoot = rig.root.parent!;
+      const riposte = Math.abs(arc) > 2;
+      const interval = riposte ? 0.22 : 0.215;
+      const toe = (leg: number) => rig.legs[leg].foot.localToWorld(new Vector3(0, -0.118, 0.25));
+      const mark = new Vector3(0.369 + 0.25 * Math.sin(0.42), 0, -0.529 + 0.25 * Math.cos(0.42));
+      const radius = 2.05;
+      let contact = -1;
+      let front!: Vector3;
+      let tip = 0;
+      let load = 0;
+      let flight = 0;
+      for (let i = 0; i < (interval + 0.09) * fps; i++) {
+        const time = i / fps;
+        const t = Math.min(1, time / interval);
+        const yaw = -arc * (1 - t * t * (3 - 2 * t));
+        actorRoot.position.set(-radius * Math.sin(yaw), 0, radius * (1 - Math.cos(yaw)));
+        actorRoot.rotation.y = yaw;
+        pose(rig, {
+          ...idle, time, direction: -1,
+          attack: t < 1 ? t : 0, recovery: t === 1 ? 1 : 0,
+          combo: t === 1 ? (riposte ? 3 : 1) : 0, finisher: riposte,
+          traverse: riposte ? arc : 0, riposte, backcut: riposte ? 0 : arc,
+          landingMark: t < 1 ? { x: 0, z: 0, yaw: 0 } : undefined,
+        });
+        const [lead, rear] = rig.legs.map((leg) => leg.knee.rotation.x);
+        if (t > 0.35 && t < 0.68) flight = Math.max(flight, lead - rear);
+        if (t > 0.90) assert.ok(toe(1).distanceTo(mark) < 0.003, "skating trailing toe");
+        if (t === 1) {
+          if (contact < 0) {
+            contact = lead;
+            front = toe(0);
+            tip = point(rig.tip).y;
+          }
+          assert.ok(toe(0).distanceTo(front) < 0.003 && Math.abs(front.y) < 0.01, "slipped on impact");
+          load = Math.max(load, lead - contact);
+        }
+      }
+      assert.ok(flight > 0.45, "both knees tucked together");
+      assert.ok(load > 0.24, "no landing compression");
+      if (!riposte) assert.ok(point(rig.tip).y > tip + 0.28, "Backcut stalled at the ribs");
+    }
+  });
+
+  test(`missed guards fold away from opposite impacts at ${fps} Hz`, () => {
+    const struck = (side: number) => {
+      const rig = actor("hero");
+      pose(rig, idle);
+      for (let tick = 1; tick <= fps * 0.145; tick++) {
+        const time = tick / fps;
+        pose(rig, { ...idle, time, incoming: side, hit: 1 - time / 0.36 });
+      }
+      assert.ok(rig.hips.position.y < 1.03, "straight legs under a body shot");
+      assert.ok(Math.abs(sole(rig.legs[1].foot)) < 0.01, "lost the catch foot");
+      assert.ok(point(rig.tip).y > 0, "drove the sword through the floor");
+      return rig.body.rotation.y;
+    };
+    assert.ok(struck(-1) - struck(1) > 0.9, "no directional response");
+  });
+
+  test(`the Backcut chamber can be cancelled or carried into a strike at ${fps} Hz`, () => {
+    for (const flank of [-1, 1]) {
+      for (const strike of [false, true]) {
+        const rig = actor("hero");
+        pose(rig, idle);
+        const ready = Math.ceil(0.29 * fps);
+        for (let i = 1; i <= ready; i++)
+          pose(rig, { ...idle, time: i / fps, threat: i / ready, flank });
+        let tip = point(rig.tip);
+        assert.ok(tip.x * flank > 1.3 && tip.y < 1.4, "point never reached the outside hip");
+        for (let i = 1; i <= (strike ? 0.07 : 0.23) * fps; i++) {
+          pose(rig, {
+            ...idle, time: (i + ready) / fps,
+            backcut: strike ? flank * 1.18 : 0,
+            attack: strike ? i / (fps * 0.215) : 0,
+          });
+          const next = point(rig.tip);
+          assert.ok(tip.distanceTo(next) * fps < 71, "blade reversed through the guard");
+          tip = next;
+        }
+        if (strike) assert.ok(tip.x * flank > 1.7);
+        else assert.ok(tip.x < -1, "held the chamber after returning to neutral");
+      }
+    }
+  });
+
+  test(`the Backcut lifts from the outside hip on either flank at ${fps} Hz`, () => {
+    for (const side of [-1, 1]) {
+      const rig = actor("hero");
+      pose(rig, idle);
+      const steps = Math.round(0.215 * fps);
+      let low = Infinity;
+      for (let i = 1; i <= steps; i++) {
+        const attack = i / steps;
+        pose(rig, { ...idle, time: i / fps, attack, backcut: side * 1.18 });
+        if (attack > 0.27 && attack < 0.49) {
+          low = Math.min(low, point(rig.tip).y);
+          assert.ok(point(rig.tip).x * side > 1.2, "loaded on the wrong flank");
+        }
+      }
+      const tip = point(rig.tip);
+      assert.ok(tip.y > low + 0.7 && tip.z > 2.8 && Math.abs(tip.x) < 0.5);
+    }
+  });
+
+  test(`the Fox keeps the lead toe under the blow during hitstop at ${fps} Hz`, () => {
+    const fox = actor("duelist");
+    const foot = fox.legs[1].foot;
+    const toe = () => foot.localToWorld(new Vector3(0, -0.118, 0.25));
+    pose(fox, idle);
+    const from = toe();
+    // The first sample advances the retreat at its pre-freeze velocity.
+    fox.root.parent!.position.set(-6.42 / fps, 0.006, 3.12 / fps);
+    for (let tick = 1; tick <= Math.ceil(0.102 * fps); tick++) {
+      pose(fox, {
+        ...idle, time: tick / fps, powerful: true,
+        retreat: 0.02, hit: 0.97, incoming: -1,
+      });
+      const p = toe();
+      assert.ok(Math.hypot(p.x - from.x, p.z - from.z) < 0.002, "pivoted before recoil");
+      assert.ok(Math.abs(p.y) < 0.012);
+    }
+  });
+
   test(`the Fox loads the rear leg before lifting the leading foot at ${fps} Hz`, () => {
     const fox = actor("duelist");
     pose(fox, idle);
@@ -526,6 +725,28 @@ for (const fps of [30, 60, 120]) {
           assert.ok(distance ? heel > 0.125 : Math.abs(heel) < 0.001, "lost rear toe support");
       }
       assert.ok(sole(hero.legs[0].foot) < 0.04, "lead heel must land by contact");
+    }
+  });
+
+  test(`the forehand elbow clears the mask through impact at ${fps} Hz`, () => {
+    const rig = actor("hero");
+    const lead = rig.arms[0];
+    let frame = 0;
+    function sample(input: Partial<Motion>) {
+      pose(rig, { ...idle, time: frame++ / fps, ...input });
+    }
+    for (let i = 0; i < 0.15 * fps; i++)
+      sample({ combo: 2, recovery: 1 - i / (0.24 * fps), direction: -1 });
+    const swingDuration = 0.152;
+    for (let i = 1; i < swingDuration * fps; i++)
+      sample({ combo: 2, finisher: true, swingDuration, attack: i / (swingDuration * fps) });
+    let previous = point(lead.elbow);
+    for (let i = 0; i < 0.055 * fps; i++) {
+      sample({ combo: 3, recovery: 1, finisher: true });
+      const elbow = point(lead.elbow);
+      assert.ok(elbow.y < point(rig.head).y - 0.18 && elbow.y < point(lead.hand).y);
+      assert.ok(previous.distanceTo(elbow) * fps < 20, "elbow snapped over the guard");
+      previous = elbow;
     }
   });
 

@@ -19,6 +19,7 @@ import { Memory, origin, radius } from "./memory.ts";
 import { firstTrial, Merit } from "./merit.ts";
 import { Formation } from "./formation.ts";
 import { Feint, riposteBonus } from "./feint.ts";
+import { Backcut, backcutBonus } from "./backcut.ts";
 export type Point = { x: number; z: number };
 export type Kind = "blade" | "eye" | "guard" | "mirror" | "god" | "node" | "coil" | "duelist";
 export type Unit = Point & {
@@ -44,6 +45,7 @@ export type Unit = Point & {
   landed?: boolean;
   punished?: boolean;
   crossed?: boolean;
+  pursuit?: 1 | 2;
 };
 export type Echo = {
   path: Point[];
@@ -302,6 +304,7 @@ export class Fight {
   readonly merit = new Merit();
   readonly formation = new Formation();
   readonly feint = new Feint();
+  readonly backcut = new Backcut();
   groupHint(touch: boolean) {
     return this.formation.hint(this, touch);
   }
@@ -323,6 +326,8 @@ export class Fight {
     id: number;
     cross?: { turn: number; exit: Point };
     flank?: boolean;
+    backcut?: { turn: number };
+    directed?: boolean;
     thrust?: boolean;
     riposte?: boolean;
     sky?: Sky;
@@ -615,7 +620,7 @@ export class Fight {
   }
   get canFlank() {
     const u = this.rival;
-    return !!(u && this.flanking(u, this.hero, this.time < this.flankUntil ? 5.8 : 4.5));
+    return !!(this.backcut.side(this) || (u && this.flanking(u, this.hero, this.time < this.flankUntil ? 5.8 : 4.5)));
   }
   private flanking(u: Unit, at: Point, range = 4.5) {
     if (!u.wind || u.kind !== "duelist" || this.memory) return false;
@@ -630,6 +635,7 @@ export class Fight {
     return p;
   }
   resize(b: Bounds) {
+    this.backcut.reset();
     const sx = b.x / this.bounds.x,
       sz = b.z / this.bounds.z;
     this.fox?.resize(sx, sz);
@@ -979,6 +985,10 @@ export class Fight {
   }
   auto(dir: Point) {
     if (!this.focus || this.drawTime >= 0.14) return;
+    if (!this.marks.length && this.backcut.side(this)) {
+      this.mark(this.rival!.id);
+      return;
+    }
     if (this.steerChime(dir)) return;
     if (this.storm) {
       this.storm.auto(this, dir);
@@ -1251,6 +1261,9 @@ export class Fight {
         } else source.stun = 0.88;
       }
       if (source.kind === "duelist") {
+        this.backcut.reset();
+        const secondSword = source.pursuit === 1 && !this.fox;
+        source.pursuit = undefined;
         source.crossed = false;
         this.combo = this.comboTime = 0;
         this.bindBlades(source, source.sovereign === "warden" ? 2.45 : 2.05);
@@ -1263,7 +1276,16 @@ export class Fight {
           follow = this.fox.next(this, source);
           if (!follow) this.fox.open(this, source);
         }
-        if (follow && source.wind && !this.dash && !this.buffered && !this.focus)
+        if (secondSword) {
+          // The first bind turns the leading sword aside. The other
+          // shoulder is still loaded and locks its own line from here.
+          source.pursuit = 2;
+          source.stun = 0;
+          source.flurry = 1;
+          source.wind = 0.74;
+          source.aim = this.limit(shift(source, this.reach(source), source.face));
+          follow = true;
+        } else if (follow && source.wind && !this.dash && !this.buffered && !this.focus)
           this.opening = { rival: source, committed: false };
         if (!follow) this.feint.parried(this, source, onGold);
       }
@@ -1321,7 +1343,7 @@ export class Fight {
       this.inPath(e, this.hero)
     );
   }
-  evade(target: Point) {
+  evade(target: Point, directed = true) {
     if ((this.dash && !this.danger) || this.result !== "fight" || this.decided) return false;
     if (this.recovery > 0 && !this.echoes.some((e) => this.canReverse(e))) return false;
     const dest = this.limit(pos(target));
@@ -1344,6 +1366,7 @@ export class Fight {
       if (this.canReverse(echo)) echo.counter = true;
     }
     this.go(dest, 0);
+    this.dash!.directed = directed;
     this.recovery = this.memory || this.run.assist ? 0 : this.mod(15) ? 0.3 : 0.6;
     return true;
   }
@@ -1393,12 +1416,20 @@ export class Fight {
       this.finish();
       return;
     }
+    const side = !this.strikes && this.marks.length === 1 && target === this.rival
+      ? this.backcut.side(this) : 0;
     this.go(pos(target), target.id);
     if (target.kind === "coil") this.dash!.length = 0.206;
     if (target.kind === "duelist" && this.marks.length === 1) {
       const finisher = !this.strikes && this.combo === 2;
       this.dash!.length = finisher ? 0.152 : 0.115;
-      if (this.canFlank && target === this.rival) {
+      if (side) {
+        const { turn, exit } = this.backcut.arc(this, target, side);
+        this.dash!.backcut = { turn };
+        this.dash!.to = exit;
+        this.dash!.length = 0.215;
+      }
+      if (side || (this.canFlank && target === this.rival)) {
         // Honour the opening on input. A committed flank intercepts this
         // windup even if fewer than 115 ms remain before the swing.
         this.dash!.flank = true;
@@ -1494,13 +1525,14 @@ export class Fight {
         // A glance at the end of a group sweep carries through her guard.
         if (
           firstTrial(this) && this.wave === 3 &&
+          (u.pursuit !== 2 || u.crossed || (u.punished && this.hasQueuedCut)) &&
           this.dash?.id === u.id && !this.strikes && !this.marks.length &&
           (u.wind || u.crossed)
         ) {
           if (!u.crossed) {
             u.crossed = true;
             u.wind = 0.86;
-            u.face = angle(u, this.hero);
+            if (!u.pursuit) u.face = angle(u, this.hero);
             u.aim = this.limit(shift(u, this.reach(u), u.face));
             this.clash = { id: u.id, from: pos(u), time: 0 };
             this.effect("clash", shift(this.hero, 0.94, this.hero.face), 1, this.hero.face);
@@ -1599,6 +1631,7 @@ export class Fight {
     // cancel the committed return swing or reset the opponent to idle.
     if (!boss && !this.dash?.thrust) {
       if (u.crossed) u.crossed = false;
+      u.pursuit = undefined;
       u.wind = 0;
       u.delay = 0.8;
     } else if (!burst && this.strikes >= 3 && !this.marks.length && u.wind > 0) {
@@ -1695,22 +1728,29 @@ export class Fight {
         this.combo = this.comboTime = 0;
         u.wind = u.flurry = u.swing = 0;
         u.stun = this.run.assist ? 1.65 : 1.06;
-        this.say("Flanked  ·  Guard broken");
-        this.run.score += 175;
+        if (d.backcut) {
+          this.backcut.landed++;
+          this.effect("shatter", u, 1.5, this.hero.face);
+          this.say("Backcut  +" + backcutBonus);
+          this.run.score += backcutBonus;
+        } else {
+          this.say("Flanked  ·  Guard broken");
+          this.run.score += 175;
+        }
       }
       if (d.thrust) this.thrusts++;
       if (!this.formation.blocks(this, u)) {
         const before = u.hp;
         // Riposte adds four to the normal four-damage crossing cut.
-        this.hit(u, d.riposte ? 5 : d.thrust ? 2 : damage);
+        this.hit(u, d.riposte ? 5 : d.backcut && d.flank ? 3 : d.thrust ? 2 : damage);
         if (last && u.hp < before) this.formation.finish(this, u);
       }
       this.hero.cut = 0.24;
       this.hitstop = this.combo === 3 ? 0.09 : u.hp > 0 ? 0.028 : last ? 0.06 : 0.035;
       if (last && u.kind === "duelist" && u.hp > 0) {
-        this.hitstop = d.cross ? 0.115 : 0.05;
+        this.hitstop = d.cross || d.backcut ? 0.115 : 0.05;
         this.hero.face = angle(this.hero, u);
-        if (u.wind > 0.27) {
+        if (u.wind > 0.27 && !u.pursuit) {
           u.face = angle(u, this.hero);
           u.aim = this.limit(shift(u, this.reach(u), u.face));
         }
@@ -1758,6 +1798,7 @@ export class Fight {
     if (!hurt(this, piercing)) return;
     this.feint.reset();
     this.flankUntil = 0;
+    this.backcut.reset();
     if (this.dash) this.dash.flank = false;
     this.damageTaken++;
     this.opening = undefined;
@@ -1834,6 +1875,14 @@ export class Fight {
       u.flurry = this.run.assist ? 2 : 3;
     }
     u.wind = follow ? 0.37 : counter ? 0.48 : this.run.stage === 0 ? 0.79 : 0.61;
+    // The returning Fox leads with both blades on approach. A close
+    // counter from rest has room for only her usual quick response.
+    if (u.kind === "duelist" && firstTrial(this) && this.wave === 3 && !follow &&
+        (!counter || this.strikes || dist(this.dash?.from ?? this.hero, u) > 2.5)) {
+      u.pursuit = 1;
+      u.flurry = 2;
+      u.wind = 1.03;
+    }
     u.face = angle(u, this.hero);
     u.aim = this.limit(shift(u, this.reach(u), u.face));
   }
@@ -1927,11 +1976,18 @@ export class Fight {
     }
     if (events & 8) {
       this.opening = undefined;
+      const follows = u.pursuit === 1;
+      u.pursuit = undefined;
       if (u.crossed) u.crossed = false;
       if (this.throne) this.throne.miss(this, u);
       else if (this.fox) {
         if (!this.fox.next(this, u)) this.fox.recover(this, u);
-      } else if (u.flurry) this.challenge(u);
+      } else if (u.flurry) {
+        this.challenge(u);
+        // After a hit she can catch another committed chain. Against a
+        // lone cut the second sword continues on its original line.
+        if (follows) u.pursuit = 2;
+      }
       else {
         u.stun = this.run.assist ? 1.6 : u.punished ? 0.16 : 0.92;
         u.delay = 0.18;
@@ -2013,11 +2069,12 @@ export class Fight {
       } else this.quick(id || undefined);
     }
     if (!this.chainTime) this.chain = 0;
+    this.backcut.start(this, dir);
     if (this.dash?.sky) {
       this.dash.sky.advance(this, dt);
     } else if (this.dash) {
       const d = this.dash;
-      if (!d.time && d.id && (!d.cross || this.storm)) {
+      if (!d.time && d.id && !d.backcut && (!d.cross || this.storm)) {
         const target = this.units.find((u) => u.id === d.id);
         if (target) {
           d.to = pos(target);
@@ -2057,9 +2114,10 @@ export class Fight {
           }
         }
       }
-      const pivot = d.cross && !this.storm ? this.units.find((u) => u.id === d.id) : undefined;
+      const arc = d.backcut ?? d.cross;
+      const pivot = arc && !this.storm ? this.units.find((u) => u.id === d.id) : undefined;
       const done = pivot
-        ? travel(Path.Crosscut, dt, h, d.from, d.to, pivot, d.time, d.length, d.cross!.turn)
+        ? travel(Path.Crosscut, dt, h, d.from, d.to, pivot, d.time, d.length, arc!.turn)
         : travel(Path.Dash, dt, h, d.from, d.to, h, d.time, d.length);
       if (pivot) {
         this.limit(h);
@@ -2083,6 +2141,7 @@ export class Fight {
       }
     }
     const world = real * this.enemyRate;
+    this.backcut.finish(this, world);
     if ((this.fox || this.throne) && this.rival && !this.dash && !h.cut)
       h.face = angle(h, this.rival);
     if (this.arrivals) {

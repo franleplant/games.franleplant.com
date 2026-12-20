@@ -21,6 +21,7 @@ import { Practice, PracticeRecord, drills, tempos, type Result, type Tempo } fro
 
 import { daySeed } from "./memory.ts";
 import { firstTrial, sweepBonus } from "./merit.ts";
+import { backcutBonus } from "./backcut.ts";
 import { chimeBonus } from "./formation.ts";
 import { riposteBonus } from "./feint.ts";
 import { chimeAnchor } from "./warnings.ts";
@@ -578,6 +579,7 @@ function waveAwards() {
   }
   if (f.counterBonus) awards.push("Clean counter +" + f.counterBonus.toLocaleString());
   if (f.feint.landed) awards.push("Riposte +" + f.feint.landed * riposteBonus);
+  if (f.backcut.landed) awards.push("Backcut +" + f.backcut.landed * backcutBonus);
   return awards.length ? "<p><b>" + awards.join(" · ") + "</b></p>" : "";
 }
 function pause() {
@@ -625,7 +627,7 @@ function pause() {
               ? "Parry the thrust on gold. Break the mirrors, then dodge the red sweep and parry the next thrust."
               : f.rival
                 ? firstTrial(f) && f.wave === 3
-                  ? "The Fox catches repeated cuts. Wait for gold or sidestep into the green opening."
+                  ? "Parry both gold flashes or move through the teal arrows and cut. A Backcut hits for three and stops the second sword."
                   : "Flank the duelist or break her guard with a parry."
                 : "Burst clears fire and violet replays. Dash on the white flash to reverse a replay.") +
       "</p>" +
@@ -718,7 +720,7 @@ function finish() {
             : firstTrial(f) && f.wave === 3 && f.rival
               ? "The Fox catches repeated cuts. Stop attacking and " +
                 (touch ? "tap Parry" : "press F") +
-                " on gold. Or sidestep and cut from the green flank."
+                " on each gold flash. Or step through the teal arrows and cut."
             : f.rival
               ? (touch ? "Tap Parry" : "Press F") +
                 " on the gold flash to break her guard. Then tap " +
@@ -1096,11 +1098,12 @@ function dash(keyboard = false) {
   if (!dir.x && !dir.z && keyboard && f.bufferRise()) return;
   if (f.dash && !f.danger) return;
   if (!dir.x && !dir.z && f.rise()) return;
+  const directed = !!(dir.x || dir.z);
   if (!dir.x && !dir.z) {
     dir.x = h.x > 0 ? -1 : 1;
     dir.z = f.danger ? 0 : h.z > 0 ? -1 : 1;
   }
-  if (f.evade({ x: h.x + dir.x * 4, z: h.z + dir.z * 4 })) {
+  if (f.evade({ x: h.x + dir.x * 4, z: h.z + dir.z * 4 }, directed)) {
     drag = undefined;
     strike = undefined;
   }
@@ -1244,6 +1247,10 @@ function render(dt: number) {
     "bossState",
     feint ? "Feint  /  1 link" :
     preview ? "Guard broken  /  Riposte +" + riposteBonus :
+    f.backcut.side(f) || f.dash?.backcut ? "Fox  /  Open shoulder" :
+    f.messageTime > 0.46 && f.message.startsWith("Backcut") ? f.message :
+    f.rival?.pursuit === 1 ? "Fox  /  Twin blades" :
+    f.rival?.pursuit === 2 ? "Fox  /  Second blade" :
     f.rival?.crossed ? "Fox  /  Crossed guard" :
     f.feint.incoming ? "Return blade" :
     f.canThrust

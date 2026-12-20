@@ -107,7 +107,10 @@ export function duelHint(f: Fight, touch: boolean): string | undefined {
   const cue = primaryCue(f);
   if (cue === "MOVE") return touch ? "Slide out of red!" : "Move out of red!";
   if (cue === "DASH") return touch ? "Dash out of red!" : "Shift  /  Dash out of red!";
-  if (cue === "FLANK") return "Open flank  ·  Tap " + cut + " now!";
+  if (cue === "FLANK")
+    return f.backcut.side(f)
+      ? "Tap " + cut + " to break her guard!"
+      : "Open flank  ·  Tap " + cut + " now!";
   const dragon = f.storm;
   const blocked = rival && f.messageTime && f.message.startsWith("Blocked");
   if (cue === "PARRY" && f.pairedBlades && f.run.charge > 0 && !f.thrusting && !f.thrusts)
@@ -115,6 +118,17 @@ export function duelHint(f: Fight, touch: boolean): string | undefined {
   if (cue === "PARRY")
     return (blocked ? "Blocked  ·  " : "") + (touch ? "Parry now!" : "F  /  Parry now!");
   if (cue === "RIPOSTE") return "Tap " + cut + " now for Riposte!";
+  if (f.dash?.backcut) return "";
+  if (rival?.pursuit && rival.wind && !f.focus && !f.thrusting && !f.canThrust) {
+    if (rival.pursuit === 2 && f.parryCooldown > 0.19) {
+      if (f.parryTime) return "";
+      return (f.parryAfterImpact ? "Missed" : "Early") + "  ·  Wait for the gold flash";
+    }
+    if (f.parryCooldown > rival.wind)
+      return touch ? "Blade caught  ·  Slide aside!" : "Blade caught  ·  Move aside!";
+    if (rival.pursuit === 2) return parry + " again on gold or step aside";
+    return touch ? "Slide sideways or parry twice" : "Sidestep with WASD or parry twice";
+  }
   if (rival?.crossed) {
     if (f.parryCooldown > rival.wind && f.parryCooldown > 0)
       return touch ? "Blade caught  ·  Slide aside!" : "Blade caught  ·  Move aside!";

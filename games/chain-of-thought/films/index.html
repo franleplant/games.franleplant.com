@@ -9,7 +9,7 @@
     <meta name="theme-color" content="#111014" />
     <meta
       name="description"
-      content="Watch the Ronin and Fox duel side by side, learn to counter the return blade and follow a five-boss Ghost Run in Chain of Thought."
+      content="Learn the Backcut against Twin Blades and compare both versions of the Ronin and Fox in close-up, on the turntable and in combat."
     />
     <link
       rel="icon"
@@ -47,25 +47,25 @@
             playsinline
             loop
             preload="none"
-            poster="duel.jpg"
-            src="duel.mp4"
+            poster="masks.jpg"
+            src="masks.mp4"
             aria-labelledby="title"
           ></video>
-          <button id="start" hidden aria-label="Watch The Duel">
+          <button id="start" hidden aria-label="Watch Masks">
             <svg viewBox="0 0 48 48" aria-hidden="true">
               <path d="M16 8 41 24 16 40Z" />
             </svg>
           </button>
         </div>
         <div id="failure" role="status" hidden>
-          Playback stopped. <a id="direct" href="duel.mp4">Open the MP4</a>
+          Playback stopped. <a id="direct" href="masks.mp4">Open the MP4</a>
         </div>
         <div class="caption">
           <div aria-live="polite">
-            <p id="format">Motion · Silent</p>
-            <h2 id="title">The Duel</h2>
+            <p id="format">Close-up · Silent</p>
+            <h2 id="title">Masks</h2>
           </div>
-          <a href="duel.mp4" id="save" download>
+          <a href="masks.mp4" id="save" download>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5" />
             </svg>
@@ -73,9 +73,49 @@
           </a>
         </div>
         <p id="description">
-          Watch the Ronin plant his foot and turn into the cut. Compare the
-          Fox’s recoil on the right with the original on the left.
+          Follow the gold ridge down the Ronin’s mask. Watch how the Fox’s jaw
+          moves above her collar when the blade lands.
         </p>
+        <div
+          data-chapters="masks"
+          role="group"
+          aria-label="Jump to a mask"
+          hidden
+        >
+          <button data-at="0">Ronin</button>
+          <button data-at="8">Fox</button>
+        </div>
+        <div
+          data-chapters="backcut"
+          role="group"
+          aria-label="Jump to a technique"
+          hidden
+        >
+          <button data-at="0">Parry</button>
+          <button data-at="3.5">Sidestep</button>
+          <button data-at="6.5">Meteor</button>
+          <button data-at="10">Slow replay</button>
+        </div>
+        <div
+          data-chapters="motion"
+          role="group"
+          aria-label="Jump to an exchange"
+          hidden
+        >
+          <button data-at="0">Finisher</button>
+          <button data-at="7.32">Riposte</button>
+          <button data-at="14.42">Missed parry</button>
+        </div>
+        <div
+          data-chapters="armor"
+          role="group"
+          aria-label="Jump to a model"
+          hidden
+        >
+          <button data-at="0">Ronin</button>
+          <button data-at="4.8">Fox</button>
+          <button data-at="9.6">Grip</button>
+        </div>
         <div
           data-chapters="duel"
           role="group"
@@ -167,20 +207,69 @@
         </div>
       </section>
       <nav aria-label="Choose a film">
-        <h2>Ronin &amp; Fox <span>New films</span></h2>
+        <h2>Pulse <span>New films</span></h2>
         <a
-          data-film="duel"
-          href="duel.mp4"
+          data-film="masks"
+          href="masks.mp4"
           aria-current="true"
-          data-summary="Watch the Ronin plant his foot and turn into the cut. Compare the Fox’s recoil on the right with the original on the left."
+          data-summary="Follow the gold ridge down the Ronin’s mask. Watch how the Fox’s jaw moves above her collar when the blade lands."
         >
           <img
-            src="duel.jpg"
+            src="masks.jpg"
             alt=""
             width="160"
             height="90"
             fetchpriority="high"
           />
+          <span>
+            <small>Close-up · Silent</small>
+            <strong>Masks</strong>
+            <time datetime="PT16S">0:16</time>
+          </span>
+        </a>
+        <a
+          data-film="backcut"
+          href="backcut.mp4"
+          data-summary="When the Fox draws Twin Blades, parry both flashes or step through the teal arrows. Cut at the open shoulder for +450 and follow with an aerial Meteor."
+        >
+          <img src="backcut.jpg" alt="" width="160" height="90" />
+          <span>
+            <small>Twin Blades guide</small>
+            <strong>Backcut</strong>
+            <time datetime="PT22S">0:22</time>
+          </span>
+        </a>
+        <a
+          data-film="motion"
+          href="motion.mp4"
+          data-summary="Three exchanges at full and quarter speed. Compare the planted foot, the shoulder at impact and the recovery after a missed parry."
+        >
+          <img src="motion.jpg" alt="" width="160" height="90" />
+          <span>
+            <small>Action · Silent</small>
+            <strong>Motion</strong>
+            <time datetime="PT21S">0:21</time>
+          </span>
+        </a>
+        <a
+          data-film="armor"
+          href="armor.mp4"
+          data-summary="Watch the plates move over the Ronin’s sleeves and the feathered coat turn behind the Fox. The final close-up shows the grip around the hilt."
+        >
+          <img src="armor.jpg" alt="" width="160" height="90" />
+          <span>
+            <small>Turntable · Silent</small>
+            <strong>Armor</strong>
+            <time datetime="PT20S">0:20</time>
+          </span>
+        </a>
+        <h2 class="archive">Ronin &amp; Fox <span>Archive</span></h2>
+        <a
+          data-film="duel"
+          href="duel.mp4"
+          data-summary="Watch the Ronin plant his foot and turn into the cut. Compare the Fox’s recoil on the right with the original on the left."
+        >
+          <img src="duel.jpg" alt="" width="160" height="90" />
           <span>
             <small>Motion · Silent</small>
             <strong>The Duel</strong>
@@ -202,11 +291,11 @@
         <a
           data-film="crossed"
           href="crossed.mp4"
-          data-summary="Stop cutting when the Fox crosses her blades. Press F on gold, then tap Space three times. Watch a clean S defense finish with all six hearts."
+          data-summary="An earlier version of the Fox fight. Watch the original single parry earn S defense with all six hearts. See Backcut for the current Twin Blades timing."
         >
           <img src="crossed.jpg" alt="" width="160" height="90" />
           <span>
-            <small>Guard guide</small>
+            <small>Archive</small>
             <strong>Crossed</strong>
             <time datetime="PT21S">0:21</time>
           </span>
@@ -223,7 +312,7 @@
             <time datetime="PT24S">0:24</time>
           </span>
         </a>
-        <h2>Combat</h2>
+        <h2 class="combat">Combat <span>Archive</span></h2>
         <a
           data-film="ghost-run"
           href="ghost-run.mp4"

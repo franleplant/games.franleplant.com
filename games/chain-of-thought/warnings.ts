@@ -683,7 +683,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
             0.062,
           );
         const ready = f.parryCooldown <= 0 && f.parryable(u);
-        const hue = ready ? "#ffcc36" : u.kind === "duelist" ? "#da91ff" : "#47dfff";
+        const hue = ready ? "#ffcc36" : u.pursuit ? "#ff4769" : u.kind === "duelist" ? "#da91ff" : "#47dfff";
         const from = point(0);
         const to = point(1);
         const lane = c.createLinearGradient(from.x, from.z, to.x, to.z);
@@ -702,7 +702,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         cap(1, 1);
         cap(0, -1);
         c.fill();
-        const progress = clamp(1 - u.wind / 0.83, 0, 1);
+        const progress = clamp(1 - u.wind / (u.pursuit && !u.crossed ? 1.03 : 0.83), 0, 1);
         for (const side of [1, -1]) {
           line([point(0.05, side), point(1, side)], hue + "bd", 1.25);
           line([point(0.15, side * 0.87), point(0.75, side * 0.97)], hue + "80", 1);
@@ -721,6 +721,35 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
             ready ? 2.6 : 1.7,
           );
         }
+        if (u.pursuit && !f.dash && !ready && !f.focus) {
+          // Project the two escape directions onto the roof. Show only
+          // shoulders with space to keep both feet inside the boundary.
+          const open = f.backcut.side(f);
+          const at = f.backcut.offset(u, f.hero);
+          for (const side of [-1, 1]) {
+            if (side === f.coveredSide || (open && open !== side)) continue;
+            const tip = (out: number, along: number) => {
+              const offset = open ? out * side : (1.94 + out) * side - at;
+              return {
+                x: f.hero.x + offset * Math.cos(u.face) + along * Math.sin(u.face),
+                z: f.hero.z - offset * Math.sin(u.face) + along * Math.cos(u.face),
+              };
+            };
+            if (open) {
+              groundArc(u, 1.27, u.face + side * 1.23 - 0.94, 1.88, "#55ffdb", 0.18);
+              groundArc(f.hero, 1.04, u.face + Math.PI - 1.39, 2.78, "#a2fff3", 0.13);
+              continue;
+            }
+            const p = tip(0, 0);
+            if (Math.abs(p.x) > f.bounds.x || Math.abs(p.z) > f.bounds.z) continue;
+            for (const offset of [-0.36, 0]) {
+              const arrow = [tip(offset - 0.28, -0.38), tip(offset, 0), tip(offset - 0.28, 0.38)]
+                .map(q => v.screen(q, 0.08));
+              line(arrow, "#093735ce", 6);
+              line(arrow, "#70ffe3", 2.9);
+            }
+          }
+        }
       }
       if (u.kind !== "god" && u.kind !== "duelist") ring(p, r, "#ff953a", 2, 1 - u.wind);
     }
@@ -730,7 +759,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         groundArc(u, 1.15, u.face + offset - span / 2, span, "#46ffda", 0.149);
         groundArc(u, 1.18, u.face + offset - span / 2, span, "#e9fff4", 0.043);
       }
-    } else if (u.crossed && u.wind) {
+    } else if (u.crossed && u.wind && !u.pursuit) {
       // Her locked shoulder and the actual side-cut sector use the
       // same 60-degree boundary as the combat test.
       const half = Math.PI / 3;

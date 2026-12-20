@@ -44,6 +44,19 @@ node --test games/chain-of-thought/pauldrons.test.ts
 
 `lacquer.ts` mirrors the right-hand source and shortens the rear sweep on the Ronin's drawing side. In `weave.ts`, the batting and welt track the moving deltoid under the five rigid layers. Scrub the full rig in `warriors.blend` and check the inner sleeve with the arm drawn across the sternum.
 
+## Forearm guards
+
+Open `kote.blend` and inspect each guard from the outside. The raised central vane points toward the wrist. The long outer lip sits over the elbow and the shorter inner lip clears the closing sleeve. Each assembly has 1,902 vertices in seven closed layers with the same material names as the shoulder armor. The game mirrors these right forearm studies over the left arm.
+
+Use a working copy and clear Location on all fourteen selected meshes. Follow the shoulder export settings above and keep the original names. Pass `kote` as the second argument when packing.
+
+```sh
+node tools/cot-pauldrons.ts /path/to/kote.obj kote
+node --test games/chain-of-thought/pauldrons.test.ts games/chain-of-thought/anatomy.test.ts
+```
+
+Inspect the guard and the `Sleeve` study together in `warriors.blend`. Scrub from the loaded cut through recovery, checking the folded crook opposite the elbow point and the clearance between the wrist cuff and the glove.
+
 ## Stormcoil's four-digit paw
 
 Open `wyvern.blend` and play frames 1–33. The claw extends at frame 1, grips at 17, and releases at 33. Enable viewport overlays to inspect the 13-bone armature. Each digit in the demonstration has its own bone groups. The game reuses the unnumbered central finger's five source meshes across both hands, changing the length, spacing and grip for each finger.

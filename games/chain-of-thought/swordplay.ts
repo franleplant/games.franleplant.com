@@ -38,7 +38,7 @@ export class Swordplay {
   private elevation = 0;
   private sink = 0;
   private descend = 0;
-  private impactAge = 1;
+  impactAge = 1;
   private groundCut = false;
   private reach = 0;
   private exit = 1;

@@ -1,17 +1,17 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { pack } from "./cot-sculpt.ts";
 
-// The soft batting and its welt are skinned together. Everything beyond
-// those two surfaces rides the articulated outer shell in the same draw.
-const file = process.argv[2];
-if (!file) throw Error("Pass the combined Pauldrons OBJ");
+// The shoulders and forearms use the same seven closed material layers.
+const [file, target = "pauldrons"] = process.argv.slice(2);
+if (!file || (target !== "pauldrons" && target !== "kote"))
+  throw Error("Pass the combined OBJ and optional armor set (pauldrons or kote)");
 const vertices: number[] = [];
 const surfaces = new Map<string, number[]>();
 let part: number[] | undefined;
 for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
   const [type, ...args] = line.trim().split(/\s+/);
   if (type === "o") {
-    if (surfaces.has(args[0])) throw Error("Duplicate pauldron " + args[0]);
+    if (surfaces.has(args[0])) throw Error("Duplicate armor layer " + args[0]);
     part = [];
     surfaces.set(args[0], part);
   } else if (type === "v") {
@@ -25,7 +25,7 @@ for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
 }
 const outlines = [
   "// Blender export packed by tools/cot-pauldrons.ts.",
-  "export const pauldrons = {",
+  "export const " + target + " = {",
 ];
 for (const role of ["Ronin", "Fox"]) {
   outlines.push("  " + role + ": {");
@@ -38,6 +38,6 @@ for (const role of ["Ronin", "Fox"]) {
   }
   outlines.push("  },");
 }
-if (surfaces.size) throw Error("Unknown pauldron " + [...surfaces.keys()]);
+if (surfaces.size) throw Error("Unknown armor layer " + [...surfaces.keys()]);
 outlines.push("};", "");
-writeFileSync("games/chain-of-thought/pauldrons.ts", outlines.join("\n"));
+writeFileSync("games/chain-of-thought/" + target + ".ts", outlines.join("\n"));

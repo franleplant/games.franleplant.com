@@ -1,3 +1,4 @@
+import { kote } from "./kote.ts";
 import { pauldrons } from "./pauldrons.ts";
 import { sculpture } from "./sculpt.ts";
 import { anatomy } from "./anatomy.ts";
@@ -313,50 +314,7 @@ export function bracer(p: Parts, c: Suit, s: number) {
       ],
       12,
     );
-  if (c.hero) return kote(p, s, c);
-  if (c.fox) {
-    // Scale the plates over the full flexed radius of the forearm. The
-    // silk backing returns inside the cuff at both ends.
-    const sleeve = (u: number, v: number, d = 0): P3 => {
-      const a = tau * (u - 0.5);
-      const r = 0.107 - 0.032 * v + 0.012 * sin(1.34 * PI * v) + d;
-      const top = (0.013 * sin(a) + 0.015 * cos(2 * a + 0.22)) * (1 - v);
-      return [
-        s * (r * cos(a) + 0.005 * sin(PI * v)),
-        -0.112 - 0.214 * v - top,
-        (r + 0.01) * sin(a) - 0.006,
-      ];
-    };
-    surface(p, deep, 24, 8, (u, v) => sleeve(u, v));
-    for (const t of [0, 1]) {
-      surface(p, 0x492232, 24, 4, (u, v) =>
-        sleeve(
-          u,
-          t + (t ? 1 : -1) * 0.037 * sin(v * PI) + (t ? 0 : 0.12 * v * v),
-          -(t ? 0.044 : 0.087) * v + 0.005 * sin(PI * v),
-        ),
-      );
-      surface(p, t ? gold : copper, 24, 2, (u, v) =>
-        sleeve(u, 0.953 * t + 0.047 * v, 0.002 + 0.003 * sin(PI * v)),
-      );
-    }
-    for (let j = 0; j < 3; j++) {
-      const edge = (u: number, v: number, d = 0) =>
-        sleeve(
-          0.121 + 0.758 * u,
-          0.063 + 0.256 * j + 0.265 * v + 0.081 * sin(PI * u),
-          0.004 + 0.006 * v + d,
-        );
-      surface(p, j === 2 ? 0x492339 : c.shell, 14, 4, (u, v) => edge(u, v), true);
-      surface(p, j === 2 ? copper : ink, 14, 1, (u, v) => edge(u, 0.92 + 0.08 * v, 0.002));
-      surface(p, copper, 14, 1, (u, v) => edge(u, 1, -0.012 * v));
-      for (const t of [0, 1]) {
-        surface(p, copper, 1, 4, (u, v) => edge(t, v, -0.013 * u));
-        stud(p, gold, ...edge(0.16 + 0.68 * t, 0.57), 0.011);
-      }
-    }
-    return;
-  }
+  if (c.hero || c.fox) return armGuard(p, s, c);
   for (let i = 0; i < 2; i++)
     p.drum(i ? slate : deep, 0, -0.006 - 0.036 * i, 0, 0.11, 0.111, 0.035, 10, -0.119);
   for (let i = 0; i < 3; i++) {
@@ -1043,49 +1001,36 @@ function pauldron(p: Parts, s: number, c: Suit) {
   }
 }
 
-function kote(p: Parts, s: number, c: Suit) {
-  const cuff = (u: number, v: number, d = 0): P3 => {
-    const a = (u - 0.5) * tau,
-      r = 0.109 - 0.033 * v + 0.012 * sin(1.1 * PI * v) + d;
-    const bias = (0.016 * sin(a) - 0.011 * cos(2 * a)) * (1 - v);
-    return [
-      s * (r * cos(a) + 0.006 * sin(PI * v)),
-      -0.113 - 0.211 * v - bias,
-      (0.01 + r) * sin(a) - 0.008,
-    ];
+function armGuard(p: Parts, s: number, c: Suit) {
+  const layers = c.fox ? kote.Fox : kote.Ronin;
+  const colors: Record<keyof typeof layers, number> = {
+    Batting: c.fox ? 0x552139 : 0x502737,
+    Welt: c.fox ? 0x8b3c4a : 0x8a4536,
+    Obsidian: c.fox ? 0x43142c : 0x17233d,
+    Enamel: c.fox ? 0xb52f60 : 0x485f7b,
+    Pearl: c.fox ? 0xffe4d1 : 0xfaf2d6,
+    Gilt: 0xf9bf68,
+    Lace: c.fox ? 0xe64270 : c.silk,
   };
-  surface(p, slate, 28, 7, (u, v) => cuff(u, v));
-  for (const t of [0, 1]) {
-    surface(p, 0x463142, 28, 5, (u, v) =>
-      cuff(
-        u,
-        t + (t ? 1 : -1) * 0.046 * sin(PI * v) + (t ? 0 : 0.105 * v * v),
-        0.005 - (t ? 0.046 : 0.085) * v + 0.005 * sin(PI * v),
-      ),
-    );
-    surface(p, 0x763739, 28, 2, (u, v) =>
-      cuff(u, t ? 1 - 0.045 * v : 0.045 * v, 0.005 + 0.003 * sin(PI * v)),
-    );
+  for (const key of Object.keys(layers) as (keyof typeof layers)[]) {
+    const g = sculpture(layers[key]);
+    const { position, uv } = g.attributes;
+    if (s < 0) {
+      g.scale(-1, 1, 1);
+      const ix = g.index!.array;
+      for (let i = 0; i < ix.length; i += 3) [ix[i], ix[i + 1]] = [ix[i + 1], ix[i]];
+      g.computeVertexNormals();
+    }
+    p.add(g, colors[key], 0, 0, 0);
+    const tint = g.attributes.color;
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i) * s,
+        y = position.getY(i),
+        z = position.getZ(i);
+      uv.setXY(i, 0.5 + 1.89 * z + 1.14 * x, 0.96 + 2.69 * y);
+      const glaze = 0.85 + 0.17 * sin(19 * y + 2 * x) + 0.15 * cos(11 * z);
+      tint.setXYZ(i, tint.getX(i) * glaze, tint.getY(i) * glaze, tint.getZ(i) * glaze);
+    }
+    if (key === "Batting" || key === "Welt" || key === "Lace") g.userData.detail = true;
   }
-  for (let j = 0; j < 3; j++) {
-    const edge = (u: number, v: number, d = 0): P3 =>
-      cuff(
-        0.121 + 0.758 * u,
-        0.023 + 0.258 * j + 0.296 * v + 0.084 * sin(PI * u),
-        0.004 + 0.004 * sin(PI * v) + d,
-      );
-    surface(p, j === 2 ? deep : c.shell, 14, 4, (u, v) => edge(u, v), true);
-    surface(p, j === 2 ? gold : copper, 14, 1, (u, v) => edge(u, 0.91 + 0.09 * v, 0.002));
-  }
-  surface(p, gold, 1, 8, (u, v) => cuff(0.617 + 0.019 * u, 0.021 + 0.922 * v, 0.011));
-  for (let j = 0; j < 3; j++) {
-    const strip = (u: number, v: number): P3 =>
-      cuff(u, 0.38 + 0.139 * j + 0.044 * v + 0.071 * sin(tau * u), 0.013 + 0.002 * sin(PI * v));
-    surface(p, j % 2 ? ink : c.silk, 18, 3, strip);
-    stud(p, gold, ...strip(0.57, 0.47), 0.008, 0.008, 0.008);
-  }
-  for (let j = 0; j < 2; j++)
-    surface(p, j ? gold : ink, 20, 2, (u, v) =>
-      cuff(u, 0.852 + 0.071 * j + 0.068 * v, 0.004 + 0.004 * sin(PI * v)),
-    );
 }

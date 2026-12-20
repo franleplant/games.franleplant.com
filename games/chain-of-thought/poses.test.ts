@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Group, type Mesh, Quaternion, Ray, Raycaster, type ShaderMaterial, Vector3 } from "three";
+import { Group, Line3, type Mesh, Quaternion, Ray, Raycaster, type ShaderMaterial, Vector3 } from "three";
 import { Fight, start } from "./combat.ts";
 import { SpiritFan } from "./foxfire.ts";
 import { model, type Model } from "./models.ts";
@@ -481,6 +481,51 @@ for (const fps of [30, 60, 120]) {
         }
         if (strike) assert.ok(tip.x * flank > 1.7);
         else assert.ok(tip.x < -1, "held the chamber after returning to neutral");
+      }
+    }
+  });
+
+  test(`Backcut reaches the exposed shoulder before it lifts and rolls away at ${fps} Hz`, () => {
+    for (const side of [-1, 1]) {
+      for (const angle of [0.85, 1.21, 1.46, 1.82]) {
+        const ronin = actor("hero");
+        const fox = actor("duelist");
+        const scene = new Group();
+        scene.add(ronin.root.parent!, fox.root.parent!);
+        fox.root.parent!.position.z = 2.07;
+        fox.root.parent!.scale.setScalar(1.17);
+        fox.root.parent!.rotation.y = side * angle;
+        const shoulder = fox.arms[side > 0 ? 1 : 0].arm;
+        const hit = Math.round(0.215 * fps);
+        const distance = () => {
+          const blade = new Line3(point(ronin.hilt), point(ronin.tip));
+          const at = point(shoulder);
+          return blade.closestPointToPoint(at, true, new Vector3()).distanceTo(at);
+        };
+        let before = 0, height = 0, tip = 0, on = 0, raised = 0;
+        for (let i = -hit; i <= hit + Math.ceil(0.13 * fps); i++) {
+          const time = 1 + i / fps;
+          const attack = i < hit ? Math.max(0, i / hit) : 0;
+          pose(ronin, {
+            ...idle, time, attack, flank: i <= 0 ? side : 0, direction: -1,
+            backcut: side * 1.18, recovery: i >= hit ? 1 : 0,
+          });
+          pose(fox, {
+            ...idle, time, direction: -1, wind: i < hit ? 0.96 : 0,
+            hit: i >= hit ? 1 : 0, stunned: i >= hit ? 1 : 0,
+          });
+          if (i === hit - 1) before = distance();
+          if (i === hit) {
+            on = distance();
+            height = point(shoulder).y;
+            tip = point(ronin.tip).y;
+          }
+          if (i > hit) raised = Math.max(raised, point(shoulder).y - height);
+        }
+        assert.ok(before > 0.23, "hit the shoulder before the impact tick");
+        assert.ok(on < 0.14, "missed the exposed shoulder");
+        assert.ok(raised > 0.08, "struck shoulder never lifted");
+        assert.ok(distance() > 0.75 && point(ronin.tip).y > tip + 0.9, "blade stuck after contact");
       }
     }
   });

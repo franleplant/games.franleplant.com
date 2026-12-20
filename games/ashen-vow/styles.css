@@ -174,6 +174,9 @@ nav {
   display: flex;
   gap: 10px;
 }
+nav .ink {
+  border-color: #896641;
+}
 .ink {
   min-width: 46px;
   min-height: 46px;
@@ -1380,6 +1383,8 @@ h2 {
 }
 /* A single cut of Barlow for the small inscriptions. */
 .reaction,
+#rules,
+#cue,
 #phase,
 #tip,
 .spellLabel,
@@ -1390,7 +1395,9 @@ h2 {
 }
 #phase,
 #tip,
-.spellLabel,
+.spellLabel {
+  text-shadow: var(--digits);
+}
 .lip {
   text-shadow: var(--bevel), var(--shade);
 }
@@ -2163,7 +2170,7 @@ h2 {
 #phase {
   color: var(--signal);
   text-transform: uppercase;
-  font-size: 0.9em;
+  font-size: 0.94em;
 }
 #duel:has(#tip:not(:empty)) #phase {
   padding-right: 0.65em;
@@ -2198,10 +2205,6 @@ h2 {
 #duel.go {
   --signal: #a4ffeb;
   --ember: #129e9254;
-}
-#duel.opening #phase,
-#duel.warning #tip {
-  text-shadow: var(--digits);
 }
 #duel.warning #tip,
 #cue {
@@ -2296,10 +2299,11 @@ h2 {
 /* Keep the existing skill tracks and stat line at their desktop heights. */
 @media (min-width: 1024px) and (min-height: 900px) {
   .spellLabel {
-    font-size: 17px;
+    font-size: 18px;
   }
   #signatures .spellLabel {
-    font-size: 15.75px;
+    font-size: 16px;
+    letter-spacing: 0;
   }
   #level,
   #kills,
@@ -2414,7 +2418,7 @@ h2 {
   contain: layout size;
 }
 .cool .icon b {
-  font-size: clamp(14px, calc(var(--size) * 0.39), 28px);
+  font-size: clamp(14px, calc(var(--size) * 0.41), 29px);
   padding-top: 0.12em;
   letter-spacing: 0.015em;
   text-shadow: var(--digits);
@@ -2463,11 +2467,11 @@ kbd {
 }
 .dormant .spellLabel,
 .cool .spellLabel {
-  color: #eee5d6;
+  color: #f6eddd;
 }
 .cool .icon::after {
   background:
-    radial-gradient(ellipse 68% 44%, #060510ef 28%, transparent),
+    radial-gradient(ellipse 68% 46%, #060510f5 32%, #060510b8 56%, transparent),
     conic-gradient(
       #090810b8 var(--sweep),
       #ffdfa8 var(--sweep),
@@ -2579,6 +2583,10 @@ kbd {
       inset 0 1px #fff5c380,
       inset 0 -1px #a36938;
   }
+}
+/* Dim only the outer bronze on ambient plates. */
+:where(#streak strong, .reaction, #journey:not(.boss) .route, #rules)::before {
+  filter: brightness(0.82);
 }
 :where(#streak strong, .reaction, #rules, #duel, #cue)::after {
   inset: 2px 3px;

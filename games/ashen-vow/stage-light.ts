@@ -1411,6 +1411,60 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     c.drawImage(contact, x - w, floor - h, w * 2, h * 2);
   }
 
+  // Resolve after the rig pass has sampled the weapon and wound sockets.
+  // A Surge can hit a whole pack at once. Give the lens one focal point.
+  function exposeImpact(f: OverlayFrame) {
+    let focus: Mark | undefined;
+    let tint: string | undefined;
+    const duration = 0.083;
+    for (const m of f.marks) {
+      const age = f.t - m.start;
+      if (!m.target || age < 0 || age >= duration) continue;
+      let color: string;
+      if (
+        (m.kind === fx.hit || m.kind === fx.evade) &&
+        m.target === 6 &&
+        m.keeper === 0 &&
+        m.attack === move.slam
+      )
+        color = "#ff6925";
+      else if (impactWeight(m).moon) color = "#ff2047";
+      else if (m.kind === fx.finish) color = "#ffbd48";
+      // Winter Seal also emits shatter. Surge belongs to a core cast.
+      else if (
+        m.kind === fx.shatter &&
+        f.casts.some(
+          (a) => a.start === m.tick && a.kind >= fx.dash && a.kind <= fx.bloom,
+        )
+      )
+        color = "#55eeff";
+      else continue;
+      if (
+        focus &&
+        (focus.start > m.start ||
+          (focus.start === m.start && abs(m.target) !== 6))
+      )
+        continue;
+      focus = m;
+      tint = color;
+    }
+    if (focus) {
+      const hit = focus.slam ?? focus.contact;
+      const age = f.t - focus.start;
+      const power = 1 - clamp((age - 0.016) / (duration - 0.016)) ** 1.25;
+      impactVignette(
+        c,
+        hit?.x ?? focus.x * f.ratio,
+        hit?.y ?? focus.y,
+        tint,
+        power,
+      );
+    } else {
+      const contact = f.marks.findLast((m) => impactFrame(m, f.t - m.start));
+      if (contact) impactVignette(c, contact.x * f.ratio, contact.y);
+    }
+  }
+
   // A reflected pool is confined to the paving and breaks up along its
   // horizontal seams. Paint each swatch once, then reuse it for each light.
   function reflect() {
@@ -1418,10 +1472,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     if (frame) {
       const { hero, actors, marks, ratio, t } = frame;
       plates(frame, detail);
-      if (!reduced) {
-        const contact = marks.findLast((m) => impactFrame(m, t - m.start));
-        if (contact) impactVignette(c, contact.x * ratio, contact.y);
-      }
+      if (!reduced) exposeImpact(frame);
       if (counter && !reduced) {
         const age = t - counter.start;
         if (age >= 0 && age < 0.115) {

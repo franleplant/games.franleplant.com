@@ -418,19 +418,29 @@ export function riposteTime(age: number, impact: number, hold = counterStop) {
   const delay = min(0.24 - heavyHold, max(0, impact + hold - heavyHold));
   return checkedTime(age, heavyHold, 0.29, delay);
 }
-// Expose the first part of each drawing, then traverse the breakdown.
-// Anchor the spacing to each interval so neither end can miss its key.
-export function stepped(fraction: number, drawings: number) {
-  const frame = clamp(fraction) * drawings;
-  const key = Math.floor(frame);
-  return (key + smooth((frame - key - 0.42) / 0.58)) / drawings;
+// Cubic Hermite interpolation. Share velocities (clip units per second)
+// across adjacent keys so the blade can pass a key without stopping.
+export function clipArc(
+  time: number,
+  start: number,
+  end: number,
+  from: number,
+  to: number,
+  entry = 0,
+  exit = 0,
+) {
+  const span = end - start;
+  const f = clamp((time - start) / span);
+  return (
+    mix(from, to, smooth(f)) + span * f * (1 - f) * (entry * (1 - f) - exit * f)
+  );
 }
 
-// Accelerate the blade over the last two or three display frames.
-// Keep the arc sampleable between drawings for the 240 Hz ink trail.
-export function releaseCurve(fraction: number) {
+// Bias peak speed toward the last drawing, then brake into hit stop.
+// The optional incoming slope carries the hip turn through the release.
+export function releaseCurve(fraction: number, slope = 0) {
   const f = clamp(fraction);
-  return f * (0.32 + 0.68 * f);
+  return f ** 3 * (4 - 3 * f) + slope * f * (1 - f) ** 2;
 }
 
 // The grip is already travelling when the edge starts to turn. Keep
@@ -481,11 +491,15 @@ export function swordPhase(
   spin = false,
   counter = false,
 ) {
-  const pose =
-    spin || counter
-      ? checkedTime(age, releaseHold, 0.19, finisherStop - lightStop)
+  const hold = spin || counter ? heavyHold : releaseHold;
+  // Fury shortens the full recovery on the same clock for all three cuts.
+  // Spend the remaining time after each weapon's own contact hold.
+  const end = 0.319;
+  const furyEnd = releaseHold + (end - releaseHold) / 1.43;
+  const t =
+    fury && age > hold
+      ? hold + ((age - hold) * (end - hold)) / (furyEnd - hold)
       : age;
-  const t = pose + max(0, pose - releaseHold) * (fury ? 0.43 : 0);
   const release = contact - snap;
   const coil = spin ? 0.15 : 0.21;
   const load = spin ? -0.091 : -0.066;
@@ -495,33 +509,29 @@ export function swordPhase(
   const lead = spin ? 0.316 : 0.292;
   if (t < load) {
     const start = spin ? -0.115 : -0.125;
-    return coil * stepped((t - start) / (load - start), 2);
+    return coil * smooth((t - start) / (load - start));
   }
   if (t < release) {
     // A small pause at maximum compression makes the reversal legible.
     const f = clamp((t - unwind) / (release - unwind));
-    return mix(
-      coil,
-      lead,
-      spin ? f * (0.76 + 0.24 * f) : f * (0.71 + 0.29 * f),
-    );
+    return mix(coil, lead, f * f * (2 - f));
   }
   if (t < contact) {
     const f = (t - release) / snap;
-    return mix(lead, 0.42, releaseCurve(f));
+    const speed = (lead - coil) / (release - unwind);
+    return mix(lead, 0.42, releaseCurve(f, (speed * snap) / (0.42 - lead)));
   }
   // The edge runs ahead of the weight. Brake first at the elbow, then
   // let the hips settle over the front foot before rising into guard.
   // All three lines share the initial check.
-  if (t < releaseHold) return 0.42;
-  const carry = spin ? 0.12 : 0.107;
-  if (t < carry) {
-    const f = (t - releaseHold) / (carry - releaseHold);
-    return 0.42 + 0.112 * f * (1.62 - 0.62 * f);
-  }
-  if (t < 0.15) return mix(0.532, 0.64, smooth((t - carry) / (0.15 - carry)));
-  if (t < 0.19) return mix(0.64, 0.67, stepped((t - 0.15) / 0.04, 1));
-  return 0.67 + 0.33 * smooth(stepped((t - 0.19) / 0.129, 5));
+  if (t < hold) return 0.42;
+  // Fit the carry directly to the remaining time. A second speed ramp
+  // over the short finisher recovery would bunch the shoulder turn.
+  const carry = hold + 0.031;
+  const speed = spin || counter ? 4.9 : 4.1;
+  if (t < carry) return clipArc(t, hold, carry, 0.42, 0.532, 0, speed);
+  if (t < 0.19) return clipArc(t, carry, 0.19, 0.532, 0.67, speed, 0.48);
+  return clipArc(t, 0.19, end, 0.67, 1, 0.48);
 }
 
 // The next tell spans four ticks. Spend its first tick braking the old

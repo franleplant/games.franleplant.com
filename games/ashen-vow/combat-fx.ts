@@ -1442,6 +1442,21 @@ export function tideCrest(c: Gfx, reduced: boolean) {
       "M-.51 -.55 Q-.46 -.9 -.27 -.91 Q-.41 -.82 -.41 -.665 L-.444 -.735Z " +
       "M-.34 -.427 Q-.255 -.2 -.12 -.05 Q-.33 -.17 -.34 -.427Z",
   );
+  // Taper the bristles along the swell. Broken ends let the darker
+  // underpainting show through between the long ribbons of current.
+  const bristles = [new Path2D(), new Path2D(), new Path2D()];
+  for (let i = 0; i < 24; i++) {
+    const u = i / 23;
+    const path = bristles[i % 3];
+    const x = -1.34 + 0.99 * u + 0.073 * sin(i * 7);
+    const y = -0.015 - 0.078 * sin(i * 4) ** 2;
+    const tip = -0.57 + u * 0.34;
+    const h = -0.71 + 0.42 * u + 0.13 * cos(i * 8);
+    const w = 0.009 + 0.024 * sin(i * 9) ** 2;
+    path.moveTo(x, y);
+    path.quadraticCurveTo(tip - 0.046, y - 0.12, tip, h);
+    path.quadraticCurveTo(tip - 0.046 + w, y - 0.12 + w, x, y);
+  }
   // Break the crest into hooked fingers with negative space between tips.
   const cap = new Path2D(
     "M-1.22 -.048 Q-.78 -.21 -.627 -.654 Q-.61 -.74 -.68 -.71 " +
@@ -1457,6 +1472,14 @@ export function tideCrest(c: Gfx, reduced: boolean) {
   const hook = new Path2D(
     "M-.508 -.74 C-.42 -.997 -.192 -1.067 -.1 -.946 " +
       "Q-.24 -1.002 -.34 -.888 L-.279 -.906 Q-.399 -.872 -.508 -.74Z",
+  );
+  const sunlit = new Path2D(
+    "M-.606 -.766Q-.55 -.82 -.516 -.763L-.56 -.778Z " +
+      "M-.567 -.868Q-.518 -.93 -.448 -.888Q-.51 -.9 -.567 -.868Z " +
+      "M-.48 -.969Q-.427 -1.027 -.35 -.99Q-.414 -.993 -.48 -.969Z " +
+      "M-.344 -1.002C-.227 -1.103 -.057 -1.044 -.031 -.92" +
+      "Q-.112 -1.029 -.202 -1.014L-.154 -1.04Q-.236 -1.047 -.344 -1.002Z " +
+      "M-.418 -.817Q-.317 -.965 -.132 -.938Q-.272 -.924 -.418 -.817Z",
   );
   // The web of foam thins into little blue pockets, stretched along the
   // curl. Keep the lip at x=0 so the white edge arrives on the damage tick.
@@ -1556,21 +1579,38 @@ export function tideCrest(c: Gfx, reduced: boolean) {
       tint.addColorStop(1, color);
       return tint;
     }
-    print(shadow, glass("#142960eb", "#16366840"), 0.017);
-    print(current, glass("#008fa9", "#068ca83d"));
+    print(shadow, glass("#171a55f5", "#16366840"), 0.017);
+    print(current, glass("#057e99", "#068ca83d"));
     // Light penetrates the thin curl, then falls off through the deep base.
     // Leave the existing transparent window over a target's shoulders.
     c.save();
     c.clip(shadow);
     const body = c.createLinearGradient(-0.33, -0.98, -0.48, 0);
-    body.addColorStop(0, "#acfffbad");
-    body.addColorStop(0.32, "#16e6db87");
-    body.addColorStop(0.74, "#07448e99");
-    body.addColorStop(1, "#061844c4");
-    if (overlap) c.globalAlpha *= 0.32;
+    body.addColorStop(0, "#bffff2ca");
+    body.addColorStop(0.28, "#23d8bda8");
+    body.addColorStop(0.51, "#046e9187");
+    body.addColorStop(0.79, "#2319569c");
+    body.addColorStop(1, "#080e36bd");
+    if (overlap) c.globalAlpha *= 0.36;
     c.fillStyle = body;
     c.fillRect(-1.5, -1.1, 1.6, 1.2);
+    const barrel = c.createRadialGradient(
+      -0.11,
+      -0.55,
+      0.11,
+      -0.11,
+      -0.55,
+      0.66,
+    );
+    barrel.addColorStop(0, "#070e44ec");
+    barrel.addColorStop(0.32, "#142064b3");
+    barrel.addColorStop(0.56, "#00bfa971");
+    barrel.addColorStop(1, "#006aba00");
+    print(shadow, barrel);
+    print(bristles[0], "#110d4591");
+    print(bristles[1], "#44e5c895");
     c.translate(0.056 * curl, 0.12 * crash - 0.08 * curl);
+    print(bristles[2], "#abfff499");
     print(light, "#92fff778");
     c.restore();
     print(light, glass("#54e9e2", "#54e9e23d"));
@@ -1582,9 +1622,20 @@ export function tideCrest(c: Gfx, reduced: boolean) {
     c.rotate(-0.14 * sin(PI * curl) + 0.29 * crash);
     c.scale(0.81 + 0.24 * curl, 1 + 0.095 * curl - 0.27 * crash);
     c.translate(0.46, 0.83);
-    print(cap, glass("#fffef3", "#27779599"), 0.014);
+    print(cap, glass("#d8f7f9", "#27779599"), 0.014);
+    c.save();
+    c.clip(cap);
+    const foam = c.createLinearGradient(-0.38, -1.06, -0.29, -0.65);
+    foam.addColorStop(0, "#ffda8e");
+    foam.addColorStop(0.29, "#fffde6");
+    foam.addColorStop(0.6, "#f2fffeb0");
+    foam.addColorStop(1, "#408ebbbd");
+    if (overlap) c.globalAlpha *= 0.51;
+    print(cap, foam);
+    c.restore();
     print(hook, glass("#53dadd", "#53dadd80"));
     print(lace, glass("#169db8", "#169db891"));
+    print(sunlit, glass("#fffde1", "#fffde18a"));
     // Expose pockets of blue through the foam as the crown starts to tear.
     if (crash > 0) {
       c.save();
@@ -1872,6 +1923,8 @@ export function battlefield(
       seen.add(m);
       const x = m.x * f.ratio;
       const y = m.before?.depth ?? 0;
+      // A keeper can take several strikes while the previous scar is live.
+      const seed = Math.round(m.tick * fps) * 997 + m.id * 31 + m.order;
       if (slam) {
         stamp(
           fx.hit,
@@ -1880,12 +1933,12 @@ export function battlefield(
           m.slam?.x ?? 0.19,
           max(-0.06, min(0.04, m.slam?.y ?? 0)),
           m.target === 6 ? 1.38 : 0.95,
-          m.id,
+          seed,
         );
       } else if (m.kind === fx.tide) {
         stamp(fx.tide, m.start, 2.15, x, y, 1.18, m.id);
       } else if (m.kind === fx.bolt) {
-        stamp(fx.bolt, m.start, 2, x, y, m.held?.soaked ? 1.2 : 0.97, m.id);
+        stamp(fx.bolt, m.start, 2, x, y, m.held?.soaked ? 1.2 : 0.97, seed);
       } else if (m.kind === fx.shatter || m.kind === fx.star) {
         stamp(
           m.kind === fx.star ? fx.star : fx.frost,
@@ -1897,7 +1950,7 @@ export function battlefield(
           m.id,
         );
       } else if (moon) {
-        stamp(fx.fury, m.start + 0.054, 1.31, m.contact?.x ?? x, y, 0.69, m.id);
+        stamp(fx.fury, m.start + 0.054, 1.31, m.contact?.x ?? x, y, 0.69, seed);
       }
     }
   }
@@ -2126,10 +2179,11 @@ export function battlefield(
         (physical ? mix(0.73, 1, slot.strength) : slot.strength);
       const center = x - scroll;
       if (center - radius > f.edge || center + radius < -2) continue;
-      let print = local ? slot.print : prints.get(kind);
+      const unique = local || kind === fx.fury;
+      let print = unique ? slot.print : prints.get(kind);
       if (!print) {
         print = terracePrint(kind, origin + x, y, radius, seed, sky, lantern);
-        if (local) slot.print = print;
+        if (unique) slot.print = print;
         else prints.set(kind, print);
       }
       if (kind === fx.tide || kind === fx.bloom || kind === fx.fury)
@@ -2220,12 +2274,52 @@ export function rearImpact(c: Gfx) {
   const stones = stoneChips(c);
   const scatter = roadDebris(c);
   const dust = dustBank();
+  const roll = new Path2D(
+    "M0 0Q.43 -.04 .52 -.46C.59 -.96 1.03 -1.15 1.24 -.79" +
+      "C1.4 -.49 1.04 -.31 .9 -.53Q1.12 -.46 1.05 -.68" +
+      "Q.9 -.83 .8 -.53Q.74 -.17 1.54 -.19Q1.18 .08 0 0Z",
+  );
+  const rim = new Path2D(
+    "M.31 -.15Q.49 -.26 .55 -.56Q.69 -1.12 1.1 -.92" +
+      "Q.78 -.98 .65 -.57L.7 -.63Q.55 -.25 .31 -.15Z " +
+      "M1.16 -.87Q1.38 -.58 1.08 -.47Q1.43 -.51 1.16 -.87Z",
+  );
+  // Successive rolls peel off the sole, rise into the slipstream and
+  // turn back over the low, cooler bank. Positive travel kicks dust left.
+  function plume(age: number, speed: number) {
+    for (let i = 0; i < 5; i++) {
+      const u = (age - i * 0.014) / (0.31 - i * 0.021);
+      if (u <= 0 || u >= 1) continue;
+      const front = ease(u);
+      const lift = Math.sqrt(u);
+      const size = (0.31 - 0.043 * i + 0.052 * sin(4 * i)) * ease(u * 3);
+      c.save();
+      c.globalAlpha *= (1 - u * u) * ease(u * 6);
+      c.translate(
+        -speed * (0.038 + (0.52 - i * 0.108 + 0.084 * sin(i * 5)) * front),
+        0.018 * cos(4 * i) - size * u * (0.38 + 0.23 * cos(i * 3)),
+      );
+      c.scale(-speed * size * (0.88 + u), size * (0.47 + lift * 0.56));
+      c.rotate((0.23 * sin(i * 7) - 0.32) * u);
+      if (i === 1 || i === 2 || i === 4) {
+        c.fillStyle = i === 2 ? "#b7816999" : "#f2c89694";
+        c.fill(dust);
+      } else {
+        c.fillStyle = "#d3a48594";
+        c.fill(roll);
+        c.fillStyle = "#ffe1abbd";
+        c.fill(rim);
+      }
+      c.restore();
+    }
+  }
   function pushOff(age: number, x: number, y: number, speed: number) {
-    if (age < 0 || age >= 0.27) return;
-    const u = age / 0.27;
+    if (age < 0 || age >= 0.31) return;
+    const u = age / 0.31;
     const kick = ease(age / 0.105);
     c.save();
     c.translate(x, y);
+    plume(age, speed);
     c.globalAlpha *= (1 - u * u) * ease(age / 0.027);
     for (let i = 0; i < 4; i++) {
       const reach = (0.15 + 0.085 * i) * speed;
@@ -2255,6 +2349,7 @@ export function rearImpact(c: Gfx) {
     c.scale(scale, scale);
     c.globalAlpha *= clamp((1 - u) * 3);
     if (side < 0) scatter(u, side, side);
+    else plume(age, 1);
     stones(u, 5, side, side);
     c.restore();
   }

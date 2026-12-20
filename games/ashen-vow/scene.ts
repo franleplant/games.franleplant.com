@@ -1998,10 +1998,34 @@ export async function scene(
       )
         continue;
       occupied.push({ x: p.x, y, half: track / 2, size: 0.074 });
-      c.fillStyle = "#201b24";
-      c.fillRect(p.x - track / 2, y, track, 0.055);
-      c.fillStyle = e.soaked ? aqua : "#ff693f";
-      c.fillRect(p.x - track / 2, y, (track * e.hp) / e.maxHp, 0.033);
+      const left = p.x - track / 2,
+        h = 0.064,
+        pad = 0.011,
+        fillW = Math.max(0, ((track - pad * 2) * e.hp) / e.maxHp);
+      // Soft dark drop shadow beneath forged bar
+      c.fillStyle = "rgba(8, 5, 10, 0.68)";
+      c.fillRect(left - 0.014, y + 0.012, track + 0.028, h + 0.012);
+      // Outer oxidized antique-bronze bevel plate
+      c.fillStyle = "#7a5832";
+      c.fillRect(left - 0.012, y - 0.01, track + 0.024, h + 0.02);
+      c.fillStyle = "#c89d60";
+      c.fillRect(left - 0.012, y - 0.01, track + 0.024, 0.011);
+      // Recessed obsidian trough
+      c.fillStyle = "#141018";
+      c.fillRect(left, y, track, h);
+      // Forged crimson (or soaked aqua) health fill with top sheen
+      if (fillW > 0.002) {
+        c.fillStyle = e.soaked ? "#1c9bc4" : "#9c1b22";
+        c.fillRect(left + pad, y + pad, fillW, h - pad * 2);
+        c.fillStyle = e.soaked ? aqua : "#ea4b33";
+        c.fillRect(left + pad, y + pad, fillW, (h - pad * 2) * 0.55);
+        c.fillStyle = "rgba(255, 240, 214, 0.45)";
+        c.fillRect(left + pad, y + pad, fillW, 0.009);
+      }
+      // Bronze end-cap rivets
+      c.fillStyle = "#dfbc82";
+      c.fillRect(left - 0.008, y + h * 0.5 - 0.008, 0.014, 0.016);
+      c.fillRect(left + track - 0.006, y + h * 0.5 - 0.008, 0.014, 0.016);
     }
     for (let i = marks.length - 1; i >= 0; i--)
       label(marks[i], t, s, ratio, world, hudBottom);

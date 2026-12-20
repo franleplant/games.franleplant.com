@@ -118,8 +118,8 @@ function pavingRows(x: number, y: number, radius: number) {
   });
 }
 
-// Bake ordinary prints once per material. Wet and broken stone instead
-// get a print per impact, registered to the road under that specific hit.
+// Bake ordinary prints once per material. Each scar and wet patch gets
+// its own print, registered to the road under that specific hit.
 export function terracePrint(
   kind: number,
   x = 0,
@@ -144,6 +144,13 @@ export function terracePrint(
   let reflection: HTMLCanvasElement | undefined;
   const { sin, cos, PI } = Math;
   const tau = 2 * PI;
+  // Local to the bake, so skipped frames never change a fracture or
+  // separate the incandescent centerline from the cooling stone.
+  let state = Math.imul(seed + 1, 0x9e3779b1);
+  function roll() {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+    return state / 0x100000000;
+  }
   function stain(inner: string, rim: string, surface = g) {
     const glow = surface.createRadialGradient(0, 0, 0, 0, 0, 1.1);
     glow.addColorStop(0, inner);
@@ -157,11 +164,12 @@ export function terracePrint(
     g.lineWidth = size;
     g.stroke(path);
   }
-  function pool(radius: number, roughness: number, steps: number) {
+  function pool(radius: number, roughness: number, steps: number, phase = 0) {
     const path = new Path2D();
     for (let i = 0; i < steps; i++) {
       const a = (tau * i) / steps;
-      const r = radius + roughness * (sin(5 * a) + 0.6 * cos(13 * a));
+      const r =
+        radius + roughness * (sin(5 * a + phase) + 0.6 * cos(13 * a - phase));
       path.lineTo(cos(a) * r, sin(a) * r);
     }
     path.closePath();
@@ -211,17 +219,37 @@ export function terracePrint(
       g.fillRect(x, y, r * (1 + 0.6 * cos(i)), r * 1.6);
     }
   } else if (kind === fx.fury) {
-    const cut = new Path2D("M-1 .1Q-.12 -.15 1 -.06Q-.16 -.04 -1 .1");
     const wounds = new Path2D();
-    wounds.addPath(cut, new DOMMatrix().rotate(-24));
-    wounds.addPath(cut, new DOMMatrix().rotate(34).scale(0.84, 0.76));
+    const flip = roll() < 0.5 ? -1 : 1;
+    const tilt = 44 * roll() - 22;
+    // Two unequal blade bites. Split one edge into a trailing splinter.
+    for (const side of [-1, 1]) {
+      const length = 0.68 + 0.36 * roll();
+      const heel = 0.37 + 0.62 * roll();
+      const bend = side * (0.08 + 0.16 * roll());
+      const cut = new Path2D();
+      cut.moveTo(-heel, bend);
+      cut.quadraticCurveTo(-0.17, -bend - 0.07, length, bend * 0.4);
+      cut.quadraticCurveTo(0.13, -bend * 0.39 + 0.08, -heel, bend);
+      if (side > 0) {
+        cut.moveTo(0.19, 0);
+        cut.lineTo(length * 0.78, -bend);
+        cut.lineTo(0.33, 0);
+      }
+      wounds.addPath(
+        cut,
+        new DOMMatrix().scale(flip, 1).rotate(tilt + side * (20 + 35 * roll())),
+      );
+    }
     stain("#97001e98", "#6c002333");
+    g.lineJoin = "bevel";
     edge(wounds, "#230a1e", 0.11);
     edge(wounds, "#ac002c", 0.063);
     g.fillStyle = "#f72b40";
     g.fill(wounds);
     const embers = layer();
     heat = embers.canvas;
+    embers.lineJoin = "bevel";
     embers.strokeStyle = "#ff003f59";
     embers.lineWidth = 0.17;
     embers.stroke(wounds);
@@ -229,7 +257,12 @@ export function terracePrint(
     embers.fill(wounds);
     for (let i = 1; i <= 18; i++) {
       g.fillStyle = i % 4 ? "#920627" : "#ff6d52";
-      g.fillRect(0.88 * sin(13 * i), 0.57 * cos(i), 0.04 * sin(i), 0.04);
+      g.fillRect(
+        0.88 * sin(13 * i + seed),
+        0.57 * cos(i + seed),
+        0.04 * sin(i),
+        0.04,
+      );
     }
   } else if (kind === fx.bolt || kind === fx.hit) {
     const bolt = kind === fx.bolt;
@@ -240,39 +273,45 @@ export function terracePrint(
     const hot = new Path2D();
     const tips = new Path2D();
     stain("#100b18f2", bolt ? "#29102978" : "#38192366");
-    // Break out to opposite bed joints. Catch the nearest corner on
-    // each side, run down its bevel, then split across the next stone.
+    // A hooked break follows one bed joint, a staggered break crosses
+    // to the opposite joint, and a forked break splits across both slabs.
+    const variant = seed % 3;
+    const longSide = roll() < 0.5 ? 1 : -1;
+    const rearSide = roll() < 0.5 ? 1 : -1;
     for (const side of [-1, 1]) {
-      const back = side === (seed % 2 === 0 ? 1 : -1);
+      const back = (variant === 0 ? longSide : side) === rearSide;
       const near = back ? row.top : row.bottom;
       const far = back ? row.bottom : row.top;
+      const reach = side * ((side === longSide ? 0.55 : 0.23) + 0.24 * roll());
       const joint = row.seams.reduce((best, seam) =>
-        Math.abs(seam.start - side * 0.53) < Math.abs(best.start - side * 0.53)
+        Math.abs(seam.start - reach) < Math.abs(best.start - reach)
           ? seam
           : best,
       );
       const a = back ? joint.start : joint.end;
       const b = back ? joint.end : joint.start;
-      const bend = side * (0.12 + 0.047 * sin(seed * 7 + side));
+      const bend = side * (0.058 + 0.14 * roll());
+      const knee = near * (0.19 + 0.34 * roll());
       split.moveTo(0, 0);
-      split.lineTo(bend, near * 0.31);
-      split.lineTo(bend * 0.77, near * 0.55);
+      split.lineTo(bend, knee);
+      split.lineTo(bend * (0.35 + 0.46 * roll()), near * 0.59);
       split.lineTo(bend * 1.55, near);
-      const step = back ? 0.61 : 0.37;
+      const step = 0.18 + 0.58 * roll();
       const u = a + (b - a) * step,
         v = near + (far - near) * step;
-      const mid = (bend * 1.55 + a) * 0.5;
+      const mid = bend * 1.55 + (a - bend * 1.55) * (0.24 + 0.42 * roll());
       split.lineTo(mid, near + side * 0.024);
       split.lineTo(mid + 0.046 * side, near - side * 0.037);
       split.lineTo(a, near);
       split.lineTo(u, v);
       split.lineTo(u + side * 0.072, v + (far - v) * 0.38);
       split.lineTo(u + side * 0.058, v + (far - v) * 0.54);
-      const end = b + side * 0.058;
+      const end = b + side * (0.025 + 0.087 * roll());
+      const tip = side * Math.min(1.07, side * end + 0.14 + 0.25 * roll());
       split.lineTo(end, far);
       tips.moveTo(end - side * 0.012, far + 0.057);
       tips.lineTo(end + side * 0.12, far + side * 0.023);
-      tips.lineTo(end + side * 0.27, far - side * 0.115);
+      tips.lineTo(tip, far + 0.46 * roll() - 0.23);
       tips.lineTo(end + side * 0.11, far - 0.012);
       tips.lineTo(end - side * 0.012, far - 0.057);
       tips.closePath();
@@ -282,11 +321,20 @@ export function terracePrint(
       branches.moveTo(a, near);
       branches.lineTo(a + 0.09 * side, near);
       branches.lineTo(a + 0.15 * side, near - 0.12 * side);
-      branches.lineTo(side * 1.03, near - 0.04 * side);
-      branches.moveTo(bend, near * 0.31);
-      branches.lineTo(side * 0.24, far * 0.36);
-      branches.lineTo(side * 0.31, far * 0.29);
-      branches.lineTo(side * 0.4, far * 0.77);
+      const shard = side * Math.min(1.06, side * a + 0.23 + 0.37 * roll());
+      branches.lineTo(shard, near - 0.51 * roll() * side);
+      // Tear diagonally across the slab opposite the long joint. Let
+      // this fork carry current too, including both delayed re-strikes.
+      const fork = side !== longSide || variant === 2 ? split : branches;
+      const depth = (back ? 1 : -1) * (0.52 + 0.61 * roll());
+      const span = side * (0.34 + 0.63 * roll());
+      fork.moveTo(bend, knee);
+      fork.lineTo(span * 0.48, depth * 0.32);
+      fork.lineTo(span * 0.41, depth * 0.51);
+      fork.lineTo(span * 0.82, depth * 0.67);
+      fork.lineTo(span, depth);
+      branches.moveTo(span * 0.41, depth * 0.51);
+      branches.lineTo(span * 0.27, depth * 0.89);
       hot.moveTo(mid + 0.046 * side, near - side * 0.037);
       hot.lineTo(a, near);
       hot.lineTo(u, v);
@@ -294,21 +342,24 @@ export function terracePrint(
     if (bolt) {
       // Spall and soot spread beyond the narrow conducting joint.
       g.fillStyle = "#110d1db5";
-      g.fill(pool(0.32, 0.105, 42));
+      g.fill(pool(0.26 + 0.12 * roll(), 0.105, 42, seed));
     } else {
-      const pit = pool(0.28, 0.074, 26);
+      const pit = pool(0.24 + 0.11 * roll(), 0.084, 29, seed);
       g.translate(0, 0.075);
       g.fillStyle = "#d397708f";
       g.fill(pit);
       g.translate(0, -0.075);
       g.fillStyle = "#160e1af2";
       g.fill(pit);
-      for (let i = 0; i < 7; i++) {
-        const a = i * 2.4 + seed;
+      const count = 5 + Math.floor(roll() * 5);
+      for (let i = 0; i < count; i++) {
+        const a = ((i + 0.54 * roll()) * tau) / count + seed;
+        const kink = a + 0.72 * roll() - 0.36;
+        const reach = 0.58 + 0.51 * roll();
         branches.moveTo(0, 0);
         branches.lineTo(0.35 * cos(a), 0.35 * sin(a));
-        branches.lineTo(0.45 * cos(a + 0.21), 0.45 * sin(a + 0.21));
-        branches.lineTo(0.86 * cos(a), 0.86 * sin(a));
+        branches.lineTo(0.49 * cos(kink), 0.49 * sin(kink));
+        branches.lineTo(reach * cos(a), reach * sin(a));
       }
     }
     // Project the centerlines before stroking. A joint running toward
@@ -618,23 +669,45 @@ export function impactVignette(
   c: CanvasRenderingContext2D,
   x: number,
   y: number,
+  flash?: string,
+  power = 1,
 ) {
   const view = c.getTransform();
   const { width, height } = c.canvas;
-  const cx = view.e + x * view.a;
-  const cy = view.f + y * view.d;
+  const cx = view.e + x * view.a + y * view.c;
+  const cy = view.f + x * view.b + y * view.d;
   const radius = Math.hypot(
     Math.max(cx, width - cx),
     Math.max(cy, height - cy),
   );
   c.save();
   c.resetTransform();
+  c.globalAlpha *= power;
   const shade = c.createRadialGradient(cx, cy, 0, cx, cy, radius);
   shade.addColorStop(0, "#100b2000");
-  shade.addColorStop(0.45, "#100b2026");
-  shade.addColorStop(1, "#100b204d");
+  if (flash) {
+    shade.addColorStop(0.31 - 0.17 * power, "#10092100");
+    shade.addColorStop(0.68 - 0.23 * power, "#10092145");
+    shade.addColorStop(1, "#0c071e78");
+  } else {
+    shade.addColorStop(0.45, "#100b2026");
+    shade.addColorStop(1, "#100b204d");
+  }
   c.fillStyle = shade;
   c.fillRect(0, 0, width, height);
+  if (flash) {
+    // The aperture follows the lens, the hot core follows the model scale.
+    const r = Math.hypot(view.a, view.b) * (1.32 - 0.29 * power);
+    const exposure = c.createRadialGradient(cx, cy, 0, cx, cy, r);
+    exposure.addColorStop(0, "#ffffff");
+    exposure.addColorStop(0.12, "#fffdebea");
+    exposure.addColorStop(0.29, flash + "b8");
+    exposure.addColorStop(0.58, flash + "47");
+    exposure.addColorStop(1, flash + "00");
+    c.globalCompositeOperation = "screen";
+    c.fillStyle = exposure;
+    c.fillRect(cx - r, cy - r, 2 * r, 2 * r);
+  }
   c.restore();
 }
 

@@ -1,5 +1,6 @@
 //! Shared combat and geometry code for the web build and native tests.
 //! The original stand-alone modules remain the source of the raw Wasm ABI.
+pub mod app;
 pub mod audio;
 pub mod engine;
 pub mod foes;
@@ -97,8 +98,11 @@ mod attack {
 }
 
 mod outcome {
+    pub const DASH_RESET: i32 = 1;
     pub const OVERLOAD: i32 = 4;
+    pub const BLOSSOM: i32 = 8;
     pub const RESONANCE: i32 = 16;
+    pub const TORMENT: i32 = 32;
 }
 
 mod canvas;

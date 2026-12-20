@@ -24,6 +24,7 @@ web-sys = { version = "0.3", features = [
     "BaseAudioContext", "Performance", "VisualViewport", "Screen",
     "ScreenOrientation", "OrientationLockType", "MediaQueryList", "EventTarget",
     "Event", "KeyboardEvent", "PointerEvent", "MouseEvent", "DomRect",
+    "HtmlDialogElement", "HtmlInputElement", "FocusOptions", "ResizeObserver", "UiEvent",
     "CssStyleDeclaration", "DomTokenList", "NodeList", "HtmlCollection",
     "Response", "RequestInit", "Headers", "Location", "Storage", "console",
 ] }

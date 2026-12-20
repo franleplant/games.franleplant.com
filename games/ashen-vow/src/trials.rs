@@ -179,16 +179,33 @@ impl Attempt {
 
 impl Attempt {
     fn observe(&mut self, g: &Run) {
-        if self.victory != 0 || g.travel < GATE {
+        self.observe_frame(
+            g.tick,
+            g.travel,
+            g.hp,
+            g.effects()
+                .iter()
+                .map(|e| (matches!(e.kind, Effect::Hit) && e.damage > 0, e.target)),
+        );
+    }
+
+    pub(crate) fn observe_frame(
+        &mut self,
+        tick: i32,
+        travel: i32,
+        hp: i32,
+        events: impl Iterator<Item = (bool, i32)>,
+    ) {
+        if self.victory != 0 || travel < GATE {
             return;
         }
-        self.time = g.tick - *self.start.get_or_insert(g.tick);
-        for e in g.effects() {
-            if matches!(e.kind, Effect::Hit) && e.damage > 0 {
+        self.time = tick - *self.start.get_or_insert(tick);
+        for (hit, target) in events {
+            if hit {
                 self.hits += 1;
             }
-            if e.target == -LORD && g.hp > 0 {
-                self.victory = g.tick;
+            if target == -LORD && hp > 0 {
+                self.victory = tick;
             }
         }
         if self.victory != 0 {

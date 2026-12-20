@@ -7,6 +7,30 @@ import { pose } from "./poses.ts";
 import { Throne } from "./throne.ts";
 import { Fight, start } from "./combat.ts";
 
+test("the Warden carries his free cleaver through a parried windup", () => {
+  const rig = model("duelist", 0, "warden");
+  const hand = rig.arms.find(({ s }) => s === 1)!.hand;
+  const phrase = new Throne("warden");
+  const elapsed = 1 / 60;
+  const windup = { run: 0, step: 13.6, elapsed, direction: 1, incoming: -1 };
+  phrase.move = "swing";
+  for (let i = 0; i <= 12; i++) {
+    phrase.progress = 0.67 + i * 0.019;
+    pose(rig, { ...windup, time: i * elapsed, wind: 0.756 + i * 0.0145 }, phrase);
+  }
+  // Hitstop freezes the actor clock while the blades settle into the bind.
+  const tip = () => hand.localToWorld(rig.tip.position.clone());
+  let previous = tip();
+  phrase.move = "stun";
+  phrase.progress = 0;
+  for (const clash of [0.32, 0.64, 0.96, 1]) {
+    pose(rig, { ...windup, time: 12 * elapsed, wind: 0, blocking: 1, hit: 1, clash }, phrase);
+    const current = tip();
+    assert.ok(current.distanceTo(previous) < 0.4, "free cleaver jumped at " + clash);
+    previous = current;
+  }
+});
+
 test("the Warden raises alternate cleavers before the double toll", () => {
   const fight = new Fight({ ...start(), duel: true, stage: 9 }, { x: 9, z: 5.48 });
   const boss = fight.rival!,

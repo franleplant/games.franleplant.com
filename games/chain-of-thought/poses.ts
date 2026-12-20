@@ -1280,6 +1280,9 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
         yaw = mix(yaw, s * 1.894, min(1, fall + impact));
         pitch = mix(pitch, 0.18 * impact - 0.279 * fall, min(1, fall + impact));
       }
+      // A parry cancels the windup. Carry the free cleaver from that
+      // pose into the bind, so it never snaps inward through idle guard.
+      const carryCleaver = bind > 0 && !right && m.boss?.id === "warden" && !flow.deflect && flow.dt > 0;
       if (bind && right) {
         // Meet the Ronin's edge 1.025 m ahead of his stance. The Warden
         // plants 0.4 m farther away. Keep the crossing above the guards
@@ -1296,11 +1299,13 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
         pitch = mix(pitch, warden ? 0.19 : m.boss ? 0.274 : fox ? 0.348 : 0.389, weight);
         bank = mix(bank, -0.94, weight);
       } else if (bind && fox) {
+        if (carryCleaver) target.copy(wrist.position);
         target.lerp(point.set(0.67, 0.177, -0.025), bind);
-        yaw = mix(yaw, 1.995, bind);
-        pitch = mix(pitch, -0.26, bind);
+        yaw = mix(yaw, 1.995, carryCleaver ? 1 : bind);
+        pitch = mix(pitch, -0.26, carryCleaver ? 1 : bind);
       }
       facing.setFromEuler(angles.set(-pitch, yaw, bank, "YXZ"));
+      if (carryCleaver) facing.slerp(wrist.orientation, 1 - bind);
       if (sky && right) {
         // Control the wrist and blade independently. The two locked
         // contacts happen at lift == 1, then at sweep == 1. The opponent's

@@ -165,6 +165,7 @@ const vertexShader = `
   uniform vec3 keyDir;
   #ifdef FLAME
     uniform float lord, oni, uTime;
+    uniform vec3 steam;
     varying vec2 vFire;
   #endif
   uniform vec2 scarfPull;
@@ -217,6 +218,15 @@ const vertexShader = `
         float gust = sin(position.x*23. - h*8. + uTime*16. + .41*eddy);
         vec3 bend = vec3(.029*eddy+.006*gust,.026*gust+.009*eddy,.014*gust);
         eye.xyz += mat3(modelViewMatrix)*mat3(skinMatrix)*bend*freeTip;
+        if (steam.z > 0.) {
+          // Measure at the foot of each tongue before pushing its tip.
+          // Tide travels right in view space even when the weapon rolls.
+          vec3 stem = vec3(0.,h-.058,0.);
+          vec2 root = eye.xy - (mat3(modelViewMatrix)*mat3(skinMatrix)*stem).xy;
+          vec2 d = root-steam.xy;
+          float gustFront = steam.z*(1.-smoothstep(.012,.26,dot(d,d)));
+          eye.xy += vec2(.16+.026*eddy,.048+.032*gust)*freeTip*gustFront;
+        }
       }
     #endif
     #ifdef FLAME
@@ -399,23 +409,24 @@ const fragmentShader = `
     float w = max(.002, .5*fwidth(d));
     return clamp((radius+w-abs(d))/(2.*w),0.,min(1.,radius/w));
   }
-  // Cut a pair of asymmetric, tapered shadow shapes through the whole
-  // mane. Use bind coordinates so the tips stay registered as locks bend.
+  // Keep shadow tips registered to the locks as the mane bends.
   float maneShadow(vec2 uv, float along) {
     float x = uv.x-1.;
     #ifdef ODACHI
-      // Leave a channel of light between the root and the trailing locks.
+      // Three pointed cuts separate the crown, two swept locks and nape.
+      // Stagger their roots to keep the ivory planes connected at the skull.
       float y = uv.y;
-      float wedge = .114-.15*x-abs(y+.19*x-.149);
-      float notch = .105*(x-.37)-abs(y-.31*x+.255);
-      float under = -.33+.13*x-y;
+      float crown = min(.52*(x-.08),.104-.132*x)-abs(y+.18*x-.226);
+      float sweep = .086-.125*x-abs(y+.31*x-.042);
+      float nape = min(.45*(x-.18),.109-.12*x)-abs(y+.24*x+.151);
+      return cutInk(max(crown,max(sweep,nape)));
     #else
       float y = uv.y+.048*along;
       float wedge = .17-.22*x-abs(y+.34*x-.092);
       float notch = .24*(x-.31)-abs(y-.38*x+.34);
       float under = -.26+.16*x-y;
+      return cutInk(max(max(wedge,notch),under));
     #endif
-    return cutInk(max(max(wedge,notch),under));
   }
   float contactAO(vec2 seam, float hard, float up) {
     float y = seam.x;
@@ -562,17 +573,20 @@ const fragmentShader = `
       // shadow side. The belly and deltoids stay flat on either side.
       float cut = mix(incidence-terminator,formCut,muscle);
       float scatter = (1.-muscle)*(1.-mid)*smoothstep(-.26-w,-.04,cut);
-      float ember = stripe(cut+mix(.038,.021,muscle),
-        mix(.048+.012*small,.021+.006*small,muscle));
+      // Keep the Oni's warm return just inside the shadow. Give it a
+      // pixel of coverage on small shoulders without widening close-ups.
+      float rimHeat = .021+.006*small+oni*min(.022,.43*fwidth(cut))*small;
+      float ember = stripe(cut+mix(.038,.021+.012*oni*small,muscle),
+        mix(.048+.012*small,rimHeat,muscle));
       float ochre = smoothstep(.045,.27,base.g/max(.01,base.r));
       vec3 plum = mix(vec3(.041,.004,.042),vec3(.175,.012,.058),fill);
-      plum = mix(plum,mix(vec3(.18,.038,.047),vec3(.083,.006,.057),oni),muscle);
+      plum = mix(plum,mix(vec3(.18,.038,.047),vec3(.061,.008,.082),oni),muscle);
       vec3 coral = mix(vec3(.72,.061,.037),vec3(1.09,.19,.083),lit);
       coral = mix(coral,mix(vec3(.68,.18,.069),vec3(1.1,.39,.15),lit),ochre);
       vec3 rouge = mix(plum,coral,mid)*(.38+.76*base.r)
         + base*vec3(.18,.45,.28)*(1.-.48*oni*muscle*(1.-mid))
         + vec3(.25,.028,.006)*scatter
-        + (vec3(.31,.083,.012)+vec3(.15,.064,.009)*oni*muscle)*ember;
+        + (vec3(.31,.083,.012)+vec3(.34,.098,.015)*oni*muscle)*ember;
       // Keep the Oni's cheek and muzzle red under a backlight. The
       // dark painted sockets, fangs and emissive eyes retain their inks.
       rouge *= 1.-.23*oni*(1.-head);
@@ -603,14 +617,16 @@ const fragmentShader = `
         #ifdef USE_MAP
           float drop = clamp((vMapUv.y-.865)/.125,0.,1.);
           float u = vMapUv.x;
-          float front = .027-.019*drop-abs(u-.849-.012*drop);
-          float back = .013-.015*drop-abs(u-.902+.006*drop);
-          float inner = .027-.016*drop-min(abs(u-.769),abs(u-1.0034));
+          // Fan from the hip and cut back towards the knee. Keep the
+          // second ridge wide enough to survive minification at the cuff.
+          float front = .025-.016*drop-abs(u-.842-.022*drop);
+          float back = .014-.009*drop-abs(u-.914+.016*drop);
+          float inner = .024-.014*drop-min(abs(u-.769),abs(u-1.0034));
           float tuck = vMapUv.y-.873-.24*min(abs(u-.862),.059);
           openFold = cutInk(min(tuck,max(max(front,back),inner)));
         #endif
-        vec3 indigo = vec3(.009,.012,.048)+pigment*.14;
-        vec3 blue = bounceTint*1.39+vec3(.058,.051,.069)+pigment*.38;
+        vec3 indigo = vec3(.006,.009,.039)+pigment*.09;
+        vec3 blue = bounceTint*1.46+vec3(.056,.064,.12)+pigment*.32;
         ink = mix(ink,haori,weave);
         ink = mix(ink,mix(indigo,blue,openFold),matte);
         // Ivory wraps and dark gloves share the hand joints. Give the
@@ -642,12 +658,12 @@ const fragmentShader = `
       float wedge = maneShadow(vRegion.xy,along)*mane;
       #ifdef ODACHI
         // Sweep the underside and pearl arc across the entire mane.
-        float flow = vRegion.y+.18*(vRegion.x-1.5)+.045*along;
-        float lightLock = cutInk(flow+.16)*(1.-wedge);
-        vec3 ash = mix(vec3(.113,.134,.281),vec3(.7,.74,.91),lightLock);
-        float pearl = sheen*(.21+.67*lightLock);
+        float flow = vRegion.y+.12*(vRegion.x-1.5)+.026*along;
+        float lightLock = cutInk(flow+.39)*(1.-wedge);
+        vec3 ash = mix(vec3(.132,.129,.32),vec3(.74,.78,.96),lightLock);
+        float pearl = sheen*.91*lightLock;
         ash = mix(ash,vec3(1.,.98,1.04),pearl);
-        ash += filament*vec3(.39,.31,.21)*(.32+.68*lightLock);
+        ash += filament*vec3(.39,.31,.21)*lightLock;
       #else
         vec3 pearl = mix(vec3(.93,.91,.89),sky,.16);
         vec3 ash = base*(vec3(.09,.12,.28)+.14*fill+.26*mid+.18*lit);

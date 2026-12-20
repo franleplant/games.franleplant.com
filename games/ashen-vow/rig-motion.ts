@@ -11,6 +11,7 @@ import {
 import { fps, fx, move, type Enemy } from "./sim.ts";
 import {
   readyGuard,
+  guardCoil,
   guardBeat,
   checkedTime,
   releaseCurve,
@@ -77,6 +78,8 @@ export type HeroFrame = {
   reach: number;
   attackY: number;
   windup: number;
+  threat?: number;
+  road?: boolean;
   run: boolean;
   stopAge?: number;
   settle: boolean;
@@ -189,6 +192,7 @@ function ready() {
     tilt: 0,
     counter: 0,
     guard: 0,
+    guardLift: 0,
     link: 0,
     impact: 0,
     pelvis: 0,
@@ -700,6 +704,24 @@ function strike(p: Stance, f: HeroFrame, sampler: CutPitch, release = 0) {
   a.pelvis += side * (passing ? -0.52 : 0.23) * split;
   a.twist += side * (passing ? 0.32 : -0.12) * split;
   a.bank += side * (heavy ? 0.16 : 0.09) * split;
+  if (f.road && !f.riposte && a.spine) {
+    // Turn the belt under the loaded shoulder, then brake it as the
+    // ribs pass through. The three cuts finish low, high and folded.
+    const drive = pulse(phase, heavy ? 0.14 : 0.2, 0.28, 0.31, 0.41);
+    const follow = pulse(phase, 0.33, 0.45, 0.54, 0.72);
+    const turn = side * (0.21 * drive - 0.16 * follow);
+    a.pelvis += turn;
+    a.twist -= 0.84 * turn;
+    a.bank += side * (0.13 * drive - 0.12 * follow);
+    a.spine.chest += side * ((heavy ? 0.24 : 0.15) * follow - 0.12 * drive);
+    a.spine.lumbar += side * (0.09 * follow - 0.14 * drive);
+    // Send the check through the existing staggered scarf and hair
+    // samples. Let the ends reverse after the hands have stopped.
+    const trail = pulse(phase, 0.49, 0.62, 0.68, 0.81);
+    p.brake += weight * side * (0.34 * trail - 0.18 * drive);
+    p.whip -=
+      weight * (heavy ? 0.49 : 0.39) * pulse(phase, 0.64, 0.75, 0.8, 0.94);
+  }
   if (heavy) {
     // Against a close keeper shorten the airborne pass from the hips.
     // This leaves enough room to unfold both elbows behind the edge.
@@ -1053,6 +1075,31 @@ export function heroStance(
       : time;
   blend(p, readyGuard(idleTime, menu));
   if (menu) return p;
+  if (
+    p.guard &&
+    f.threat &&
+    !f.block &&
+    f.blockAge === undefined &&
+    f.dash < 0
+  ) {
+    const { step, load, catchBlade, roll } = guardCoil(f.threat);
+    const weight = smooth((f.cut - 0.31) / 0.16) * (1 - smooth(f.windup));
+    p.right -= weight * 0.075 * step;
+    p.heel += weight * 0.031 * arc(step);
+    p.leftPitch -= weight * roll;
+    p.toe += weight * (0.091 * sin(roll) + 0.04 * (cos(roll) - 1));
+    p.left += weight * (0.091 * (1 - cos(roll)) + 0.04 * sin(roll));
+    p.shift += weight * (0.067 * load - 0.019 * step + 0.022 * catchBlade);
+    p.crouch += weight * (0.039 * step + 0.067 * load + 0.024 * catchBlade);
+    p.pelvis -= weight * 0.23 * load;
+    p.twist += weight * (0.52 * load - 0.27 * catchBlade);
+    p.bank -= weight * (0.21 * load - 0.14 * catchBlade);
+    p.lean += weight * (0.26 * load - 0.19 * catchBlade);
+    p.look += weight * 0.13 * load;
+    p.blade += weight * (-0.23 * step + 0.32 * load + 0.48 * catchBlade);
+    p.guardLift = weight * (0.035 * load + 0.145 * catchBlade);
+    p.sweep -= weight * 0.28 * load;
+  }
   if (f.run) {
     sprint(p, f.stride, f.pace * 0.94);
   } else if (f.dash < 0 && !f.y) groundTravel.set(p, f.x);
@@ -1338,11 +1385,15 @@ const oniBrace = {
 const heavyRelease = 3 / 60;
 const oniSeat = 4 / 60,
   oniRelease = oniSeat + 3 / 60;
+function oniCompression(t: number) {
+  const f = clamp(t / oniSeat);
+  return f * (2 - f);
+}
 function slamRecovery(t: number, oni: boolean) {
   if (oni) {
     // Seat in four presentation frames, hold the crushed silhouette
     // for three more. The free hand and beads can still carry through.
-    if (t < oniSeat) return mix(0.56, 0.64, smooth(t / oniSeat));
+    if (t < oniSeat) return mix(0.56, 0.64, oniCompression(t));
     if (t < oniRelease) return 0.64;
     // First pull stalls. Move the hips back while the iron is still down.
     if (t < 0.24)
@@ -1410,7 +1461,10 @@ function groundSlam(p: Stance, m: MonsterFrame) {
     const shock =
       pulse(t, -0.026, 0, 0.046, 0.088) -
       0.43 * pulse(t, 0.074, 0.103, 0.116, 0.155);
-    const crush = pulse(t, 0, oniSeat, oniRelease, 0.247);
+    // Keep the downward velocity at contact and bleed it off over
+    // four frames. The belt rebounds while the iron stays pinned.
+    const crush = oniCompression(t) * (1 - smooth((t - oniRelease) / 0.13));
+    const yieldKnee = pulse(t, oniSeat, 0.101, 0.109, 0.158);
     const torque = pulse(t, 0.014, oniSeat, 0.08, 0.158);
     const recoil = pulse(t, oniRelease, 0.165, 0.177, 0.232);
     const stall = pulse(t, 0.168, 0.217, 0.246, 0.312);
@@ -1448,13 +1502,18 @@ function groundSlam(p: Stance, m: MonsterFrame) {
     if (seat)
       a.seat = {
         depth:
-          0.19 + 0.109 * crush - 0.062 * recoil + 0.178 * stall - 0.142 * heave,
+          0.19 +
+          0.151 * crush -
+          0.021 * yieldKnee -
+          0.069 * recoil +
+          0.144 * stall -
+          0.142 * heave,
         weight: seat,
       };
     // The bead collar rides on the ribs. Keep it moving past the
     // arrested belt and let the mane take the same impulse later.
     const overrun = pulse(t, 0.025, oniSeat, 0.091, 0.176);
-    a.lean += 0.17 * overrun - 0.14 * recoil + 0.26 * stall;
+    a.lean += 0.21 * overrun - 0.14 * recoil + 0.26 * stall;
     // The collar keeps falling after the belt bottoms out. Delay its
     // return until the first pull against the pinned rim.
     const fall = pulse(t, 0.032, 0.081, oniRelease, 0.19);
@@ -1483,7 +1542,12 @@ function groundSlam(p: Stance, m: MonsterFrame) {
       0.46 * drag - 0.13 * arch + 0.36 * shock - 0.23 * recoil - 0.26 * heave;
     // Follow the loading shoulder to keep the spine below a half turn.
     a.pelvis += -0.31 * belt - 0.69 * drag + 0.29 * arch - 0.27 * land;
-    p.brake = 1.31 * shock + 0.56 * overrun - 0.86 * recoil + 0.43 * heave;
+    p.brake =
+      1.31 * shock +
+      0.56 * overrun -
+      0.37 * yieldKnee -
+      0.86 * recoil +
+      0.43 * heave;
   }
   if (ogre) {
     // Let the cleaver hang through the first pull. The wrist snaps
@@ -2192,6 +2256,7 @@ const staggerSteps = new WeakMap<Stance, number>();
 // Layer it over the live attack so a seal can break mid-draw or mid-slam.
 const brokenGuard = 11 as Clip;
 export const recoilDuration = 0.432;
+export const lordSettleDuration = 0.298;
 const recoils = new WeakMap<
   Stance,
   {
@@ -2239,6 +2304,24 @@ function braceLord(p: Stance, m: MonsterFrame) {
     action.shift += shift;
     action.sink += sink;
   }
+}
+
+// Continue past the odachi clip or the guard recoil. Reverse the
+// shoulder once, then pass a smaller return through the cape and mane.
+function settleLord(p: Stance, t: number) {
+  const shoulder =
+    pulse(t, -0.105, -0.015, 0.012, 0.126) -
+    0.42 * pulse(t, 0.063, 0.146, 0.162, 0.263);
+  const cloth =
+    pulse(t, -0.064, 0.032, 0.061, 0.171) -
+    0.38 * pulse(t, 0.125, 0.192, 0.207, lordSettleDuration);
+  p.bank += 0.15 * shoulder;
+  p.twist -= 0.21 * shoulder;
+  p.lean -= 0.084 * shoulder;
+  p.arm += 0.095 * shoulder;
+  p.brake += 0.54 * shoulder;
+  p.whip += 0.47 * cloth;
+  p.wind += 0.29 * cloth;
 }
 
 function lordCounter(p: Stance, t: number, strength: number) {
@@ -2905,12 +2988,19 @@ export function monsterStance(m: MonsterFrame) {
       lift,
     );
   }
-  if (e.open || e.stun) {
+  // Carry the exposed posture through the start of the Lord's retreat.
+  // The open timer clears in one tick, before the shoulders have risen.
+  const rising =
+    lord && e.retreat && !m.reduced
+      ? 1 - smooth((14 - e.retreat + fraction) / 4)
+      : 0;
+  if (e.open || e.stun || rising) {
     const club = oni ? smooth((m.incoming - 0.45) / 0.105) : 0;
     const fold =
-      executing && !e.stun
+      rising ||
+      (executing && !e.stun
         ? smooth((m.incoming - 0.32) / 0.2)
-        : smooth((m.incoming - 0.053) / 0.154);
+        : smooth((m.incoming - 0.053) / 0.154));
     blend(
       p,
       {
@@ -3017,6 +3107,14 @@ export function monsterStance(m: MonsterFrame) {
     }
     if (directional)
       roadImpact(p, e.kind, cause, !!m.risingCut, wound, strength * scale);
+  }
+  if (lord && !e.tell && !m.locked && !m.reduced) {
+    const melee = e.move === move.rush || e.move === move.feint;
+    const reset =
+      melee && m.incoming < wound
+        ? m.incoming - 0.52
+        : wound - (counter ? recoilDuration : 0.29);
+    settleLord(p, reset);
   }
   const action = actions.get(p);
   if (
@@ -4178,8 +4276,8 @@ function middleGuard(r: Rig, engine: RigEngine, p: Stance) {
   const high = max(0, p.link),
     low = max(0, -p.link);
   const wrist = new Vector3(
-    0.266 - 0.036 * high - 0.041 * low,
-    -0.105 + 0.266 * high - 0.018 * low,
+    0.266 - 0.036 * high - 0.041 * low - 0.26 * p.guardLift,
+    -0.105 + 0.266 * high - 0.018 * low + p.guardLift,
     -0.163 + 0.041 * high,
   ).add(near);
   tipQ

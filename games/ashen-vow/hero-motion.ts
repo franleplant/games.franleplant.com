@@ -52,6 +52,15 @@ function smooth(x: number) {
 }
 
 export const guardBeat = 2.62;
+// Step the rear foot out first. The shoulders turn against the belt,
+// then the lead heel rises around the ball as the point comes up.
+export function guardCoil(progress: number) {
+  const step = smooth(progress / 0.43);
+  const load = smooth((progress - 0.12) / 0.73);
+  const catchBlade = smooth((progress - 0.54) / 0.46);
+  return { step, load, catchBlade, roll: 0.32 * catchBlade };
+}
+
 // Keep both soles planted. Transfer weight over two breaths, with the
 // sword shoulder rising a little after the belt. Keep the portrait stiller.
 export function readyGuard(time: number, menu: boolean) {

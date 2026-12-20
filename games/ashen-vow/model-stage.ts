@@ -32,6 +32,7 @@ import {
   lordStance,
   lordCutAge,
   recoilDuration,
+  lordSettleDuration,
   monsterStance,
   wolfGait,
   wolfStrideFor,
@@ -78,7 +79,14 @@ type Model = {
   combo?: number;
   tell?: number;
   slamChain?: boolean;
-  gait?: { distance: number; phase: number; run: number; clock: number };
+  gait?: {
+    distance: number;
+    phase: number;
+    run: number;
+    clock: number;
+    spread: number;
+    lane: number;
+  };
 };
 type Plant = {
   t: number;
@@ -283,6 +291,7 @@ export function modelStage(
   const risingCuts = new WeakMap<Mark, boolean>();
   const contactPoints = new WeakMap<Mark, Socket>();
   let roadRatio = 0;
+  let boss: MonsterFrame | undefined;
   let drawing = false,
     frame = 0,
     time = 0;
@@ -315,6 +324,7 @@ export function modelStage(
     duelScale = 1 + 0.12 * duelWeight ** 2 * (3 - 2 * duelWeight);
     time = t;
     active.length = 0;
+    boss = undefined;
     enemyTrails.length = 0;
     pack.length = 0;
     for (const actor of scene.children) actor.visible = false;
@@ -649,23 +659,70 @@ export function modelStage(
     if (Math.hypot(grip.x - tip.x, grip.y - tip.y) > 0.12 * size)
       shadow(grip, tip, size * 0.034, f * 0.28);
   }
+  // Use the complete pack before solving the paws. Compare unshifted
+  // positions so draw order cannot move a neighbour twice.
+  function spaceWolf(motion: MonsterFrame, model: Model, blend: number) {
+    const { p, e, fraction } = motion;
+    const gait = model.gait!;
+    let crowd = 0,
+      push = 0;
+    for (const { motion: other } of pack) {
+      if (other === motion || other.e.kind !== 2) continue;
+      const gap = p.x - other.p.x;
+      const near = clamp((1.21 - abs(gap)) / 0.64);
+      crowd = max(crowd, near);
+      push += near * Math.sign(gap || e.id - other.e.id);
+    }
+    // The captain and escorts keep their order through the shared tell.
+    // Loose pairs give each other room along their existing lanes.
+    const rank = e.leader && e.move === move.howl;
+    const spread = rank
+      ? crowd * (e.slot - 1.5) * 0.095
+      : 0.13 * max(-1, min(1, push));
+    const depth = p.depth ?? groundLane(e);
+    const lane =
+      crowd * (rank ? (e.slot % 2 ? 0.094 : -0.066) : Math.sign(depth) * 0.069);
+    gait.spread = mix(gait.spread, spread, blend);
+    gait.lane = mix(gait.lane, lane, blend);
+    const approach = clamp((p.x - 0.91) / 0.85);
+    const clear = e.tell
+      ? clamp((e.tell - fraction - (rank ? 15 : 10)) / 7)
+      : clamp((motion.incoming - 0.15) / 0.18);
+    const weight = approach * clear;
+    const dx = gait.spread * weight,
+      dy = gait.lane * weight;
+    if (!dx && !dy) return p;
+    // A depth shift projects to the same vertical offset as the floor.
+    model.rig.root.position.x += dx;
+    model.rig.root.position.z += dy / pitch;
+    const light = active.find((actor) => actor.model === model)!;
+    light.x += dx;
+    light.y += dy;
+    return { ...p, x: p.x + dx, y: p.y + dy, depth: depth + dy };
+  }
   // The runner supplies the interpolated road position after the foes
   // have been queued. Use that sample for both biped and wolf contacts.
   function plantFeet(f: HeroFrame) {
     const scroll = f.stride * f.pace * 0.94;
     for (const { model, motion } of pack) {
-      const { p, e, prev, time: clock, fraction } = motion;
-      const distance = -p.x - scroll;
+      const { e, prev, time: clock } = motion;
+      const wolf = e.kind === 2;
       const moving =
         !e.tell && !e.stun && !e.retreat && !e.open && (!prev || prev.x > e.x);
+      const fresh = !model.gait;
       const gait = (model.gait ??= {
-        phase: (e.id * 0.381966) % 1,
-        distance,
+        phase: (e.id * 0.381966 + (wolf && e.leader ? 0.09 * e.slot : 0)) % 1,
+        distance: -motion.p.x - scroll,
         clock,
         run: Number(moving),
+        spread: 0,
+        lane: 0,
       });
       const dt = max(0, clock - gait.clock);
-      const wolf = e.kind === 2;
+      const p = wolf
+        ? spaceWolf(motion, model, fresh ? 1 : 1 - exp(-dt * 16))
+        : motion.p;
+      const distance = -p.x - scroll;
       if (dt && moving) {
         const stride = wolf ? wolfStrideFor(e.id) : roadStride(e.kind);
         gait.phase += (distance - gait.distance) / (p.size * stride);
@@ -679,7 +736,9 @@ export function modelStage(
         continue;
       }
       const launch = e.tell
-        ? clamp(1 - (e.tell - fraction) / (e.move === move.howl ? 15 : 10))
+        ? clamp(
+            1 - (e.tell - motion.fraction) / (e.move === move.howl ? 15 : 10),
+          )
         : 1 - clamp(motion.incoming / 0.19);
       wolfGait(
         model.rig,
@@ -732,6 +791,15 @@ export function modelStage(
   }
   function hero(f: HeroFrame, size = duelScale, menu = false) {
     plantFeet(f);
+    // All visible foes have been posed. Use the same fractional tell
+    // for the live guard and every intermediate blade sample.
+    if (!menu && !reduced) {
+      const threat =
+        boss && boss.e.tell && !boss.e.stun
+          ? clamp(1 - (boss.e.tell - boss.fraction) / max(1, boss.e.windup))
+          : 0;
+      f = { ...f, threat, road: !boss };
+    }
     const m = acquire(0, 0, -1);
     // Restore the road lane before interpolating sub-frame trail samples.
     m.rig.root.position.y += ((0.57 - m.rig.root.position.z) * pitch) / rise;
@@ -1236,6 +1304,7 @@ export function modelStage(
     }
   }
   function foe(motion: MonsterFrame) {
+    if (motion.e.kind === 6) boss = motion;
     // Pass the displayed height into the stride and floor constraints too.
     if (motion.e.kind === 6)
       motion = {
@@ -1257,6 +1326,7 @@ export function modelStage(
     const { e, p, time: clock, bossId, locked } = motion;
     const m = acquire(e.kind, bossId, e.id);
     const lord = e.kind === 6 && bossId === 2;
+    const reactionEnd = recoilDuration + (lord ? lordSettleDuration : 0);
     // The seal can absorb all damage from a cut or Tide. Animate the
     // contact without starting a damage flash.
     const guarded = lord
@@ -1267,7 +1337,7 @@ export function modelStage(
             (a.kind === fx.tide || bladeStrike(a.kind)) &&
             !a.damage &&
             time >= a.start &&
-            time - a.start < min(motion.wound, recoilDuration),
+            time - a.start < min(motion.wound, reactionEnd),
         )
       : undefined;
     const wound = guarded ? time - guarded.start : motion.wound;
@@ -1286,7 +1356,7 @@ export function modelStage(
     // timestamp so a later hit can never change the current reaction.
     const mark =
       guarded ??
-      (wound < recoilDuration
+      (wound < reactionEnd
         ? marks.findLast(
             (a) =>
               a.id === e.id &&

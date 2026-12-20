@@ -3,6 +3,7 @@ import {
   anchorImpact,
   bladeStrike,
   bloodShock,
+  castPrints,
   clamp,
   contactType,
   debrisDelay,
@@ -13,6 +14,7 @@ import {
   project,
   rearImpact,
   releaseSmear,
+  steamDuration,
   tideCrest,
   type ImpactBlade,
   type Mark,
@@ -200,6 +202,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const lamps: Lamp[] = [];
   const impact = rearImpact(c);
   const breaker = tideCrest(c, reduced);
+  const castInk = castPrints(c, reduced);
   const reflectTide = tideReflection(c);
   let tide: Lamp | undefined;
   const katanaStroke = releaseSmear(c);
@@ -399,11 +402,12 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           tide = { ...front, rgb: 0x22f6ff, radius: 1.25 };
         continue;
       }
+      const source = a.kind === fx.bloom ? f.sockets?.palm : f.sockets?.tip;
+      castInk(a.kind, age, hero, source);
       if (age < 0 || age > 0.42) continue;
       const color = swatch[a.kind];
       if (!color) continue;
       const power = ease(age * 16) * clamp(1.5 - age * 4);
-      const source = a.kind === fx.bloom ? f.sockets?.palm : f.sockets?.tip;
       add(
         source?.x ?? hero.x + 0.17,
         source?.y ?? hero.y - (a.kind === fx.bolt ? 1.12 : 0.57),
@@ -752,6 +756,16 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   fireBrush.fillStyle = heat;
   fireBrush.fillRect(0, 0, 96, 96);
   const hilt = new Vector3();
+  const fireRoot = new Vector3();
+  // The odachi bows away from the guard-to-tip chord. Trace the foot
+  // of its free tongues in the weapon's own frame, including blade roll.
+  function flamePoint(rig: Rig, along: number) {
+    const tip = rig.tip.position;
+    fireRoot.set(tip.x * along, tip.y * along * along + 0.029 * tip.x, 0);
+    fireRoot.applyMatrix4(rig.weapon.matrixWorld);
+    fireRoot.y = fireRoot.z * pitch - fireRoot.y * rise;
+    return fireRoot;
+  }
   function odachiLight(rig: Rig, shader: ShaderMaterial, fade: number) {
     rig.weapon.getWorldPosition(hilt);
     rig.tip.getWorldPosition(point);
@@ -768,7 +782,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         m.keeper === 2 &&
         abs(m.target) === 6 &&
         time >= m.start &&
-        time - m.start < 0.22,
+        time - m.start < steamDuration,
     );
     const dx = point.x - hilt.x;
     const dy = (point.z - hilt.z) * pitch - (point.y - hilt.y) * rise;
@@ -777,17 +791,31 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     if (splash) {
       // Pin the first intersection to the burning span. Follow the
       // recoil with that point as the crest runs past the guard.
-      const water = tide ?? { x: rig.root.position.x, y: splash.y };
-      const dot = (water.x - hilt.x) * dx + (water.y - y) * dy;
-      const steam = (splash.steam ??= {
-        along: max(0.22, min(0.88, dot / max(0.0001, dx * dx + dy * dy))),
-        x: 0,
-        y: 0,
-      });
-      steam.x = hilt.x + dx * steam.along;
-      steam.y = y + dy * steam.along;
-      quench = 1 - ease((time - splash.start - 0.06) / 0.16);
-      u.steam.value.set(steam.x, -steam.y, quench);
+      if (!splash.steam) {
+        const water = tide ?? { x: rig.root.position.x, y: splash.y };
+        let nearest = Infinity,
+          along = 0.5;
+        for (let i = 6; i <= 37; i++) {
+          const p = flamePoint(rig, i / 40);
+          const d = (water.x - p.x) ** 2 + (water.y - p.y) ** 2;
+          if (d < nearest) {
+            nearest = d;
+            along = i / 40;
+          }
+        }
+        const { x, y } = flamePoint(rig, along);
+        splash.steam = { along, x, y, origin: { x, y } };
+      } else {
+        const root = flamePoint(rig, splash.steam.along);
+        splash.steam.x = root.x;
+        splash.steam.y = root.y;
+      }
+      const steam = splash.steam;
+      const recovery = clamp(
+        ((time - splash.start) / steamDuration - 0.3) / 0.7,
+      );
+      quench = 1 - recovery * recovery * (3 - 2 * recovery);
+      u.steam.value.set(steam.x, -steam.y, quench * (reduced ? 0.38 : 1));
     } else u.steam.value.set(0, 0, 0);
     // Keep the armor spill and canvas bloom on the same heat curve.
     u.odachiStart.value.copy(hilt);

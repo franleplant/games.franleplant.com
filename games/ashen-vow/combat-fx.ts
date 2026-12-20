@@ -10,6 +10,7 @@ const tau = PI * 2;
 // Hold the contact pose for 2–3 display frames at 60 Hz. Remap the
 // remaining lifetime so debris still clears at the original cutoff.
 export const debrisDelay = 2.5 / 60;
+export const steamDuration = 0.18;
 function aftermath(age: number, duration: number) {
   return (age - debrisDelay) / (duration - debrisDelay);
 }
@@ -104,13 +105,29 @@ export type Mark = Effect & {
   cause?: number;
   breaksSeal?: boolean;
   parried?: boolean;
-  steam?: { x: number; y: number; along: number };
+  steam?: Point & { along: number; origin: Point };
   tick: number;
   order: number;
 };
 export type Sprite = HTMLCanvasElement;
 type Gfx = CanvasRenderingContext2D;
 type Source = HTMLCanvasElement | HTMLImageElement;
+
+// Stroke first so the light plate cuts the inside half of the ink line.
+function printCel(
+  c: Gfx,
+  path: Path2D,
+  dye: string,
+  ink: string,
+  width: number,
+) {
+  c.lineJoin = "round";
+  c.strokeStyle = ink;
+  c.lineWidth = width;
+  c.stroke(path);
+  c.fillStyle = dye;
+  c.fill(path);
+}
 
 export function decisiveContact(m: Mark) {
   return m.kind === fx.break || (m.kind === fx.riposte && m.target !== 0);
@@ -372,7 +389,7 @@ const strokes = {
   rising: katana,
   spin: { dye: "#bf2436", hot: "#ff7721", width: 0.52, frames: 3 },
   counter: { dye: "#bc062e", hot: "#ffc126", width: 0.39, frames: 2 },
-  dash: { dye: "#e12335", hot: "#ffbd47", width: 0.18, frames: 2 },
+  dash: { dye: "#da1433", hot: "#ffb82e", width: 0.21, frames: 2 },
   odachi: { dye: "#d1220b", hot: "#ff9b16", width: 0.49, frames: 4 },
   slam: { dye: "#820c29", hot: "#ff4152", width: 0.43, frames: 3 },
 };
@@ -624,6 +641,18 @@ export function releaseSmear(c: Gfx) {
     c.globalAlpha *=
       handoff * strength * (age > 0 ? peak * peak : 0.48 + 0.52 * peak);
     const ink = strokes[kind] === katana ? "#0b102b" : "#29071e";
+    if (kind === "dash") {
+      // A split brush rides both sides of the sampled tip. Leave a slit
+      // of scenery between the outer bristle and the scarlet belly.
+      band(0, 1, -0.23, 0.98, ink);
+      band(0.12, 0.88, 1.14, 1.51, ink);
+      band(0.24, 0.81, 1.22, 1.39, hot);
+      band(0.045, 1, -0.09, 0.83, dye);
+      band(0.18, 1, 0, 0.47, hot);
+      band(0.39, 1, 0.04, 0.24, "#fffde0");
+      c.restore();
+      return;
+    }
     if (kind === "odachi") {
       band(0, 1, 0, 1.03, ink, 0.56);
       band(0.025, 1, 0.04, 0.96, "#bb1033", 0.54);
@@ -645,6 +674,103 @@ export function releaseSmear(c: Gfx) {
     c.restore();
   }
   return { draw, reset };
+}
+
+// Register the opaque plates to the translucent petals in overlays.back.
+// The same split tip and curved vein open outwards on a reflected strike.
+function blossom(c: Gfx, reduced: boolean) {
+  const petal = new Path2D(
+    "M0 0 Q-.69 -.444 .022 -.954 L.05 -.84 .13 -1 Q.68 -.53 0 0Z",
+  );
+  const fold = new Path2D(
+    "M.01 -.056 Q-.42 -.451 -.017 -.86 Q-.13 -.59 .01 -.484 " +
+      "Q.074 -.683 .132 -.906 Q.49 -.5 .01 -.056Z",
+  );
+  const vein = new Path2D(
+    "M0 -.046 Q-.104 -.433 .099 -.769 Q.006 -.478 .07 -.364 L.176 -.496Z",
+  );
+  function leaf(size: number, pale: boolean) {
+    c.scale(size * 0.61, size);
+    printCel(c, petal, "#00685e", "#0b2034", 0.078);
+    c.fillStyle = pale ? "#c7fc87" : "#36e5a4";
+    c.fill(fold);
+    c.fillStyle = "#fffeda";
+    c.fill(vein);
+  }
+  return {
+    heal(age: number, palm: Point, hero: Point) {
+      const u = age / 0.72;
+      if (u <= 0 || u >= 1) return;
+      const r = ease(u * 3);
+      c.save();
+      c.translate(
+        mix(palm.x, hero.x, ease(u * 2)),
+        mix(palm.y, hero.y - 1.13, ease(u * 1.63)),
+      );
+      c.globalAlpha *= clamp((1 - u) * 1.67);
+      for (let i = 0; i < 8; i++) {
+        c.save();
+        c.rotate(i * PI * 0.25 + (reduced ? 0 : 0.67 * u));
+        c.translate(0, -0.29 * u * u);
+        leaf(r * (i % 2 ? 0.24 : 0.41), i % 2 === 1);
+        c.restore();
+      }
+      c.restore();
+    },
+    reflect(age: number, x: number, y: number) {
+      const u = age / 0.21;
+      if (u < 0 || u >= 1) return;
+      c.save();
+      c.translate(x, y);
+      c.globalAlpha *= clamp((1 - u) * 2);
+      const fan = reduced ? 0.55 : ease(u * 1.54);
+      for (let i = -2; i <= 2; i++) {
+        c.save();
+        c.rotate(1.31 + i * (0.42 + 0.23 * fan));
+        c.translate(0, -0.043 - 0.19 * fan);
+        leaf((0.21 - 0.041 * Math.abs(i)) * (1 - u * u), i % 2 !== 0);
+        c.restore();
+      }
+      c.restore();
+    },
+  };
+}
+
+function lightning(c: Gfx, leader: Path2D) {
+  c.lineJoin = "bevel";
+  c.strokeStyle = "#21113e";
+  c.lineWidth = 0.081;
+  c.stroke(leader);
+  c.strokeStyle = "#9045fc";
+  c.lineWidth = 0.053;
+  c.stroke(leader);
+  c.strokeStyle = "#fcffff";
+  c.lineWidth = 0.023;
+  c.stroke(leader);
+}
+
+export function castPrints(c: Gfx, reduced: boolean) {
+  const bloom = blossom(c, reduced);
+  return (kind: number, age: number, hero: Point, source?: Point) => {
+    if (kind === fx.bloom) bloom.heal(age, source ?? { x: 0, y: -0.58 }, hero);
+    if (kind !== fx.bolt || age <= 0 || age >= 0.135) return;
+    const p = source ?? { x: 0.16, y: -1.04 };
+    c.save();
+    c.translate(p.x, p.y);
+    // Match the nine charging segments in overlays.back, including the
+    // vertical jitter. Keep the pen width independent of the growing span.
+    const leader = new Path2D();
+    leader.moveTo(0, 0);
+    for (let i = 1; i < 9; i++) {
+      leader.lineTo(
+        0.02 * i + 0.084 * sin(7 + i * 13.8),
+        (-age * 24 * i) / 9 + 0.118 * sin(7 + i * 22.7),
+      );
+    }
+    leader.lineTo(0.18, -age * 24);
+    lightning(c, leader);
+    c.restore();
+  };
 }
 
 // Block-print layers over the translucent breaker in overlays.back.
@@ -1036,6 +1162,7 @@ export function rearImpact(c: Gfx) {
 }
 
 export function canvasArt(c: Gfx, reduced: boolean) {
+  const bloom = blossom(c, reduced);
   // Bias callouts away from the crossed blades before the scene applies
   // its HUD ceiling and occupied boxes. Keep offsets fixed through hit-stop.
   function calloutAnchor(
@@ -1723,31 +1850,123 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     }
   }
 
-  // Two tapering curls share a white pin at the waterline. Draw over
-  // the skinned fire with no additive halo or extra particle burst.
+  const barb = new Path2D(
+    "M0 0 L.183 .048 .15 .103 .362 .237 .079 .128 .104 .079Z",
+  );
+  const spark = new Path2D(
+    "M0 .017 L.147 .059 .107 .112 .288 .2 .132 .106 .167 .054Z",
+  );
+  function discharge(m: Mark, age: number, x: number, y: number) {
+    // Stay on scene.arc's seeded midpoints, so the fine corona can
+    // flicker behind a single inked leader even on a chained strike.
+    const shimmer = reduced ? 0 : age * 21;
+    const leader = new Path2D();
+    function trace(
+      ax: number,
+      ay: number,
+      bx: number,
+      by: number,
+      spread: number,
+      depth: number,
+      id: number,
+    ) {
+      if (!depth) return leader.lineTo(bx, by);
+      const q = (m.id * 6.18 + id * 2.3) * 9.31;
+      const dx = sin(q * 14.7) + 0.28 * cos(shimmer + q);
+      const mx = (ax + bx) * 0.5 + dx * spread;
+      const my =
+        (ay + by) * 0.5 + sin(q * 8.12 + shimmer * 0.6) * spread * 0.55;
+      trace(ax, ay, mx, my, spread * 0.59, depth - 1, id * 2);
+      if (depth === 3 && !reduced) {
+        c.save();
+        c.translate(mx, my);
+        c.scale(dx < 0 ? -1 : 1, 1);
+        c.rotate(0.26 * cos(q));
+        c.scale(0.84 + 0.33 * sin(q), (1 - age * 3) * (1 + 0.38 * cos(q)));
+        printCel(c, barb, "#994aff", "#21113e", 0.023);
+        c.fillStyle = "#edffff";
+        c.fill(spark);
+        c.restore();
+      }
+      trace(mx, my, bx, by, spread * 0.59, depth - 1, id * 2 + 1);
+    }
+    c.save();
+    c.translate(x, y);
+    c.globalAlpha *= clamp(1.33 - age * 5.6);
+    const start = 0.56 * sin(m.id * 41.3);
+    leader.moveTo(start, -3.7);
+    trace(start, -3.7, 0, 0, 0.237, 5, 1);
+    lightning(c, leader);
+    c.restore();
+  }
+
+  // The narrow throat stays on the blade. Roll the leading edge back
+  // into the wave while the smaller lobe peels off to the right.
   const hiss = new Path2D(
-    "M-.103 .006 Q-.02 -.012 .007 -.005 L.098 -.023 Q.036 .011 -.103 .006Z " +
-      "M-.016 0 C-.092 -.077 .046 -.082 -.035 -.179 " +
-      "C.082 -.098 -.051 -.083 -.016 0Z " +
-      "M.012 -.012 C.013 -.066 .079 -.057 .062 -.122 " +
-      "C.108 -.058 .048 -.063 .012 -.012Z",
+    "M0 .012 Q-.038 -.074 -.19 -.104 Q-.159 -.111 -.137 -.105 " +
+      "C-.302 -.162 -.219 -.294 -.132 -.243 " +
+      "C-.129 -.372 .055 -.386 .05 -.262 " +
+      "Q.124 -.295 .138 -.223 Q.188 -.174 .088 -.122 " +
+      "Q.112 -.151 .093 -.166 Q.044 -.143 .014 -.063 L.122 -.105Z",
+  );
+  const billow = new Path2D(
+    "M.002 -.007 Q-.043 -.112 -.161 -.142 " +
+      "C-.287 -.2 -.165 -.295 -.13 -.2 Q-.123 -.238 -.082 -.239 " +
+      "C-.121 -.252 -.092 -.326 -.035 -.328 " +
+      "C.04 -.337 .056 -.236 -.019 -.244 Q.009 -.218 .044 -.241 " +
+      "C.113 -.292 .168 -.202 .112 -.173 Q.126 -.21 .077 -.208 " +
+      "Q.015 -.201 .01 -.106 Q.005 -.142 -.039 -.156 Q0 -.112 .002 -.007Z",
+  );
+  const bead = new Path2D("M-.077 0 L.009 -.027 Q.067 .003 .019 .023Z");
+  const glint = new Path2D("M-.052 0 L.009 -.02 .028 -.004Z");
+  function vapor(point: NonNullable<Mark["steam"]>, u: number) {
+    const open = reduced ? 0.78 : ease(u * 2.6);
+    c.save();
+    c.globalAlpha *= (reduced ? 0.72 : 1) * clamp((1 - u) * 2.4);
+    c.save();
+    c.translate(point.x, point.y);
+    c.scale(0.78 + 0.29 * open, 0.66 + 0.44 * open);
+    printCel(c, hiss, "#98dff0", "#102048", 0.026);
+    c.fillStyle = "#fffef4";
+    c.fill(billow);
+    c.restore();
+    if (!reduced) {
+      // Spray separates on impact. Only the steam follows the hot
+      // blade when the Lord snaps his guard back above his shoulder.
+      c.translate(point.origin.x, point.origin.y);
+      for (let i = 0; i < 9; i++) {
+        const f = clamp((u + 0.09 - (i % 3) * 0.035) * 1.04);
+        if (!f || f === 1) continue;
+        const angle = -3.36 + i * 0.453 + 0.09 * sin(5 * i);
+        const r = (0.43 + 0.14 * sin(8 * i) - 0.34 * sin(angle)) * ease(f);
+        const size = (0.62 + 0.22 * cos(4 * i)) * (1 - f * f);
+        c.save();
+        c.translate(r * cos(angle), r * sin(angle) + 0.16 * f * f);
+        c.rotate(angle);
+        c.scale(size, size);
+        printCel(c, bead, "#3be3f2", "#102048", 0.023);
+        c.fillStyle = "#fff";
+        c.fill(glint);
+        c.restore();
+      }
+    }
+    c.restore();
+  }
+  // The katana can cross a distant foe several frames after the wrist
+  // release. Print a second, straight cut on the sampled contact tangent.
+  const dashCut = new Path2D(
+    "M-.69 .069 Q-.26 -.034 .37 -.046 L.24 -.018 .61 -.041 " +
+      "Q.12 .046 -.43 .066 L-.29 .036Z M-.51 -.012 L-.13 -.064 -.24 -.034Z",
+  );
+  const dashEdge = new Path2D(
+    "M-.51 .038 Q-.04 -.025 .45 -.031 Q.14 .011 -.51 .038Z",
   );
   function burst(m: Mark, t: number, x: number, y: number) {
     const age = t - m.start;
-    if (m.steam && age >= 0 && age < 0.14) {
-      const rise = reduced ? 0 : ease(age / 0.14);
-      c.save();
-      c.translate(m.steam.x, m.steam.y - 0.044 * rise);
-      c.scale(1 - 0.22 * rise, 0.65 + 0.58 * rise);
-      c.globalAlpha *= (reduced ? 0.56 : 1) * (1 - ease((age - 0.044) / 0.096));
-      c.lineJoin = "round";
-      c.lineWidth = 0.013;
-      c.strokeStyle = "#203857";
-      c.stroke(hiss);
-      c.fillStyle = "#fff";
-      c.fill(hiss);
-      c.restore();
-    }
+    if (m.steam && age >= 0 && age < steamDuration)
+      vapor(m.steam, age / steamDuration);
+    if (m.kind === fx.reflect) bloom.reflect(age, x, y);
+    if (m.kind === fx.bolt && age >= 0 && age < 0.24) discharge(m, age, x, y);
     if (age < 0 || age >= 0.27 || !m.target || m.breaksSeal || m.parried)
       return;
     const k = m.kind;
@@ -1778,6 +1997,14 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const size = (reduced ? 0.67 : 1) * (0.84 + 0.32 * weight);
     c.scale(size, size);
     c.globalAlpha *= (reduced ? 0.62 : 1) * (1 - ease((age - 0.078) / 0.125));
+    if (k === fx.dash && age < debrisDelay) {
+      c.save();
+      const f = age / debrisDelay;
+      c.scale(0.86 + 0.24 * f, 1 - f * f);
+      printCel(c, dashCut, strokes.dash.dye, "#29071e", 0.032);
+      printCel(c, dashEdge, "#fffde0", strokes.dash.hot, 0.029);
+      c.restore();
+    }
     switch (type) {
       case "steel":
         steel(age, k === fx.parry);

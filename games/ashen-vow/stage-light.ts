@@ -26,6 +26,7 @@ import {
   warningPhase,
   warningRim,
   type ImpactBlade,
+  type InkFrame,
   type Mark,
 } from "./combat-fx.ts";
 import { moonRadius, spellFlight, type OverlayFrame } from "./overlays.ts";
@@ -262,6 +263,180 @@ function roadPower(lamp: Lamp) {
 }
 type Point = { x: number; y: number };
 
+type LitFrame = OverlayFrame & { ink?: InkFrame };
+
+function focalPoint({ mark }: InkFrame, ratio: number) {
+  return mark.contact ?? { x: mark.x * ratio, y: mark.y };
+}
+
+// Dry brush bundles share a vanishing point. Vary pressure, the split
+// between bristles and the length of the unpainted tip, never the clock.
+export function inkBackdrop(
+  c: CanvasRenderingContext2D,
+  frame: InkFrame,
+  ratio: number,
+) {
+  const { mark, tier, style, paper, accent } = frame;
+  const { x, y } = focalPoint(frame, ratio);
+  const winter = style === "winter";
+  const moon = style === "moon";
+  const black = winter ? "#101342" : "#060509";
+  const white = winter ? "#efffff" : "#fffef3";
+  const line = paper ? black : white;
+  const { width, height } = c.canvas;
+  const span = Math.hypot(width, height) / c.getTransform().a;
+  c.save();
+  c.resetTransform();
+  if (tier === 1) {
+    c.globalCompositeOperation = "color";
+    c.fillStyle = "#777";
+    c.fillRect(0, 0, width, height);
+    c.globalCompositeOperation = "source-over";
+    c.fillStyle = "#101227ac";
+  } else {
+    c.fillStyle = paper ? (winter ? white : "#fff0bd") : black;
+  }
+  c.fillRect(0, 0, width, height);
+  c.restore();
+  c.save();
+  c.translate(x, y);
+  if (moon || style === "sun") {
+    c.save();
+    c.rotate(-0.58);
+    c.fillStyle = accent;
+    c.beginPath();
+    c.arc(0, 0, 1.2, 0, PI * 2);
+    c.fill();
+    c.fillStyle = black;
+    c.beginPath();
+    c.arc(moon ? 0.23 : 0, 0, moon ? 1.17 : 1.08, 0, PI * 2);
+    c.fill();
+    c.restore();
+  }
+  const seed = mark.id + Math.round(mark.tick * fps);
+  const count = tier === 1 ? 46 : 53;
+  for (let i = 0; i < count; i++) {
+    const n = seed + i * 13.71;
+    const heavy = i % 4 === 0;
+    const tip = (heavy ? 0.38 : 0.81) + 0.71 * (1 + cos(n * 3.2));
+    const end = i % 3 ? span : tip + 1.4 + sin(n);
+    const pressure = (heavy ? 0.057 : 0.016) * (1.12 + 0.63 * sin(n * 5));
+    c.save();
+    c.rotate((2 * PI * (i + 0.46 * sin(n))) / count);
+    const colored = i % 5 === 1 || (style === "sun" && heavy);
+    c.fillStyle = tier === 1 && i % 3 ? black : colored ? accent : line;
+    c.beginPath();
+    for (let j = 0; j < (heavy ? 7 : 3); j++) {
+      const start = tip + j * (0.28 + 0.22 * sin(n + j));
+      if (end <= start) continue;
+      const edge = pressure * (j ? 0.86 + j * 0.21 : 0);
+      const w = pressure * (j ? 0.11 + 0.07 * cos(j * n) : 1);
+      const shoulder = mix(start, end, 0.59 + 0.21 * cos(n + j));
+      c.moveTo(start, start * edge);
+      c.lineTo(shoulder, shoulder * (edge - w * 0.15));
+      c.lineTo(end, end * (edge + w * 0.38));
+      c.lineTo(shoulder, shoulder * (edge + w));
+      c.closePath();
+    }
+    c.fill();
+    if ((moon && i % 3) || (tier === 1 && heavy)) {
+      if (moon && i % 2) c.fillStyle = accent;
+      const center = 1.64 + 1.17 * sin(n);
+      for (let j = 0; j < 9; j++) {
+        const r = 0.006 + 0.04 * cos(n + j) ** 8;
+        c.beginPath();
+        c.ellipse(
+          center + 0.4 * sin(7 * n + j),
+          0.12 * cos(j * n),
+          r * (j ? 1.4 : 4),
+          r,
+          0,
+          0,
+          2 * PI,
+        );
+        c.fill();
+      }
+    }
+    if ((tier === 2 || winter) && heavy) {
+      // Chipped edges and forked cracks, with a second ice facet.
+      c.scale(1 + 0.39 * cos(n), sin(n) * 1.19);
+      c.beginPath();
+      c.moveTo(0.1, 0);
+      c.lineTo(0.96, -0.21);
+      c.lineTo(0.88, -0.08);
+      c.lineTo(1.47, -0.34);
+      c.lineTo(2.76, -0.19);
+      c.lineTo(1.54, -0.26);
+      c.lineTo(1.84, 0.06);
+      c.lineTo(1.44, -0.25);
+      c.lineTo(0.7, winter ? 0.18 : 0.03);
+      c.lineTo(0.83, -0.14);
+      c.fill();
+      if (winter) {
+        c.fillStyle = accent;
+        c.beginPath();
+        c.moveTo(0.7, 0.18);
+        c.lineTo(1.44, -0.25);
+        c.lineTo(2.38, 0.02);
+        c.lineTo(1.1, -0.02);
+        c.fill();
+      }
+    }
+    c.restore();
+  }
+  c.restore();
+  // The caller restores this after the transparent actor layer. Crush
+  // midtones on the models alone, keeping the canvas HUD in full color.
+  c.filter = paper
+    ? "grayscale(1) brightness(0.65) contrast(3)"
+    : "grayscale(1) brightness(1.18) contrast(2.2) invert(1)";
+}
+
+export function inkContact(
+  c: CanvasRenderingContext2D,
+  frame: InkFrame,
+  ratio: number,
+) {
+  const { mark, tier, accent, style, paper } = frame;
+  const { x, y } = focalPoint(frame, ratio);
+  const axis = mark.contact?.angle ?? (mark.kind === fx.finish ? 0.48 : -0.52);
+  const cross = mark.contact?.crossing ?? axis + 1.39;
+  c.save();
+  c.translate(x, y);
+  for (const angle of [axis, cross]) {
+    c.save();
+    c.rotate(angle);
+    const sweep = style === "moon" || style === "boss";
+    const length =
+      (sweep ? 3.6 : tier === 1 ? 1.05 : 1.86) * (angle === axis ? 1 : 0.68);
+    const bend = sweep ? (angle === axis ? 0.96 : -0.68) : 0;
+    for (const side of [-1, 1]) {
+      c.save();
+      c.scale(length * side, 1);
+      for (const core of [false, true]) {
+        const w = core ? 0.022 : sweep ? 0.068 : 0.052;
+        c.fillStyle = core ? "#fff" : accent;
+        c.beginPath();
+        c.moveTo(0, -w);
+        c.quadraticCurveTo(0.6, -w * 0.66, 1, bend);
+        c.quadraticCurveTo(0.58, w * 0.33, 0, w);
+        c.fill();
+      }
+      c.restore();
+    }
+    c.restore();
+  }
+  c.rotate(axis + 0.7);
+  c.fillStyle = paper ? "#111131" : "#fff";
+  c.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const radius = i % 2 ? 0.058 : 0.22;
+    c.lineTo(radius * cos((i * PI) / 4), radius * sin((i * PI) / 4));
+  }
+  c.fill();
+  c.restore();
+}
+
 // The landing burst and the ink track share the Lord's extended pass.
 function dashPass(f: OverlayFrame, a: Cast) {
   const duel =
@@ -370,7 +545,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       );
     c.restore();
   }
-  let frame: OverlayFrame | undefined;
+  let frame: LitFrame | undefined;
   let counter: Mark | undefined;
   let seal: Mark | undefined;
   let sealHit: Mark | undefined;
@@ -408,7 +583,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const previous = new WeakMap<ShaderMaterial, number>();
   const color = new Vector3();
   let screenPixel = 0;
-  function gather(f: OverlayFrame | undefined, tip: Point | undefined) {
+  function gather(f: LitFrame | undefined, tip: Point | undefined) {
     frame = f;
     const view = c.getTransform();
     screenPixel = 1 / Math.max(1, Math.hypot(view.a, view.b));
@@ -712,11 +887,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       }
       // Defeated actors have already left the live roster. Sample the
       // blade against their final standing pose before the fall carries on.
-      if (
-        m.pose &&
-        !m.contact &&
-        (m.kind === fx.cut || m.kind === fx.finish || m.kind === fx.dash)
-      ) {
+      if (m.pose && !m.contact && bladeStrike(m.kind)) {
         const hit = anchorImpact(
           m,
           m.x * ratio,
@@ -1603,6 +1774,13 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     if (frame && !reduced) {
       cleave(frame, frame.scroll);
       release(frame, frame.scroll);
+      // Posing has now resolved both blades and the chest socket.
+      if (frame.ink) {
+        const m = frame.ink.mark;
+        if (!m.target && frame.sockets)
+          m.contact = { ...frame.sockets.palm, dx: 0, dy: 0 };
+        inkBackdrop(c, frame.ink, frame.ratio);
+      }
     }
   }
   return {

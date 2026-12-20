@@ -1,5 +1,5 @@
 import oniAtlas from "./oni.webp";
-import { sunSide } from "./stage-light.ts";
+import { inkBackdrop, inkContact, sunSide } from "./stage-light.ts";
 import { modelStage, roadShadow } from "./model-stage.ts";
 import type { HeroFrame } from "./rig-motion.ts";
 import { overlays } from "./overlays.ts";
@@ -61,6 +61,7 @@ import {
 
 import {
   canvasArt,
+  impactTrack,
   clamp,
   ease,
   mix,
@@ -74,7 +75,8 @@ import {
 } from "./combat-fx.ts";
 
 const { cos, sin, PI, min, max, abs } = Math;
-const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
+const reduced = motionPreference.matches;
 const tau = PI * 2;
 const bladeContact = 0.036;
 const touchdown = 0.255;
@@ -343,6 +345,7 @@ export async function scene(
 ) {
   const c = canvas.getContext("2d", { alpha: false })!;
   const v = canvasArt(c, reduced);
+  const impacts = impactTrack(reduced);
   const mist = battleMist(c);
   const layers = overlays(c, v, reduced);
   const spirit = spectral(c, v, reduced);
@@ -440,6 +443,7 @@ export async function scene(
     departing = undefined;
 
     marks = [];
+    impacts.reset();
     casts = [];
     hurt = heavyHit = -100;
     combo = 0;
@@ -1211,6 +1215,7 @@ export async function scene(
       (c) => c.kind === fx.dash && tick - c.start < 0.5,
     );
     const delays: number[] = [];
+    const batchStart = marks.length;
     let impact: number | undefined;
     for (const e of s.effects) {
       const k = e.kind;
@@ -1317,6 +1322,8 @@ export async function scene(
         before: shape,
       });
     }
+    if (marks.length > batchStart)
+      impacts.queue(marks.slice(batchStart), s.outcomes);
     const busy =
       dash ||
       casts.some((c) => spellPose(c.kind, tick - c.start) >= 0) ||
@@ -2082,6 +2089,15 @@ export async function scene(
       m.y = actor.p.y - actor.p.size * 0.54;
       m.scroll = visualScroll;
     }
+    // Honor a switch to reduced motion even halfway through an exposure.
+    const exposure = impacts.sample(t);
+    const ink = exposure && !motionPreference.matches ? exposure : undefined;
+    // Sprites draw here. The rig renderer lays down the same backdrop
+    // inside flush, once the pose has resolved the physical contact.
+    if (ink) {
+      c.save();
+      if (!skeletal) inkBackdrop(c, ink, ratio);
+    }
     for (const { e, p, prev } of actors) {
       actor(e, p, t, motionFraction);
       if (skeletal) {
@@ -2134,6 +2150,7 @@ export async function scene(
     const hero = runner(s, t, visualScroll);
     const sockets = skeletal ? models!.hero(rigFrame(hero)) : undefined;
     const overlay = {
+      ink,
       s,
       t,
       fraction: motionFraction,
@@ -2146,16 +2163,23 @@ export async function scene(
       sockets,
       casts,
     };
-    layers.back(overlay);
-    spirit.back(overlay);
+    if (!ink) {
+      layers.back(overlay);
+      spirit.back(overlay);
+    }
     if (skeletal) models!.flush(overlay);
-    spirit.front(overlay, skeletal);
-    const tip = skeletal ? sockets?.tip : paintedTip(hero);
-    for (const m of marks) strike(m, t, ratio, visualScroll, tip);
-    layers.front(overlay);
-    for (const m of marks)
-      if (m.pose && m.kind !== fx.banish && t >= m.start)
-        breakSeal(c, v, m, t - m.start, reduced);
+    if (ink) {
+      c.restore();
+      inkContact(c, ink, ratio);
+    } else {
+      spirit.front(overlay, skeletal);
+      const tip = skeletal ? sockets?.tip : paintedTip(hero);
+      for (const m of marks) strike(m, t, ratio, visualScroll, tip);
+      layers.front(overlay);
+      for (const m of marks)
+        if (m.pose && m.kind !== fx.banish && t >= m.start)
+          breakSeal(c, v, m, t - m.start, reduced);
+    }
     occupied.length = 0;
     defenses.clear();
     const world = c.getTransform();

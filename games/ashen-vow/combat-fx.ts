@@ -4,7 +4,7 @@ import type { Rig } from "./model-kit.ts";
 import type { OverlayFrame } from "./overlays.ts";
 import { dustBank, pitch, rise, roadDebris, terracePrint } from "./stage.ts";
 import type { keeperSprites } from "./keeper-cels.ts";
-import { fps, fx, move, type Enemy, type Effect } from "./sim.ts";
+import { fps, fx, move, outcome, type Enemy, type Effect } from "./sim.ts";
 
 const { sin, cos, max, min, PI } = Math;
 const tau = PI * 2;
@@ -352,6 +352,128 @@ function strikeAngle(kind: number, sweep: boolean) {
   if (kind === fx.dash) return -0.09;
   if (kind === fx.finish) return 0.48;
   return -0.55;
+}
+
+const inkPalette = {
+  steel: "#ff321c",
+  seal: "#ffb51b",
+  surge: "#ae76ff",
+  moon: "#ff1b20",
+  winter: "#46dcff",
+  sun: "#ffb51b",
+  boss: "#ffb51b",
+};
+type Impact = {
+  mark: Mark;
+  start: number;
+  tier: 1 | 2 | 3;
+  style: keyof typeof inkPalette;
+};
+export type InkFrame = Impact & { paper: boolean; accent: string };
+
+// One exposure per simulation batch. A signature's cast has no target, but
+// its opening sword cut, shatter or meteor carries the actual wound socket.
+function planImpact(batch: Mark[], outcomes: number): Impact | undefined {
+  const signature = batch.find((m) => m.kind >= fx.fury && m.kind <= fx.storm);
+  const boss = batch.find((m) => m.target === -6 && m.kind !== fx.banish);
+  if (signature) {
+    const style =
+      signature.kind === fx.fury
+        ? "moon"
+        : signature.kind === fx.frost
+          ? "winter"
+          : "sun";
+    const hit = batch.find((m) => {
+      if (style === "moon") return bladeStrike(m.kind) && m.target;
+      return m.kind === (style === "winter" ? fx.shatter : fx.star);
+    });
+    const mark = boss ?? hit ?? signature;
+    return { mark, start: mark.start, tier: 3, style };
+  }
+  if (boss) return { mark: boss, start: boss.start, tier: 3, style: "boss" };
+  const seal = batch.find((m) => m.kind === fx.break);
+  if (seal) return { mark: seal, start: seal.start, tier: 2, style: "seal" };
+  const surge = outcomes & outcome.resonance;
+  const detonation = batch.find(
+    (m) =>
+      (surge && m.kind === fx.shatter) ||
+      (outcomes & outcome.overload && m.kind === fx.bolt && m.target < 0),
+  );
+  if (detonation)
+    return {
+      mark: detonation,
+      start: detonation.start,
+      tier: 2,
+      style: "surge",
+    };
+  // A refund still pulses at 100 ms if the casting spell killed the pack.
+  if (surge && batch.length) {
+    const mark = batch.find((m) => m.target && m.damage) ?? batch[0];
+    return {
+      mark,
+      start: max(mark.start, mark.tick + 0.1),
+      tier: 2,
+      style: "surge",
+    };
+  }
+  let first: Mark | undefined;
+  for (const m of batch) {
+    if (!m.target || (first && first.start <= m.start)) continue;
+    if (
+      m.kind === fx.parry ||
+      m.kind === fx.riposte ||
+      m.kind === fx.finish ||
+      (m.damage < 0 && bladeStrike(m.kind))
+    )
+      first = m;
+  }
+  if (first)
+    return { mark: first, start: first.start, tier: 1, style: "steel" };
+}
+
+// Order by arrival, since a returning blade can land after the next cast.
+// Consume suppressed contacts once, even across skipped paints or a pause.
+export function impactTrack(reduced: boolean) {
+  const pending: Impact[] = [];
+  let active: Impact | undefined;
+  const duration = { 1: 0.038, 2: 0.062, 3: 0.083 };
+  // Subtraction of tick times can put an exact boundary just inside a beat.
+  const epsilon = 1e-8;
+  return {
+    reset() {
+      pending.length = 0;
+      active = undefined;
+    },
+    queue(batch: Mark[], outcomes: number) {
+      if (reduced) return;
+      const hit = planImpact(batch, outcomes);
+      if (!hit) return;
+      pending.push(hit);
+      pending.sort((a, b) => a.start - b.start);
+    },
+    sample(t: number): InkFrame | undefined {
+      while (pending.length && pending[0].start <= t + epsilon) {
+        const next = pending.shift()!;
+        if (
+          active &&
+          next.tier <= active.tier &&
+          next.start - active.start + epsilon <
+            (next.tier === 1 ? 0.18 : duration[active.tier])
+        )
+          continue;
+        active = next;
+      }
+      if (!active || t + epsilon < active.start) return;
+      const age = t - active.start + epsilon;
+      if (age >= duration[active.tier]) return;
+      const { style } = active;
+      return {
+        ...active,
+        paper: style === "winter" || (active.tier === 2 && age < 0.028),
+        accent: inkPalette[style],
+      };
+    },
+  };
 }
 
 function grounded(p: Pose | undefined): p is Pose {

@@ -7,10 +7,10 @@ export function guide(touch: boolean) {
   return (
     '<div class="lesson">' +
     "<p><b>01</b><span>" +
-    (touch ? "Slide the stick" : "Use WASD or arrows") +
-    " to move. " +
-    (touch ? "Dash" : "Press Shift") +
-    " out of attack lanes.</span></p>" +
+    (touch
+      ? "Slide to move. Tap Dash or double-tap the stick edge to dodge."
+      : "Use WASD or arrows to move. Press Shift to dash out of attack lanes.") +
+    "</span></p>" +
     "<p><b>02</b><span>Tap " +
     parry +
     " when <strong>Parry</strong> flashes. Then tap " +

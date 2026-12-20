@@ -279,12 +279,6 @@ export class View {
     }
     if (this.crane) this.crane.root.visible = stage === -1;
     this.roof.region(stage, this.bounds, this.camera.aspect);
-    if ((stage >= 2 || stage === -1) && !this.ghosts.length) {
-      const ghost = this.newGhost();
-      // Compile both solid and skinned passes during the stage intro.
-      void this.renderer.compileAsync(ghost.rig.root, this.camera, this.roof.scene);
-      ghost.rig.root.visible = false;
-    }
     for (const [id, a] of this.actors) this.recycle(id, a);
     this.scarf.clear();
     this.trail.history = [];
@@ -444,7 +438,13 @@ export class View {
       this.impact = pulse ? 1.5 : 1;
       this.flash.position.set(x, 1, z);
     }
-    const n = reduce ? 0 : attack ? 57 : pulse ? 123 : 22;
+    // Keep the initial spark fan on the blade. When a pulse and a new
+    // cut coincide, let the old embers die before they veil the hands.
+    if (attack || pulse) {
+      for (const s of this.sparks)
+        if (s.age > 0.06) s.life = Math.min(s.life, s.age + 0.09);
+    }
+    const n = reduce ? 0 : attack ? 42 : pulse ? 97 : 22;
     if (attack || pulse || kind === "dodge") {
       const arc = this.arcs.add(e, attack, pulse, attack ? armor[this.style].trim : col);
       if (kind === "impact" || kind === "kill" || kind === "finisher" || kind === "shatter") {
@@ -467,7 +467,7 @@ export class View {
         vx: Math.cos(theta) * v,
         vy: (Math.random() - 0.27) * 10,
         vz: Math.sin(theta) * v,
-        life: 0.2 + Math.random() * 0.53,
+        life: 0.2 + Math.random() * (attack || pulse ? 0.25 : 0.53),
         age: 0,
         c: new T.Color(i % 4 ? col : 0xfff5c5),
       });
@@ -931,6 +931,13 @@ export class View {
       }
       if (group.visible && appear < 0.32) this.shadows.cast(rig, scale(u));
     }
+    // Warm the screen and linear reflection shaders in the first stage
+    // draw, before combat starts even when the entrance is skipped.
+    const hideGhost =
+      f.time === 0 && !reduce && !finish && !this.ghosts.length &&
+      !f.throne && (f.run.stage >= 2 || f.memory)
+        ? this.newGhost().prime()
+        : undefined;
     this.roof.render(
       this.renderer,
       this.camera,
@@ -941,6 +948,7 @@ export class View {
         !finish &&
         !this.finalCut.weight,
     );
+    hideGhost?.();
     if (this.opening < 1) matte(this.ctx, this.width, this.height, this.opening);
     else if (this.finalCut.weight > 0.47) {
       // Leave the actor silhouettes and the travelling blade unobstructed.

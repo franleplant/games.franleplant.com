@@ -17,13 +17,14 @@ import { clock, duel, GhostRun, opponents, readGhost } from "./ghost.ts";
 import { menuKey, Movement, PointerGuard } from "./selection.ts";
 import { addEditor, guide, labelControls, loadControls } from "./guide.ts";
 import { accessMenu, initAccess, reduced as still } from "./accessibility.ts";
-import { Practice, drills, tempos, type Result, type Tempo } from "./practice.ts";
+import { Practice, PracticeRecord, drills, tempos, type Result, type Tempo } from "./practice.ts";
 
 import { daySeed } from "./memory.ts";
+import { firstTrial, sweepBonus } from "./merit.ts";
 import grove from "./grove.jpg";
 import { photoMode } from "./photo.ts";
 import { View } from "./view.ts";
-import { chargeVisible, duelHint, finishingCut, recovering } from "./rhythm.ts";
+import { duelHint, finishingCut, primaryCue, recovering } from "./rhythm.ts";
 import { audio, bladeCue, gong, music, reverseCue, sound, swordSwing } from "./sound.ts";
 
 type Mode =
@@ -48,7 +49,7 @@ let saved: Journey | null = null;
 let ghost: GhostRun | undefined;
 let practice: Practice | undefined;
 let tempo: Tempo = "Guided";
-const learned = new Set<number>();
+const learned = new PracticeRecord();
 let campaign: Journey | null = null;
 const store = checkpoint<Journey>("chain-of-thought", () => campaign);
 if (store.initial && valid(store.initial) && !store.initial.endless) campaign = store.initial;
@@ -184,6 +185,7 @@ function panel(
     el("report").innerHTML =
       "<strong>" +
       rank +
+      (rank === "—" ? "" : "<small>Defense</small>") +
       "</strong><span>Time<b>" +
       (f.memory ? f.memory.time : elapsed).toFixed(1) +
       "s</b></span><span>" +
@@ -566,6 +568,11 @@ function inspect() {
 function waveAwards() {
   const awards = [];
   if (f.merit.waveBonus) awards.push("Wave bonus +" + f.merit.waveBonus.toLocaleString());
+  if (firstTrial(f) && !f.run.reward) {
+    awards.push(f.merit.swept
+      ? "Four-knot sweep +" + sweepBonus
+      : "Link all 4 in wave 2 for +" + sweepBonus);
+  }
   if (f.counterBonus) awards.push("Clean counter +" + f.counterBonus.toLocaleString());
   return awards.length ? "<p><b>" + awards.join(" · ") + "</b></p>" : "";
 }
@@ -962,15 +969,21 @@ function practiceMenu() {
     "help",
     "Training  /  " + learned.size + " of " + drills.length,
     "Practice",
-    "<p>Guided slows time at each cue. Retry freely. Your save and records stay intact.</p>",
+    "<p>Guided slows time at each cue. " +
+      (learned.sessionOnly
+        ? "Storage unavailable. New bests last this session."
+        : "Checks show your best pace. Campaign progress stays separate.") +
+      "</p>",
     drills.map(({ name }, i) => [name, () => runDrill(i)]),
   );
   el("panel").dataset.brief = "practice";
   el("options").querySelectorAll("button").forEach((b, i) => {
+    const best = learned.best(i);
     b.className = "drill";
     b.id = "drill" + i;
     b.innerHTML =
-      "<i>" + (learned.has(i) ? "✓" : pad(i + 1)) + "</i><span>" + drills[i].name +
+      "<i>" + (best ? "✓" : pad(i + 1)) + "</i><span>" + drills[i].name +
+      (best ? " <em>" + best + "</em>" : "") +
       "<small>" + drills[i].route.join("  ›  ") + '</small></span><svg><use href="#arrow" /></svg>';
   });
   addTempo();
@@ -992,13 +1005,13 @@ el("repeatDrill").onclick = repeatDrill;
 if (!touch) el("repeatDrill").title = "Retry drill / Backspace";
 
 function debrief(drill: Practice, result: Result) {
-  if (result.pass) learned.add(drill.index);
+  learned.record(drill);
   const next = drill.index + 1;
   const options: Option[] = [["Retry", repeatDrill], ["All drills", practiceMenu], ["Title screen", home]];
   if (result.pass && drills[next]) options.unshift([drills[next].name + " →", () => runDrill(next)]);
   panel(
     "trained",
-    drill.lesson.name + "  /  " + (result.pass ? "Complete" : "Practice"),
+    drill.lesson.name + "  /  " + (result.pass ? "Complete · " + drill.pace : "Practice"),
     result.title,
     "<p>" + result.advice + "</p>",
     options,
@@ -1172,7 +1185,8 @@ function render(dt: number) {
   }
   write("cost", j.charge + "/8");
   const parryButton = el("parry");
-  const gold = f.canParry;
+  const action = primaryCue(f);
+  const gold = action === "PARRY";
   if (gold && !parryButton.classList.contains("primed")) reverseCue("parry");
   parryButton.classList.toggle("primed", gold);
   parryButton.classList.toggle("cooling", f.parryCooldown > 0);
@@ -1180,20 +1194,25 @@ function render(dt: number) {
     "--cool",
     String(Math.min(1, f.parryCooldown / f.guardRecovery)),
   );
-  const primed = f.echoes.some((e) => f.canReverse(e));
+  const primed = action === "REVERSE";
   if (primed && !el("evade").classList.contains("primed")) reverseCue();
   el("evade").classList.toggle("primed", primed);
-  el("evade").classList.toggle("danger", f.danger);
+  el("evade").classList.toggle("danger", action === "DASH");
   const heading = direction();
-  const rising = f.canRise && !heading.x && !heading.z;
+  const rising = action === "RISE" && !heading.x && !heading.z;
+  el("evade").classList.toggle("cooling", f.recovery > 0 && !primed && !rising);
+  el("evade").style.setProperty("--cool", String(f.recovery / (f.mod(15) ? 0.3 : 0.6)));
   el("evade").classList.toggle("rise", rising);
   find("#evade span").textContent = primed ? "Reverse" : rising ? "Rise" : "Dash";
   const resting = recovering(f);
   const committed = finishingCut(f);
   const opening = !!f.crossTarget && !committed && !(resting && f.rival?.punished && !j.assist);
+  const attack = (!action && opening) || action === "FLANK" || action === "THRUST";
+  const fire = action === "RELEASE" || !!f.dash?.sky?.ready;
+  el("hud").classList.toggle("timed", !!action || !!f.dash?.sky);
   if (touch) {
-    cut.classList.toggle("open", opening || f.canFlank || f.canThrust);
-    cut.classList.toggle("fire", f.drawReady || !!f.dash?.sky?.ready);
+    cut.classList.toggle("open", attack);
+    cut.classList.toggle("fire", fire);
   }
   el("enemy").classList.toggle("exposed", opening && !f.fox?.reading && !f.prediction);
   el("enemy").classList.toggle("trap", !!f.fox?.reading || !!f.fox?.riposte || !!f.prediction);
@@ -1236,7 +1255,7 @@ function render(dt: number) {
                       : opening
                         ? "Guard broken"
                         : f.shielded
-                          ? "Shielded · Kill both mirrors"
+                          ? "Shielded · Mirrors × " + f.units.filter((u) => u.kind === "mirror").length
                           : f.secondPhase
                             ? "Architect  /  II"
                             : "The Architect",
@@ -1274,8 +1293,8 @@ function render(dt: number) {
     el("combo").style.setProperty("--chain", (f.chainTime / 2.5) * 100 + "%");
   }
   const hint = el("hint");
-  hint.classList.toggle("attack", !gold && !!(opening || f.canFlank || f.canThrust));
-  hint.classList.toggle("fire", (chargeVisible(f) && f.drawReady) || !!f.dash?.sky?.ready);
+  hint.classList.toggle("attack", attack);
+  hint.classList.toggle("fire", fire);
   if (practice) {
     const index = practice.progress(f);
     Array.from(el("drillSteps").children).forEach((item, i) => {
@@ -1286,11 +1305,11 @@ function render(dt: number) {
   }
   const cue = practice
     ? practice.hint(f, touch, !!(heading.x || heading.z))
-    : combatHint(ready);
+    : combatHint(ready, action);
   write("hint", touch ? cue : controls.instructions(cue));
 }
 
-function combatHint(ready: boolean) {
+function combatHint(ready: boolean, action: ReturnType<typeof primaryCue>) {
   const j = f.run,
     threat = f.threat;
   if (
@@ -1300,6 +1319,9 @@ function combatHint(ready: boolean) {
     !f.echoes.some((e) => !e.fired && !e.harmless)
   )
     return "";
+  if (action === "RISE" && (direction().x || direction().z))
+    return touch ? "Lift your thumb, then tap Rise" : "Stop moving, then Shift to launch";
+  if (action || f.dash?.sky) return duelHint(f, touch) ?? "";
   if (f.fox?.shadow) {
     const shadow = f.echoes.find((e) => e.shadow && !e.fired);
     if (!shadow) return "";
@@ -1310,20 +1332,19 @@ function combatHint(ready: boolean) {
         : "Shift  ·  Reverse now!"
       : "Fox shadow  ·  Dash when the trail flashes white";
   }
-  const group = f.groupHint(touch);
+  const group = !f.dash && f.groupHint(touch);
+  if (group && f.formation.members.length === 4 && firstTrial(f) && !f.dash) {
+    if (!f.focus) return "Hold " + (touch ? "Cut" : "Space") + " to link all 4  ·  +" + sweepBonus;
+    if (f.marks.length < 4)
+      return f.marks.length < 2
+        ? "Keep holding  ·  Link two blue knots"
+        : f.marks.length + " linked  ·  Hold for 4  +" + sweepBonus;
+    return "All linked  ·  " + (touch ? "Lift!" : "Release Space!") + "  +" + sweepBonus;
+  }
   if (group) return group;
   if (f.lanterns && !f.focus && !f.canParry && !f.messageTime)
     return "Cut the gold eyes to stop reinforcements";
-  if (
-    f.throne &&
-    !f.canThrust &&
-    !f.thrusting &&
-    !f.drawTime &&
-    !f.crossTarget &&
-    !f.canParry &&
-    !f.canFlank &&
-    !f.danger
-  ) {
+  if (f.throne && !f.thrusting && !f.drawTime && !f.crossTarget && !f.canFlank) {
     if (f.throne.move === "quake") {
       const bell = f.echoes.find((e) => e.bell && !e.fired);
       if (bell?.counter)
@@ -1338,9 +1359,6 @@ function combatHint(ready: boolean) {
     if (f.throne.move === "leap") return "Dodge the dive, then parry";
     if (f.throne.next) return "Parry each gold flash";
   }
-  const moving = direction();
-  if (f.canRise && (moving.x || moving.z))
-    return touch ? "Lift your thumb, then tap Rise" : "Stop moving, then Shift to launch";
   const decision = duelHint(f, touch);
   if (decision !== undefined) return decision;
   if (f.fox?.leap || f.storm?.bite || f.judgement?.red) return "";
@@ -1369,7 +1387,8 @@ function combatHint(ready: boolean) {
     return f.storm.preview;
   }
   if (f.rifts.some((r) => !r.fired && f.onLine(r.a, r.b, 0.74)))
-    return touch ? "Dash off the X!" : "Shift  ·  Dash off the X!";
+    return f.dash ? "" : f.recovery ? "Move off the X!" : touch ? "Dash off the X!" : "Shift  ·  Dash off the X!";
+  if (f.dash || f.buffered) return "";
   if (f.boss?.stun && !f.shielded)
     return f.run.duel
       ? touch
@@ -1405,7 +1424,6 @@ function combatHint(ready: boolean) {
     return marked + "   ·   Release to cut";
   }
   if (f.messageTime) return f.message;
-  if (f.dash) return "";
   if (
     !j.endless &&
     !j.duel &&

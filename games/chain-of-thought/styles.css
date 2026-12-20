@@ -849,13 +849,14 @@ kbd {
 #hud #evade.rise:after {
   background: #fefffb;
 }
-#parry.cooling {
+#hud button.cooling {
   color: #b1a99d;
 }
-#parry.cooling svg {
+#hud button.cooling svg {
   color: inherit;
 }
-#hud #parry.cooling:after {
+#hud #parry.cooling:after,
+#hud #evade.cooling:after {
   background: linear-gradient(90deg, #ffcd68 calc((1 - var(--cool, 1)) * 100%), #665d53 0);
   height: 5px;
 }
@@ -874,6 +875,13 @@ kbd {
 #burst.ready {
   --paint: #c92915;
   filter: drop-shadow(0 0 10px #ff592044);
+}
+#hud.timed #burst.ready {
+  --paint: #291e1df2;
+  filter: none;
+}
+#hud.timed #burst.ready:after {
+  display: none;
 }
 #hud #burst.ready:after {
   content: "Ready";
@@ -926,10 +934,8 @@ kbd {
   font-weight: 800;
 }
 #hint.fire {
-  color: #081a22;
-  text-shadow: none;
-  background: linear-gradient(90deg, transparent, #97ffed 23% 77%, transparent);
-  mask: var(--stroke) center/100% 89% no-repeat;
+  color: #abffee;
+  font-weight: 800;
 }
 #enemy.exposed strong {
   color: #a7ffeb;
@@ -1371,8 +1377,15 @@ h2 {
 #report strong {
   font: italic 900 44px/0.95 Barlow;
   color: var(--gold);
+  text-align: center;
   border-right: 1px solid #fff4;
-  padding-right: 0.45em;
+  padding-right: 0.32em;
+}
+#report strong small {
+  display: block;
+  margin-top: 0.3em;
+  font: 800 clamp(9px, 0.8vw, 13px)/1 Barlow, sans-serif;
+  letter-spacing: 0.045em;
 }
 #report b {
   display: block;
@@ -2506,8 +2519,6 @@ body[data-mode="photo"] :is(#fx, #rain, #sound, #fullscreen) {
   font-size: clamp(17px, min(1.9vw, 4vh), 30px);
   font-weight: 800;
   line-height: 1.13;
-}
-.largeCues #hint:not(.fire) {
   background: linear-gradient(90deg, transparent, #07090c 8% 92%, transparent);
 }
 .largeCues #hud button {
@@ -2590,6 +2601,17 @@ body[data-mode="photo"] :is(#fx, #rain, #sound, #fullscreen) {
 .drill span {
   font: italic 900 clamp(20px, 1.92vw, 34px)/1.1 Barlow, sans-serif;
   letter-spacing: -0.015em;
+}
+.drill:has(em) i,
+.drill em {
+  color: #a4ffe2;
+}
+.drill em {
+  vertical-align: 0.18em;
+  margin-left: 0.35em;
+  font: 800 clamp(12px, 1vw, 16px)/1 Barlow, sans-serif;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
 }
 .drill small {
   display: block;

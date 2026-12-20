@@ -1,5 +1,5 @@
 import { Vector3 } from "three";
-import { chargeVisible } from "./rhythm.ts";
+import { chargeVisible, primaryCue } from "./rhythm.ts";
 import { origin, radius } from "./memory.ts";
 
 import type { View } from "./view.ts";
@@ -140,6 +140,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   const aiming = f.focus && !f.drawTime && !(f.clash && f.hitstop > 0);
   const quickAim = aiming && f.run.duel && f.marks.length <= 1 && f.focus < 0.14;
   const crowded = !!(f.boss && f.units.length > 1 && (f.focus || f.dash));
+  const action = primaryCue(f);
   const hero = v.screen(v.hero.group.position, 1);
   const px = v.pixels(f.hero);
   v.hero.rig.head.getWorldPosition(head);
@@ -217,14 +218,15 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   for (const r of f.rifts) {
     const path = [v.screen(r.a, 0.11), v.screen(r.b, 0.11)];
     const t = clamp(r.time / 1.15, 0, 1);
-    c.globalAlpha = r.fired ? clamp(1 - (r.time - 1.15) / 0.29, 0, 1) : 1;
+    // The floor keeps a brief afterglow once the damaging area is gone.
+    c.globalAlpha = r.fired ? clamp(1 - (r.time - 1.15) / 0.15, 0, 1) : 1;
     const clear = !r.fired && !f.onLine(r.a, r.b, 0.74);
     if (clear) c.globalAlpha = crowded ? 0.48 : 0.7;
-    line(path, clear ? "#ffaf281e" : "#ff642253", px * 1.45);
+    line(path, clear ? "#ffaf281e" : "#ff642253", px * (r.fired ? 0.32 : 1.45));
     line(
       path,
       r.fired ? "#fff3ae" : clear ? "#ffc457" : "#ff9628",
-      r.fired ? px * 0.82 : clear ? 1.8 : 1 + t * 3,
+      r.fired ? px * 0.095 : clear ? 1.8 : 1 + t * 3,
     );
     if (!r.fired) {
       c.setLineDash([13, 11]);
@@ -252,7 +254,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     // A previous cut can pass directly through every numbered mark.
     // Keep its floor path, reserving a full ring for the next reversal.
     const secondary =
-      crowded &&
+      (crowded || (f.boss && action)) &&
       !echo.crossing &&
       !echo.prediction &&
       !f.canReverse(echo) &&
@@ -286,17 +288,14 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       label("PREDICTED", end, "#ffaddf", 12);
     }
     if (!echo.fired && !echo.counter) {
-      const now = f.canReverse(echo);
+      const now = action === "REVERSE" && f.canReverse(echo);
       ring(
         last,
         px * (1.74 - t),
         now ? "#fff7ce" : echo.sealed ? "#ff3a50" : "#df91ff",
         now ? 6 : 3,
       );
-      if (
-        cue === echo &&
-        (now ? !f.danger && !f.canParry && !chargeVisible(f) : !f.focus && !f.dash)
-      ) {
+      if (cue === echo && (now || (!action && !f.focus && !f.dash))) {
         c.globalAlpha = 1;
         label(
           now
@@ -322,7 +321,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     const crown = v.center(dragon.head);
     for (const ray of dragon.shots) {
       const t = Math.min(1, ray.time / ray.delay);
-      const gold = !ray.bolt && f.canParry;
+      const gold = !ray.bolt && action === "PARRY";
       const tint = gold ? "#ffe977" : ray.bolt ? "#fc4e39" : "#67fafa";
       const start = v.screen(ray.from, 0.08),
         end = v.screen(ray.to, 0.08);
@@ -449,7 +448,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   };
   const facing = Math.atan2(v.camera.position.x - v.aim.x, v.camera.position.z - v.aim.z);
   const leap = f.warning;
-  const parry = f.canParry;
+  const parry = action === "PARRY";
   const cut = f.judgement;
   if (cut && !cut.red && cut.progress < 0.8) {
     const a = Math.atan2(cut.to.x - cut.from.x, cut.to.z - cut.from.z);
@@ -524,20 +523,22 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         0.078 + 0.044 * t,
       );
     }
-    // Staggered points of the crest lean inwards to frame the landing site.
-    c.fillStyle = "#ffe0bd";
-    c.beginPath();
-    for (let i = 0; i < 12; i++) {
-      const a = (i * tau) / 12 + facing;
-      const k = i % 3 ? 0.028 : 0.058;
-      const left = floor(a - k, 0.99),
-        tip = floor(a + 0.07, 0.99 - k * 3.1),
-        right = floor(a + k, 0.99);
-      c.moveTo(left.x, left.z);
-      c.lineTo(tip.x, tip.z);
-      c.lineTo(right.x, right.z);
+    // Point through the rim toward the side a neutral dash will take.
+    // Once the hero is safe the closing ring remains, without a new order.
+    if (action === "DASH" || action === "MOVE") {
+      const side = f.hero.x > 0 ? -1 : 1;
+      const exit = v.screen({ x: f.hero.x + side * 4, z: f.hero.z }, 0.08);
+      const feet = v.screen(f.hero, 0.08);
+      const a = Math.atan2(exit.z - feet.z, exit.x - feet.x);
+      c.translate(feet.x, feet.z);
+      c.rotate(a);
+      const start = clamp(px * 0.98, 22, 49);
+      for (const x of [start, start + 10]) {
+        const arrow = [{ x, z: -9 }, { x: x + 7, z: 0 }, { x, z: 9 }];
+        line(arrow, "#310d1c", 6);
+        line(arrow, "#fff2bc", 3);
+      }
     }
-    c.fill();
     c.restore();
   }
   if (!f.dash) {
@@ -706,11 +707,16 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         }
     }
     if (u.kind === "guard" || u.kind === "mirror") {
+      // Keep the mirror's remaining health clear of the player's hat
+      // during the crossing, then settle back above the mirror.
+      const gap = Math.hypot(p.x - hat.x, p.z - r - hat.z);
+      const lift = clamp((px * 1.4 - gap) / Math.max(12, px * 0.6), 0, 1);
+      const y = p.z - r - clamp(p.z - r - hat.z + Math.max(25, px * 0.66), 0, 42) * lift;
       for (let i = 0; i < u.max; i++)
         line(
           [
-            { x: p.x - 14 + 15 * i, z: p.z - r },
-            { x: p.x - 4 + 15 * i, z: p.z - r },
+            { x: p.x - 14 + 15 * i, z: y },
+            { x: p.x - 4 + 15 * i, z: y },
           ],
           u.hp > i ? (u.kind === "mirror" ? "#ff4484" : "#ffbc56") : "#15171a",
           4,
@@ -736,12 +742,19 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   }
   if (
     f.dash &&
+    !action &&
     !f.storm &&
     !f.crosscut &&
     (f.trail.length > 1 ||
       Math.hypot(f.dash.to.x - f.dash.from.x, f.dash.to.z - f.dash.from.z) > 2.1)
   ) {
     const path = [...f.trail.map((p) => v.screen(p, 0.95)), hero];
+    if (crowded) {
+      const last = path.at(-2)!;
+      const dx = last.x - hero.x, dz = last.z - hero.z;
+      const gap = Math.min(1, (px * 0.7) / Math.max(1, Math.hypot(dx, dz)));
+      path[path.length - 1] = { x: hero.x + dx * gap, z: hero.z + dz * gap };
+    }
     line(path, "#ff120844", px * 0.43);
     line(path, "#ff4622", px * 0.115);
     line(path, "#fff4d5", px * 0.07);
@@ -750,7 +763,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   const grounding = (f.formation.linked(f) || (f.storm?.groundable &&
     (!f.storm.directed || (f.storm.interceptTime(f) && (!f.storm.lead || f.storm.lead.id === f.marks[0]))))) && f.focus;
   const marks = f.marks.map((id) => f.units.find((u) => u.id === id)!).filter(Boolean);
-  if (aiming || (!f.storm && !f.focus && marks.length && f.trail.length + marks.length > 2)) {
+  if (aiming || (!action && !f.storm && !f.focus && marks.length && f.trail.length + marks.length > 2)) {
     const path = [hero, ...marks.map((u) => v.center(u))];
     if (f.focus && pointer) path.push(pointer);
     if (crowded && f.focus && !quickAim) {
@@ -780,7 +793,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       const large = u.kind === "god" || u.kind === "coil";
       const r = Math.max(20, v.pixels(u) * (large ? 1.67 : 1));
       if (crowded) {
-        if (f.dash && (parry || f.danger)) return;
+        if (f.dash && i > 0) return;
         // Dock one number outside each silhouette. Small ticks point back
         // to their targets without stacking a second set of attack rings.
         const side = p.x < w / 2 ? -1 : 1;

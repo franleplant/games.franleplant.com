@@ -4,6 +4,7 @@ import { Bone, MathUtils, Quaternion, Vector3 } from "three";
 // outside the rod and brass ferrule. Re-seat the forearm on that surface
 // while keeping the solved hand (and both contact markers) fixed in space.
 export function grip(upper: Bone, elbow: Bone, hand: Bone, moth: boolean) {
+  const origin = upper.position.clone();
   const h0 = hand.position.clone(),
     e0 = elbow.position.clone();
   const solved = new Quaternion(),
@@ -26,6 +27,7 @@ export function grip(upper: Bone, elbow: Bone, hand: Bone, moth: boolean) {
   const path = new Vector3();
   function release() {
     if (!adjusted) return;
+    upper.position.copy(origin);
     upper.quaternion.copy(prior);
     elbow.quaternion.copy(hinge);
     elbow.position.copy(e0);
@@ -34,6 +36,7 @@ export function grip(upper: Bone, elbow: Bone, hand: Bone, moth: boolean) {
     adjusted = false;
   }
   function adjust(time: number, dt: number) {
+    origin.copy(upper.position);
     prior.copy(upper.quaternion);
     hinge.copy(elbow.quaternion);
     palm.copy(hand.quaternion);
@@ -66,10 +69,34 @@ export function grip(upper: Bone, elbow: Bone, hand: Bone, moth: boolean) {
     next.copy(tangent).multiplyScalar(extent);
     next.z = Math.sign(e.z) * Math.sqrt(Math.max(0, h0.y * h0.y - extent * extent));
 
-    // Only change the upper arm's swing. Retain the authored twist on
-    // both limb segments so the raised outside guard keeps facing out.
+    // A reach clamp alone drags the elbow back through the pommel on
+    // tight folds. Swivel the elbow around the blade first. The sine
+    // eases through both singularities without switching elbow branches.
+    tangent.copy(gripPoint).negate().applyQuaternion(arc.copy(solved).invert());
+    const reach = next.distanceTo(tangent);
+    const shoulder = Math.atan2(tangent.y, tangent.x);
+    const minArm = -e0.y - 0.027,
+      maxArm = -e0.y + 0.029;
+    const extend = MathUtils.smoothstep(reach, maxArm, 0.64);
+    const compress = 1 - MathUtils.smoothstep(reach, 0.1, minArm);
+    const swivel = (extend * 0.65 - compress * 1.35) * Math.sin(shoulder - pole);
+    next.x = extent * Math.cos(pole + swivel);
+    next.y = extent * Math.sin(pole + swivel);
+    // At the extremes, tuck along the haft instead of collapsing across it.
+    const desired = next.distanceTo(tangent);
+    const fold = 1 - MathUtils.smoothstep(desired, 0.15, 0.31);
+    const thrust = MathUtils.smoothstep(desired, 0.52, 0.69);
+    next.z -= 0.079 * fold + 0.07 * thrust;
+
+    // Let the shoulder girdle follow residual reach under the pauldron.
+    // Subtract its slide from the grip target so the sword stays fixed.
     delta.copy(next).applyQuaternion(solved).add(gripPoint);
-    delta.clampLength(-e0.y - 0.027, -e0.y + 0.029);
+    const length = delta.length();
+    const slide = MathUtils.clamp(length - MathUtils.clamp(length, minArm, maxArm), -0.09, 0.09);
+    from.copy(delta).setLength(slide);
+    upper.position.copy(origin).add(from);
+    gripPoint.sub(from);
+    delta.clampLength(minArm, maxArm);
     next.copy(delta).sub(gripPoint).applyQuaternion(arc.copy(solved).invert());
     // At the reach limit the arm-length clamp also changes the projected
     // wrist direction. Recompute it before placing the asymmetric cuff.

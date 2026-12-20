@@ -28,11 +28,61 @@ export const tempos = ["Guided", "70%", "Full speed"] as const;
 export type Tempo = (typeof tempos)[number];
 export type Result = { pass: boolean; title: string; advice: string };
 
+// One key per lesson. An older tab cannot replace a faster run on another
+// drill, and these marks never touch the campaign or competitive records.
+export class PracticeRecord {
+  private marks = new Map<number, Tempo>();
+  private storage?: Pick<Storage, "getItem" | "setItem">;
+  sessionOnly = false;
+  constructor(open = (): Pick<Storage, "getItem" | "setItem"> => localStorage) {
+    try {
+      this.storage = open();
+      for (const index of drills.keys()) this.read(index);
+    } catch {
+      this.sessionOnly = true;
+    }
+  }
+  private key(index: number) {
+    return "cot:practice:v1:" + index;
+  }
+  private read(index: number) {
+    const value = this.storage?.getItem(this.key(index));
+    const pace = tempos.find((choice) => choice === value);
+    if (pace && this.faster(index, pace)) this.marks.set(index, pace);
+  }
+  private faster(index: number, pace: Tempo) {
+    const best = this.best(index);
+    return !best || tempos.indexOf(pace) > tempos.indexOf(best);
+  }
+  get size() {
+    return this.marks.size;
+  }
+  best(index: number) {
+    return this.marks.get(index);
+  }
+  record(drill: Practice) {
+    if (!drill.outcome?.pass) return;
+    const { index, pace } = drill;
+    try {
+      this.read(index);
+      if (!this.faster(index, pace)) return;
+      this.storage?.setItem(this.key(index), pace);
+    } catch {
+      this.sessionOnly = true;
+    }
+    if (this.faster(index, pace)) this.marks.set(index, pace);
+  }
+}
+
 // Each drill gets a fresh, standard-health fight. Neither the campaign
 // nor a ghost run is passed into this object, even to set up a retry.
 export class Practice {
   index: number;
   tempo: Tempo;
+  private slowest: Tempo = "Full speed";
+  get pace() {
+    return this.slowest;
+  }
   outcome?: Result;
   private airborne = false;
   private early = false;
@@ -69,6 +119,8 @@ export class Practice {
   // drive both contact and cues. Guided slows further at the decision point.
   rate(f: Fight) {
     if (this.outcome) return 0.34;
+    // Changing speed in Pause cannot upgrade a partly guided attempt.
+    if (tempos.indexOf(this.tempo) < tempos.indexOf(this.slowest)) this.slowest = this.tempo;
     if (this.tempo === "Full speed") return 1;
     if (this.tempo === "70%") return 0.7;
     const timed =
@@ -127,10 +179,7 @@ export class Practice {
       if (!f.parries && f.parryCooldown && !f.parryTime) this.early = true;
       if (f.damageTaken) {
         if (this.early)
-          return retry(
-            "Early parry",
-            "Watch the incoming blade. Press once when Parry appears.",
-          );
+          return retry("Early parry", "Watch the incoming blade. Press once when Parry appears.");
         return retry(
           "Missed parry",
           "Stay where you start. Wait for the Parry sign before attacking.",
@@ -159,10 +208,7 @@ export class Practice {
         }
         if (this.airborne)
           return this.closed
-            ? retry(
-                "Missed dive",
-                "Hold as you launch. Release before the two blades separate.",
-              )
+            ? retry("Missed dive", "Hold as you launch. Release before the two blades separate.")
             : retry(
                 "Light plunge",
                 "Start holding as soon as you rise. Release when the two blades meet.",

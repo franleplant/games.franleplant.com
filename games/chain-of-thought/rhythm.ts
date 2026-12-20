@@ -4,6 +4,19 @@ import type { Fight } from "./combat.ts";
 // The input and the audio and visual cues all sample the simulation clock.
 export const chargeVisible = (f: Fight) => f.drawTime > 0.088;
 
+// Use one priority order for the button lights, the brush cue and the
+// instruction. During evade recovery the player can still walk out.
+export function primaryCue(f: Fight) {
+  if (f.dash?.sky) return;
+  if (f.danger) return f.recovery > 0 && !f.echoes.some((e) => f.canReverse(e)) ? "MOVE" : "DASH";
+  if (f.canFlank && !f.dash && !f.buffered && !f.focus) return "FLANK";
+  if (f.canParry) return "PARRY";
+  if (f.canThrust) return "THRUST";
+  if (chargeVisible(f)) return f.drawReady ? "RELEASE" : "HOLD";
+  if (f.echoes.some((e) => f.canReverse(e))) return "REVERSE";
+  if (f.canRise && f.prediction !== "Meteor") return "RISE";
+}
+
 // A missed block also puts the rival in a short stun. Only a real
 // interruption cancels the swing. Keep the health bar and advice in sync.
 export function recovering(f: Fight) {
@@ -38,11 +51,16 @@ function conductorHint(f: Fight, touch: boolean) {
   const hold = touch ? "Hold Cut" : "Hold Space";
   const aim = touch
     ? "slide " + (side ?? "to an orb")
-    : side ? "aim " + side + (side === "left" ? " (A)" : " (D)") : "aim A or D";
+    : side
+      ? "aim " + side + (side === "left" ? " (A)" : " (D)")
+      : "aim A or D";
   if (w.shielded) {
-    if (w.anticipatingBite) return "Bite coming  ·  Dash out of red";
+    // The bite locks on when the red circle appears. An earlier dodge
+    // simply moves the circle and locks the button through most of it.
+    if (w.anticipatingBite) return "Bite coming  ·  Wait for red";
     const left = w.interceptTime(f);
-    if (w.groundable && !left) return touch ? "Dash clear!" : "Shift to dash clear!";
+    if (w.groundable && !left)
+      return f.recovery ? "Move clear!" : touch ? "Dash clear!" : "Shift to dash clear!";
     if (f.focus && f.marks.length) {
       if (w.lead && f.marks[0] !== w.lead.id) return "Wrong side  ·  Start " + side;
       if (!w.groundable) return "Keep holding for the beam";
@@ -85,36 +103,34 @@ export function duelHint(f: Fight, touch: boolean): string | undefined {
   }
   const rival = f.rival;
   const first = rival && !f.run.duel && !f.run.endless && !f.run.stage && f.wave === 1;
-  if (f.danger) return touch ? "Dash out of red!" : "Shift  /  Dash out of red!";
-  if (f.canFlank && !f.dash && !f.buffered && !f.focus)
-    return "Open flank  ·  Tap " + cut + " now!";
+  const cue = primaryCue(f);
+  if (cue === "MOVE") return touch ? "Slide out of red!" : "Move out of red!";
+  if (cue === "DASH") return touch ? "Dash out of red!" : "Shift  /  Dash out of red!";
+  if (cue === "FLANK") return "Open flank  ·  Tap " + cut + " now!";
   const dragon = f.storm;
-  if (dragon && f.dash && (dragon.exposed || dragon.groundable))
-    return dragon.exposed ? "Shield broken" : "";
   const blocked = rival && f.messageTime && f.message.startsWith("Blocked");
-  if (f.canParry && f.pairedBlades && f.run.charge > 0 && !f.thrusting && !f.thrusts)
+  if (cue === "PARRY" && f.pairedBlades && f.run.charge > 0 && !f.thrusting && !f.thrusts)
     return (touch ? "Parry" : "F") + " now, then " + cut + " to thrust";
-  if (f.canParry)
+  if (cue === "PARRY")
     return (blocked ? "Blocked  ·  " : "") + (touch ? "Parry now!" : "F  /  Parry now!");
+  if (dragon && (f.dash || f.buffered)) return "";
   const circuit = conductorHint(f, touch);
   if (circuit) return circuit;
-  if (f.canThrust) return "Tap " + cut + " to thrust  ·  2 links";
+  if (cue === "THRUST") return "Tap " + cut + " to thrust  ·  2 links";
   if (f.thrusting) return "Thrust  ·  " + parry + " on gold to break guard";
   if (f.dash && f.canFlank && !f.holdingNext) return "";
-  if (chargeVisible(f)) {
+  if (cue === "HOLD" || cue === "RELEASE") {
     if (f.drawReady) return touch ? "Lift now for Crosscut" : "Release Space for Crosscut";
     return touch
       ? "Slide to steer  ·  Lift on the flash"
       : "Steer with WASD  ·  Release on the flash";
   }
   // A timed reversal expires before the opening to punish a broken guard.
-  if (f.echoes.some((echo) => f.canReverse(echo)))
-    return touch ? "Tap Reverse now!" : "Shift  ·  Reverse now!";
+  if (cue === "REVERSE") return touch ? "Tap Reverse now!" : "Shift  ·  Reverse now!";
   if (f.crosscut || finishingCut(f)) return "";
   if (f.prediction === "Meteor" && f.combo === 2)
     return "Meteor guarded  ·  Hold " + cut + " for Crosscut";
-  if (f.canRise)
-    return (touch ? "Rise" : "Shift") + " to launch  ·  Hold " + cut + " in the air";
+  if (f.canRise) return (touch ? "Rise" : "Shift") + " to launch  ·  Hold " + cut + " in the air";
   if (f.messageTime && f.message === "Too late  ·  Recover!")
     return touch
       ? "Too late  ·  Lift when the blades meet"
@@ -146,8 +162,7 @@ export function duelHint(f: Fight, touch: boolean): string | undefined {
       if (taps > 2) return "";
       if (f.airInput)
         return f.airInput.held ? "Hold until the flash" : "Hold " + cut + " for Meteor";
-      if (taps === 2)
-        return touch ? "Wait for Rise, then tap it" : "Shift after the second hit";
+      if (taps === 2) return touch ? "Wait for Rise, then tap it" : "Shift after the second hit";
       const launch = touch ? "Rise" : "Shift";
       return taps
         ? "Tap " + cut + " once more, then " + launch
@@ -180,9 +195,7 @@ export function duelHint(f: Fight, touch: boolean): string | undefined {
     return "Hold " + cut + "  ·  Both orbs, then head";
   }
   if (f.judgement && !f.judgement.red)
-    return touch
-      ? "Dodge the thrust or parry on gold"
-      : "Sidestep with WASD or press F on gold";
+    return touch ? "Dodge the thrust or parry on gold" : "Sidestep with WASD or press F on gold";
   if (!rival || f.fox?.leap) return;
   if (f.coveredSide) return "Flank on teal or " + parry + " on gold";
   if (blocked) return "Blocked  ·  " + parry + " on gold";
@@ -197,9 +210,7 @@ export function duelHint(f: Fight, touch: boolean): string | undefined {
   if (f.fox?.retreat) return f.messageTime && f.crosscuts ? f.message : "";
   if (f.messageTime && f.message === "Parry again!") return "Watch for the next gold flash";
   if (rival.wind)
-    return (
-      (touch ? "Tap beside her" : "Move with WASD") + " to flank  ·  " + parry + " on gold"
-    );
+    return (touch ? "Tap beside her" : "Move with WASD") + " to flank  ·  " + parry + " on gold";
   return f.fox?.round
     ? "Draw her strike  ·  " + parry + " on gold"
     : cut + " to attack  ·  " + parry + " on gold";

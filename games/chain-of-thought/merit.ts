@@ -1,5 +1,12 @@
 import type { Fight, Unit } from "./combat.ts";
 
+const linkedPoints = (strike: number) => (strike >= 2 ? 100 * strike : 0);
+export const sweepBonus = linkedPoints(2) + linkedPoints(3) + linkedPoints(4);
+export function firstTrial(f: Fight) {
+  const j = f.run;
+  return !j.stage && !j.duel && !j.assist && !j.endless && !j.memory;
+}
+
 // A defence earns a counter opportunity. Only contact with an objective
 // converts it into score. Extra blocks still protect the ronin and fill Burst.
 export class Merit {
@@ -12,6 +19,7 @@ export class Merit {
   private elapsed = 0;
   private countered = new WeakMap<Unit, number>();
   waveBonus = 0;
+  swept = false;
   earned = false;
 
   begin(f: Fight) {
@@ -42,7 +50,10 @@ export class Merit {
       this.earned = true;
       // Pay for connecting a route and for actual finishing damage.
       // Overkill and the Architect's protected second phase never count.
-      if (f.strikes >= 2) f.run.score += 100 * f.strikes;
+      f.run.score += linkedPoints(f.strikes);
+      // Strike count is per route, unlike the chain meter. Count the
+      // fourth real hit only, never a preview or four separate taps.
+      if (f.strikes === 4 && f.wave === 2 && firstTrial(f)) this.swept = true;
       if (finish || f.dash?.thrust) f.run.score += damage * 100;
     }
     // One scored opening per four health, even against a slow single-tap

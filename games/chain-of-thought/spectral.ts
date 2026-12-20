@@ -194,7 +194,25 @@ export class Phantom {
     this.rig.root.traverse((o) => {
       if (o instanceof T.Mesh) o.material = this.material;
       else if (o instanceof T.Sprite) o.visible = false;
+      // These skins bypass culling, but Three still needs a center for
+      // transparency sorting. Reuse the shared bind geometry's bounds so
+      // each new echo avoids CPU skinning every vertex on its first draw.
+      if (o instanceof T.SkinnedMesh && !o.frustumCulled) {
+        if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+        o.boundingSphere = o.geometry.boundingSphere!.clone();
+      }
     });
+  }
+  prime() {
+    // The entrance camera can crop different limbs out of each pass.
+    const culled = this.rig.root.getObjectsByProperty("frustumCulled", true);
+    for (const o of culled) o.frustumCulled = false;
+    this.material.uniforms.strength.value = 0;
+    this.rig.root.visible = true;
+    return () => {
+      this.rig.root.visible = false;
+      for (const o of culled) o.frustumCulled = true;
+    };
   }
   show(e: Echo) {
     const t = e.time - e.delay,

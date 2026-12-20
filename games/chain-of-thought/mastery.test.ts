@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Fight, advance, paths, pos, start } from "./combat.ts";
 import { interval } from "./clock.ts";
+import { sweepBonus } from "./merit.ts";
 
 const wide = { x: 9, z: 5.48 },
   phone = { x: 3.9, z: 7.4 },
@@ -138,6 +139,31 @@ test("the first shared guard teaches a held route on either roof while Story sti
       assert.equal(f.run.kills, assist ? 3 : 2);
       assert.equal(f.formation.members.length, 0);
     }
+  }
+});
+test("the four-knot sweep is earned on the fourth contact and reports existing route points", () => {
+  for (const bounds of [wide, phone]) {
+    const trialTwo = () => {
+      const f = trial(0, 35, bounds);
+      f.units = [];
+      f.spawn();
+      return f;
+    };
+    const f = trialTwo();
+    f.begin();
+    for (const u of f.units) f.mark(u.id);
+    f.release();
+    until(f, () => f.strikes === 3);
+    assert.equal(f.merit.swept, false);
+    until(f, () => !f.dash);
+    assert.ok(f.merit.swept);
+    const split = trialTwo();
+    route(split, 2);
+    route(split, 2);
+    assert.equal(split.run.kills, f.run.kills);
+    assert.equal(split.merit.swept, false);
+    assert.equal(sweepBonus, 900);
+    assert.equal(f.run.score - split.run.score, sweepBonus - 2 * 200);
   }
 });
 test("a timed eye deflection opens a knot, a full Burst shatters the pair, and a linked route seals the gate", () => {

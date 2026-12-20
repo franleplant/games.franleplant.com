@@ -8,6 +8,12 @@
 }
 @font-face {
   font-family: Barlow;
+  font-weight: 800;
+  src: url("@fontsource/barlow/files/barlow-latin-800-normal.woff2")
+    format("woff2");
+}
+@font-face {
+  font-family: Barlow;
   font-weight: 900;
   src: url("@fontsource/barlow/files/barlow-latin-900-normal.woff2")
     format("woff2");
@@ -1346,6 +1352,8 @@ h2 {
     0.31em 90%
   );
   --digits: 0 1px 0 #11070a, 0 0 2px #0a0308, 0 1px 4px #0a0308;
+  --bevel: 0 1px #502919;
+  --shade: 0 2px 2px #060407;
   --avatar: clamp(50px, 8vh, 72px);
   --type: clamp(13px, 1.95vh, 17px);
   --plate: clamp(264px, 30vw, 450px);
@@ -1366,6 +1374,25 @@ h2 {
 }
 #hud.trial .counters {
   font-size: inherit;
+}
+#hud.trial .counters #kills {
+  font-weight: inherit;
+}
+/* A single cut of Barlow for the small inscriptions. */
+.reaction,
+#phase,
+#tip,
+.spellLabel,
+.lip {
+  font-family: Barlow, sans-serif;
+  font-weight: 800;
+  letter-spacing: 0.025em;
+}
+#phase,
+#tip,
+.spellLabel,
+.lip {
+  text-shadow: var(--bevel), var(--shade);
 }
 #hud button {
   pointer-events: auto;
@@ -1454,12 +1481,16 @@ h2 {
   --fire: #ff1026;
   --light: #ff935c;
   --deep: #590017;
+  --rim-light: #ffcd91;
+  --rim-shadow: #632d20;
 }
 #charge {
   grid-area: spirit;
   --fire: #107eff;
   --light: #85ffff;
   --deep: #101365;
+  --rim-light: #def4ff;
+  --rim-shadow: #293751;
 }
 #charge.charged {
   --fire: #ff950c;
@@ -1477,9 +1508,9 @@ h2 {
     var(--grain), var(--brushwork),
     conic-gradient(
       from -70deg,
-      #492a1d,
+      var(--rim-shadow),
       #9e6135 6%,
-      #fff5c5 10%,
+      var(--rim-light) 10%,
       #af7136 13%,
       #24201c 22%,
       #190f12 32%,
@@ -1487,15 +1518,15 @@ h2 {
       #613b21 43%,
       #281815 52%,
       #d1954f 60%,
-      #d8a160 65%,
+      var(--rim-light) 65%,
       #9a5529 69%,
       #3e2319 75%,
       #1a1112 85%,
       #c08852 93%,
-      #492a1d
+      var(--rim-shadow)
     );
   box-shadow:
-    inset 1px 1px 0 #ffebaa,
+    inset 1px 1px 0 var(--rim-light),
     inset -1px -2px 1px #301615,
     0 0 0 2px #0c080b,
     -1px -1px 0 3px #bd894f,
@@ -1503,12 +1534,18 @@ h2 {
     0 6px 19px -5px var(--fire);
 }
 .bezel {
+  --edge: drop-shadow(-0.4px -0.5px 0 var(--rim-light))
+    drop-shadow(0 2px 1px #110808);
   position: absolute;
   width: 144%;
   height: 148.8%;
   top: -34%;
   left: -22%;
-  filter: drop-shadow(-0.4px -0.5px 0 #ffda91) drop-shadow(0 2px 1px #110808);
+  filter: var(--edge);
+}
+/* Retain the pale metal even when a full Signature turns the fluid gold. */
+#charge .bezel {
+  filter: saturate(0.48) brightness(1.1) var(--edge);
 }
 .glass {
   position: absolute;
@@ -1528,7 +1565,7 @@ h2 {
     );
   box-shadow:
     0 -1px 1px 1px #170f10,
-    0 1px #fac77b;
+    0 1px var(--rim-light);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1555,21 +1592,21 @@ h2 {
 }
 .glass i {
   position: absolute;
-  z-index: -2;
+  z-index: -3;
   inset: auto 0 0;
   height: var(--hp-pct, var(--sig-pct));
   transition: height 160ms ease-out;
   overflow: hidden;
   border-radius: 37% 63% 0 0 / 3px 2px 0 0;
   background:
-    linear-gradient(165deg, #04031980, transparent 39% 78%, #15041791),
-    radial-gradient(ellipse 33% 12% at 67% 84%, var(--light), transparent),
+    linear-gradient(165deg, #0403199c, transparent 46% 81%, #150417b0),
+    radial-gradient(ellipse 24% 12% at 69% 76%, var(--light) 6%, transparent),
     radial-gradient(ellipse 14% 46% at 18% 52%, var(--fire) -20%, transparent),
     radial-gradient(
-      ellipse 61% 84% at 56% 73%,
-      var(--light) -25%,
-      var(--fire) 29%,
-      var(--deep) 67%,
+      ellipse 58% 79% at 55% 71%,
+      var(--light) -38%,
+      var(--fire) 27%,
+      var(--deep) 64%,
       #090312 94%
     );
   box-shadow:
@@ -1640,41 +1677,34 @@ h2 {
   animation-duration: 3.7s;
   animation-delay: -1s;
 }
-/* The rotated masks keep both reflections fixed while the fluid moves. */
+/* The two arcs follow the outer glass, independent of the meniscus. */
 .glass::before {
   content: "";
   position: absolute;
-  inset: 5% 4% 6% 5%;
+  inset: 0;
   z-index: -1;
   transform: rotate(-43deg);
   border-radius: 50%;
   background:
-    radial-gradient(ellipse 7% 2% at 55% 94%, #fffee7 29%, transparent),
+    radial-gradient(ellipse 8% 2% at 43% 9%, #fffefa 20%, transparent),
+    radial-gradient(ellipse 3% 1.5% at 57% 10%, #fffe, transparent),
     radial-gradient(
-      ellipse 43% 31% at 46% 65%,
-      transparent 92%,
-      #fffee9ed 96%,
-      var(--light) 100%,
-      transparent 109%
+      circle closest-side,
+      transparent 63%,
+      #fff8e927 76%,
+      #fffbe550 80%,
+      #fffef7 82% 84%,
+      transparent 86%
     ),
-    radial-gradient(ellipse 7% 3% at 39% 6%, white 44%, transparent),
-    radial-gradient(ellipse 2% 2% at 50% 9%, #fffe, transparent),
     radial-gradient(
-      ellipse 47% 36% at 59% 48%,
-      transparent 94%,
-      #fffcf15c 97%,
-      #fffde4bc 119%,
-      transparent 132%
+      ellipse 42% 27% at 50% 6%,
+      #fff8ee8c,
+      #fffaf02e 56%,
+      transparent 59%
     );
-  box-shadow:
-    inset 0 2px 0.5px #fffde4,
-    inset 0 6px 6px #ffeed94a;
   mask:
-    radial-gradient(ellipse 37% 25% at 56% 4%, black 42%, transparent),
-    radial-gradient(ellipse 37% 13% at 50% 93%, black 34%, transparent);
-}
-#charge .glass::before {
-  transform: rotate(-55deg) scaleY(0.96);
+    radial-gradient(ellipse 35% 32% at 49% 7%, black 32%, transparent),
+    radial-gradient(ellipse 29% 17% at 50% 92%, #000c, transparent);
 }
 .glass::after {
   content: "";
@@ -1683,22 +1713,22 @@ h2 {
   z-index: -2;
   border-radius: inherit;
   background:
-    radial-gradient(ellipse 6% 2.5% at 62% 11%, #fffe, transparent),
-    radial-gradient(ellipse 2% 13% at 93% 48%, #fff7, transparent),
-    radial-gradient(ellipse 22% 13% at 73% 83%, var(--light) -18%, transparent),
+    radial-gradient(ellipse 2% 13% at 94% 48%, #fff7, transparent),
     radial-gradient(
       circle closest-side,
-      transparent 49%,
-      #0d021855 68%,
-      #070311b8 82%,
-      #fff5e355 89%,
-      #100425ab 93%,
-      #070316 99%
+      transparent 45%,
+      #10061c52 61%,
+      #070312c9 77%,
+      #03010be6 82%,
+      #100e2866 87%,
+      #fff5e345 90%,
+      #100425bb 94%,
+      #05020e 99%
     );
   box-shadow:
-    inset -2px -2px 1px var(--deep),
-    inset 1px 1px 1px #ffefdd77,
-    inset -3px 4px 7px #070415;
+    inset 1px 1px 1px #ffefdd66,
+    inset -2px 4px 7px #070415,
+    inset 0 -3px 5px var(--deep);
 }
 #chargeHeading {
   font-size: max(8px, calc(var(--orb) * 0.128));
@@ -1738,8 +1768,6 @@ h2 {
   align-items: center;
   gap: 10px;
   font-size: clamp(12px, calc(var(--cell) * 0.175), 15px);
-  letter-spacing: 0.025em;
-  text-shadow: var(--digits);
 }
 .rankLabel,
 .counters {
@@ -1751,7 +1779,6 @@ h2 {
   color: #f8dba5;
   border-radius: 2px 2px 10px 10px;
   box-shadow: 0 1px 3px #000;
-  font-weight: 900;
   line-height: 1;
 }
 .secondary {
@@ -1761,7 +1788,6 @@ h2 {
   gap: 0.48em;
   color: #ffdfa0;
   font-size: 0.94em;
-  font-weight: 900;
 }
 .small {
   flex: 1;
@@ -1836,7 +1862,6 @@ h2 {
   color: var(--gold);
 }
 #meters {
-  font-weight: 900;
   border-left: 1px solid var(--hairline);
   padding-left: 0.74em;
   margin-left: 0.22em;
@@ -1844,7 +1869,7 @@ h2 {
 #level,
 #kills {
   color: #fff5d9;
-  font-weight: 900;
+  font-weight: inherit;
 }
 #journey {
   position: absolute;
@@ -2124,13 +2149,13 @@ h2 {
 }
 #duel {
   width: 100%;
+  /* Reserve an extra pixel above the clock without growing the plaque. */
+  padding-block: 6px 10px;
 }
 #phase {
   color: var(--signal);
   text-transform: uppercase;
   font-size: 0.9em;
-  letter-spacing: 0.05em;
-  font-weight: 900;
 }
 #duel:has(#tip:not(:empty)) #phase {
   padding-right: 0.65em;
@@ -2145,9 +2170,6 @@ h2 {
   border-color: #ffdea1 #805333 #ab7040;
   box-shadow: 0 1px 2px #000;
   flex: none;
-}
-#tip {
-  font-weight: 900;
 }
 #duel kbd:empty,
 #tip:empty,
@@ -2250,12 +2272,10 @@ h2 {
 .spellLabel {
   grid-row: 2;
   color: #fff6df;
-  letter-spacing: 0.025em;
-  text-shadow: var(--digits);
 }
 #signatures .spellLabel {
   font-size: 0.94em;
-  letter-spacing: 0;
+  letter-spacing: 0.01em;
 }
 .spell em,
 .spell.refused:not(.prompt, .active, .fox)::after {
@@ -2569,8 +2589,12 @@ kbd {
 }
 .reaction {
   padding: 0.31em 0.9em 0.34em;
-  font: bold clamp(11px, 1.15vw, 17px) / 1 var(--display);
-  letter-spacing: 0.045em;
+  font-size: clamp(11px, 1.15vw, 17px);
+  line-height: 1;
+}
+.reaction span {
+  /* Keep the shadow behind the clipped lettering. */
+  filter: drop-shadow(var(--bevel)) drop-shadow(var(--shade));
 }
 .reaction[data-kind="resonance"] {
   --ember: #31bdf6ad;
@@ -2660,11 +2684,6 @@ kbd {
     font-family: Barlow, sans-serif;
     font-weight: 900;
   }
-  .reaction {
-    font:
-      900 11px/1 Barlow,
-      sans-serif;
-  }
 }
 @media (orientation: landscape) and (max-height: 550px) {
   :root {
@@ -2697,6 +2716,9 @@ kbd {
   #cue {
     padding: 5px 1.2em 7px;
   }
+  #duel {
+    padding-block: 4px 8px;
+  }
   #upgrade {
     top: calc(var(--top) + 50px);
     width: 122px;
@@ -2714,12 +2736,10 @@ kbd {
   .reaction {
     font-size: 10px;
     padding: 0.26em 0.9em;
-    letter-spacing: 0.03em;
   }
 }
 @media (orientation: landscape) and (max-width: 640px) {
-  #streak,
-  .reaction {
+  #streak {
     font-family: Barlow, sans-serif;
     font-weight: 900;
   }
@@ -2747,12 +2767,9 @@ kbd {
   .spell.refused:not(.prompt, .active, .fox)::after {
     bottom: calc(100% + 10px);
   }
-  .spellLabel {
-    letter-spacing: -0.025em;
-  }
   #signatures .spellLabel {
     font-size: min(1em, calc(var(--cell) * 0.176));
-    letter-spacing: -0.025em;
+    letter-spacing: 0;
   }
 }
 @media (max-width: 700px) and (orientation: portrait), (max-width: 520px) {
@@ -2973,6 +2990,9 @@ dialog h2,
   box-shadow:
     inset 0 0 0 1px #bb844963,
     inset 0 0 35px #e4812321;
+}
+#trialDetails .trialGoal {
+  margin-block-start: clamp(3px, 0.75vh, 8px);
 }
 .trialIllustration {
   box-shadow:

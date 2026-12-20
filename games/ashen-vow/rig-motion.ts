@@ -15,6 +15,7 @@ import {
   guardBeat,
   checkedTime,
   releaseCurve,
+  bladeSnap,
   followThrough,
   stepped,
   swordPhase,
@@ -731,6 +732,15 @@ function strike(p: Stance, f: HeroFrame, sampler: CutPitch, release = 0) {
     smooth(phase / 0.085) *
     (1 - smooth((phase - (p.link ? 0.71 : 0.86)) / (p.link ? 0.24 : 0.14)));
   const a = heroCut(p, clip, phase, weight, high, !!f.riposte);
+  if (heavy && cut < 0 && !p.link) {
+    // The rear knee starts bending during the first held drawing,
+    // before the free knee crosses the belt and the blade lifts.
+    const brace = pulse(cut, -0.125, -0.109, -0.104, -0.083);
+    p.shift -= 0.075 * brace;
+    p.crouch += 0.087 * brace;
+    p.pelvis += 0.28 * brace;
+    p.twist -= 0.47 * brace;
+  }
   const { gather, spring, land, wide, settle } = recoveryPhase(f.cut, phase);
   const split = pulse(phase, 0.36, 0.42, 0.435, 0.52);
   const side = f.combo === 2 ? -1 : 1;
@@ -872,11 +882,11 @@ function strike(p: Stance, f: HeroFrame, sampler: CutPitch, release = 0) {
     const push = pulse(phase, 0.211, 0.354, 0.482, 0.714);
     rollHeel(p, (heavy ? 0.66 : f.combo === 2 ? 0.8 : 1.04) * push);
     a.sink += 0.036 * pulse(phase, 0.412, 0.537, 0.57, 0.72);
-    p.left += (f.combo === 2 ? 0.236 : f.riposte ? 0.193 : 0.205) * step;
-    p.toe +=
-      0.048 *
-      (arc((phase - 0.18) / 0.15) ** 2 + arc((phase - 0.715) / 0.235) ** 2);
     if (!leap) {
+      p.left += (f.combo === 2 ? 0.236 : f.riposte ? 0.193 : 0.205) * step;
+      p.toe +=
+        0.048 *
+        (arc((phase - 0.18) / 0.15) ** 2 + arc((phase - 0.715) / 0.235) ** 2);
       // Spring off the front toe and brake on the back leg. Keep the
       // outgoing high/low guard available for the next linked draw.
       const catchStep =
@@ -902,8 +912,14 @@ function strike(p: Stance, f: HeroFrame, sampler: CutPitch, release = 0) {
     p.leftPitch -= 0.69 * pivot;
   }
   if (leap) {
-    // Land on the extended foot and draw it back once the knee unloads.
-    p.left += (heavy ? 0.234 : 0.164) * wide;
+    // A grounded finisher plants during release. Keep that same mark
+    // through the landing pose instead of restarting the step at .193.
+    const grounded = f.y >= 0 && f.cut < 0.255;
+    const plant = clamp(
+      (phase - (heavy ? 0.264 : 0.18)) / (heavy ? 0.066 : 0.15),
+    );
+    p.left += (heavy ? 0.234 : 0.164) * (grounded ? smooth(plant) : wide);
+    if (grounded) p.toe += 0.048 * arc(plant) ** 2;
     p.toe += 0.048 * arc((f.cut - 0.29) / 0.054) ** 2;
     // Landing runs on scene time even when fury speeds up the cut.
     a.sink += (heavy ? 0.115 : 0.074) * land;
@@ -1939,7 +1955,7 @@ function oniStep(p: Stance, distance: number) {
 // A sliding step has no flight phase. Half a cycle of support on each
 // side gives an exact handoff and keeps the soles low on the return.
 export const lordStride = 0.76;
-function lordStep(p: Stance, phase: number, weight = 1) {
+function lordStep(p: Stance, phase: number, weight = 1, land = 0) {
   function foot(cycle: number) {
     const t = frac(cycle);
     const lift = t > 0.5 ? arc(2 * t - 1) ** 2 : 0;
@@ -1951,15 +1967,24 @@ function lordStep(p: Stance, phase: number, weight = 1) {
   const near = foot(phase + 0.5),
     far = foot(phase);
   const rear = (near.x + lordStride * 0.25) * weight;
-  const front = (far.x - lordStride * 0.25) * weight;
+  // Finish the last passing step in road space. After touchdown the
+  // forward boot cancels all remaining root travel, including in depth.
+  const front = mix(
+    (far.x - lordStride * 0.25) * weight,
+    -phase * lordStride,
+    land,
+  );
   p.right += rear * cos(p.yaw);
   p.rightZ += rear * sin(p.yaw);
   p.left += front * cos(p.yaw);
   p.leftZ += front * sin(p.yaw);
-  p.heel = 0.048 * near.lift * weight;
-  p.toe = 0.048 * far.lift * weight;
+  // Entering or leaving the gait changes the stride length. Clear
+  // the road during that adjustment, including on a reversed feint.
+  const pickup = 0.034 * arc(weight);
+  p.heel = 0.048 * near.lift * weight + pickup;
+  p.toe = (0.048 * far.lift * weight + pickup) * (1 - land);
   p.rightPitch = -0.28 * near.lift * weight;
-  p.leftPitch = -0.28 * far.lift * weight;
+  p.leftPitch = -0.28 * far.lift * weight * (1 - land);
 }
 
 // Wave launches when its projectile starts travelling, well before damage.
@@ -1990,10 +2015,12 @@ function execution(p: Stance, m: MonsterFrame, t: number) {
   const check = m.landed ? 0 : 1 / fps;
   const wave = e.move === move.wave && waveStep(e, m.fraction) > 0;
   const prep = (e.windup - (wave ? castFrames[move.wave] : 0)) / fps;
-  // Use the whole tell. Start the draw briskly, then spend the remaining
-  // time winding the torso under the rising blade, including the run-in.
+  // Give the back leg the first beat of the tell. The hands stay in
+  // low guard until the belt has moved back over the supporting boot.
   const load = clamp((t + prep) / max(0.01, prep - heavyRelease));
-  const chamber = 0.32 * smooth(load / 0.56) + 0.68 * load;
+  const braceHip = pulse(load, 0, 0.124, 0.164, 0.35);
+  const drawTime = max(0, load - 0.094 * (1 - smooth((load - 0.14) / 0.42)));
+  const chamber = 0.32 * smooth(drawTime / 0.56) + 0.68 * drawTime;
   const feint = e.move === move.feint ? pulse(t, -1.1, -0.86, -0.81, -0.51) : 0;
   const phase =
     t < -heavyRelease
@@ -2025,8 +2052,11 @@ function execution(p: Stance, m: MonsterFrame, t: number) {
   const wind = pulse(phase, 0, 0.082, 0.23, 0.307);
   const yoke = pulse(phase, 0.053, 0.15, 0.258, 0.315);
   const reverse = pulse(t, -0.207, -0.115, -0.095, -0.039);
-  action.pelvis += -0.85 * wind + 0.35 * reverse;
-  action.twist -= 0.91 * yoke;
+  // Crossfade the counter-turn from the ready pose into the clip.
+  p.pelvis -= 0.39 * braceHip;
+  p.twist += 0.64 * braceHip;
+  action.pelvis += -0.39 * braceHip - 0.59 * wind + 0.35 * reverse;
+  action.twist += 0.25 * braceHip - 0.91 * yoke;
   action.bank += 0.21 * wind - 0.19 * reverse;
   action.pitch -= 0.09 * yoke;
   action.pitch += 0.52 * approach + 0.32 * drive;
@@ -2035,7 +2065,7 @@ function execution(p: Stance, m: MonsterFrame, t: number) {
   // Let the rear toe push first. The ribs and hilt follow on separate
   // clocks, with the point still climbing as the hips change direction.
   const belt = checkedTime(t, 0, 0.104, check);
-  const push = pulse(belt, -0.107, 0.038, 0.117, 0.416);
+  const push = pulse(belt, -0.128, 0.022, 0.117, 0.39);
   const shoulder = pulse(t, -0.052, -0.016, -0.012, 0);
   action.extend += 0.28 * shoulder;
   const cleave = pulse(belt, -0.038, 0, 0.012, 0.085);
@@ -2045,8 +2075,9 @@ function execution(p: Stance, m: MonsterFrame, t: number) {
   action.pitch += 0.21 * cleave + 0.12 * push;
   // The belt passes centre first. The shoulders keep turning over the
   // stuck point while the rear boot scrapes forward on a raised heel.
-  const overshoot = pulse(belt, -0.024, 0.057, 0.092, 0.228);
+  const overshoot = pulse(belt, 0, 0.062, 0.092, 0.228);
   const follow = pulse(belt, 0.014, 0.116, 0.149, 0.298);
+  const recoil = pulse(belt, 0.137, 0.232, 0.252, 0.338);
   // The feint shows the high guard first. Drop the hilt outside the
   // ribs, then unwind across the road into the common contact socket.
   if (horizontal) {
@@ -2057,8 +2088,8 @@ function execution(p: Stance, m: MonsterFrame, t: number) {
     action.bank -= 0.32 * draw;
     action.pitch += 0.23 * draw;
   }
-  action.pelvis += 0.55 * overshoot - 0.21 * follow;
-  action.twist += 0.21 * overshoot + 0.56 * follow;
+  action.pelvis += 0.55 * overshoot - 0.21 * follow + 0.29 * recoil;
+  action.twist += 0.21 * overshoot + 0.56 * follow - 0.37 * recoil;
   // The gauntlets recoil above the bind while the feet are still
   // checked. Turn the breastplate back into the descending point lock.
   if (!m.reduced && !m.locked && (m.clashAge !== undefined || m.landed)) {
@@ -2106,23 +2137,27 @@ function execution(p: Stance, m: MonsterFrame, t: number) {
   p.bank += dip;
   p.shift =
     -0.052 -
+    0.108 * braceHip -
     0.061 * coil +
-    0.252 * push +
-    0.021 * overshoot +
+    0.27 * push +
+    0.052 * overshoot -
+    0.084 * recoil +
     0.057 * feint -
     0.069 * recover +
     0.043 * settle +
-    0.066 * approach +
-    0.082 * drive -
+    0.045 * approach +
+    0.027 * drive -
     0.053 * (action.deflect ?? 0);
   p.crouch =
     0.137 +
+    0.098 * braceHip +
     0.106 * coil +
     0.022 * push +
     0.146 * cleave -
-    0.069 * drive +
+    0.043 * drive +
     0.026 * feint +
     0.18 * catchStep -
+    0.095 * recoil -
     0.043 * recover +
     0.029 * plantBoot +
     0.136 * settle;
@@ -2140,23 +2175,32 @@ function execution(p: Stance, m: MonsterFrame, t: number) {
   const crush = pulse(belt, 0, 0.067, 0.143, 0.291);
   const bind = action.deflect ?? 0;
   action.spine = {
-    belt: 0.42 * bow + mix(-0.38 * hoist, 0.68, hips) - 0.31 * crush,
+    belt:
+      0.42 * bow +
+      mix(-0.38 * hoist, 0.68, hips) -
+      0.31 * crush -
+      0.44 * recoil,
     lumbar:
-      0.67 * bow + mix(-0.61 * hoist, 0.92, ribs) + 0.16 * crush - 0.49 * bind,
+      0.67 * bow +
+      mix(-0.61 * hoist, 0.92, ribs) +
+      0.16 * crush -
+      0.49 * bind -
+      0.57 * recoil,
     chest:
       0.92 * bow +
       mix(horizontal ? -0.71 : -0.91, 1.2, edge) *
         (hoist + (1 - hoist) * hips) +
       0.31 * overshoot +
       0.19 * follow -
+      0.43 * recoil -
       1.19 * bind,
     weight: pulse(phase, 0.019, 0.078, 0.613, 0.729),
   };
-  action.coil = max(loadKnee, crush);
+  action.coil = max(loadKnee, cleave, crush);
   action.pelvis += 0.32 * hoist - 0.29 * crush;
   action.twist -= 0.26 * hoist + 0.23 * reverse;
   action.bank += (horizontal ? -0.29 : 0.25) * hoist - 0.24 * crush;
-  p.shift += 0.062 * bow - 0.073 * crush;
+  p.shift += 0.018 * bow - 0.024 * crush;
   p.crouch += 0.094 * crush;
   p.crouch += 0.17 * loadKnee + 0.068 * drawIn;
   p.shift -= 0.118 * loadKnee + 0.055 * windBack;
@@ -2174,7 +2218,7 @@ function execution(p: Stance, m: MonsterFrame, t: number) {
       launch,
       launch + 0.13,
     );
-    p.shift += -0.042 * drawIn - 0.073 * sink - 0.028 * brace + 0.042 * drive;
+    p.shift -= 0.042 * drawIn + 0.073 * sink + 0.028 * brace;
     p.crouch +=
       0.071 * drawIn -
       0.051 * rise +
@@ -2222,11 +2266,16 @@ function execution(p: Stance, m: MonsterFrame, t: number) {
       e.move === move.feint
         ? smooth((e.windup + t * fps) / 3)
         : smooth((11 + t * fps) / 2);
-    lordStep(p, (1.28 - m.p.x) / (m.p.size * lordStride), weight);
+    const land = smooth((t + 0.078) / 0.044);
+    lordStep(p, (1.28 - m.p.x) / (m.p.size * lordStride), weight, land);
     // Skim the passing boot along the road. Stacking a full walking
     // lift on top of toe-off forces the leg solver to raise the belt.
-    p.heel *= 1 - 0.86 * coil;
-    p.toe *= 1 - 0.62 * coil;
+    const rear = 1 - 0.62 * coil;
+    const front = 1 - 0.48 * coil;
+    p.heel *= rear;
+    p.rightPitch *= rear;
+    p.toe *= front;
+    p.leftPitch *= front;
     heel = 0.51 * tension + (rush ? 0.41 : 0.25) * drive;
   } else if (t < 0) {
     const pushOff = rush ? smooth(1 + (t - launch) / 0.062) : 1;
@@ -2237,12 +2286,12 @@ function execution(p: Stance, m: MonsterFrame, t: number) {
     const plant = pulse(t, check, 0.077, 0.185, 0.286);
     const retreat = stepBack(p, m.p.x - 1.28, m.p.size, (t - 0.307) / 0.213);
     groundStrike.set(p, { plant, retreat, altitude: 0, drop: 0 });
-    const drag = pulse(t, 0, 0.151, 0.192, 0.307);
+    const drag = pulse(t, check, 0.151, 0.192, 0.307);
     const boot = arc((t - 0.192) / 0.115);
     p.right += 0.094 * drag;
     p.rightZ -= 0.035 * drag;
     action.pivot = 0.59 * drag;
-    p.heel += 0.084 * boot;
+    p.heel += 0.084 * boot + 0.036 * arc((t - check) / (0.192 - check));
     heel = 0.39 * drag;
     p.rightPitch -= 0.42 * boot;
     if (rush) {
@@ -2267,10 +2316,7 @@ function execution(p: Stance, m: MonsterFrame, t: number) {
     p.leftZ -= 0.097 * stride;
     p.toe += 0.042 * step;
     p.leftPitch -= 0.26 * step;
-    rollHeel(
-      p,
-      heel + (rush ? 0.52 : 0.32) * pulse(t, -0.067, -0.018, 0.035, 0.15),
-    );
+    rollHeel(p, heel + 0.52 * pulse(belt, -0.067, -0.018, 0.035, 0.15));
   }
 }
 function monsterAttack(p: Stance, m: MonsterFrame) {
@@ -4406,7 +4452,8 @@ function spinningEdge(r: Rig, engine: RigEngine, a: Action, yaw: number) {
   const t = a.phase;
   const load = smooth(t / 0.15);
   const turn = smooth((t - 0.15) / 0.27);
-  const open = smooth((t - 0.319) / 0.101);
+  const open = smooth((t - 0.296) / 0.116);
+  const snap = bladeSnap(t, 0.342);
   const cross = smooth((t - 0.42) / 0.19);
   const weight = a.weight * pulse(t, 0, 0.09, 0.79, 0.95);
   if (!weight) return;
@@ -4415,9 +4462,9 @@ function spinningEdge(r: Rig, engine: RigEngine, a: Action, yaw: number) {
     -2.49 * load + (tau + 2.49) * turn + 0.83 * (cross - returnGuard);
   // The hand clears the crown before the point drops. Delaying the
   // blade a fraction beyond the elbow gives the cleave a visible crest.
-  const crown = pulse(t, 0.223, 0.314, 0.388, 0.42);
+  const crown = pulse(t, 0.223, 0.314, 0.351, 0.42);
   const highDraw = pulse(t, 0, 0.098, 0.198, 0.3);
-  const chop = pulse(t, 0.245, 0.324, 0.385, 0.42);
+  const chop = smooth((t - 0.245) / 0.079) * (1 - snap);
   const cut = pulse(t, 0.364, 0.42, 0.44, 0.54);
   const radius =
     0.225 +
@@ -4450,7 +4497,7 @@ function spinningEdge(r: Rig, engine: RigEngine, a: Action, yaw: number) {
     .multiply(
       localQ.setFromAxisAngle(
         yAxis,
-        -0.79 * arc(turn) - 0.34 * (cross - returnGuard),
+        -0.79 * arc(turn) - 0.49 * (open - snap) - 0.34 * (cross - returnGuard),
       ),
     )
     .multiply(
@@ -4458,13 +4505,14 @@ function spinningEdge(r: Rig, engine: RigEngine, a: Action, yaw: number) {
         zAxis,
         0.51 -
           0.43 * load -
-          0.56 * open -
+          0.56 * snap -
           0.085 * cut +
           1.9 * chop +
           1.04 * highDraw +
           0.44 * lift +
           0.077 * cross -
-          0.16 * pulse(t, 0.445, 0.535, 0.63, 0.72) +
+          0.27 * pulse(t, 0.42, 0.532, 0.59, 0.69) +
+          0.13 * pulse(t, 0.595, 0.681, 0.704, 0.79) +
           0.72 * returnGuard -
           atan2(r.tip.position.y, r.tip.position.x),
       ),
@@ -4519,9 +4567,9 @@ function katanaLine(r: Rig, engine: RigEngine, a: Action, p: Stance) {
   const weight = a.weight * pulse(t, 0, 0.044, 0.434, 0.54);
   const load = smooth(t / 0.18);
   if (!weight) return;
-  const reach = smooth((t - (up ? 0.305 : 0.294)) / (up ? 0.107 : 0.118));
+  const reach = smooth((t - (up ? 0.286 : 0.274)) / (up ? 0.114 : 0.126));
   // The elbow opens first. Keep the edge behind it until the last two frames.
-  const snap = smooth((t - 0.343) / 0.077);
+  const snap = bladeSnap(t, 0.332);
   const lift = a.high * reach;
   const basis = toChestSpace(r).multiply(localQ.setFromAxisAngle(yAxis, -yaw));
   const low =
@@ -4551,9 +4599,10 @@ function katanaLine(r: Rig, engine: RigEngine, a: Action, p: Stance) {
     .add(r.arm.position);
   // Bow the edge around the wrist's path. The arc vanishes at both
   // endpoints so the same contact socket serves a cut and a riposte.
+  const carry = smooth((t - 0.42) / 0.081);
   const pitch = up
-    ? -0.14 - 0.6 * arc(snap) + 0.61 * snap
-    : mix(0.5, -0.15, snap) + 0.52 * arc(snap);
+    ? -0.14 - 0.6 * arc(snap) + 0.61 * snap + 0.31 * carry
+    : mix(0.5, -0.15, snap) + 0.52 * arc(snap) - 0.28 * carry;
   const target = basis
     .multiply(
       localQ.setFromAxisAngle(yAxis, (up ? -PI : PI) * load * (1 - snap)),
@@ -5064,7 +5113,7 @@ function supportOdachi(
 ) {
   const t = action?.phase ?? 0;
   const weight = (action?.weight ?? 0) * (1 - (recoil?.weight ?? 0));
-  const chamber = weight * pulse(t, 0.047, 0.14, 0.351, 0.415);
+  const chamber = weight * pulse(t, 0.047, 0.14, 0.37, 0.42);
   const cock = pulse(t, 0.108, 0.219, 0.302, 0.362);
   const strike = weight * pulse(t, 0.35, 0.42, 0.455, 0.54);
   const drag = weight * pulse(t, 0.435, 0.54, 0.62, 0.84);
@@ -5083,11 +5132,10 @@ function supportOdachi(
     // stay on the same side of the crest as the belt turns underneath.
     const raise = smooth((t - 0.095) / 0.136);
     const draw = smooth((t - 0.184) / 0.122);
-    const throwArm = smooth((t - 0.298) / 0.074);
-    const release = smooth((t - 0.356) / 0.059);
+    const throwArm = smooth((t - 0.282) / 0.086);
     // Load behind the helmet, then let the elbows pull the hilt ahead
     // of the point. Unwind the extra cant before the contact solve.
-    const lag = pulse(t, 0.13, 0.262, 0.344, 0.399);
+    const lag = pulse(t, 0.13, 0.262, 0.36, 0.42);
     const view = toChestSpace(r).multiply(localQ.setFromAxisAngle(yAxis, -yaw));
     const goal = new Vector3(
       0.31 - 0.055 * draw + 0.105 * throwArm - 0.074 * cock,
@@ -5098,32 +5146,36 @@ function supportOdachi(
       .add(midpoint.lerpVectors(near, far, 0.5));
     wrist.lerp(goal, chamber);
     const pitch =
-      0.69 +
-      0.74 * raise +
-      0.39 * draw -
-      0.71 * release +
-      0.36 * lag +
-      (action?.tremor ?? 0);
+      0.69 + 0.74 * raise + 0.39 * draw + 0.36 * lag + (action?.tremor ?? 0);
     // Cant the returning edge outboard of the kabuto as it passes vertical.
     view.multiply(localQ.setFromAxisAngle(yAxis, 0.56 * draw * (1 - throwArm)));
     frame.slerp(view.multiply(localQ.setFromAxisAngle(zAxis, pitch)), chamber);
   }
   // Drive both fists past the visor, then let the point trail the
   // rising breastplate. Solve both arms around the same edge line.
-  const intercept = weight * pulse(t, 0.382, 0.42, 0.433, 0.52);
+  const intercept = weight * pulse(t, 0.302, 0.356, 0.49, 0.55);
   const haul =
     weight * pulse(t, 0.48, 0.55, 0.805, 0.95) * (1 - (contact?.plant ?? 0));
   if (intercept || haul) {
     const view = toChestSpace(r).multiply(localQ.setFromAxisAngle(yAxis, -yaw));
     const lift = smooth((t - 0.722) / 0.176);
-    const goal = new Vector3(0.346 - 0.128 * lift, 0.068 - 0.206 * haul, 0.016)
+    // Carry the hilt past the brow while the point hangs behind. Keep
+    // one continuous arc through the check and into the road pin.
+    const hands = smooth((t - 0.314) / 0.092);
+    const edge = bladeSnap(t, 0.336);
+    const pass = smooth((t - 0.42) / 0.114);
+    const goal = new Vector3(
+      0.346 - 0.047 * (1 - hands) + 0.039 * arc(hands) - 0.128 * lift,
+      0.068 + 0.143 * (1 - hands) - 0.124 * pass - 0.082 * haul,
+      0.016 + 0.152 * (1 - hands),
+    )
       .applyQuaternion(view)
       .add(midpoint.lerpVectors(near, far, 0.5));
-    wrist.lerp(goal, intercept + haul);
+    const guide = max(intercept, haul);
+    wrist.lerp(goal, guide);
     const pitch =
-      -0.205 +
-      0.12 * strike -
-      0.36 * haul +
+      mix(2.24, -0.085, edge) -
+      0.48 * pass +
       0.35 * lift +
       0.62 * (action?.deflect ?? 0);
     view.multiply(
@@ -5132,11 +5184,11 @@ function supportOdachi(
         pitch - atan2(r.tip.position.y, r.tip.position.x),
       ),
     );
-    frame.slerp(view, intercept + haul);
+    frame.slerp(view, guide);
   }
   if (action?.sweep) {
     const amount = weight * action.sweep;
-    const turn = smooth((t - 0.287) / 0.133);
+    const turn = smooth((t - 0.279) / 0.119);
     const view = toChestSpace(r).multiply(localQ.setFromAxisAngle(yAxis, -yaw));
     const goal = new Vector3(
       mix(-0.138, 0.346, turn),
@@ -5147,8 +5199,11 @@ function supportOdachi(
       .add(midpoint.lerpVectors(near, far, 0.5));
     wrist.lerp(goal, amount);
     // Lag the point behind the wrists until the blade passes broadside.
-    const edge = smooth((t - 0.337) / 0.083);
-    view.multiply(localQ.setFromAxisAngle(yAxis, -2.81 * (1 - edge)));
+    const edge = bladeSnap(t, 0.33);
+    const pass = smooth((t - 0.42) / 0.09);
+    view.multiply(
+      localQ.setFromAxisAngle(yAxis, -2.81 * (1 - edge) + 0.48 * pass),
+    );
     view.multiply(
       localQ.setFromAxisAngle(
         zAxis,
@@ -5684,10 +5739,19 @@ export function applyStance(
     // Follow deep leans and turns with the belt. Share the remaining
     // rotation across lumbar and ribs without changing the chest aim.
     localQ.copy(r.lumbar.quaternion).multiply(r.torso.quaternion).normalize();
-    const angle = localQ.angleTo(identity);
+    // The odachi winds just beyond a half turn. Preserve the clip's
+    // signed arc here: shortest-path slerp would flip the pelvis when
+    // the chest crosses 180 degrees, twice on the horizontal feint.
+    const angle =
+      executioner && !recoil
+        ? 2 * Math.acos(min(1, max(-1, localQ.w)))
+        : localQ.angleTo(identity);
     if (angle > 1.15) {
-      const follow = (0.76 * (angle - 1.15)) / angle;
-      lowerQ.identity().slerp(localQ, follow);
+      const follow = 0.76 * (angle - 1.15);
+      if (angle > PI) {
+        const axis = delta.set(localQ.x, localQ.y, localQ.z).normalize();
+        lowerQ.setFromAxisAngle(axis, follow);
+      } else lowerQ.identity().slerp(localQ, follow / angle);
       r.hips.quaternion.multiply(lowerQ);
       localQ.premultiply(lowerQ.invert());
     }
@@ -6212,6 +6276,16 @@ function hairChain(r: Rig, lord: boolean) {
           .multiply(boneInverses[root]),
       );
     }
+    // Share the roots and middle bend. Feather the last influence
+    // across the mane so overlapping locks can separate on a reversal.
+    if (lord) {
+      const farTip = parent.clone(false);
+      farTip.name = "maneFarTip";
+      farTip.userData.flex = [3, 0.48, -1];
+      parent.parent!.add(farTip);
+      chain.push(farTip);
+      inverses.push(inverses[inverses.length - 1]);
+    }
     for (let i = 0; i < position.count; i++) {
       if (skinIndex.getX(i) !== root || skinWeight.getZ(i)) continue;
       const along = distance(i) / length;
@@ -6225,6 +6299,12 @@ function hairChain(r: Rig, lord: boolean) {
       indices.setZ(i, bones.length + link);
       weights.setX(i, w * (1 - f));
       weights.setZ(i, w * f);
+      if (lord && link === 2 && !skinWeight.getW(i)) {
+        const near = smooth((point.z + 0.048) / 0.132);
+        indices.setW(i, chain.length - 1);
+        weights.setZ(i, w * f * near);
+        weights.setW(i, w * f * (1 - near));
+      }
     }
     bindFollowers(mesh, new Skeleton(chain, inverses), indices, weights);
   });
@@ -6302,6 +6382,29 @@ function lordTips(r: Rig) {
   return followers;
 }
 
+// Exact damped spring over one actor-clock step. Each loose end keeps
+// its own angular velocity through reversals, never through a seek.
+function tipSpring(frequency: number, decay: number) {
+  let angle = 0,
+    velocity = 0;
+  return (target: number, dt: number) => {
+    if (dt <= 0) {
+      velocity = 0;
+      return (angle = target);
+    }
+    const offset = angle - target;
+    const fade = Math.exp(-decay * dt);
+    const c = cos(frequency * dt);
+    const s = sin(frequency * dt) / frequency;
+    angle = target + fade * (offset * c + (velocity + decay * offset) * s);
+    velocity =
+      fade *
+      (velocity * (c - decay * s) -
+        offset * (frequency * frequency + decay * decay) * s);
+    return angle;
+  };
+}
+
 // The four profiles describe the two scarf/cape edges, hair and tail.
 function drape(r: Rig, handle: Handle) {
   const lord = r.root.userData.keeper === 2;
@@ -6314,7 +6417,16 @@ function drape(r: Rig, handle: Handle) {
   const tail = r.root.userData.enemy === 2;
   if (hero) splitStreamers(r);
   if (hero || lord) hairChain(r, lord);
-  const tips = lord ? lordTips(r) : [];
+  const tips = lord
+    ? lordTips(r).map((node) => ({
+        node,
+        spring: node.name.startsWith("hemCorner")
+          ? node.name.endsWith("0")
+            ? tipSpring(27, 11)
+            : tipSpring(19, 8)
+          : undefined,
+      }))
+    : [];
   const joints = [r.scarf, r.hair, r.tail];
   const embers: Rig["scarf"][] = [];
   r.root.traverse((node) => {
@@ -6387,6 +6499,15 @@ function drape(r: Rig, handle: Handle) {
       strand,
       level: min(3, level),
       gain: node === r.hair ? (lord ? 0.83 : 0.68) : gain,
+      side,
+      spring:
+        level === 3 && ((hero && strand === 2) || (lord && strand <= 2))
+          ? hero
+            ? tipSpring(39, 14)
+            : side < 0
+              ? tipSpring(21, 9)
+              : tipSpring(30, 12)
+          : undefined,
       previous: new Quaternion(),
     };
   });
@@ -6558,7 +6679,7 @@ function drape(r: Rig, handle: Handle) {
   return (p: Stance, t: number, gust: Vector3, reset: boolean) => {
     const dt = reset ? 0 : t - (history.at(-1)?.time ?? t);
     if (hero || lord || oni) follow(p, t, gust, reset);
-    for (const { node, strand, level, gain, previous } of links) {
+    for (const { node, strand, level, gain, previous, spring, side } of links) {
       pin.fromArray(handle.rotations, strands[strand].parent * 4).invert();
       if (level) {
         // The short procedural tails skip the middle joint. Accumulate
@@ -6584,7 +6705,6 @@ function drape(r: Rig, handle: Handle) {
       node.quaternion.identity().slerp(localQ, gain * response);
       if (silk) {
         const { lift, turn, brake, stream, whip, tuck, billow } = edge[level];
-        const side = strand ? -1 : 1;
         // A fold still moving against its upstream neighbour carries
         // past neutral. Bound the extra curl on rapid chained reversals.
         const upstream = edge[max(0, level - 1)];
@@ -6621,6 +6741,16 @@ function drape(r: Rig, handle: Handle) {
             );
             node.rotateY(0.72 * pull - 0.23 * turn - 0.39 * reversal);
             node.rotateX(0.19 * pull - 0.16 * whip + side * 0.15 * billow);
+            if (spring) {
+              const flutter =
+                sin(t * (side > 0 ? 32 : 25) + side) * Math.abs(wave);
+              const flick = spring(
+                0.24 * bend - 0.17 * reversal + 0.09 * flutter,
+                dt,
+              );
+              node.rotateZ(flick);
+              node.rotateX(side * flick);
+            }
           }
         } else {
           // Keep the collar clear of the guarding arm. The tips snap
@@ -6695,6 +6825,19 @@ function drape(r: Rig, handle: Handle) {
           const carry = level / 3;
           node.rotateZ(0.74 * Math.tanh(pitch) - 0.17 * carry * tuft.whip);
           node.rotateY(0.61 * Math.tanh(turn) - 0.12 * carry * tuft.turn);
+          if (spring) {
+            const strength = Math.tanh(
+              Math.abs(swing) + Math.abs(pitch) + tuft.stream,
+            );
+            const flutter =
+              strength * sin((hero ? 41 : side > 0 ? 33 : 24) * t + side);
+            const flick = spring(
+              Math.tanh(0.48 * pitch + side * 0.46 * swing + 0.21 * flutter),
+              dt,
+            );
+            node.rotateZ((hero ? 0.88 : 0.72) * flick);
+            node.rotateY(side * 0.45 * flick);
+          }
         } else {
           node.rotateZ(
             0.37 * tuft.brake -
@@ -6763,27 +6906,31 @@ function drape(r: Rig, handle: Handle) {
       fold = delayed[2];
     const curl = hem.whip - fold.whip + 0.47 * (hem.turn - fold.turn);
     const drift = 0.48 * hem.brake + 0.72 * hem.whip;
-    for (const tip of tips) {
+    for (const { node: tip, spring } of tips) {
       const bias = tip.name.endsWith("0") ? 1 : -1;
-      if (tip.name.startsWith("hemCorner")) {
-        const corner = bias > 0 ? hem : far[3];
+      if (spring) {
+        const edge = bias > 0 ? delayed : far;
+        const corner = edge[3],
+          upstream = edge[2];
         const tuck = corner.tuck;
-        const lag = bias > 0 ? 0.048 : 0.092;
-        const f = dt > 0 ? 1 - Math.exp(-dt / lag) : 1;
-        const kick =
-          0.34 * curl +
-          0.21 * drift +
-          0.18 * corner.billow +
-          0.49 * (corner.whip - fold.whip);
-        tip.rotation.z = mix(
-          tip.rotation.z,
-          -kick + bias * (0.09 * tuck + 0.23 * corner.turn),
-          f,
+        const pull = corner.whip - upstream.whip;
+        const flutter =
+          sin((bias > 0 ? 29 : 21) * t + bias) *
+          (0.04 + 0.16 * Math.abs(pull) + 0.055 * Math.abs(corner.brake));
+        const kick = spring(
+          Math.tanh(
+            0.73 * pull +
+              0.22 * corner.brake +
+              0.28 * corner.billow +
+              bias * 0.37 * corner.turn +
+              flutter,
+          ),
+          dt,
         );
-        tip.rotation.y = mix(
-          tip.rotation.y,
-          bias * (0.14 * tuck + kick) - 0.32 * curl,
-          f,
+        tip.rotation.set(
+          bias * 0.32 * kick,
+          bias * (0.14 * tuck + 0.68 * kick) - 0.21 * curl,
+          -(bias > 0 ? 0.81 : 0.62) * kick + bias * 0.09 * tuck,
         );
         continue;
       }

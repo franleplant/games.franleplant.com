@@ -429,6 +429,13 @@ export function releaseCurve(fraction: number) {
   return f * (0.32 + 0.68 * f);
 }
 
+// The grip is already travelling when the edge starts to turn. Keep
+// some angular velocity at contact for the carry after the checked pose.
+export function bladeSnap(phase: number, start: number) {
+  const f = clamp((phase - start) / (0.42 - start));
+  return f * f * (1.8 - 0.8 * f);
+}
+
 // Sample on the checked clip clock, so the body holds the contact drawing
 // with the weapon. The knees bottom out before the shoulders overtake them.
 export function followThrough(phase: number, hit: number, end: number) {
@@ -482,7 +489,10 @@ export function swordPhase(
   // two-frame steel release independent of this earlier weight transfer.
   const unwind = spin ? -0.071 : -0.058;
   const lead = spin ? 0.316 : 0.292;
-  if (t < load) return coil * stepped((t + 0.125) / (load + 0.125), 2);
+  if (t < load) {
+    const start = spin ? -0.115 : -0.125;
+    return coil * stepped((t - start) / (load - start), 2);
+  }
   if (t < release) {
     // A small pause at maximum compression makes the reversal legible.
     const f = clamp((t - unwind) / (release - unwind));

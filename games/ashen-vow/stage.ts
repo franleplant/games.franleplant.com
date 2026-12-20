@@ -120,7 +120,15 @@ function pavingRows(x: number, y: number, radius: number) {
 
 // Bake ordinary prints once per material. Wet and broken stone instead
 // get a print per impact, registered to the road under that specific hit.
-export function terracePrint(kind: number, x = 0, y = 0, radius = 1, seed = 0) {
+export function terracePrint(
+  kind: number,
+  x = 0,
+  y = 0,
+  radius = 1,
+  seed = 0,
+  sky = "#bcf2ff",
+  lantern = "#ffde98",
+) {
   function layer() {
     const tile = document.createElement("canvas");
     tile.width = 512;
@@ -132,15 +140,17 @@ export function terracePrint(kind: number, x = 0, y = 0, radius = 1, seed = 0) {
   }
   const g = layer();
   let heat: HTMLCanvasElement | undefined;
+  let fissure: Path2D | undefined;
+  let reflection: HTMLCanvasElement | undefined;
   const { sin, cos, PI } = Math;
   const tau = 2 * PI;
-  function stain(inner: string, rim: string) {
-    const glow = g.createRadialGradient(0, 0, 0, 0, 0, 1.1);
+  function stain(inner: string, rim: string, surface = g) {
+    const glow = surface.createRadialGradient(0, 0, 0, 0, 0, 1.1);
     glow.addColorStop(0, inner);
     glow.addColorStop(0.52, rim);
     glow.addColorStop(1, rim.slice(0, 7) + "00");
-    g.fillStyle = glow;
-    g.fillRect(-1.1, -1.1, 2.2, 2.2);
+    surface.fillStyle = glow;
+    surface.fillRect(-1.1, -1.1, 2.2, 2.2);
   }
   function edge(path: Path2D, color: string, size: number) {
     g.strokeStyle = color;
@@ -175,13 +185,15 @@ export function terracePrint(kind: number, x = 0, y = 0, radius = 1, seed = 0) {
     g.translate(0, -0.035);
     g.fillStyle = "#221221ed";
     g.fill(skid);
-    const heat = g.createLinearGradient(-1, 0, 1, 0);
-    heat.addColorStop(0, "#721833");
-    heat.addColorStop(0.31, "#f03224");
-    heat.addColorStop(0.73, "#ff8c49");
-    heat.addColorStop(1, "#ff744400");
-    g.fillStyle = heat;
-    g.fill(
+    const friction = layer();
+    heat = friction.canvas;
+    const streak = friction.createLinearGradient(-1, 0, 1, 0);
+    streak.addColorStop(0, "#721833");
+    streak.addColorStop(0.31, "#f03224");
+    streak.addColorStop(0.73, "#ff8c49");
+    streak.addColorStop(1, "#ff744400");
+    friction.fillStyle = streak;
+    friction.fill(
       new Path2D(
         "M-.92 .19L-.74 .083 -.71 .1 -.44 -.046 -.74 .14Z " +
           "M-.29 -.09L.12 -.205 -.21 -.09Z M.32 -.222L.88 -.353 .45 -.23Z " +
@@ -193,24 +205,27 @@ export function terracePrint(kind: number, x = 0, y = 0, radius = 1, seed = 0) {
       const r = 0.009 + 0.025 * (1 - u);
       const x = -0.98 + 1.86 * u * u;
       const y = -0.28 * x + (0.37 - 0.24 * u) * sin(i * 13);
-      g.fillStyle = i % 6 ? "#23182acf" : "#ffaf5c";
+      g.fillStyle = i % 6 ? "#23182acf" : "#cb9871";
       g.fillRect(x, y, r * (1 + 0.6 * cos(i)), r * 1.6);
     }
   } else if (kind === fx.fury) {
     const cut = new Path2D("M-1 .1Q-.12 -.15 1 -.06Q-.16 -.04 -1 .1");
-    stain("#ff0037dc", "#ff002646");
-    for (let i = 0; i < 3; i++) {
-      g.save();
-      g.translate(0.06 * sin(4 * i), (i - 1) * 0.16);
-      g.rotate([0.55, -0.39, -0.62][i]);
-      g.scale(i === 1 ? 1 : 0.8, i === 1 ? 1 : 0.64);
-      edge(cut, "#300921", 0.092);
-      edge(cut, "#ff0039", 0.052);
-      g.fillStyle = "#fff2ae";
-      g.fill(cut);
-      g.restore();
-    }
-    for (let i = 1; i <= 36; i++) {
+    const wounds = new Path2D();
+    wounds.addPath(cut, new DOMMatrix().rotate(-24));
+    wounds.addPath(cut, new DOMMatrix().rotate(34).scale(0.84, 0.76));
+    stain("#97001e98", "#6c002333");
+    edge(wounds, "#230a1e", 0.11);
+    edge(wounds, "#ac002c", 0.063);
+    g.fillStyle = "#f72b40";
+    g.fill(wounds);
+    const embers = layer();
+    heat = embers.canvas;
+    embers.strokeStyle = "#ff003f59";
+    embers.lineWidth = 0.17;
+    embers.stroke(wounds);
+    embers.fillStyle = "#ff773c";
+    embers.fill(wounds);
+    for (let i = 1; i <= 18; i++) {
       g.fillStyle = i % 4 ? "#920627" : "#ff6d52";
       g.fillRect(0.88 * sin(13 * i), 0.57 * cos(i), 0.04 * sin(i), 0.04);
     }
@@ -294,6 +309,7 @@ export function terracePrint(kind: number, x = 0, y = 0, radius = 1, seed = 0) {
     };
     const vein = project(split),
       hairlines = project(branches);
+    if (bolt) fissure = vein;
     g.save();
     g.scale(1, 1 / pitch);
     g.lineJoin = "bevel";
@@ -358,6 +374,9 @@ export function terracePrint(kind: number, x = 0, y = 0, radius = 1, seed = 0) {
       stain("#05203489", "#0820365c");
       g.restore();
     }
+    const water = layer();
+    reflection = water.canvas;
+    water.clip(wet);
     g.clip(wet);
     // Leave the real stone grain visible through the glaze. The bevels
     // interrupt the reflection and the recessed mortar stays dark.
@@ -370,44 +389,45 @@ export function terracePrint(kind: number, x = 0, y = 0, radius = 1, seed = 0) {
           right = seams[i];
         if (right.start < -1.1 || left.start > 1.1) continue;
         const tilt = sin(19 * left.start + 7 * top);
-        g.save();
-        g.beginPath();
-        g.moveTo(left.start + 0.012, top + 0.027);
-        g.lineTo(right.start - 0.012, top + 0.027);
-        g.lineTo(right.end - 0.012, bottom - 0.035);
-        g.lineTo(left.end + 0.012, bottom - 0.035);
-        g.clip();
-        const wash = g.createLinearGradient(0, top, 0, bottom);
+        water.save();
+        water.beginPath();
+        water.moveTo(left.start + 0.012, top + 0.027);
+        water.lineTo(right.start - 0.012, top + 0.027);
+        water.lineTo(right.end - 0.012, bottom - 0.035);
+        water.lineTo(left.end + 0.012, bottom - 0.035);
+        water.clip();
+        const wash = water.createLinearGradient(0, top, 0, bottom);
         wash.addColorStop(0, "#26638c26");
-        wash.addColorStop(0.47 + 0.24 * tilt, "#308ca75a");
+        wash.addColorStop(0.47 + 0.24 * tilt, sky + "51");
         wash.addColorStop(1, "#16456621");
-        g.fillStyle = wash;
-        g.globalAlpha = 0.76 + 0.23 * tilt;
-        g.fillRect(-1.1, top, 2.2, bottom - top);
+        water.fillStyle = wash;
+        water.globalAlpha = 0.76 + 0.23 * tilt;
+        water.fillRect(-1.1, top, 2.2, bottom - top);
         for (const light of [-0.32, 0.41]) {
           const warm = light > 0;
           const v = top + (bottom - top) * (0.53 + 0.26 * tilt);
-          g.save();
-          g.translate(light + 0.074 * tilt, v);
-          g.scale(warm ? 0.28 : 0.38, 0.15);
+          water.save();
+          water.translate(light + 0.074 * tilt, v);
+          water.scale(warm ? 0.28 : 0.38, 0.15);
           stain(
-            warm ? "#ffd79688" : "#b9faff96",
+            (warm ? lantern : sky) + "ab",
             warm ? "#ffac6423" : "#69e7ff39",
+            water,
           );
-          g.scale(0.26, 0.18);
+          water.scale(0.26, 0.18);
           for (let j = -2; j <= 2; j++) {
-            g.save();
-            g.translate(j * 0.97, 1.81 * sin(11 * j + 13 * tilt));
-            stain(warm ? "#ffe6be9a" : "#daffffa9", "#b6fcff42");
-            g.restore();
+            water.save();
+            water.translate(j * 0.97, 1.81 * sin(11 * j + 13 * tilt));
+            stain(warm ? "#ffe6be9a" : "#daffffa9", "#b6fcff42", water);
+            water.restore();
           }
-          g.restore();
+          water.restore();
         }
-        g.restore();
+        water.restore();
       }
     }
-    g.fillStyle = "#b8f3fc65";
-    g.fill(
+    water.fillStyle = "#b8f3fc65";
+    water.fill(
       new Path2D(
         "M-.87 .24Q-.77 .42 -.57 .4Q-.78 .49 -.87 .24 M-.54 .41L-.37 .48 -.47 .47Z " +
           "M.4 -.56Q.76 -.63 .83 -.35Q.68 -.58 .4 -.56 M.82 -.33L.89 -.21 .83 -.24Z " +
@@ -472,7 +492,7 @@ export function terracePrint(kind: number, x = 0, y = 0, radius = 1, seed = 0) {
       edge(rim, "#ffffba", 0.026);
     }
   }
-  return { tile: g.canvas, heat };
+  return { tile: g.canvas, heat, fissure, reflection };
 }
 
 // Bake a long, diffuse wake and broken reflections of the white lip.

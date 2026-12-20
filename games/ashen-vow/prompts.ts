@@ -36,7 +36,7 @@ type Combat = Pick<
 >;
 export { moveNames as moves } from "./sim.ts";
 export const reactions = {
-  resonance: "RESONANCE SURGE!",
+  resonance: "Resonance Surge!",
   blink: "Blink Reset!",
   overload: "Overload!",
   blossom: "Counter Blossom!",

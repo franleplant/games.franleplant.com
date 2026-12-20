@@ -19,6 +19,8 @@ import {
   skillPlates,
   steamDuration,
   tideCrest,
+  warningPhase,
+  warningRim,
   type ImpactBlade,
   type Mark,
 } from "./combat-fx.ts";
@@ -88,7 +90,15 @@ const sunlight = lanterns.map(([sky, sun, stone], area) => {
   // returns more diffuse light than the stone beneath the shrine.
   stones.multiplyScalar((snow ? 0.75 : low ? 0.52 : 0.61) / stones.dot(luma));
   const cast = -sunSide(area) * (low ? 0.94 : snow ? 0.73 : 0.83);
-  return { direction, fill, key, stones, cast };
+  return {
+    direction,
+    fill,
+    key,
+    stones,
+    cast,
+    skyColor: "#" + sky.toString(16).padStart(6, "0"),
+    lanternColor: "#" + sun.toString(16).padStart(6, "0"),
+  };
 });
 function setRgb(target: Vector3, value: number) {
   return target
@@ -266,6 +276,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const glints = new Map<number, HTMLCanvasElement>();
   const lamps: Lamp[] = [];
   const impact = rearImpact(c);
+  const pushPoints = new WeakMap<Cast, Point>();
   const terrace = battlefield(
     c,
     reduced,
@@ -362,6 +373,8 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const contactLamps = new Map<Mark, Lamp | undefined>();
   let sweepGain = 1;
   let counterStrength = 0;
+  let detail = 1;
+  let warning: OverlayFrame["actors"][number]["e"] | undefined;
   function trailOpacity(m: Mark) {
     return counter &&
       m.id === counter.id &&
@@ -441,6 +454,24 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     }
     atmosphere(f, area);
     const { s, t, hero, ratio } = f;
+    // Give the approaching tell priority over secondary particles and
+    // reflected light. Keep full contrast on the actual point of contact.
+    detail = 1;
+    warning = undefined;
+    for (const { e } of f.actors) {
+      if (!e.tell || (e.leader && e.slot)) continue;
+      // Match the scene's primary warning, keeper first then earliest hit.
+      if (
+        !warning ||
+        (e.kind === 6 && warning.kind !== 6) ||
+        ((e.kind === 6) === (warning.kind === 6) &&
+          (e.tell < warning.tell ||
+            (e.tell === warning.tell && e.x < warning.x)))
+      )
+        warning = e;
+      const { progress, closing } = warningPhase(e, f.fraction);
+      detail = min(detail, 1 - 0.19 * progress - 0.45 * ease(closing));
+    }
     const left = s.fury || s.frost || s.storm;
     const duration = s.fury ? 150 : s.frost ? 90 : 120;
     eclipse =
@@ -452,10 +483,23 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       eclipse * (s.fury ? 0.29 : 0.12) * (reduced ? 0.45 : 1),
     );
     const { stride = 0, pace = 0 }: Partial<HeroFrame> = hero;
-    terrace(f, stride * pace * 0.94);
+    terrace(
+      f,
+      stride * pace * 0.94,
+      detail,
+      sunlight[area].skyColor,
+      sunlight[area].lanternColor,
+    );
     if (s.fury) {
       bloodMoon(f);
-      add(hero.x - 0.36, hero.y - 1.24, blood, 0.73 * eclipse, 1.66, fx.fury);
+      add(
+        hero.x - 0.36,
+        hero.y - 1.24,
+        blood,
+        0.49 * eclipse * detail,
+        1.26,
+        fx.fury,
+      );
     } else if (s.frost || s.storm) {
       add(
         hero.x,
@@ -497,26 +541,35 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           if (at < 0.056 || at > 0.246) continue;
           const p = dashPose(a, at, false);
           const tail = dashPose(a, max(0.056, at - 0.038), false);
-          blink(p, tail, (0.98 - i * 0.19) * clamp((0.246 - at) * 29), i === 1);
+          blink(
+            p,
+            tail,
+            detail * (0.86 - i * 0.19) * clamp((0.246 - at) * 29),
+            i === 1,
+          );
         }
       }
       if (a.kind === fx.tide) {
         // Match the cast tick, including seal blocks with zero damage.
-        // Follow the moving keeper instead of the original impact point.
-        const hit = f.marks.find(
-          (m) =>
-            m.tick === a.start &&
-            m.kind === fx.tide &&
-            Math.abs(m.target) === 6,
-        );
-        const keeper =
+        // Open the foam over the current target. Prioritize the keeper's
+        // weapon and shoulders when the crest passes through a group.
+        let hit: Mark | undefined;
+        for (const m of f.marks) {
+          if (m.tick !== a.start || m.kind !== fx.tide || !m.target) continue;
+          if (abs(m.target) === 6) {
+            hit = m;
+            break;
+          }
+          if (!hit || abs(t - m.start) < abs(t - hit.start)) hit = m;
+        }
+        const target =
           hit && (f.actors.find(({ e }) => e.id === hit.id)?.p ?? hit.pose);
         const front = breaker(
           age,
           waveFront(age, f.edge),
           a.lift,
           waveFront(1, f.edge) - waveFront(0, f.edge),
-          keeper,
+          target,
         );
         if (front && front.power > (tide?.power ?? 0.025))
           tide = {
@@ -532,7 +585,15 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       if (age < 0 || age > 0.42) continue;
       const color = swatch[a.kind];
       if (!color) continue;
-      const power = ease(age * 16) * clamp(1.5 - age * 4);
+      const cutoff =
+        a.kind === fx.bolt
+          ? 0.146
+          : a.kind === fx.dash
+            ? 0.275
+            : a.kind === fx.fury
+              ? 0.16
+              : 0.375;
+      const power = ease(age * 16) * clamp(1.5 * (1 - age / cutoff)) * detail;
       add(
         source?.x ?? hero.x + 0.17,
         source?.y ?? hero.y - (a.kind === fx.bolt ? 1.12 : 0.57),
@@ -659,9 +720,16 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       const incoming = m.kind === fx.hit || m.kind === fx.evade;
       const guard = m.kind === fx.hit && !m.damage;
       const gain = trailOpacity(m);
+      const bolt = element === fx.bolt;
+      const focused =
+        bolt ||
+        element === fx.fury ||
+        element === fx.dash ||
+        element === fx.tide;
+      const decay = bolt ? 0.125 : focused ? 0.19 : 0.285;
       const power = ending
         ? 1.63 * clamp(1.52 - age * 1.87)
-        : (1 - ease(age / 0.285)) *
+        : (1 - ease(age / decay)) *
           (m.damage < 0 || m.target < 0 ? 1.19 : 0.87);
       // Fold the heavy accent into the material's own light. Stacking
       // white, gold and red here washed the plate out beneath the spark.
@@ -689,8 +757,11 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         guard ? 0.62 : (m.contact?.x ?? x),
         guard ? -0.5 : (m.contact?.y ?? y),
         flame ? fire : impactHue(strike, element),
-        gain * (power + pulse),
-        ending ? 2.18 : element ? 0.94 : 0.65,
+        gain *
+          (power +
+            pulse +
+            (bolt && !reduced && !ending ? 0.54 * (1 - ease(age / 0.065)) : 0)),
+        ending ? 2.18 : bolt ? 0.56 : focused ? 0.72 : element ? 0.94 : 0.65,
         flame ? fx.ember : element,
       );
       if (m.kind !== fx.evade && m.target > 0) contactLamps.set(m, lamp);
@@ -822,11 +893,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       u.screenPixel.value = screenPixel;
       // Canvas Y points down. The orthographic shader uses view-space Y.
       if (tide)
-        u.tide.value.set(
-          tide.x,
-          -tide.y,
-          tide.power * (reduced ? 1 : spellGain(fx.tide)),
-        );
+        u.tide.value.set(tide.x, -tide.y, tide.power * (reduced ? 0.81 : 1.12));
       else u.tide.value.set(0, 0, 0);
       // Use projected standing height so a crouch cannot pop the ink.
       // Respect both the final camera push and the WebGL resolution cap.
@@ -939,9 +1006,11 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     }
     // Let the local color define a heavy hit instead of whitening all
     // exposed planes while the wound and hot weapon overlap.
-    if (portrait) {
+    if (portrait || (rig && tide)) {
       const exposure = max(u.lightA.value.length(), u.lightB.value.length());
       u.flash.value *= 1 - 0.58 * clamp((exposure - 0.65) / 0.92);
+      if (tide)
+        u.flash.value *= 1 - 0.52 * tide.power * clamp(1 - abs(tide.x - x));
     }
   }
   // WebGL resolves to LDR before compositing. Carry the heat outside the
@@ -1317,7 +1386,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     c.save();
     if (frame) {
       const { hero, actors, marks, ratio, t } = frame;
-      plates(frame);
+      plates(frame, detail);
       if (!reduced) {
         const contact = marks.findLast((m) => impactFrame(m, t - m.start));
         if (contact) impactVignette(c, contact.x * ratio, contact.y);
@@ -1351,6 +1420,28 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         for (const a of frame.casts) {
           if (a.kind !== fx.dash) continue;
           const age = t - a.start;
+          // Capture the trailing toe while loaded, before the body leaves
+          // the ground. A skipped windup uses the stance's rear foot.
+          if (heroRig && age >= 0 && age < 0.056) {
+            const sole = soleHeight(heroRig);
+            heel.set(0.091, -sole, 0).applyMatrix4(heroRig.foot.matrixWorld);
+            point
+              .set(0.091, -sole, 0)
+              .applyMatrix4(heroRig.offFoot.matrixWorld);
+            const toe = heel.x < point.x ? heel : point;
+            pushPoints.set(a, {
+              x: toe.x,
+              y: (toe.z - heroRig.root.position.z) * pitch,
+            });
+          }
+          const toe = pushPoints.get(a);
+          c.globalAlpha = detail;
+          impact.pushOff(
+            age - 0.056,
+            toe?.x ?? -0.14,
+            toe?.y ?? 0,
+            min(1.46, 0.69 + a.end * 0.18),
+          );
           const pass = dashPass(frame, a);
           impact.landing(age - 0.246, a.end + pass + 0.074, 1);
           impact.landing(age - 0.465, 0, -1);
@@ -1359,7 +1450,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           const age = t - m.start;
           if (age < 0 || age > 0.42 || !m.target) continue;
           const incoming = m.kind === fx.hit || m.kind === fx.evade;
-          c.globalAlpha = trailOpacity(m);
+          c.globalAlpha = trailOpacity(m) * mix(1, detail, ease(age / 0.19));
           if (!c.globalAlpha) continue;
           impact.hit(
             m,
@@ -1371,7 +1462,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       }
     }
     c.globalCompositeOperation = "screen";
-    if (tide) reflectTide(tide.x, tide.power);
+    if (tide) reflectTide(tide.x, tide.power * detail);
     for (const lamp of lamps) {
       if (lamp === tide) continue;
       const { x, radius, element } = lamp;
@@ -1408,10 +1499,12 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       }
       const w = radius * (element === fx.dash ? 0.91 : element ? 0.68 : 0.56),
         h = min(0.28, radius * (element === fx.dash ? 0.087 : 0.19));
-      c.globalAlpha = min(
-        element === fx.ember ? 0.34 : element ? 0.68 : 0.49,
-        k * (reduced ? 0.28 : element ? 0.76 : 0.51),
-      );
+      c.globalAlpha =
+        (element ? detail : 1) *
+        min(
+          element === fx.ember ? 0.34 : element ? 0.68 : 0.49,
+          k * (reduced ? 0.28 : element ? 0.76 : 0.51),
+        );
       c.drawImage(image, x - w, -h * 0.92, w * 2, h * 2);
       if (element) {
         // Stretch the hot seam toward the viewer, clear of sole shadows.
@@ -1419,6 +1512,12 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       }
     }
     c.restore();
+    if (frame && warning && tide) {
+      c.save();
+      c.globalAlpha *= tide.power * clamp(3.4 - tide.x);
+      warningRim(c, warning, frame.fraction);
+      c.restore();
+    }
     for (const shader of contacts) plant(shader);
     if (frame && !reduced) {
       const { stride = 0, pace = 0 }: Partial<HeroFrame> = frame.hero;

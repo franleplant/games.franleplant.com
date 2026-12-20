@@ -151,7 +151,7 @@ export function impactWeight(m: Mark) {
     (m.attack === move.rush || m.attack === move.feint);
   const slam = incoming && (m.attack === move.slam || m.attack === move.wall);
   const overload = m.kind === fx.bolt && !!m.held?.soaked;
-  const moon = m.cause === fx.fury && !!m.damage && bladeStrike(m.kind);
+  const moon = moonStrike(m);
   let weight = 0;
   if (slam) weight = boss && m.keeper === 0 ? 1 : 0.66;
   else if (sweep) weight = 0.85;
@@ -166,6 +166,15 @@ export function impactWeight(m: Mark) {
 
 export function bladeStrike(k: number) {
   return k === fx.cut || k === fx.finish || k === fx.riposte || k === fx.dash;
+}
+
+function moonStrike(m: Mark) {
+  return m.cause === fx.fury && !!m.damage && bladeStrike(m.kind);
+}
+
+// A cast and automatic cut can share a tick. The wound owns that cross.
+function moonContact(f: OverlayFrame, start: number) {
+  return f.marks.some((m) => m.tick === start && moonStrike(m));
 }
 
 type Point = { x: number; y: number };
@@ -948,18 +957,18 @@ const fractureWeb = plate(
 );
 function spiderweb(c: Gfx, seed: number, age: number, wet: boolean) {
   c.save();
-  const reach = (wet ? 1.15 : 0.84) * (0.37 + 0.63 * ease(age / 0.14));
-  c.globalAlpha *= clamp(1.4 - age * 7);
+  const reach = (wet ? 0.83 : 0.62) * (0.37 + 0.63 * ease(age / 0.1));
+  c.globalAlpha *= 0.74 * clamp((0.15 - age) / 0.11);
   c.rotate(seed * 2.37);
   c.scale(reach, reach);
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 4; i++) {
     lightning(
       c,
       fractureWeb(),
       0.42 - 0.19 * clamp(age / 0.2),
       i % 2 ? violet : aqua,
     );
-    c.rotate(PI / 3);
+    c.rotate(PI / 2);
   }
   c.restore();
 }
@@ -1015,13 +1024,18 @@ function chain(c: Gfx, f: OverlayFrame, m: Mark, reduced: boolean) {
       ? p
       : last;
   }, undefined);
-  if (!prev) return;
-  const dx = (m.x - prev.x) * f.ratio,
-    dy = m.y - prev.y;
+  // Close the first circuit from the charged blade. Later arcs bridge
+  // only consecutive targets so a crowd never forms a mesh of leaders.
+  const from =
+    prev?.contact ??
+    (prev ? { x: prev.x * f.ratio, y: prev.y } : f.sockets?.tip);
+  if (!from) return;
+  const dx = (m.contact?.x ?? m.x * f.ratio) - from.x,
+    dy = (m.contact?.y ?? m.y) - from.y;
   const span = Math.hypot(dx, dy);
   if (span < 0.16) return;
   c.save();
-  c.translate(prev.x * f.ratio, prev.y);
+  c.translate(from.x, from.y);
   c.rotate(Math.atan2(dy, dx));
   const path = new Path2D();
   path.moveTo(0, 0);
@@ -1031,10 +1045,11 @@ function chain(c: Gfx, f: OverlayFrame, m: Mark, reduced: boolean) {
     const x = ((i + 0.59 * sin(k * 19.9)) * span) / steps;
     const y = min(span * 0.25, 0.16) * sin(k * 4.1);
     path.lineTo(x, y);
-    if (!reduced && i % 5 === 2) forkAt(c, x, y, 0.65, i % 2 ? 0.6 : -1.77);
+    if (!reduced && i % 6 === 2)
+      forkAt(c, x, y, min(0.57, span * 0.39), i % 4 ? 0.6 : -1.77);
   }
   path.lineTo(span, 0);
-  lightning(c, path, 0.93, "#703cff");
+  lightning(c, path, prev ? 0.89 : 0.64, "#703cff");
   c.restore();
 }
 
@@ -1073,6 +1088,8 @@ export function blinkPrint(c: Gfx) {
     c.globalAlpha *= opacity;
     c.save();
     c.rotate(Math.atan2(p.y - tail.y, p.x - tail.x));
+    // Grow the ink trail with the crossing so it clears the push-off foot.
+    c.scale(min(1, 0.22 + p.x * 0.48), 1);
     if (leading) {
       printCel(c, tear, "#10091f", "#ff103e", 0.041);
       printCel(c, seam, "#fff6eb", "#ff2042", 0.019);
@@ -1102,7 +1119,16 @@ const edge = plate(
   "M-1.34 -.16 Q.03 .24 1.08 -.48 Q.39 .2 -.29 .082Z " +
     "M-.73 .071 Q-.04 .26 .42 .106 Q.09 .29 -.73 .071Z",
 );
-function slashArc(c: Gfx, size: number, width: number, blood: boolean) {
+const bloodEdge = plate(
+  "M-1.15 -.116 Q.06 .23 1.04 -.443 Q.22 .245 -1.15 -.116Z",
+);
+function slashArc(
+  c: Gfx,
+  size: number,
+  width: number,
+  blood: boolean,
+  core = 1,
+) {
   c.save();
   c.scale(size, width);
   printCel(
@@ -1112,7 +1138,15 @@ function slashArc(c: Gfx, size: number, width: number, blood: boolean) {
     blood ? "#230821" : "#23082199",
     blood ? 0.056 : 0.031,
   );
-  printCel(c, edge(), "#fffdeb", blood ? "#ff4556" : "#ff9a1e", 0.024);
+  c.globalAlpha *= core;
+  if (core > 0)
+    printCel(
+      c,
+      blood ? bloodEdge() : edge(),
+      "#fffdeb",
+      blood ? "#ff4556" : "#ff9a1e",
+      0.024,
+    );
   c.restore();
 }
 
@@ -1130,15 +1164,15 @@ export function skillPlates(c: Gfx, reduced: boolean) {
   const sunfire = new Path2D(
     "M0 0 Q-.146 -.05 -.092 -.64 L-.051 -.47 0 -2.58 .061 -.67 .12 -.87 Q.12 -.17 0 0Z",
   );
-  function splash(age: number) {
+  function splash(age: number, floor: number) {
     // Thin sheets torn from the barrel. Trace the leading bead and
     // trailing edge along the same parabola as gravity takes over.
     for (let i = 0; i < 4; i++) {
-      const u = (age - i * 0.012) / 0.29;
+      const u = (age - 0.012 - i * 0.012) / min(0.33, 0.26 + 0.06 * floor);
       if (u <= 0 || u >= 1) continue;
       const width = i === 1 ? -0.67 : 0.94 - 0.14 * i;
       const arc = 1.54 + 0.68 * sin(i * 7.4);
-      const y = (t: number) => t * (arc * (t - 1) + 0.36 * t);
+      const y = (t: number) => t * (arc * (t - 1) + floor * t);
       const tail = u * u;
       const mid = (tail + u) * 0.5;
       const bend = 2 * y(mid) - 0.5 * (y(tail) + y(u));
@@ -1157,13 +1191,52 @@ export function skillPlates(c: Gfx, reduced: boolean) {
       c.beginPath();
       c.arc(width * u, y(u), 0.031 * sin(PI * u), 0, tau);
       c.fill();
+      // The sheet tears into beads as it folds back toward the lane.
+      for (let j = 1; j <= 3; j++) {
+        const t = u * (1 - j * 0.075);
+        const lift = j * 0.18 * t * (1 - t);
+        c.beginPath();
+        c.ellipse(
+          width * t,
+          y(t) - lift,
+          0.027 - 0.004 * j,
+          0.011,
+          Math.atan2(2 * (arc + floor) * t - arc, width),
+          0,
+          tau,
+        );
+        c.fill();
+      }
       c.restore();
     }
   }
-  function eclipseCuts(u: number) {
-    slashArc(c, 0.94 + 0.56 * u, 1.76 - 1.06 * u, true);
-    c.rotate(PI + 0.92);
-    slashArc(c, 0.76 + 0.61 * u, 1.39 - 0.86 * u, true);
+  function eclipseCuts(age: number) {
+    // Pull the two edges into a dark notch, then release one drawing apart.
+    // The cores are gone before the return light crosses the silhouette.
+    for (let i = 0; i < 2; i++) {
+      const t = age - i * 0.016;
+      if (t < -0.067 || t >= 0.235) continue;
+      c.save();
+      if (i) c.rotate(PI + 1.03);
+      if (t < 0) {
+        const draw = clamp(-t / 0.067);
+        c.globalAlpha *= 0.85 * (1 - draw);
+        c.translate(-0.36 * draw, 0.13 * draw);
+        slashArc(c, 0.16 + 0.44 * draw, 0.22, true, 0);
+      } else {
+        const open = reduced ? 0.56 : ease(t / 0.112);
+        const core = 1 - ease((t - 0.026) / 0.047);
+        c.globalAlpha *= clamp((0.235 - t) / 0.19) ** 1.5;
+        slashArc(
+          c,
+          (0.54 + 0.52 * open) * (i ? 0.86 : 1),
+          0.37 + 0.72 * (1 - open) + 0.24 * core,
+          true,
+          core,
+        );
+      }
+      c.restore();
+    }
   }
   function shatter(u: number, seed: number) {
     const front = reduced ? 0.46 : ease(u * 1.16);
@@ -1219,7 +1292,7 @@ export function skillPlates(c: Gfx, reduced: boolean) {
     c.rotate(0.52);
     corona(c, r * 0.69, "#ffe134", "#fff", 0.042);
   }
-  return (f: OverlayFrame) => {
+  return (f: OverlayFrame, detail = 1) => {
     if (f.s.shield) bloom.ward(f.hero, f.t, clamp(f.s.shield / 5));
     for (const cast of f.casts) {
       if (cast.kind !== fx.frost && cast.kind !== fx.fury) continue;
@@ -1232,28 +1305,32 @@ export function skillPlates(c: Gfx, reduced: boolean) {
         shatter(u, 0);
       } else {
         c.translate(f.hero.x - 0.36, f.hero.y - 1.24);
-        const r = reduced ? 0.7 : ease(u * 1.5);
-        c.rotate(-0.86 * r);
-        corona(c, 1.13 * r, "#b50634", "#ff875b", 0.143);
-        c.rotate(0.79);
-        corona(c, 0.83 * r, "#fe1833", "#ffe2ab", 0.084);
-        if (!reduced && u < 0.58) {
-          c.rotate(-0.61);
-          c.globalAlpha *= sin((PI * u) / 0.58);
-          eclipseCuts(r);
+        const age = f.t - cast.start - 0.067;
+        const r = reduced
+          ? 0.64
+          : age < 0
+            ? 0.18 - age * 5
+            : 0.18 + 0.66 * ease(age / 0.19);
+        c.rotate(-0.52);
+        c.globalAlpha *= detail;
+        corona(c, r, "#b50634", "#ff6555", 0.078 * (1 - u));
+        if (!reduced && !moonContact(f, cast.start)) {
+          c.scale(0.64, 0.64);
+          eclipseCuts(age);
         }
       }
       c.restore();
     }
     for (const m of f.marks) {
       const age = f.t - m.start;
-      if (f.t < m.tick || age >= 0.38 || (age < 0 && m.kind !== fx.star))
-        continue;
+      if (f.t < m.tick || age >= 0.38 || m.breaksSeal) continue;
       const { moon, overload } = impactWeight(m);
-      if (m.kind === fx.tide && m.target && !reduced) {
+      if (age < 0 && m.kind !== fx.star && !moon) continue;
+      if (m.kind === fx.tide && m.target && !m.parried && !reduced) {
         c.save();
         c.translate(m.x * f.ratio, m.y);
-        splash(age);
+        c.globalAlpha *= detail;
+        splash(age, (m.before?.depth ?? 0) - m.y);
         c.restore();
       }
       if (
@@ -1264,22 +1341,34 @@ export function skillPlates(c: Gfx, reduced: boolean) {
       )
         continue;
       c.save();
-      c.globalAlpha *= (reduced ? 0.56 : 1) * clamp((0.38 - age) * 5);
+      c.globalAlpha *=
+        (reduced ? 0.56 : 1) *
+        clamp((0.38 - age) * 5) *
+        mix(1, detail, ease(age / 0.15));
       if (m.kind === fx.bolt) {
-        c.globalAlpha *= clamp(1.33 - age * 5.6);
-        if (age < 0.24 && m.target) {
+        c.globalAlpha *= clamp((0.15 - age) / 0.11);
+        if (age < 0.15 && m.target) {
           chain(c, f, m, reduced);
           if (!reduced) {
             c.translate(m.x * f.ratio, m.y);
+            if (overload) {
+              // Wet targets carry a single cyan front behind the body.
+              corona(
+                c,
+                0.21 + 0.51 * ease(age / 0.15),
+                "#22edff",
+                "#c6ffff",
+                0.046,
+              );
+            }
             spiderweb(c, m.id, age, overload);
           }
         }
       } else {
         c.translate(m.x * f.ratio, m.y);
         if (moon) {
-          const u = reduced ? 0.5 : ease(age / 0.32);
-          c.rotate((m.contact?.angle ?? -0.34) - 0.21 * u);
-          eclipseCuts(u);
+          c.rotate(m.contact?.angle ?? -0.48);
+          eclipseCuts(age);
         } else if (m.kind === fx.shatter) shatter(age / 0.38, m.id);
         else starfall(m, age);
       }
@@ -1374,7 +1463,7 @@ export function tideCrest(c: Gfx, reduced: boolean) {
     x: number,
     lift: number,
     speed = 0,
-    keeper?: Pick<Pose, "x" | "y" | "size">,
+    target?: Pick<Pose, "x" | "y" | "size">,
   ) => {
     if (age <= 0 || age >= 0.446) return;
     // Gather along the road, then lift the current into the barrel.
@@ -1400,17 +1489,17 @@ export function tideCrest(c: Gfx, reduced: boolean) {
     c.save();
     c.globalAlpha *= form * (1 - scatter);
     // Widen the undertow as the crown collapses. Pin the lip to x=0
-    // and compensate the keeper window for the horizontal stretch.
+    // and compensate the target window for the horizontal stretch.
     const spread = 1 + 0.13 * curl + 0.24 * crash;
     c.scale(spread, 1);
     // The model is composited over two water layers. Open the block print
     // around the shoulders so the translucent sea below shows through.
     // Keep the ink contour solid and cool the white underprint at the lip.
-    const dx = keeper
-      ? (keeper.x + 0.12 * keeper.size - max(0.05, x)) / (height * spread)
+    const dx = target
+      ? (target.x + 0.12 * target.size - max(0.05, x)) / (height * spread)
       : 0;
-    const dy = keeper ? (keeper.y - 0.6 * keeper.size - 0.012) / height : 0;
-    const radius = keeper ? (0.53 * keeper.size) / height : 0;
+    const dy = target ? (target.y - 0.6 * target.size - 0.012) / height : 0;
+    const radius = target ? (0.53 * target.size) / height : 0;
     const overlap =
       radius > 0 &&
       dx < radius &&
@@ -1433,6 +1522,21 @@ export function tideCrest(c: Gfx, reduced: boolean) {
     }
     print(shadow, glass("#142960eb", "#16366840"), 0.017);
     print(current, glass("#008fa9", "#068ca83d"));
+    // Light penetrates the thin curl, then falls off through the deep base.
+    // Leave the existing transparent window over a target's shoulders.
+    c.save();
+    c.clip(shadow);
+    const body = c.createLinearGradient(-0.33, -0.98, -0.48, 0);
+    body.addColorStop(0, "#acfffbad");
+    body.addColorStop(0.32, "#16e6db87");
+    body.addColorStop(0.74, "#07448e99");
+    body.addColorStop(1, "#061844c4");
+    if (overlap) c.globalAlpha *= 0.32;
+    c.fillStyle = body;
+    c.fillRect(-1.5, -1.1, 1.6, 1.2);
+    c.translate(0.056 * curl, 0.12 * crash - 0.08 * curl);
+    print(light, "#92fff778");
+    c.restore();
     print(light, glass("#54e9e2", "#54e9e23d"));
     print(front, glass("#21dedf", "#21dedf53"), 0.016);
     print(lip, glass("#f1fffb", "#bfffff73"));
@@ -1445,6 +1549,16 @@ export function tideCrest(c: Gfx, reduced: boolean) {
     print(cap, glass("#fffef3", "#27779599"), 0.014);
     print(hook, glass("#53dadd", "#53dadd80"));
     print(lace, glass("#169db8", "#169db891"));
+    // Expose pockets of blue through the foam as the crown starts to tear.
+    if (crash > 0) {
+      c.save();
+      c.clip(cap);
+      c.globalAlpha *= crash;
+      c.translate(-0.025, 0.039 * crash);
+      c.scale(1.08, 0.97);
+      print(lace, "#0e598b");
+      c.restore();
+    }
     if (overlap) {
       // Retain a narrow white rim on the fingers inside the window.
       c.save();
@@ -1582,6 +1696,7 @@ export function battlefield(
     y: 0,
     radius: 0,
     seed: 0,
+    strength: 1,
     print: undefined as Print | undefined,
   }));
   const dust = dustBank();
@@ -1639,6 +1754,7 @@ export function battlefield(
     slot.end = start + life;
     slot.radius = radius;
     slot.seed = seed;
+    slot.strength = 1;
   }
 
   function collect(f: OverlayFrame) {
@@ -1648,19 +1764,23 @@ export function battlefield(
       if (age < (a.kind === fx.dash ? 0.246 : 0.15)) continue;
       seen.add(a);
       if (a.kind === fx.dash) {
-        const half = (a.end + dashPass(f, a)) / 2;
+        // Only the braking sole gouges the road. Leave the vault clear.
+        const heel = a.end + dashPass(f, a);
         stamp(
           fx.dash,
           a.start + 0.246,
           0.94,
-          half,
-          0.05,
-          half + 0.18,
+          heel + 0.24,
+          0.012,
+          0.51,
           a.start * fps,
         );
       } else if (a.kind === fx.bloom) {
         stamp(fx.bloom, a.start + 0.15, 1.15, 0, 0.045, 1.08);
-      } else if (a.kind === fx.fury || a.kind === fx.frost) {
+      } else if (
+        a.kind === fx.frost ||
+        (a.kind === fx.fury && !moonContact(f, a.start))
+      ) {
         stamp(a.kind, a.start + 0.15, 1.1, 0.57, 0.04, 1.42);
       } else if (
         a.kind === fx.storm &&
@@ -1686,8 +1806,7 @@ export function battlefield(
     }
     for (const m of f.marks) {
       if (!m.target || time < m.start || seen.has(m)) continue;
-      const slam =
-        (m.kind === fx.hit || m.kind === fx.evade) && m.attack === move.slam;
+      const { slam, moon } = impactWeight(m);
       // Give the club its compression frames to find the lowest socket.
       if (slam && time - m.start < 0.085) continue;
       seen.add(m);
@@ -1697,14 +1816,14 @@ export function battlefield(
         stamp(
           fx.hit,
           m.start,
-          1.2,
+          1.43,
           m.slam?.x ?? 0.19,
           max(-0.06, min(0.04, m.slam?.y ?? 0)),
           m.target === 6 ? 1.27 : 0.83,
           m.id,
         );
       } else if (m.kind === fx.tide) {
-        stamp(fx.tide, m.start, 1.04, x, y, 1.06, m.id);
+        stamp(fx.tide, m.start, 1.57, x, y, 1.06, m.id);
       } else if (m.kind === fx.bolt) {
         stamp(fx.bolt, m.start, 0.94, x, y, m.held?.soaked ? 1.1 : 0.83, m.id);
       } else if (m.kind === fx.shatter || m.kind === fx.star) {
@@ -1717,8 +1836,8 @@ export function battlefield(
           0.84,
           m.id,
         );
-      } else if (m.cause === fx.fury && m.damage && bladeStrike(m.kind)) {
-        stamp(fx.fury, m.start, 0.92, x - 0.18, y, 0.9, m.id);
+      } else if (moon) {
+        stamp(fx.fury, m.start + 0.054, 1.31, x, y, 0.9, m.id);
       }
     }
   }
@@ -1727,27 +1846,31 @@ export function battlefield(
     const front = ease(age / 0.71);
     for (let i = 0; i < 12; i++) {
       const a = i * 2.4 + seed;
-      const dx = cos(a),
-        dy = pitch * sin(a);
+      // The long throws follow the downswing. Short chips kick back.
+      const dx = slam ? (i % 4 ? -1 : 0.54) * (0.79 + 0.28 * cos(a)) : cos(a),
+        dy = pitch * sin(a) * (slam ? 0.69 : 1);
       if (age < 0.78 && i % 2 === 0) {
         c.save();
-        c.globalAlpha *= 0.48 * (1 - age / 0.78);
+        c.globalAlpha *= (slam ? 0.52 : 0.48) * (1 - age / 0.78);
         c.translate(dx * front * 0.77, dy * front * 0.77);
         c.scale(
-          (dx > 0 ? 1 : -1) * (0.14 + 0.28 * front),
-          0.19 * sin((PI * age) / 0.78),
+          (dx > 0 ? 1 : -1) * (0.14 + (slam ? 0.49 : 0.28) * front),
+          (slam ? 0.24 + 0.051 * cos(a) : 0.19) * sin((PI * age) / 0.78),
         );
         c.fillStyle = i % 4 ? "#ffe0ae" : "#c38b6f";
         c.fill(dust);
         c.restore();
       }
       c.save();
-      const u = age / (0.37 + 0.09 * cos(7 * a));
+      const u = slam
+        ? max(0, age - 0.085 - 0.008 * i) / (0.35 + 0.09 * cos(7 * a))
+        : age / (0.37 + 0.09 * cos(7 * a));
       if (slam) {
+        c.globalAlpha *= ease(u * 6);
         // Three parabolic hops. Halving flight time quarters the apex.
         const hop = u < 1 ? u : u < 1.5 ? u - 1 : u - 1.5;
         const span = u < 1 ? 1 : u < 1.5 ? 0.5 : 0.25;
-        const h = max(0, hop * (span - hop)) * (1.18 + 0.6 * sin(3 * a));
+        const h = max(0, hop * (span - hop)) * (0.92 + 0.46 * sin(3 * a));
         const travel =
           min(1, u) +
           0.48 * min(0.5, max(0, u - 1)) +
@@ -1772,7 +1895,7 @@ export function battlefield(
         c.globalAlpha *= 0.55 + 0.4 * cos(rotation - 0.48);
         c.fillStyle = i % 2 ? "#d4a07f" : "#b7938c";
         c.fill(facet);
-        c.fillStyle = "#ffe1af";
+        c.fillStyle = u < 1 ? "#ffe1af" : "#c69b88";
         c.fill(rim);
       } else {
         const rise = u * 0.5;
@@ -1787,28 +1910,30 @@ export function battlefield(
   }
 
   function skidGrit(age: number, seed: number) {
-    if (age >= 0.42) return;
+    if (age >= 0.64) return;
     for (let i = 0; i < 18; i++) {
       const a = i * 2.4 + seed;
-      const track = (i / 18) ** 2;
-      const u = age / (0.29 + 0.13 * cos(a * 7));
-      if (u >= 1) continue;
-      const speed = 0.27 + 0.2 * cos(a * 9);
-      const arc = (0.42 + 0.3 * sin(a * 5)) * (1 - 0.57 * track);
+      const track = 1 - (i / 18) ** 2;
+      const u = (age - 0.065 * track) / (0.24 + 0.086 * cos(a * 7));
+      if (u < 0 || u >= 1.75) continue;
+      const speed = 0.48 + 0.31 * cos(a * 9);
+      const arc = (0.53 + 0.32 * sin(a * 5)) * (1 - 0.37 * track);
       const x = -0.92 + 1.57 * track;
       const y = -x * 0.065 + 0.05 * sin(a);
-      const size = (1 - 0.59 * track) * (1 - u * u);
+      const hop = clamp((u - 1) / 0.41);
+      const size = (0.65 + 0.35 * track) * clamp((1.75 - u) / 0.84);
+      const h = arc * (max(0, u * (1 - u)) + 0.17 * hop * (1 - hop));
       c.save();
-      c.translate(x + speed * u, y - arc * u * (1 - u));
+      c.translate(x + speed * (min(u, 1) + 0.16 * hop), y - h);
       c.globalAlpha *= size;
       if (i % 3 === 1) {
-        c.rotate(Math.atan2(arc * (2 * u - 1), speed));
-        c.scale(0.15 * size, 0.067 * size);
+        c.rotate(u < 1 ? Math.atan2(arc * (2 * u - 1), speed) : 0);
+        c.scale((u < 1 ? 0.27 : 0.12) * size, 0.088 * size);
         c.fillStyle = i % 2 ? "#ffc765" : "#ff5926";
         c.fill(spark);
       } else {
-        c.rotate(a + 7 * u);
-        c.scale(0.023 * size, 0.016 * size);
+        c.rotate(a + 7 * min(1.41, u));
+        c.scale(0.039 * size, 0.016 * size);
         c.fillStyle = "#312435";
         c.fill(rock);
         c.fillStyle = "#d09c82";
@@ -1818,38 +1943,92 @@ export function battlefield(
     }
   }
 
-  function shimmer(kind: number, age: number, seed: number) {
-    const ice = kind === fx.frost;
-    for (let i = 0; i < (ice ? 10 : 6); i++) {
+  function shimmer(age: number, seed: number) {
+    for (let i = 0; i < 10; i++) {
       const a = i * 2.4 + seed;
       c.save();
-      if (ice) {
-        const r = 0.62 + 0.18 * cos(7 * a);
-        c.translate(r * cos(a), pitch * r * sin(a));
-        c.rotate(cos(a) * 0.69);
-        c.scale(1, 0.76 + 0.42 * sin(a));
-        printCel(c, prism, "#79dbff", "#dfffff", 0.012);
-        c.fillStyle = "#3085cf";
-        c.beginPath();
-        c.moveTo(0, -0.11);
-        c.lineTo(0.024, -0.035);
-        c.lineTo(0.004, 0);
-        c.fill();
-        c.translate(0, -0.09);
-        c.fillStyle = "#fff";
-      } else {
-        const warm = i % 3 === 0;
-        c.translate((warm ? 0.41 : -0.32) + 0.1 * cos(a), 0.085 * sin(a));
-        c.scale(1.6 + 0.8 * cos(a), 0.21);
-        c.fillStyle = warm ? "#ffde98b8" : "#bcf2ffab";
-      }
+      const r = 0.62 + 0.18 * cos(7 * a);
+      c.translate(r * cos(a), pitch * r * sin(a));
+      c.rotate(cos(a) * 0.69);
+      c.scale(1, 0.76 + 0.42 * sin(a));
+      printCel(c, prism, "#79dbff", "#dfffff", 0.012);
+      c.fillStyle = "#3085cf";
+      c.beginPath();
+      c.moveTo(0, -0.11);
+      c.lineTo(0.024, -0.035);
+      c.lineTo(0.004, 0);
+      c.fill();
+      c.translate(0, -0.09);
+      c.fillStyle = "#fff";
       c.globalAlpha *= reduced ? 0.54 : (0.5 + 0.5 * sin(a + age * 13)) ** 3;
       c.fill(glint);
       c.restore();
     }
   }
 
-  return (f: OverlayFrame | undefined, road: number) => {
+  // Ripples shear the reflected light only. Let the thin outer film
+  // evaporate first, leaving dark damp stone after the last glint.
+  function wetStone(image: Sprite, age: number, seed: number) {
+    const dry = clamp((age - 0.23) / 1.02);
+    if (dry >= 1) return;
+    for (let row = 0; row < 12; row++) {
+      const depth = (row - 5.5) / 5.5;
+      const water = clamp((1 - dry * (1 + 0.92 * Math.abs(depth))) * 2);
+      if (!water) continue;
+      const ripple = reduced
+        ? 0
+        : sin(row * 2.31 + seed - age * 18) * 0.036 * (1 - ease(age / 0.88));
+      const width = 512 * (1 - dry * (0.47 + 0.18 * cos(row + seed)));
+      const left = (512 - width) * 0.5;
+      c.save();
+      c.globalAlpha *= water;
+      c.drawImage(
+        image,
+        left,
+        row * 12,
+        width,
+        12,
+        ripple - width / 448,
+        (row * 12 - 72) / 224,
+        width / 224,
+        12 / 224,
+      );
+      c.restore();
+    }
+  }
+
+  // Two short re-strikes run down the actual paving joint after the arc
+  // clears. Keep the dash phase tied to scene time through hit-stop.
+  function ionize(path: Path2D, age: number, seed: number) {
+    const t = age - 0.14;
+    if (t < 0 || t > 0.28) return;
+    const pulse = max(
+      0,
+      1 - Math.abs(t - 0.042) / 0.042,
+      0.62 * (1 - Math.abs(t - 0.21) / 0.053),
+    );
+    if (!pulse) return;
+    c.save();
+    c.globalAlpha *= pulse;
+    c.setLineDash([0.095, 0.17, 0.038, 0.09]);
+    c.lineDashOffset = seed * 0.37 - t * 2.8;
+    c.lineJoin = "bevel";
+    c.lineWidth = 0.037;
+    c.strokeStyle = "#903bffb8";
+    c.stroke(path);
+    c.lineWidth = 0.012;
+    c.strokeStyle = "#ccfaff";
+    c.stroke(path);
+    c.restore();
+  }
+
+  return (
+    f: OverlayFrame | undefined,
+    road: number,
+    detail = 1,
+    sky?: string,
+    lantern?: string,
+  ) => {
     if (!f && !stage) return;
     if (!f || f.s.stage !== stage || f.t < time) {
       for (const slot of slots) {
@@ -1874,33 +2053,53 @@ export function battlefield(
         continue;
       }
       const age = time - start;
-      const alpha = ease(age / 0.086) * ease((end - time) / 0.52);
+      const dry = kind === fx.tide ? clamp((age - 0.27) / 1.3) : 0;
+      // Spent effects must not flare back up as a warning disappears.
+      slot.strength = min(slot.strength, detail);
+      const alpha =
+        ease(age / 0.086) *
+        ease((end - time) / 0.52) *
+        (1 - 0.79 * dry) *
+        slot.strength;
       const center = x - scroll;
       if (center - radius > f.edge || center + radius < -2) continue;
       const local = kind === fx.hit || kind === fx.bolt || kind === fx.tide;
       let print = local ? slot.print : prints.get(kind);
       if (!print) {
-        print = terracePrint(kind, origin + x, y, radius, seed);
+        print = terracePrint(kind, origin + x, y, radius, seed, sky, lantern);
         if (local) slot.print = print;
         else prints.set(kind, print);
       }
       if (kind === fx.tide || kind === fx.bloom || kind === fx.fury)
-        bounce(kind, center, alpha * (kind === fx.fury ? 0.62 : 0.38), radius);
+        bounce(
+          kind,
+          center,
+          alpha * (kind === fx.fury ? 0.36 : 0.27) * (1 - ease(age / 1.15)),
+          radius,
+        );
       c.save();
       c.translate(center, y);
       c.globalAlpha *= alpha * (reduced ? 0.69 : 1);
       const spread =
         !reduced && kind === fx.frost ? 0.21 + 0.79 * ease(age / 0.49) : 1;
       c.scale(radius * spread, kind === fx.dash ? 1 : radius * spread);
+      if (kind === fx.dash && !reduced && age < 0.066) {
+        c.beginPath();
+        c.rect(-1.15, -0.4, 2.3 * ease(age / 0.066), 0.8);
+        c.clip();
+      }
       c.drawImage(print.tile, -256 / 224, -72 / 224, 512 / 224, 144 / 224);
-      if (print.heat && age < 0.73) {
+      const cooling = kind === fx.dash ? 0.32 : kind === fx.fury ? 1.18 : 0.73;
+      if (print.heat && age < cooling) {
         c.save();
-        c.globalAlpha *= (1 - age / 0.73) ** 1.55;
+        c.globalAlpha *= (1 - age / cooling) ** 1.55;
         c.globalCompositeOperation = "screen";
         c.drawImage(print.heat, -256 / 224, -72 / 224, 512 / 224, 144 / 224);
         c.restore();
       }
-      if (kind === fx.frost || kind === fx.tide) shimmer(kind, age, seed);
+      if (print.fissure && !reduced) ionize(print.fissure, age, seed);
+      if (print.reflection) wetStone(print.reflection, age, seed);
+      if (kind === fx.frost) shimmer(age, seed);
       if (!reduced) {
         if (kind === fx.hit || kind === fx.star)
           ejecta(age, seed, kind === fx.hit);
@@ -1956,6 +2155,33 @@ function heaveRoad(c: Gfx, age: number) {
 export function rearImpact(c: Gfx) {
   const stones = stoneChips(c);
   const scatter = roadDebris(c);
+  const dust = dustBank();
+  function pushOff(age: number, x: number, y: number, speed: number) {
+    if (age < 0 || age >= 0.27) return;
+    const u = age / 0.27;
+    const kick = ease(age / 0.105);
+    c.save();
+    c.translate(x, y);
+    c.globalAlpha *= (1 - u * u) * ease(age / 0.027);
+    for (let i = 0; i < 4; i++) {
+      const reach = (0.15 + 0.085 * i) * speed;
+      c.save();
+      c.translate(-reach * kick, 0.025 * sin(i * 4) + 0.03);
+      c.scale(
+        -(0.09 + reach * (0.4 + u)),
+        (0.11 + 0.077 * i) * sin(PI * Math.sqrt(u)),
+      );
+      c.fillStyle = i % 2 ? "#f8d29ca1" : "#936857ad";
+      c.fill(dust);
+      c.scale(1, 0.44);
+      c.fillStyle = "#4d324360";
+      c.fill(dust);
+      c.restore();
+    }
+    c.scale(0.53 * speed, 0.45);
+    stones(u, 5, -1, 4);
+    c.restore();
+  }
   function landing(age: number, x: number, side: number) {
     const u = age / 0.32;
     if (u < 0 || u >= 1) return;
@@ -1964,8 +2190,8 @@ export function rearImpact(c: Gfx) {
     const scale = side > 0 ? 0.77 : 0.54;
     c.scale(scale, scale);
     c.globalAlpha *= clamp((1 - u) * 3);
-    scatter(u, side, side);
-    stones(u, 8, side, side);
+    if (side < 0) scatter(u, side, side);
+    stones(u, 5, side, side);
     c.restore();
   }
   const shard = rubble(c, [
@@ -1979,7 +2205,7 @@ export function rearImpact(c: Gfx) {
   function kanabo(f: number, seed: number) {
     // The club sweeps left toward the hero. A few short splinters recoil
     // toward the Oni while the long ones skip down the attack lane.
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 6; i++) {
       const j = seed + i;
       const u = f / (0.58 + 0.12 * cos(j * 4));
       const back = i % 4 === 3;
@@ -2010,8 +2236,9 @@ export function rearImpact(c: Gfx) {
     if (age < 0 || f >= 1) return;
     if (f >= 0 && moon && age < 0.23) {
       const wave = aftermath(age, 0.23);
-      bloodShock(c, x, y, 0.16 + 0.42 * ease(wave), 0.86 * (1 - wave * wave));
+      bloodShock(c, x, y, 0.16 + 0.36 * ease(wave), 0.42 * (1 - wave) ** 2);
     }
+    if (moon || m.kind === fx.bolt) return;
     if (f >= 0 && (slam || sweep || (grounded(m.before) && weight > 0))) {
       const scale = 0.38 + 0.76 * weight;
       c.save();
@@ -2024,11 +2251,10 @@ export function rearImpact(c: Gfx) {
             : (m.before?.depth ?? 0),
       );
       c.globalAlpha *= clamp((1 - f) * 3);
-      if (slam && m.target === 6 && m.keeper === 0 && m.attack === move.slam) {
+      if (slam) {
         heaveRoad(c, age);
-        scatter(f, -1, m.id);
+        if (m.target !== 6) c.scale(0.74, 0.74);
         kanabo(f, m.id);
-        stones(f, 7, -1, m.id);
       } else {
         c.scale(scale, scale * (sweep ? 0.58 : 1));
         const side = sweep ? -1 : bladeStrike(m.kind) ? 1 : 0;
@@ -2038,7 +2264,42 @@ export function rearImpact(c: Gfx) {
       c.restore();
     }
   }
-  return { hit, landing };
+  return { hit, landing, pushOff };
+}
+
+// Share the exact clock, outline and arrow positions with the water pass.
+// Only the thin guides need to survive above a breaker crossing the lane.
+export function warningRim(c: Gfx, e: Enemy, fraction: number) {
+  if (e.kind !== 6 && !e.leader && e.move !== move.slam) return;
+  const { progress, feint, closing } = warningPhase(e, fraction);
+  const extent = feint ? 0.48 : 0.65;
+  c.save();
+  c.scale(extent, extent * 0.205);
+  c.globalAlpha *= (0.61 + 0.36 * progress) * ease(progress * 5);
+  c.beginPath();
+  c.arc(0, 0, 0.99, 0, tau);
+  c.strokeStyle = "#210920bc";
+  c.lineWidth = 0.115;
+  c.stroke();
+  c.strokeStyle = feint ? violet : red;
+  c.lineWidth = 0.077;
+  c.stroke();
+  c.beginPath();
+  c.arc(0, 0, 0.84, -PI * 0.5, tau * progress - PI * 0.5);
+  c.strokeStyle = "#ffebae";
+  c.lineWidth = 0.046;
+  c.stroke();
+  const x = 1.06 - 0.82 * closing;
+  c.fillStyle = "#ffebaa";
+  for (const side of [-1, 1]) {
+    c.beginPath();
+    c.moveTo(side * (x - 0.11 - closing * 0.07), 0);
+    c.lineTo(side * (x + 0.11), -0.51);
+    c.lineTo(side * (x + 0.044), 0);
+    c.lineTo(side * (x + 0.11), 0.51);
+    c.fill();
+  }
+  c.restore();
 }
 
 export function canvasArt(c: Gfx, reduced: boolean) {
@@ -2269,6 +2530,15 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       line(fault, "#271722b5", 0.023);
       line(fault, "#ffca83", 0.01);
     } else if (contact < 0.28) {
+      // A tight annulus loads into the pavement before the fault moves.
+      const load = ease((contact * 0.29) / debrisDelay);
+      c.save();
+      c.globalAlpha *= clamp((0.28 - contact) / 0.14);
+      c.scale(1, 0.18);
+      const radius = mix(0.43, faultRadius(0), load);
+      ring(0, 0, radius, "#250e24dc", 0.096);
+      ring(0, 0, radius, "#ffb363", 0.025 + 0.026 * load);
+      c.restore();
       glow(0, 0, 0.093, orange);
       star(0, 0, 0.086 * (1 - contact / 0.28), "#fffde5");
     }
@@ -2288,10 +2558,10 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.restore();
     // Roll two banks out from the club, or sweep one forward in the
     // direction of the counter. Keep the rising dust below knee level.
-    for (let i = 0; i < (slam ? 6 : 3); i++) {
+    for (let i = 0; i < (slam ? 4 : 2); i++) {
       const side = slam && i % 2 ? -1 : 1;
       c.save();
-      c.globalAlpha *= (slam ? 0.34 : 0.58) * (1 - f);
+      c.globalAlpha *= (slam ? 0.27 : 0.39) * (1 - f);
       c.translate(
         side * (0.09 + front * (0.24 + 0.17 * sin(i * 4))),
         0.024 * cos(i * 3),
@@ -2305,12 +2575,12 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       c.restore();
     }
     // Each piece tumbles on a short ballistic arc, independent of FPS.
-    stones(f, slam ? 7 : 5, slam ? 0 : 1, 0);
+    stones(f, 3, slam ? -1 : 1, 0);
     if (slam && f < 0.62) {
       const flash = 1 - f / 0.62;
       star(0, 0, 0.16 * flash, "#fff0bc", -0.061);
-      for (let i = 0; i < 8; i++) {
-        const angle = -0.14 - 0.4 * i;
+      for (let i = 0; i < 5; i++) {
+        const angle = -0.19 - 0.67 * i;
         const distance = (0.24 + front) * (0.66 + 0.35 * sin(i * 11));
         const dx = cos(angle) * distance,
           dy = sin(angle) * distance * 0.48;
@@ -2757,78 +3027,18 @@ export function canvasArt(c: Gfx, reduced: boolean) {
   }
 
   function discharge(m: Mark, age: number, x: number, y: number) {
-    // Stay on scene.arc's seeded midpoints, so the fine corona can
-    // flicker behind a single inked leader even on a chained strike.
-    const shimmer = reduced ? 0 : age * 21;
-    const leader = new Path2D();
-    function trace(
-      ax: number,
-      ay: number,
-      bx: number,
-      by: number,
-      spread: number,
-      depth: number,
-      id: number,
-    ) {
-      if (!depth) return leader.lineTo(bx, by);
-      const q = (m.id * 6.18 + id * 2.3) * 9.31;
-      const dx = sin(q * 14.7) + 0.28 * cos(shimmer + q);
-      const mx = (ax + bx) * 0.5 + dx * spread;
-      const my =
-        (ay + by) * 0.5 + sin(q * 8.12 + shimmer * 0.6) * spread * 0.55;
-      trace(ax, ay, mx, my, spread * 0.59, depth - 1, id * 2);
-      if (depth === 3 && !reduced)
-        forkAt(
-          c,
-          mx,
-          my,
-          (id % 2 ? 1 : -1) * (1.06 + 0.21 * sin(q)),
-          0.49 * cos(q),
-        );
-      trace(mx, my, bx, by, spread * 0.59, depth - 1, id * 2 + 1);
-    }
+    // scene.arc already inks the sky leader. Reserve the foreground for
+    // a brief exposure change centered on the struck surface.
     c.save();
     c.translate(x, y);
-    c.globalAlpha *= (reduced ? 0.55 : 0.78) * clamp(1.33 - age * 5.6);
-    const start = 0.56 * sin(m.id * 41.3);
-    leader.moveTo(start, -3.7);
-    trace(start, -3.7, 0, 0, 0.237, 5, 1);
-    lightning(c, leader, 1.17);
-    const front = reduced ? 0.55 : ease(age / 0.22);
+    c.globalAlpha *= (reduced ? 0.45 : 0.78) * clamp((0.11 - age) / 0.08);
     c.save();
-    c.globalAlpha *= 0.52;
-    glow(0, 0, 0.2, violet);
+    const flash = 1 - ease((age - 0.02) / 0.062);
+    c.globalCompositeOperation = "screen";
+    c.globalAlpha *= reduced ? 0.36 : flash;
+    glow(0, 0, 0.16 + 0.23 * flash, m.held?.soaked ? aqua : violet);
     c.restore();
-    c.rotate(m.id + front);
-    corona(c, 0.136 + 0.19 * front, "#8e42ff", "#edffff", 0.067);
-    star(0, 0, 0.135 - 0.085 * front, "#e1c7ff");
-    c.restore();
-  }
-
-  // The held enemy is the snapshot from before damage. Overload can
-  // consume the soak or kill the target before the bolt reaches it.
-  function overload(age: number, x: number, y: number) {
-    const u = age / 0.34;
-    const front = reduced ? 0.48 : ease(u);
-    const r = 0.24 + 0.84 * front;
-    c.save();
-    c.translate(x, y);
-    c.rotate(-0.33 + front * 0.74);
-    c.globalAlpha *= (reduced ? 0.55 : 1) * clamp((1 - u) * 2.24);
-    corona(c, r, "#22edff", "#f4ffff", 0.089 * (1 - u));
-    c.rotate(0.59);
-    corona(c, r * (0.63 + 0.22 * front), "#8424f9", "#efdbff", 0.063);
-    if (!reduced) {
-      for (let i = 0; i < 6; i++) {
-        c.save();
-        c.rotate((i * PI) / 3 + 0.24 * cos(8 * i));
-        c.translate(r * (0.74 + 0.12 * sin(i * 5)), 0);
-        c.rotate(-0.57 + 0.43 * sin(7 * i));
-        c.scale(0.67 - u * 0.43, 0.64 - u * 0.42);
-        lightning(c, forked(), 0.97, i % 2 ? aqua : violet);
-        c.restore();
-      }
-    }
+    star(0, 0, 0.055 + 0.076 * flash, "#f7faff", -0.36);
     c.restore();
   }
 
@@ -2923,13 +3133,13 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     if (m.kind === fx.reflect || (m.kind === fx.hit && !m.damage))
       bloom.reflect(age, m.contact?.x ?? x, m.contact?.y ?? y);
     if (m.contact) ({ x, y } = m.contact);
-    if (m.kind === fx.bolt && age >= 0) {
-      if (m.held?.soaked && age < 0.34) overload(age, x, y);
-      if (age < 0.24) discharge(m, age, x, y);
-    }
     if (age < 0 || age >= 0.27 || !m.target || m.breaksSeal || m.parried)
       return;
     const k = m.kind;
+    if (k === fx.bolt) {
+      if (age < 0.11) discharge(m, age, x, y);
+      return;
+    }
     const type = contactType(m);
     const { weight, sweep, slam } = impactWeight(m);
     const water =
@@ -3109,7 +3319,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
   // exactly at impact and hold still when a Winter Seal freezes the tell.
   function ground(e: Enemy, fraction: number) {
     if (e.kind !== 6 && !e.leader && e.move !== move.slam) return;
-    const { progress: f, feint, closing: heat } = warningPhase(e, fraction);
+    const { progress: f, feint } = warningPhase(e, fraction);
     const hue = feint ? violet : red;
     const extent = feint ? 0.48 : 0.65;
     c.save();
@@ -3117,9 +3327,6 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.globalAlpha = (0.61 + 0.36 * f) * ease(f * 5);
     glow(0, 0, 1.58, hue, true);
     ellipse(0, 0, 1, 0.995, feint ? "#380b76ad" : "#70041294");
-    ring(0, 0, 0.98, "#210920bc", 0.115);
-    ring(0, 0, 0.99, hue, 0.077);
-    ring(0, 0, 0.84, "#ffebae", 0.046, -PI * 0.5, tau * f);
     for (let i = 0; i < 11; i++) {
       const a = (i * tau) / 11,
         b = a + 0.29 + 0.21 * sin(i * 35);
@@ -3142,18 +3349,10 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         ring(0, 0, 1.08, "#ffba71", 0.018, a, 0.71);
         star(0.78 * cos(a), 0.78 * sin(a), 0.083, "#ffe5a4", a);
       }
-      const x = 1.06 - 0.82 * heat;
-      const k = heat * 0.07;
-      c.fillStyle = "#ffebaa";
-      c.beginPath();
-      c.moveTo(x - 0.11 - k, 0);
-      c.lineTo(x + 0.11, -0.51);
-      c.lineTo(x + 0.044, 0);
-      c.lineTo(x + 0.11, 0.51);
-      c.fill();
       c.restore();
     }
     c.restore();
+    warningRim(c, e, fraction);
     if (reduced) return;
     c.save();
     c.globalCompositeOperation = "lighter";

@@ -344,6 +344,15 @@ export function reactionTime(age: number, hold: number, end: number) {
   return checkedTime(max(check, age), check, end, hold - check);
 }
 
+// The Lord meets a counter on the contact drawing. Spend the hit-stop
+// turning out of the bind, then catch up before the correcting step.
+export function clashReactionTime(age: number, hold: number, end: number) {
+  if (!hold || age < 0 || age >= end) return age;
+  const travel = min(hold, 2 / 60);
+  if (age < hold) return travel * (1 - (1 - age / hold) ** 2);
+  return checkedTime(age, travel, end, hold - travel);
+}
+
 // One stage unit is a standing hero (~1.75 m). A damped 23 Hz impulse
 // moves the struck belt by at most 1.75 mm, with both soles still in IK.
 export function impactTremor(age: number, hold: number) {

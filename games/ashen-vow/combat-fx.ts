@@ -104,6 +104,7 @@ export type Mark = Effect & {
   cause?: number;
   breaksSeal?: boolean;
   parried?: boolean;
+  steam?: { x: number; y: number; along: number };
   tick: number;
   order: number;
 };
@@ -1722,8 +1723,31 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     }
   }
 
+  // Two tapering curls share a white pin at the waterline. Draw over
+  // the skinned fire with no additive halo or extra particle burst.
+  const hiss = new Path2D(
+    "M-.103 .006 Q-.02 -.012 .007 -.005 L.098 -.023 Q.036 .011 -.103 .006Z " +
+      "M-.016 0 C-.092 -.077 .046 -.082 -.035 -.179 " +
+      "C.082 -.098 -.051 -.083 -.016 0Z " +
+      "M.012 -.012 C.013 -.066 .079 -.057 .062 -.122 " +
+      "C.108 -.058 .048 -.063 .012 -.012Z",
+  );
   function burst(m: Mark, t: number, x: number, y: number) {
     const age = t - m.start;
+    if (m.steam && age >= 0 && age < 0.14) {
+      const rise = reduced ? 0 : ease(age / 0.14);
+      c.save();
+      c.translate(m.steam.x, m.steam.y - 0.044 * rise);
+      c.scale(1 - 0.22 * rise, 0.65 + 0.58 * rise);
+      c.globalAlpha *= (reduced ? 0.56 : 1) * (1 - ease((age - 0.044) / 0.096));
+      c.lineJoin = "round";
+      c.lineWidth = 0.013;
+      c.strokeStyle = "#203857";
+      c.stroke(hiss);
+      c.fillStyle = "#fff";
+      c.fill(hiss);
+      c.restore();
+    }
     if (age < 0 || age >= 0.27 || !m.target || m.breaksSeal || m.parried)
       return;
     const k = m.kind;
@@ -1766,7 +1790,10 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         break;
       case "magic":
         // Leave the keeper's hands visible during the first guard beat.
-        if (k === fx.tide && m.target === 6) c.scale(0.62, 0.78);
+        if (k === fx.tide && m.target === 6) {
+          c.scale(0.62, 0.78);
+          if (m.steam) c.globalAlpha *= 0.62;
+        }
         spellFlash(age, water);
         break;
       default: {

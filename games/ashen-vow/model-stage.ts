@@ -50,6 +50,7 @@ import {
   impactDuration,
   impactTremor,
   reactionTime,
+  clashReactionTime,
 } from "./hero-motion.ts";
 import { groundLane, waveStep } from "./foes.ts";
 import { spiritRig } from "./spectral.ts";
@@ -1307,7 +1308,10 @@ export function modelStage(
       waveStep(e, motion.fraction) < 1 &&
       (motion.prev?.move === move.slam || !!m.slamChain);
     const hold = reduced || locked ? 0 : impactDuration(mark);
-    const reaction = reactionTime(wound, hold, 0.246);
+    const reaction =
+      lord && mark && bladeStrike(mark.kind)
+        ? clashReactionTime(wound, hold, 0.246)
+        : reactionTime(wound, hold, 0.246);
     // A chained wave replaces the preceding melee move on the hit tick.
     // Match the attacker by id even when incoming now refers to the wave.
     const blow =
@@ -1350,6 +1354,7 @@ export function modelStage(
         ? clamp((lunge.start - time) / min(0.14, lunge.start - lunge.tick))
         : undefined,
       landed: blow?.attack,
+      clashAge: lord && blow ? elapsed : undefined,
       incoming: chainedBlow ? motion.incoming : poseAge - recoilDelay,
       fraction: chainedBlow
         ? poseAge * fps - (e.windup - e.tell)

@@ -760,21 +760,47 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     const flicker = reduced
       ? 1
       : 1 + 0.14 * sin(clock * 17) + 0.075 * sin(clock * 29);
-    // The bloom and the armor share one pulse. Preserve the full segment
-    // in 3D even when its projection collapses to a point.
-    u.odachiStart.value.copy(hilt);
-    u.odachiSpan.value.subVectors(point, hilt);
-    u.odachiHeat.value = fade * flicker;
+    // Use the delayed Tide contact, including a seal block. The soaked
+    // status starts at cast time and lasts much longer than the splash.
+    const splash = frame?.marks.findLast(
+      (m) =>
+        m.kind === fx.tide &&
+        m.keeper === 2 &&
+        abs(m.target) === 6 &&
+        time >= m.start &&
+        time - m.start < 0.22,
+    );
     const dx = point.x - hilt.x;
     const dy = (point.z - hilt.z) * pitch - (point.y - hilt.y) * rise;
+    const y = hilt.z * pitch - hilt.y * rise;
+    let quench = 0;
+    if (splash) {
+      // Pin the first intersection to the burning span. Follow the
+      // recoil with that point as the crest runs past the guard.
+      const water = tide ?? { x: rig.root.position.x, y: splash.y };
+      const dot = (water.x - hilt.x) * dx + (water.y - y) * dy;
+      const steam = (splash.steam ??= {
+        along: max(0.22, min(0.88, dot / max(0.0001, dx * dx + dy * dy))),
+        x: 0,
+        y: 0,
+      });
+      steam.x = hilt.x + dx * steam.along;
+      steam.y = y + dy * steam.along;
+      quench = 1 - ease((time - splash.start - 0.06) / 0.16);
+      u.steam.value.set(steam.x, -steam.y, quench);
+    } else u.steam.value.set(0, 0, 0);
+    // Keep the armor spill and canvas bloom on the same heat curve.
+    u.odachiStart.value.copy(hilt);
+    u.odachiSpan.value.subVectors(point, hilt);
+    u.odachiHeat.value = fade * flicker * (1 - 0.78 * quench);
     const length = Math.hypot(dx, dy);
     const r = rig.root.scale.y * 0.16;
     if (length < 0.001) return;
     c.save();
-    c.translate(hilt.x, hilt.z * pitch - hilt.y * rise);
+    c.translate(hilt.x, y);
     c.rotate(Math.atan2(dy, dx));
     c.globalCompositeOperation = "screen";
-    c.globalAlpha *= fade * 0.68 * flicker;
+    c.globalAlpha *= 0.68 * u.odachiHeat.value;
     c.drawImage(bloom, length * 0.02, -r, length * 1.06, r * 2);
     c.restore();
   }

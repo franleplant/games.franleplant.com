@@ -114,6 +114,7 @@ export type MonsterFrame = {
   approach?: number; // Fraction of the hero's approach remaining.
   hit?: Mark;
   landed?: number;
+  clashAge?: number; // Unchecked time since the odachi met the hero.
   risingCut?: boolean;
   combo?: number;
   slamChain?: boolean;
@@ -297,14 +298,14 @@ function sprint(p: Stance, phase: number, stride: number) {
   p.leftPitch = far.pitch;
   p.shift = 0.051 - 0.021 * load;
   p.crouch = 0.126 + 0.062 * load;
-  p.lean = 0.8 + 0.085 * load;
-  p.pelvis = 0.2 * support;
-  p.twist = -p.pelvis - 0.23 * ribs;
-  p.bank = 0.072 * ribs;
-  p.look = 0.206;
+  p.lean = 0.97 + 0.128 * load;
+  p.pelvis = 0.34 * support;
+  p.twist = -p.pelvis - 0.43 * ribs;
+  p.bank = 0.134 * ribs;
+  p.look = 0.256;
   p.arm = -1.24 - 0.13 * ribs;
   p.elbow = 0.48 - 0.09 * ribs;
-  p.blade = PI + 0.21 + 0.042 * ribs;
+  p.blade = PI + 0.15 + 0.08 * ribs;
   p.sweep = 0.14;
   p.spread = 0.26;
   p.off = -0.19 + 1.04 * ribs;
@@ -359,6 +360,9 @@ type Action = {
   headLag?: number;
   pivot?: number;
   draw?: number;
+  deflect?: number;
+  // Facing-plane spine pitches in radians, independent of axial twist.
+  spine?: { belt: number; lumbar: number; chest: number; weight: number };
 };
 const actions = new WeakMap<Stance, Action>();
 function swordAction(a?: Action) {
@@ -550,7 +554,8 @@ function heroCut(
   clip: Clip,
   phase: number,
   weight: number,
-  high = 0,
+  high: number,
+  riposte: boolean,
 ) {
   const a = startAction(p, clip, phase, weight, high);
   const spin = clip === motion.spin;
@@ -574,14 +579,14 @@ function heroCut(
   const catchStep = pulse(phase, 0.46, 0.545, 0.695, 0.85);
   const unwind = pulse(phase, 0.67, 0.785, 0.81, 0.96);
   a.shift =
-    -0.056 * load +
+    (up || spin ? -0.056 : 0.097) * load +
     0.042 * push +
     (spin ? 0.039 : up ? 0.109 : 0.074) * whip +
     (up ? 0.055 : spin ? 0.008 : 0.017) * carry +
     (up ? 0.033 : 0.055) * brake -
     0.039 * unwind;
   a.sink =
-    (up ? -0.01 : spin ? 0.049 : 0.018) * load -
+    (up ? 0.054 : spin ? 0.049 : -0.12) * load -
     0.025 * push +
     (up ? 0.089 : spin ? 0.018 : 0.049) * brake -
     0.045 * unwind;
@@ -612,6 +617,35 @@ function heroCut(
   // the shoulder only after the arms have begun folding back to guard.
   const overrun = pulse(phase, 0.42, 0.48, 0.505, 0.627);
   a.twist += sign * (spin ? 0.43 : 0.24) * overrun;
+  // The low cut unrolls from the belt. Kesa stays tall until the
+  // hands clear the crest, then curls over a much straighter pelvis.
+  // The turn stretches out of the pivot before folding for landing.
+  const start = spin ? 0.31 : 0.235;
+  const strike = smooth((phase - start) / (0.42 - start));
+  const finish = smooth((phase - 0.42) / (spin ? 0.21 : 0.115));
+  const line = (coil: number, hit: number, end: number) =>
+    mix(mix(coil, hit, strike), end, finish);
+  if (spin) {
+    a.spine = {
+      belt: line(-0.22, 0.7, 0.38),
+      lumbar: line(-0.42, 0.53, 0.72),
+      chest: line(-0.59, 0.31, 0.95),
+      weight: pulse(phase, 0.2, 0.29, 0.65, 0.82),
+    };
+    a.twist += 0.32 * whip;
+    a.bank += 0.3 * whip;
+  } else {
+    a.spine = {
+      belt: up ? line(0.81, 0.33, 0.09) : line(0.09, 0.32, 0.44),
+      lumbar: up ? line(1.01, 0.16, -0.31) : line(0, 0.65, 0.95),
+      chest: up ? line(1.22, -0.08, -0.73) : line(-0.14, 1.02, 1.31),
+      weight: pulse(phase, 0.06, 0.19, 0.65, 0.82),
+    };
+    if (!up && !riposte) {
+      a.twist += 0.4 * whip + 0.34 * catchStep;
+      a.pelvis -= 0.28 * whip;
+    }
+  }
   a.headLag = sign * (-0.2 * ribs - 0.28 * overrun + 0.19 * brake);
   p.brake = weight * ((spin ? 1 : 0.73) * check - 0.46 * unwind);
   p.whip =
@@ -656,7 +690,7 @@ function strike(p: Stance, f: HeroFrame, sampler: CutPitch, release = 0) {
   const weight =
     smooth(phase / 0.085) *
     (1 - smooth((phase - (p.link ? 0.71 : 0.86)) / (p.link ? 0.24 : 0.14)));
-  const a = heroCut(p, clip, phase, weight, high);
+  const a = heroCut(p, clip, phase, weight, high, !!f.riposte);
   const { gather, spring, land, wide, settle } = recoveryPhase(f.cut, phase);
   const split = pulse(phase, 0.36, 0.42, 0.435, 0.52);
   const side = f.combo === 2 ? -1 : 1;
@@ -716,10 +750,15 @@ function strike(p: Stance, f: HeroFrame, sampler: CutPitch, release = 0) {
     // travels forward, then the extended rear knee folds on recovery.
     const reach = pulse(phase, 0.28, 0.42, 0.512, 0.726);
     const brake = pulse(phase, 0.41, 0.535, 0.59, 0.78);
+    if (a.spine) {
+      a.spine.belt = mix(a.spine.belt, 0.91, reach);
+      a.spine.lumbar = mix(a.spine.lumbar, 1.23, reach);
+      a.spine.chest = mix(a.spine.chest, 1.37, reach);
+    }
     a.shift += 0.105 * reach;
     a.sink += 0.106 * reach;
     a.pitch += 0.19 * reach;
-    a.twist += (f.combo === 2 ? -1 : 1) * (0.42 * reach + 0.18 * brake);
+    a.twist += side * (0.36 * reach - 0.22 * brake);
     a.pelvis -= (f.combo === 2 ? -1 : 1) * 0.23 * reach;
     p.whip += 0.42 * brake - 0.29 * pulse(phase, 0.65, 0.78, 0.8, 0.91);
     p.left += 0.082 * step;
@@ -897,8 +936,8 @@ function spellPose(p: Stance, k: number, t: number) {
   p.lean += settle * (launch ? 0.105 : 0.064);
   p.off -= settle * (lift ? 0.47 : 0.18);
   if (tide || bolt) {
-    // Tide drives through a low front knee. Bolt coils under the raised
-    // hand, then throws the far shoulder up and across the lead thigh.
+    // Open Tide over the planted front knee. Bolt gathers under the
+    // raised hand, then snaps across the lead thigh.
     const push = smooth((t - hit + 0.046) / 0.041);
     // Cast from the hip, then the far shoulder. The palm and the
     // counterbalancing sword stay wound until the final two drawings.
@@ -915,9 +954,15 @@ function spellPose(p: Stance, k: number, t: number) {
     // This keeps both ends of the blend on the same side of the body.
     const draw = release * (1 - smooth((phase - 0.63) / 0.27));
     a.counterCut = { draw, tide, weight: pulse(phase, 0, 0.21, 0.86, 1) };
+    a.spine = {
+      belt: tide ? 0.23 * cast : 0.34 * coil + 0.51 * cast,
+      lumbar: tide ? -0.26 * cast : 0.48 * coil + 0.8 * cast,
+      chest: tide ? -0.66 * cast : 0.57 * coil + 1.07 * cast,
+      weight: tide ? cast : coil + cast,
+    };
     a.shift += (tide ? 0.137 : 0.093) * turn;
     a.sink += (tide ? 0.163 : 0.105) * cast + 0.034 * coil;
-    a.pitch = (tide ? -0.47 : 0.68) * coil + (tide ? 0.66 : 0.53) * cast;
+    a.pitch = (tide ? -0.47 : 0.68) * coil + (tide ? -0.27 : 0.53) * cast;
     a.pelvis -= 0.33 * turn;
     a.twist += 0.24 * cast;
     p.left += (tide ? 0.212 : 0.162) * step;
@@ -1138,6 +1183,14 @@ export function heroStance(
     );
     const launch = pulse(f.dash, 0.009, 0.05, 0.056, 0.091);
     a.vault = vault;
+    const extension = arc((a.phase - 0.29) / 0.17);
+    a.spine = {
+      belt: 1.02 + 0.12 * extension,
+      lumbar: 1.26 + 0.13 * extension,
+      chest: 1.4 + 0.08 * extension,
+      weight: pulse(a.phase, 0.17, 0.29, 0.46, 0.59),
+    };
+    a.twist += 0.32 * a.spine.weight;
     const skid = pulse(a.phase, 0.46, 0.58, 0.61, 0.68);
     a.shift += 0.047 * skid;
     a.sink += 0.053 * skid;
@@ -1402,6 +1455,11 @@ function groundSlam(p: Stance, m: MonsterFrame) {
     // arrested belt and let the mane take the same impulse later.
     const overrun = pulse(t, 0.025, oniSeat, 0.091, 0.176);
     a.lean += 0.17 * overrun - 0.14 * recoil + 0.26 * stall;
+    // The collar keeps falling after the belt bottoms out. Delay its
+    // return until the first pull against the pinned rim.
+    const fall = pulse(t, 0.032, 0.081, oniRelease, 0.19);
+    a.shift += 0.044 * fall;
+    a.twist += 0.17 * fall;
     a.bank += 0.14 * overrun;
     a.twist +=
       -0.41 * drag +
@@ -1417,7 +1475,8 @@ function groundSlam(p: Stance, m: MonsterFrame) {
       0.43 * arch +
       0.05 * shock -
       0.14 * crush +
-      0.043 * torque -
+      0.043 * torque +
+      0.23 * fall -
       0.06 * recoil -
       0.49 * heave;
     a.bank +=
@@ -1635,8 +1694,8 @@ export function lordCutAge(m: MonsterFrame) {
 function execution(p: Stance, m: MonsterFrame, t: number) {
   const { e } = m;
   const rush = (m.landed ?? e.move) === move.rush;
-  // The stage has already checked the whole pose on a damaging hit.
-  // Retain the shorter blade check for an evade or a projectile cast.
+  // The stage checks the planted stance on a hit. Retain the shorter
+  // check for an evade or a projectile cast.
   const check = m.landed ? 0 : 1 / fps;
   const wave = e.move === move.wave && waveStep(e, m.fraction) > 0;
   const prep = (e.windup - (wave ? castFrames[move.wave] : 0)) / fps;
@@ -1698,12 +1757,26 @@ function execution(p: Stance, m: MonsterFrame, t: number) {
   const follow = pulse(belt, 0.014, 0.116, 0.149, 0.298);
   action.pelvis += 0.55 * overshoot - 0.21 * follow;
   action.twist += 0.48 * follow;
+  // The gauntlets recoil above the bind while the feet are still
+  // checked. Turn the breastplate back into the descending point lock.
+  if (!m.reduced && !m.locked && (m.clashAge !== undefined || m.landed)) {
+    const age = m.clashAge ?? t;
+    const rebound = pulse(age, 0, 0.022, 0.041, 0.115);
+    action.deflect = rebound;
+    action.pitch -= 0.51 * rebound;
+    action.twist += 0.57 * rebound;
+    action.bank -= 0.17 * rebound;
+  }
   // Fold the visor into the draw, then wind the chest back under the
   // rising guard. Free the pelvis first, before the downstroke.
   const drawIn = pulse(phase, 0, 0.065, 0.085, 0.153);
   const windBack = pulse(phase, 0.078, 0.205, 0.248, 0.312);
   action.headLag =
-    -0.32 * drawIn + 0.26 * windBack - 0.21 * overshoot + 0.15 * follow;
+    -0.32 * drawIn +
+    0.26 * windBack -
+    0.21 * overshoot +
+    0.15 * follow -
+    0.24 * (action.deflect ?? 0);
   action.pitch += 0.26 * drawIn - 0.23 * windBack;
   action.pelvis -= 0.26 * drawIn;
   action.twist -= 0.22 * windBack;
@@ -1717,7 +1790,11 @@ function execution(p: Stance, m: MonsterFrame, t: number) {
   // Let the rear knee catch it again as the sword comes back to guard.
   const settle = pulse(t, 0.343, 0.426, 0.443, 0.52);
   action.pitch +=
-    0.095 * catchStep + 0.14 * plantBoot - 0.18 * recover + 0.14 * settle;
+    0.095 * catchStep - 0.27 * plantBoot - 0.18 * recover + 0.14 * settle;
+  // Draw the sword shoulder back around a rising spine as the rear
+  // boot lands. Keep the head and the two-handed guard on target.
+  action.twist -= 0.23 * plantBoot;
+  action.pelvis += 0.15 * plantBoot;
   // Let the loaded shoulder dip after the boot lands. Continue the
   // counter-roll in the stance as the odachi clip fades out.
   const dip = 0.26 * plantBoot - 0.24 * recover + 0.13 * settle;
@@ -4409,7 +4486,8 @@ function supportOdachi(
       .applyQuaternion(view)
       .add(midpoint.lerpVectors(near, far, 0.5));
     wrist.lerp(goal, intercept + haul);
-    const pitch = -0.205 - 0.27 * haul + 0.31 * lift;
+    const pitch =
+      -0.205 - 0.27 * haul + 0.31 * lift + 0.62 * (action?.deflect ?? 0);
     view.multiply(
       localQ.setFromAxisAngle(
         zAxis,
@@ -4630,6 +4708,11 @@ function toChestSpace(r: Rig) {
   return upperQ.multiply(r.torso.quaternion).invert();
 }
 
+function forwardPitch(rotation: Quaternion, yaw: number) {
+  const up = delta.copy(yAxis).applyQuaternion(rotation);
+  return atan2(up.x * cos(yaw) + up.z * sin(yaw), up.y);
+}
+
 // Split the turn about the actor's vertical, before the spine pitches.
 // The shoulders carry the wrists forward, but the sword keeps its attack
 // line as the chest passes through it. Spot the target with the head.
@@ -4819,7 +4902,7 @@ export function applyStance(
   if (r.lumbar && p.stream && !action) {
     // Carry the forward pitch through the belt and lumbar joints.
     // The knees are solved below against the tilted hip sockets.
-    const pitch = 0.72 * p.stream;
+    const pitch = 0.91 * p.stream;
     r.hips.rotateZ(-0.83 * pitch);
     r.lumbar.rotation.z = -0.17 * pitch;
     r.torso.rotation.z += pitch;
@@ -4894,17 +4977,22 @@ export function applyStance(
     );
   }
   const cut = hero ? swordAction(action) : undefined;
-  if (cut && !cut.vault) {
-    // The authored pitch, axial turn and bank can put the ribs parallel
-    // to the thigh. Check their combined incline before sharing it down
-    // the spine. Keep the mask level and let the grip solve follow.
-    const up = delta.copy(yAxis).applyQuaternion(toChestSpace(r).invert());
-    const incline = atan2(up.x * cos(p.yaw) + up.z * sin(p.yaw), up.y);
-    const limit = cut.clip === motion.kesa ? 0.87 : 0.74;
-    const open =
-      max(0, incline - limit) *
-      weight *
-      pulse(cut.phase, 0.09, 0.28, 0.71, 0.9);
+  const spine = hero && !action?.vault ? action?.spine : undefined;
+  const shape = (spine?.weight ?? 0) * weight;
+  if (spine && (cut || shape)) {
+    // Keep the transition out of the thighs. During the action let
+    // each line override that safety limit, preserving bank and yaw.
+    const incline = forwardPitch(toChestSpace(r).invert(), p.yaw);
+    const limit = cut?.clip === motion.kesa ? 0.87 : 0.74;
+    const open = mix(
+      cut
+        ? max(0, incline - limit) *
+            weight *
+            pulse(cut.phase, 0.09, 0.28, 0.71, 0.9)
+        : 0,
+      incline - spine.chest,
+      shape,
+    );
     if (open) {
       const axis = delta
         .set(-sin(p.yaw), 0, cos(p.yaw))
@@ -4912,6 +5000,9 @@ export function applyStance(
       r.torso.rotateOnAxis(axis, open);
       (r.neck ?? r.head).quaternion.premultiply(
         localQ.setFromAxisAngle(axis, -0.83 * open),
+      );
+      r.arm.quaternion.premultiply(
+        localQ.setFromAxisAngle(axis, -shape * open),
       );
     }
   }
@@ -4942,7 +5033,7 @@ export function applyStance(
         0.29,
         recoil?.weight ?? 0,
       ) + (hero ? 0.62 * p.guard * (1 - weight) : 0);
-    if (amount) {
+    if (amount || shape) {
       const up = delta
         .copy(yAxis)
         .applyQuaternion(localQ)
@@ -4954,11 +5045,36 @@ export function applyStance(
       const axis = midpoint
         .set(-sin(p.yaw), 0, cos(p.yaw))
         .applyQuaternion(upperQ.copy(r.hips.quaternion).invert());
-      lowerQ.setFromAxisAngle(axis, -amount * incline);
+      const belt =
+        spine && shape
+          ? mix(
+              -amount * incline,
+              forwardPitch(r.hips.quaternion, p.yaw) - spine.belt,
+              shape,
+            )
+          : -amount * incline;
+      lowerQ.setFromAxisAngle(axis, belt);
+      r.hips.quaternion.multiply(lowerQ);
+      localQ.premultiply(lowerQ.invert());
+    }
+    if (shape && cut?.clip === motion.dash) {
+      // Once horizontal, roll the belt about the long axis of the
+      // lunge. Counter-rotate above it so the point stays on target.
+      lowerQ.setFromAxisAngle(yAxis, -0.28 * shape);
       r.hips.quaternion.multiply(lowerQ);
       localQ.premultiply(lowerQ.invert());
     }
     r.lumbar.quaternion.identity().slerp(localQ, 0.46);
+    if (spine && shape) {
+      // Bend through the waist without disturbing the solved shoulder
+      // frame. The remaining rotation belongs to the upper back.
+      upperQ.copy(r.hips.quaternion).multiply(r.lumbar.quaternion);
+      const bend = forwardPitch(upperQ, p.yaw) - spine.lumbar;
+      const axis = midpoint
+        .set(-sin(p.yaw), 0, cos(p.yaw))
+        .applyQuaternion(upperQ.invert());
+      r.lumbar.rotateOnAxis(axis, bend * shape);
+    }
     r.torso.quaternion.copy(r.lumbar.quaternion).invert().multiply(localQ);
   }
   r.hips.position.x += tremor;

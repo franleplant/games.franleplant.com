@@ -80,7 +80,7 @@ const bladeContact = 0.036;
 const touchdown = 0.255;
 const groundStrike = (attack?: number) =>
   attack === move.slam || attack === move.wall;
-type SceneMark = Mark & { chipTotal?: number };
+type SceneMark = Mark & { chipTotal?: number; slamX?: number };
 function load(url: string) {
   const img = new Image();
   img.src = url;
@@ -398,6 +398,10 @@ export async function scene(
     reach = 1,
     attackY = 0;
   let previousFrame: State | undefined;
+  let roadStart = 0,
+    roadDelta = 0,
+    runGrip = 0,
+    heroRunning = false;
   type Step = { x: number; lift: number };
   const planted: Step = { x: 0, lift: 0 };
   let approach:
@@ -409,7 +413,7 @@ export async function scene(
         preview: boolean;
       }
     | undefined;
-  let departing: HTMLCanvasElement | undefined;
+  let departing: { image: HTMLCanvasElement; scroll: number } | undefined;
   function resize() {
     const dpr = min(
       2.75,
@@ -443,6 +447,8 @@ export async function scene(
     attackY = 0;
     approach = undefined;
     previousFrame = undefined;
+    roadStart = roadDelta = runGrip = 0;
+    heroRunning = false;
   }
   function draw(
     img: CanvasImageSource & { width: number; height: number },
@@ -897,8 +903,9 @@ export async function scene(
       lift: mix(from.lift, to.lift, drive) * settle,
     };
   }
-  function runner(s: State, t: number, scroll: number): HeroFrame {
-    const advance = scroll / 141 + t * 0.48;
+  function runner(s: State, t: number, visualScroll: number): HeroFrame {
+    const stride = visualScroll / 111;
+    const strideLength = (111 * unit) / body;
     const age = t - lastCut;
     const ready = approach?.preview ? approach : undefined;
     const settling =
@@ -907,7 +914,6 @@ export async function scene(
       !reduced && settling
         ? marks.findLast((m) => m.target === -6 && m.start <= t)
         : undefined;
-    const guarding = s.enemies.some((e) => e.kind === 6 || e.x < 287 || e.open);
     const sinceHit = t - hurt;
     const stagger = sinceHit < 0.135;
     const dash = casts.findLast((c) => c.kind === fx.dash && t - c.start < 0.5);
@@ -931,7 +937,6 @@ export async function scene(
     let img: HTMLCanvasElement | undefined,
       size = 1,
       anchor = 0.65;
-    let running = false;
     if (stagger) {
       img = sprites?.steps[3];
       size = 0.91;
@@ -986,28 +991,25 @@ export async function scene(
         img = sprites?.poses[1];
         anchor = 0.56;
       }
-    } else if (guarding || age < 0.368) {
+    } else if (!heroRunning) {
       img = sprites?.steps[4];
       size = 0.978;
       anchor = 0.63;
       if (!reduced) turn = 0.026 * sin(t * 6.1);
-    } else {
-      running = true;
-      if (!skeletal) {
-        const { skills } = sprites!;
-        const beat = (advance * 2) % 1;
-        const i = Math.floor((advance % 1) * skills.stride.length);
-        ({ img, size, anchor } = skills.stride[i]);
-        // Counter the road motion under the planted foot and release at toe-off.
-        const phase = (beat * 5) % 1;
-        const airborne = sin(PI * clamp((beat - 0.45) / 0.55));
-        y = reduced ? 0 : -airborne * 0.092;
-        if (!reduced)
-          x +=
-            beat < 0.6
-              ? (0.5 - phase) * min(0.084, (unit / body) * 11)
-              : 0.017 * airborne;
-      }
+    } else if (!skeletal) {
+      const { skills } = sprites!;
+      const beat = (stride * 2) % 1;
+      const i = Math.floor((stride % 1) * skills.stride.length);
+      ({ img, size, anchor } = skills.stride[i]);
+      // Counter the road motion under the planted foot and release at toe-off.
+      const phase = (stride * skills.stride.length) % 1;
+      const airborne = sin(PI * clamp((beat - 0.45) / 0.55));
+      y = reduced ? 0 : -airborne * 0.092;
+      if (!reduced)
+        x +=
+          beat < 0.6
+            ? (0.5 - phase) * (strideLength / skills.stride.length)
+            : 0.017 * airborne;
     }
     if (!skeletal) shadow(x, 1, 0, max(0, -y));
     if (s.shield) {
@@ -1086,12 +1088,12 @@ export async function scene(
       v.draw(img!, 0, size / 2, size, anchor);
       c.restore();
     }
-    if (running && !reduced) {
+    if (!skeletal && heroRunning && !reduced) {
       for (let j = 0; j < 6; j++) {
-        const f = (advance * 2 + j * 0.16) % 1;
+        const f = (stride * 2 + j * 0.16) % 1;
         c.globalAlpha = (1 - f) * 0.6;
         ellipse(
-          x - 0.21 - f * 0.94,
+          -0.21 - f * strideLength * 0.5,
           -0.018 - f * 0.127,
           0.043 + f * 0.041,
           0.022 + f * 0.033,
@@ -1106,14 +1108,14 @@ export async function scene(
     return {
       x,
       y,
-      stride: scroll / 111,
-      pace: (111 * unit) / body / 0.94,
+      stride,
+      pace: strideLength / 0.94,
       cut: spin ? max(-0.125, min(0, t - ready.impact + bladeContact)) : age,
       combo: spin ? 3 : combo,
       reach: (reach * unit) / body,
       attackY: spin ? -0.6 : attackY,
       windup: ready && !spin ? clamp((5 - s.swing) / 4) : 0,
-      run: running,
+      run: heroRunning,
       settle: settling,
       victory: victory ? t - victory.start : undefined,
       stagger: sinceHit,
@@ -1156,6 +1158,13 @@ export async function scene(
   // Incoming hits land on the simulation tick. Outgoing wounds and their
   // labels follow the traveling blade or wave without pausing the simulation.
   function update(s: State, previous: State) {
+    // Commit exactly once per simulation tick, even when several ticks
+    // pass between paints. A repaint only samples the current interval.
+    ({ visualScroll: roadStart, grip: runGrip } = sampleRoad(1));
+    roadDelta =
+      s.stage === previous.stage
+        ? max(0, roadPosition(s) - roadPosition(previous))
+        : 0;
     previousFrame = previous;
     escort = previous.travel === gateDistance;
     bossId = s.bossId;
@@ -1288,7 +1297,7 @@ export async function scene(
         x: k === fx.fox ? e.x : x,
         start,
         y,
-        scroll: s.distance,
+        scroll: roadStart,
         pose: e.target < 0 ? shape : undefined,
         attack: source?.move,
         tick,
@@ -1363,6 +1372,15 @@ export async function scene(
         preview: false,
       };
     }
+    // The pose and the road change modes together at the tick boundary.
+    const guarding = s.enemies.some((e) => e.kind === 6 || e.x < 287 || e.open);
+    heroRunning =
+      !busy &&
+      tick - hurt >= 0.135 &&
+      tick - lastCut >= 0.368 &&
+      s.travel < gateDistance &&
+      !approach?.preview &&
+      !guarding;
     return delays;
   }
   // Retain the frame-loop contract while all feedback runs on the scene clock.
@@ -1463,9 +1481,10 @@ export async function scene(
   // Direct cuts light the live tip. Long-range ripostes leave it at release.
   const launches = new WeakMap<Mark, { x: number; y: number }>();
   function strike(
-    m: Mark,
+    m: SceneMark,
     t: number,
     unit: number,
+    visualScroll: number,
     tip?: { x: number; y: number },
   ) {
     const age = t - m.start,
@@ -1552,9 +1571,9 @@ export async function scene(
     }
     if (incoming && age < 0.29 && groundStrike(m.attack)) {
       const f = age / 0.29;
-      const source = m.slam ?? {
-        x: max(0.19, x - (m.before?.size ?? 1) * 0.69),
-        y: 0,
+      const source = {
+        x: m.slamX ?? max(0.19, x - (m.before?.size ?? 1) * 0.69),
+        y: m.slam?.y ?? 0,
       };
       const hue = k === fx.evade ? aqua : m.damage ? orange : jade;
       // The entire fault opens under the hero on the damage frame. Only
@@ -1563,6 +1582,7 @@ export async function scene(
       const ground = max(-0.06, min(0.04, source.y));
       const flash = 1 - ease(age / 0.11);
       c.save();
+      c.translate((m.scroll - visualScroll) * unit, 0);
       c.globalAlpha = (1 - f) * (reduced ? 0.47 : 1);
       glow(source.x, ground, 0.33 + 0.21 * flash, hue);
       if (!reduced && f < 0.42) {
@@ -1701,7 +1721,7 @@ export async function scene(
   function label(
     m: SceneMark,
     t: number,
-    s: State,
+    visualScroll: number,
     unit: number,
     world: DOMMatrix,
     hudBottom: number,
@@ -1778,7 +1798,7 @@ export async function scene(
       minLabelSize,
       (crit ? 0.193 : text ? 0.139 : 0.149) * (0.91 + 0.09 * ease(age * 18)),
     );
-    const drift = (s.distance - m.scroll) * 0.23;
+    const drift = (visualScroll - m.scroll) * 0.23;
     const hero = incoming || !m.target || k === fx.parry;
     const half = value.length * size * 0.34 + 0.024;
     const left = -world.e / world.a + half;
@@ -1846,6 +1866,18 @@ export async function scene(
     return origin + travel;
   }
 
+  // Integrate the linear grip ramp, including any part of this tick
+  // spent at full speed or fully planted. Never repay skipped travel.
+  function sampleRoad(fraction: number) {
+    const target = Number(heroRunning);
+    const ramp = 0.09 * fps;
+    const changing = min(fraction, abs(target - runGrip) * ramp);
+    const grip = clamp(runGrip + (heroRunning ? fraction : -fraction) / ramp);
+    const distance =
+      (changing * (runGrip + grip)) / 2 + (fraction - changing) * target;
+    return { visualScroll: roadStart + roadDelta * distance, grip };
+  }
+
   // Take one scenery-only exposure as the gate opens. The old sky and
   // causeway fade out behind the action, never over a fighter or its tell.
   function crossing(stage: number, scroll: number, t: number) {
@@ -1858,7 +1890,19 @@ export async function scene(
       const scale = min(1, 1200 / max(w, h));
       const still = surface(Math.round(w * scale), Math.round(h * scale));
       still.drawImage(canvas, 0, 0, still.canvas.width, still.canvas.height);
-      departing = still.canvas;
+      // Feather the edge exposed as the old paving travels out of view.
+      const edge = still.createLinearGradient(
+        still.canvas.width * 0.9,
+        0,
+        still.canvas.width,
+        0,
+      );
+      edge.addColorStop(0, "transparent");
+      edge.addColorStop(1, "black");
+      still.globalCompositeOperation = "destination-out";
+      still.fillStyle = edge;
+      still.fillRect(0, 0, still.canvas.width, still.canvas.height);
+      departing = { image: still.canvas, scroll };
     }
     scenery(stage - 1, scroll, t, false);
     if (!departing) return;
@@ -1869,7 +1913,7 @@ export async function scene(
     c.save();
     const progress = f * f * (3 - 2 * f);
     c.globalAlpha = 1 - progress;
-    c.drawImage(departing, 0, 0, w, h);
+    c.drawImage(departing.image, (departing.scroll - scroll) * unit, 0, w, h);
     if (!reduced) {
       // Trace the passing light with a few windborne flecks of gold leaf.
       c.globalCompositeOperation = "lighter";
@@ -1910,14 +1954,11 @@ export async function scene(
     escort = s.travel === gateDistance;
     bossId = s.bossId;
     const t = (s.tick + fraction) / fps;
-    const scroll = mix(
-      roadPosition(previousFrame ?? s),
-      roadPosition(s),
-      fraction,
-    );
+    const { visualScroll } = sampleRoad(fraction);
     marks = marks.filter((m) => t - m.start < 1);
     casts = casts.filter((a) => t - a.start < 0.8);
     const ratio = unit / body;
+    const roadScroll = visualScroll * ratio;
     const motionFraction = s.frost ? 0 : fraction;
     const clock = (s.tick + motionFraction - frozenTicks) / fps;
     const visible = s.enemies
@@ -1956,7 +1997,6 @@ export async function scene(
     for (const m of marks)
       if (m.target === -6 && m.pose)
         right = max(right, (ox + body * (m.pose.x + 0.58)) / w);
-    const lens = framing(shot, ox / w, right, floor, body);
     // One short directional impulse per contact group. Never accumulate
     // displacement across a Tide wave or a multi-target counter.
     let impulse = 0;
@@ -1980,20 +2020,21 @@ export async function scene(
     const shake = reduced
       ? 0
       : max(0.029 * clamp(1 - (t - hurt) * 8), shot.shake * 0.66);
+    // Impacts move the whole contact plane, including the stone underfoot.
+    shot.pan += (body / w) * (impulse + shake * sin(73 * t));
+    shot.drop += (body / h) * (shake * cos(51 * t) - impulse * 0.37);
+    const lens = framing(shot, ox / w, right, floor, body);
     c.save();
     c.translate(lens.shift * w, lens.lift);
     c.scale(lens.zoom, lens.zoom);
-    crossing(s.stage, scroll, t);
+    crossing(s.stage, visualScroll, t);
     if (shot.shade > 0) {
       c.fillStyle = "#100d22";
       c.globalAlpha = shot.shade;
       c.fillRect(0, 0, w, h);
       c.globalAlpha = 1;
     }
-    c.translate(
-      ox + body * (impulse + shake * sin(73 * t)),
-      floor + body * (shake * cos(51 * t) - impulse * 0.37),
-    );
+    c.translate(ox, floor);
     c.scale(body, body);
     mist(s.stage - 1, 0, 0, 1.12);
     for (const { p } of actors) mist(s.stage - 1, p.x, p.y, p.size);
@@ -2008,13 +2049,26 @@ export async function scene(
     const first = threats[0];
     if (first) v.ground(first.e, motionFraction);
     if (skeletal)
-      models!.begin(w, h, ox, floor, body, t, (s.stage - 1) % skies.length);
+      models!.begin(
+        w,
+        h,
+        ox,
+        floor,
+        body,
+        t,
+        (s.stage - 1) % skies.length,
+        roadScroll,
+      );
     drawLinks(actors, t);
     // Track the current chest socket for reflected shots, chained attacks,
     // and the first sparks on moving targets. After the initial impact
     // let particles fly freely, even when the target changes direction.
     for (const m of marks) {
       if (m.start <= t) collectChip(m);
+      // The terrace samples the socket after compression. Keep it over
+      // the same stone as the fracture drawn on the impact frame.
+      if (m.slam && m.slamX !== undefined)
+        m.slam.x = m.slamX + (m.scroll - visualScroll) * ratio;
       if (
         m.target <= 0 ||
         t - m.start > (m.target === 6 ? 0.21 : 0.071) ||
@@ -2026,7 +2080,7 @@ export async function scene(
       if (!actor) continue;
       m.x = actor.p.x / ratio;
       m.y = actor.p.y - actor.p.size * 0.54;
-      m.scroll = s.distance;
+      m.scroll = visualScroll;
     }
     for (const { e, p, prev } of actors) {
       actor(e, p, t, motionFraction);
@@ -2054,7 +2108,11 @@ export async function scene(
             !groundStrike(mark.attack)
           )
             continue;
-          if (!mark.slam || weapon.y > mark.slam.y) mark.slam = weapon;
+          if (!mark.slam || weapon.y > mark.slam.y) {
+            mark.slam = weapon;
+            mark.slamX = weapon.x;
+            mark.scroll = visualScroll;
+          }
         }
       }
     }
@@ -2073,7 +2131,7 @@ export async function scene(
           sprites?.keeper,
         );
       }
-    const hero = runner(s, t, scroll);
+    const hero = runner(s, t, visualScroll);
     const sockets = skeletal ? models!.hero(rigFrame(hero)) : undefined;
     const overlay = {
       s,
@@ -2082,6 +2140,7 @@ export async function scene(
       actors,
       marks,
       ratio,
+      scroll: roadScroll,
       edge: (w - ox) / body,
       hero,
       sockets,
@@ -2092,7 +2151,7 @@ export async function scene(
     if (skeletal) models!.flush(overlay);
     spirit.front(overlay, skeletal);
     const tip = skeletal ? sockets?.tip : paintedTip(hero);
-    for (const m of marks) strike(m, t, ratio, tip);
+    for (const m of marks) strike(m, t, ratio, visualScroll, tip);
     layers.front(overlay);
     for (const m of marks)
       if (m.pose && m.kind !== fx.banish && t >= m.start)
@@ -2179,7 +2238,7 @@ export async function scene(
       c.fillRect(left + track - 0.006, y + h * 0.5 - 0.008, 0.014, 0.016);
     }
     for (let i = marks.length - 1; i >= 0; i--)
-      label(marks[i], t, s, ratio, world, hudBottom);
+      label(marks[i], t, visualScroll, ratio, world, hudBottom);
     // Moving threats and their clocks always have priority over labels.
     for (const { e, p } of actors)
       if (e.shot >= 0 && e.move < move.snipe)

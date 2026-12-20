@@ -511,10 +511,9 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       s.fury ? "#460019" : s.frost ? "#061937" : "#31102a",
       eclipse * (s.fury ? 0.29 : 0.12) * (reduced ? 0.45 : 1),
     );
-    const { stride = 0, pace = 0 }: Partial<HeroFrame> = hero;
     terrace(
       f,
-      stride * pace * 0.94,
+      f.scroll,
       detail,
       sunlight[area].skyColor,
       sunlight[area].lanternColor,
@@ -1602,10 +1601,8 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     }
     for (const shader of contacts) plant(shader);
     if (frame && !reduced) {
-      const { stride = 0, pace = 0 }: Partial<HeroFrame> = frame.hero;
-      const scroll = stride * pace * 0.94;
-      cleave(frame, scroll);
-      release(frame, scroll);
+      cleave(frame, frame.scroll);
+      release(frame, frame.scroll);
     }
   }
   return {

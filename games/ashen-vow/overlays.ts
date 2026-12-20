@@ -17,6 +17,7 @@ export type OverlayFrame = {
   actors: { e: Enemy; p: Pose }[];
   marks: Mark[];
   ratio: number;
+  scroll: number;
   edge: number;
   hero: { x: number; y: number };
   casts: Cast[];

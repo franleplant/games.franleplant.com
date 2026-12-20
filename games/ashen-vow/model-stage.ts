@@ -79,6 +79,7 @@ type Model = {
   tell?: number;
   slamChain?: boolean;
   gait?: {
+    worldX: number;
     distance: number;
     phase: number;
     run: number;
@@ -317,6 +318,8 @@ export function modelStage(
   }
   const contactPoints = new WeakMap<Mark, Socket>();
   let roadRatio = 0;
+  let roadScroll = 0;
+  let roadResized = false;
   let boss: MonsterFrame | undefined;
   let drawing = false,
     frame = 0,
@@ -340,7 +343,9 @@ export function modelStage(
     body: number,
     t: number,
     area = 0,
+    scroll = 0,
   ) {
+    roadScroll = scroll;
     direction = -sunSide(area);
     frame++;
     const dt = clamp((t - time) / 0.19);
@@ -380,6 +385,7 @@ export function modelStage(
     }
     const from = -origin / body;
     const distance = width / body;
+    roadResized = abs(camera.right - camera.left - distance) > 1e-8;
     const top = min(floor / body, 3.28),
       bottom = -min((height - floor) / body, 0.47);
     const scale = min(antialias ? 1.25 : 1, 2160 / width);
@@ -513,12 +519,11 @@ export function modelStage(
     height: number,
     size: number,
     clock: number,
-    scroll: number,
   ) {
     const soles = (model.soles ??= []);
-    const x = at.x + scroll;
+    const x = at.x + roadScroll;
     const last = soles[index];
-    if (!last || clock < last.t || clock - last.t > 0.1) {
+    if (!last || roadResized || clock < last.t || clock - last.t > 0.1) {
       soles[index] = { t: clock, height, clearance: height, x };
       return;
     }
@@ -560,7 +565,7 @@ export function modelStage(
     const spread = 1 - (1 - u) ** 3;
     const scale = size * puff.strength;
     c.save();
-    c.translate(puff.x - scroll, puff.y);
+    c.translate(puff.x - roadScroll, puff.y);
     c.scale(scale * puff.direction, scale);
     c.globalAlpha *= 0.84 * (1 - u * u);
     // A flat pressure stroke and two broken tufts. Leave negative space
@@ -590,7 +595,7 @@ export function modelStage(
     depth: number,
     fade = 0,
     wolf = false,
-    steps?: { model: Model; clock: number; scroll: number },
+    steps?: { model: Model; clock: number },
   ) {
     const floor = depth;
     const lift = max(0, floor - y);
@@ -638,7 +643,7 @@ export function modelStage(
     const feet = wolf
       ? [r.foot, r.offFoot, r.hand, r.offHand]
       : [r.foot, r.offFoot];
-    for (const ankle of feet) {
+    for (const [index, ankle] of feet.entries()) {
       const sole = project(ankle);
       shadow(
         sole,
@@ -666,17 +671,8 @@ export function modelStage(
       shadow(arch, toe, size * 0.02, f * 0.93 * toe.pressure);
       shadow(heel, toe, size * 0.011, f * 0.83 * arch.pressure);
       if (steps && !reduced) {
-        const { model, clock, scroll } = steps;
         const low = heel.height < toe.height ? heel : toe;
-        footfall(
-          model,
-          ankle === r.foot ? 0 : 1,
-          arch,
-          low.height,
-          size,
-          clock,
-          scroll,
-        );
+        footfall(steps.model, index, arch, low.height, size, steps.clock);
       }
     }
     if (wolf) return;
@@ -738,24 +734,22 @@ export function modelStage(
     light.y += dy;
     return { ...p, x: p.x + dx, y: p.y + dy, depth: depth + dy };
   }
-  // The runner supplies the interpolated road position after the foes
-  // have been queued. Use that sample for both biped and wolf contacts.
-  function plantFeet(f: HeroFrame) {
-    const scroll = f.stride * f.pace * 0.94;
+  // Measure after formation spacing, before adding knockback. In road
+  // space a foot riding the same stone contributes no gait distance.
+  function plantFeet() {
     for (const { model, motion, tremor } of pack) {
-      const { e, prev, time: clock } = motion;
+      const { e, time: clock } = motion;
       const wolf = e.kind === 2;
-      const moving =
-        !e.tell && !e.stun && !e.retreat && !e.open && (!prev || prev.x > e.x);
       const fresh = !model.gait;
       const gait = (model.gait ??= {
         phase:
           wolf && e.leader
             ? (e.leader * 0.381966 + 0.25 * e.slot) % 1
             : (e.id * 0.381966) % 1,
-        distance: -motion.p.x - scroll,
+        worldX: roadScroll + motion.p.x,
+        distance: 0,
         clock,
-        run: Number(moving),
+        run: 0,
         spread: 0,
         lane: 0,
       });
@@ -768,42 +762,38 @@ export function modelStage(
       const p = wolf
         ? spaceWolf(motion, model, fresh ? 1 : 1 - exp(-dt * 16))
         : motion.p;
-      const distance = -p.x - scroll;
-      if (dt && moving) {
-        const stride = wolf ? wolfStrideFor(e.id) : roadStride(e.kind);
-        gait.phase += (distance - gait.distance) / (p.size * stride);
-      }
-      gait.distance = distance;
+      const worldX = roadScroll + p.x;
+      // Wolves also use this solver for pounces and landings. Rebase
+      // through those poses so the next step cannot inherit a leap.
+      const grounded = !e.tell && !e.stun && !e.retreat && !e.open && !e.leap;
+      const step =
+        fresh || roadResized || !grounded ? 0 : max(0, gait.worldX - worldX);
+      const stride = wolf ? wolfStrideFor(e.id) : roadStride(e.kind);
+      gait.worldX = worldX;
+      gait.distance += step;
+      gait.phase += step / (p.size * stride);
+      if (dt || step || !grounded) gait.run = Number(step > 1e-10);
       gait.clock = clock;
-      gait.run = mix(gait.run, Number(moving), 1 - exp(-dt * 24));
-      if (!wolf) {
-        roadGait(model.rig, model.stance!, gait.phase, cutPitch.engine);
-        footing(
+      if (wolf) {
+        const launch = e.tell
+          ? clamp(
+              1 - (e.tell - motion.fraction) / (e.move === move.howl ? 15 : 10),
+            )
+          : 1 - clamp(motion.incoming / 0.19);
+        wolfGait(
           model.rig,
-          model.rig.root.position.x,
-          p.y,
-          p.size,
-          false,
-          p.depth ?? groundLane(e),
+          model.stance!,
+          gait.phase,
+          gait.run,
+          launch,
+          0,
+          cutPitch.engine,
+          e.id,
+          tremor / model.rig.root.scale.y,
         );
-        continue;
+      } else {
+        roadGait(model.rig, model.stance!, gait.phase, cutPitch.engine);
       }
-      const launch = e.tell
-        ? clamp(
-            1 - (e.tell - motion.fraction) / (e.move === move.howl ? 15 : 10),
-          )
-        : 1 - clamp(motion.incoming / 0.19);
-      wolfGait(
-        model.rig,
-        model.stance!,
-        gait.phase,
-        gait.run,
-        launch,
-        0,
-        cutPitch.engine,
-        e.id,
-        tremor / model.rig.root.scale.y,
-      );
       footing(
         model.rig,
         model.rig.root.position.x,
@@ -812,7 +802,8 @@ export function modelStage(
         false,
         p.depth ?? groundLane(e),
         0,
-        true,
+        wolf,
+        { model, clock },
       );
     }
   }
@@ -844,7 +835,7 @@ export function modelStage(
     hero.root.position.z += rise * shift;
   }
   function hero(f: HeroFrame, size = duelScale, menu = false) {
-    plantFeet(f);
+    plantFeet();
     // All visible foes have been posed. Use the same fractional tell
     // for the live guard and every intermediate blade sample.
     if (!menu && !reduced) {
@@ -1274,9 +1265,7 @@ export function modelStage(
       0,
       0,
       false,
-      menu
-        ? undefined
-        : { model: m, clock: time, scroll: f.stride * f.pace * 0.94 },
+      menu ? undefined : { model: m, clock: time },
     );
     const tip = socket(m.rig.tip);
     const hand = socket(m.rig.hand);
@@ -1646,8 +1635,7 @@ export function modelStage(
       !e.stun &&
       !e.retreat &&
       !e.open &&
-      motion.incoming >= (odachi ? 0.52 : 0.31) &&
-      (!motion.prev || motion.prev.x > e.x)
+      motion.incoming >= (odachi ? 0.52 : 0.31)
     ) {
       pack.push({ model: m, motion: poseMotion, tremor });
     } else {
@@ -1661,7 +1649,7 @@ export function modelStage(
         depth,
         0,
         false,
-        keeperStep ? { model: m, clock, scroll: 0 } : undefined,
+        keeperStep ? { model: m, clock } : undefined,
       );
     }
     const tip = socket(m.rig.tip);

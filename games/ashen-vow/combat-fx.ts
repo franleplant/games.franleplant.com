@@ -1,12 +1,12 @@
 import * as wasm from "./wasm.ts";
-import { CatmullRomCurve3, Quaternion, Vector3 } from "three";
+import type { Vector3 } from "three";
+import "./art-vector.ts";
 import type { BladeSample } from "./model-stage.ts";
 import type { Rig } from "./model-kit.ts";
 import type { OverlayFrame } from "./overlays.ts";
 import type { keeperSprites } from "./keeper-cels.ts";
 import { type Enemy, type Effect } from "./sim.ts";
 wasm.ensureWasm();
-wasm.bindArtVectors({ Vector3, CatmullRomCurve3, Quaternion });
 export const debrisDelay = wasm.debrisDelay();
 export const steamDuration = wasm.steamDuration() as 0.265;
 export { clamp, ease, mix, fireWaveEdge } from "./wasm.ts";

@@ -1405,20 +1405,22 @@ pub const FRAGMENT: &str = r#"
           ink=mix(ink,vec3(1.,.92,.79),flash*(.38+.36*rim));
           ink+=flash*(.11+rim*.41)*mix(key,embers,.46);
         }
-        if(dissolve>0. || split>0.){
+        // Keep the fallback models on the same full-body burn and ash
+        // clock as imported skins. The strike line only adds light.
+        if(dissolve>0.){
+          float burn=smoothstep(0.,.42,dissolve);
+          float light=dot(max(ink,vec3(0.)),vec3(.213,.715,.072));
+          vec3 coal=vec3(.074,.061,.095)+vec3(.13,.14,.17)*light/(.23+light);
+          float glow=smoothstep(0.,.24,dissolve)*(1.-smoothstep(.48,.95,dissolve));
+          float vein=smoothstep(.83,1.,salt(floor(point*96.)));
+          if(tone.a<=2.5)coal+=glow*(.16*rim+.6*vein)*vec3(1.,.17,.028);
+          ink=mix(ink,coal,burn);
+          float gone=tone.a>2.5?.83:1.;
+          if(salt(floor(gl_FragCoord.xyx))<smoothstep(.42,gone,dissolve))discard;
+        }else if(split>0. && split<1.){
           vec2 loc=point.xy-vec2(0.,.48);
-          float cut=loc.y+loc.x*fracture;
-          // Break the moving armor along an elemental cleave. A coarse
-          // fractured mosaic lets the hot edges crumble into smaller chips.
-          vec2 q=mat2(14.,-7.,3.,15.)*loc;
-          float chip=salt(vec3(floor(q),step(1.,fract(q.x)+fract(q.y))));
-          float jagged=chip*.049+salt(floor(point*210.))*.013;
-          float heat=abs(cut)+jagged-dissolve*(.89+abs(fracture)*.62);
-          if(heat<0.)discard;
-          float fire=max(split,dissolve);
-          ink+=embers*fire*(.93-smoothstep(.05,.27,heat))*.66;
-          ink=mix(ink,embers*1.17+.09,fire*(1.-smoothstep(.037,.091,heat)));
-          ink+=vec3(.86,.83,.77)*fire*(1.-smoothstep(.028,.047,heat));
+          float glint=4.*split*(1.-split)*(1.-smoothstep(.004,.034,abs(loc.y+loc.x*fracture)));
+          ink=mix(ink,embers*1.3+.1,glint);
         }
         gl_FragColor=vec4(pow(max(ink,vec3(0.)),vec3(2.2)),1.);
         #include <colorspace_fragment>

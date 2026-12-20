@@ -118,3 +118,4 @@ pub mod spectral;
 pub mod stage;
 pub mod stage_light;
 pub mod terrain;
+pub mod webgl;

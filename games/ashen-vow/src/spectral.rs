@@ -16,20 +16,20 @@ struct Point {
     y: f64,
 }
 
-struct Motion {
-    x: f64,
-    y: f64,
-    size: f64,
-    age: f64,
-    slot: f64,
-    nine: bool,
-    reduced: bool,
-    u: f64,
-    rise: f64,
-    charge: f64,
-    release: f64,
-    fan: f64,
-    fire: f64,
+pub(crate) struct Motion {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) size: f64,
+    pub(crate) age: f64,
+    pub(crate) slot: f64,
+    pub(crate) nine: bool,
+    pub(crate) reduced: bool,
+    pub(crate) u: f64,
+    pub(crate) rise: f64,
+    pub(crate) charge: f64,
+    pub(crate) release: f64,
+    pub(crate) fan: f64,
+    pub(crate) fire: f64,
 }
 
 impl Motion {
@@ -99,7 +99,7 @@ impl Spirit {
         }
     }
 
-    fn frame(&self, frame: &J, reduced: bool) -> Option<Motion> {
+    pub(crate) fn frame(&self, frame: &J, reduced: bool) -> Option<Motion> {
         if !frame.is_truthy() {
             return None;
         }

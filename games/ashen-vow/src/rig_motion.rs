@@ -963,13 +963,14 @@ pub fn wolf_stride_for(id: f64) -> f64 {
 mod defeat;
 mod hero;
 mod monster;
-mod skeleton;
-mod skin;
+pub(crate) mod skeleton;
+pub(crate) mod skin;
 use defeat::{defeat_rim, defeat_stance};
 use hero::{hero_stance, roll_heel};
 use monster::{lord_cut_age, monster_stance, BROKEN_GUARD};
 
 #[wasm_bindgen]
+#[derive(Clone)]
 pub struct MotionPose {
     stance: Stance,
     fall: [f64; 4],

@@ -1,0 +1,1728 @@
+//! The stage works in hero heights. Projected sockets, foot plants and
+//! sub-frame blade samples share the same root and orthographic camera.
+use super::{
+    gpu::{Mesh, Renderer},
+    ink::*,
+    rig::{Rig, FOX},
+    *,
+};
+use crate::{
+    attack,
+    canvas::*,
+    combat_fx::{blade_strike, clamp, ease, mix},
+    flag,
+    foes::{ground_lane, wave_step},
+    fx,
+    hero_motion::*,
+    models::kitsune,
+    number as n,
+    rig_motion::*,
+    spectral::Spirit,
+    stage::{pitch, rise},
+    stage_light,
+};
+use web_sys::{HtmlCanvasElement, ImageBitmap, WebGl2RenderingContext};
+const FPS: f64 = crate::FPS as f64;
+fn copy(v: &J) -> J {
+    let r = object();
+    extend(&r, v);
+    r
+}
+fn smooth(v: f64) -> f64 {
+    let t = clamp(v);
+    t * t * (3. - 2. * t)
+}
+fn kind(v: &J) -> i32 {
+    n(v, "kind") as i32
+}
+fn attack_id(v: &J) -> i32 {
+    n(v, "move") as i32
+}
+fn lane(p: &J, e: &J) -> f64 {
+    get(p, "depth").as_f64().unwrap_or_else(|| ground_lane(e))
+}
+fn idle() -> J {
+    record!(
+        ("x", 0.),
+        ("y", 0.),
+        ("stride", 0.),
+        ("pace", 0.),
+        ("cut", 10.),
+        ("combo", 0.),
+        ("attackY", 0.),
+        ("windup", 0.),
+        ("stagger", 10.),
+        ("dash", -1.),
+        ("spell", 0.),
+        ("cast", 0.)
+    )
+}
+fn melee(m: &J) -> bool {
+    n(m, "target") == 6.
+        && matches!(
+            (n(m, "keeper") as i32, n(m, "attack") as i32),
+            (0, attack::SLAM) | (2, attack::RUSH | attack::FEINT)
+        )
+}
+#[derive(Default)]
+struct Gait {
+    world: f64,
+    phase: f64,
+    clock: f64,
+    run: f64,
+    spread: f64,
+    lane: f64,
+    howl: Option<(f64, J)>,
+}
+struct Pose {
+    p: MotionPose,
+    c: Vec<f64>,
+}
+impl Pose {
+    fn new(p: MotionPose) -> Self {
+        Self { c: p.channels(), p }
+    }
+}
+struct Actor {
+    id: i32,
+    seen: u32,
+    last: f64,
+    r: Rig,
+    pose: Option<Pose>,
+    fall: Option<(Pose, f64)>,
+    trail: Trail,
+    gait: Option<Gait>,
+    pack: Option<(J, f64)>,
+    soles: [Plant; 4],
+    block: Option<f64>,
+    run: Option<f64>,
+    combo: u32,
+    tell: f64,
+    slam: bool,
+    x: f64,
+    y: f64,
+    clock: f64,
+}
+impl Actor {
+    fn new(r: Rig, id: i32, time: f64) -> Self {
+        Self {
+            id,
+            r,
+            last: time,
+            seen: 0,
+            pose: None,
+            fall: None,
+            trail: Trail::default(),
+            gait: None,
+            pack: None,
+            soles: [Plant::default(); 4],
+            block: None,
+            run: None,
+            combo: 0,
+            tell: 0.,
+            slam: false,
+            x: 0.,
+            y: 0.,
+            clock: 0.,
+        }
+    }
+    fn damp(&self, p: &mut Pose, time: f64, rate: f64, plant: bool) {
+        let dt = (time - self.last).max(0.);
+        if let Some(prev) = &self.pose {
+            if dt < 0.21 && rate != 0. {
+                let t = 1. - (-dt * rate).exp();
+                for (i, x) in p.c.iter_mut().enumerate() {
+                    if i == 21
+                        || (*x - prev.c[i]).abs() > PI
+                        || (i == 22 && self.r.key == 3)
+                        || (plant && (i == 2 || (7..=14).contains(&i)))
+                    {
+                        continue;
+                    }
+                    *x = mix(prev.c[i], *x, t);
+                }
+            }
+        }
+    }
+    fn socket(&self, name: &str) -> V {
+        projected(self.r.point(name))
+    }
+    fn drop_club(&mut self, time: f64, reduced: bool) -> Option<(usize, Bone)> {
+        let (_, start) = self.fall.as_ref()?;
+        if self.r.key != 100 {
+            return None;
+        }
+        let age = time - start;
+        let f = clamp((age - 0.121) / 0.157);
+        if f == 0. {
+            return None;
+        }
+        let i = self
+            .r
+            .bones
+            .iter()
+            .position(|b| b.name == "kanaboGrip")
+            .or_else(|| self.r.bones.iter().position(|b| b.name == "weapon"))?;
+        let bone = self.r.bones[i].clone();
+        let basis = world(&self.r.bones, bone.parent?).inverse();
+        let bounce = if reduced {
+            0.
+        } else {
+            (PI * clamp((age - 0.278) / 0.084)).sin()
+        };
+        let target = basis.transform_point3(V::new(-0.086, 0.094 + 0.045 * bounce, 0.26));
+        let aim = basis.to_scale_rotation_translation().1
+            * Quat::from_rotation_y(PI - 0.28)
+            * Quat::from_rotation_z(0.025 - 0.055 * bounce);
+        self.r.bones[i].pos = bone.pos.lerp(target, f * f);
+        self.r.bones[i].q = bone.q.slerp(aim, f);
+        Some((i, bone))
+    }
+}
+#[wasm_bindgen]
+pub struct ModelStage {
+    c: Context,
+    gpu: Renderer,
+    shadow: Shadow,
+    reduced: bool,
+    light: J,
+    meshes: HashMap<u32, Mesh>,
+    pool: Vec<Actor>,
+    active: Vec<Actor>,
+    frame: u32,
+    time: f64,
+    last: f64,
+    scroll: f64,
+    ratio: f64,
+    resized: bool,
+    direction: f64,
+    duel: f64,
+    weight: f64,
+    isolated: bool,
+    boss: J,
+    marks: Vec<J>,
+    drawing: bool,
+    vault: f64,
+    spirit: Spirit,
+    fox: Option<Rig>,
+    events: js_sys::WeakMap,
+}
+impl ModelStage {
+    fn acquire(&mut self, key: u32, id: i32) -> Actor {
+        let pool = &mut self.pool;
+        let index = pool
+            .iter()
+            .position(|a| a.r.key == key && a.id == id)
+            .or_else(|| {
+                pool.iter()
+                    .position(|a| a.r.key == key && a.seen + 1 < self.frame)
+            });
+        let mut a = if let Some(i) = index {
+            pool.swap_remove(i)
+        } else {
+            let mesh = self
+                .meshes
+                .entry(key)
+                .or_insert_with(|| self.gpu.upload(key, Rc::new(rig::procedural(key)), &[]));
+            Actor::new(Rig::new(key, &mesh.asset), id, self.time)
+        };
+        if a.id != id || a.seen + 1 < self.frame || a.last > self.time {
+            call!(&self.light, "reset", &a.r.shader);
+            a.r.reset();
+            a = Actor::new(a.r, id, self.time);
+        }
+        a.seen = self.frame;
+        a
+    }
+    fn place(
+        &self,
+        a: &mut Actor,
+        p: Pose,
+        x: f64,
+        y: f64,
+        z: f64,
+        size: f64,
+        clock: f64,
+        flash: f64,
+        fade: f64,
+        ice: bool,
+        tremor: f64,
+    ) {
+        let r = &mut a.r;
+        r.root.pos = V::new(x, (-y + pitch() * z) / rise(), z);
+        r.root.scale = V::new(if r.key == 0 { size } else { -size }, size, size);
+        r.pose(&p.p, &p.c, clock, tremor / size);
+        a.x = x;
+        a.y = y - size * 0.53;
+        a.last = self.time;
+        a.clock = clock;
+        a.pose = Some(p);
+        put(&r.shader, "direction", self.direction);
+        for (k, v) in [
+            ("pixel", self.gpu.width / self.gpu.layer.width() as f64),
+            ("flash", flash * if self.reduced { 0.52 } else { 1. }),
+            ("dissolve", fade),
+            ("frost", ice as u8 as f64),
+            ("split", 0.),
+            ("clock", clock),
+        ] {
+            r.uniform(k, v)
+        }
+        r.tint("embers", V::new(1., 0.54, 0.22));
+    }
+    fn footing(&self, a: &mut Actor, y: f64, air: bool, depth: f64, fade: f64, steps: bool) {
+        self.shadow.footing(
+            &a.r,
+            y,
+            air,
+            depth,
+            fade,
+            (steps && !self.reduced).then_some((&mut a.soles, a.clock, self.scroll, self.resized)),
+        );
+    }
+    fn keeper(&self, id: u32) -> f64 {
+        self.duel * if id == 0 { 1.11 } else { 1. }
+    }
+    fn event(&self, m: &J) -> J {
+        if !m.is_truthy() {
+            return J::UNDEFINED;
+        }
+        let k = m.unchecked_ref::<js_sys::Object>();
+        if !self.events.has(k) {
+            self.events.set(k, &object());
+        }
+        self.events.get(k)
+    }
+    fn hold(&self, m: &J) -> f64 {
+        if self.reduced || !m.is_truthy() {
+            return 0.;
+        }
+        let h = impact_duration_js(m, flag(&self.event(m), "dash"));
+        if kind(m) == fx::HIT {
+            return h;
+        }
+        self.marks
+            .iter()
+            .rev()
+            .find(|a| {
+                matches!(kind(a), fx::BREAK | fx::PARRY)
+                    && ["id", "tick", "start"]
+                        .iter()
+                        .all(|k| get(a, k) == get(m, k))
+            })
+            .map_or(h, |a| h.max(impact_duration_js(a, false)))
+    }
+    fn find(&self, test: impl Fn(&J) -> bool) -> J {
+        self.marks
+            .iter()
+            .rev()
+            .find(|a| test(a))
+            .cloned()
+            .unwrap_or_default()
+    }
+    fn sample_hero(&mut self, f: &J, t: f64, menu: bool) -> Pose {
+        let p = hero_stance_js(f, t, menu, true, self.vault);
+        self.vault = p.vault_start();
+        Pose::new(p)
+    }
+}
+#[wasm_bindgen]
+impl ModelStage {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        c: Context,
+        reduced: bool,
+        gl: WebGl2RenderingContext,
+        layer: HtmlCanvasElement,
+        aa: bool,
+    ) -> Self {
+        let light = stage_light::stage_light(&c, reduced);
+        Self {
+            shadow: Shadow::new(c.clone()),
+            c,
+            reduced,
+            light,
+            gpu: Renderer::new(gl, layer, aa),
+            meshes: HashMap::new(),
+            pool: vec![],
+            active: vec![],
+            frame: 0,
+            time: 0.,
+            last: f64::NAN,
+            scroll: 0.,
+            ratio: 0.,
+            resized: false,
+            direction: 1.,
+            duel: 1.,
+            weight: 0.,
+            isolated: false,
+            boss: J::UNDEFINED,
+            marks: vec![],
+            drawing: false,
+            vault: f64::NAN,
+            spirit: Spirit::new(),
+            fox: None,
+            events: js_sys::WeakMap::new(),
+        }
+    }
+    pub fn available(&self) -> bool {
+        !self.gpu.gl.is_context_lost()
+    }
+    pub fn install(&mut self, model: &GlbModel, images: Vec<ImageBitmap>) {
+        let key = model.key;
+        let mesh = self.gpu.upload(key, model.asset.clone(), &images);
+        for actor in self
+            .pool
+            .iter_mut()
+            .chain(self.active.iter_mut())
+            .filter(|m| m.r.key == key)
+        {
+            let mut r = Rig::new(key, &mesh.asset);
+            r.root = actor.r.root.clone();
+            r.rebind(&mut actor.r);
+            actor.r = r;
+            actor.trail.clear();
+            actor.last = self.time;
+        }
+        self.meshes.insert(key, mesh);
+    }
+    pub fn begin(
+        &mut self,
+        w: f64,
+        h: f64,
+        x: f64,
+        floor: f64,
+        body: f64,
+        t: f64,
+        area: f64,
+        scroll: f64,
+    ) {
+        self.scroll = scroll;
+        self.direction = -stage_light::sun_side(area);
+        self.frame += 1;
+        let dt = clamp((t - self.time) / 0.19);
+        self.weight = if self.reduced {
+            self.isolated as u8 as f64
+        } else {
+            clamp(self.weight + if self.isolated { dt } else { -dt })
+        };
+        self.duel = 1. + 0.12 * smooth(self.weight);
+        self.time = t;
+        self.pool.append(&mut self.active);
+        self.boss = J::UNDEFINED;
+        self.resized = (self.gpu.width - w / body).abs() > 1e-8;
+        self.gpu.begin(w, h, x, floor, body);
+    }
+    pub fn clear(&mut self) {
+        self.pool.append(&mut self.active);
+        for a in self.pool.drain(..) {
+            call!(&self.light, "reset", &a.r.shader);
+        }
+        self.duel = 1.;
+        self.weight = 0.;
+        self.isolated = false;
+        self.drawing = false;
+        self.marks.clear();
+    }
+    pub fn warm(&mut self) {
+        self.begin(48., 48., 24., 38., 32., 0., 0., 0.);
+        let mut a = self.acquire(0, -1);
+        let p = Pose::new(hero_stance_js(&idle(), 0., true, false, f64::NAN));
+        self.place(&mut a, p, 0., 0., 0., 1., 0., 0., 0., false, 0.);
+        self.gpu.draw(0, &self.meshes[&0], &a.r, false);
+        self.clear();
+    }
+    pub fn title(&mut self, w: f64, h: f64, floor: f64, size: f64, foe: f64, t: f64) {
+        let narrow = clamp((1.64 - w / h) / 0.54);
+        let x = w * (0.273 - 0.031 * narrow);
+        self.begin(w, h, x, floor, size, t, 0., 0.);
+        self.c.save();
+        self.c.translate(x, floor).unwrap_throw();
+        self.c.scale(size, size).unwrap_throw();
+        self.hero(idle(), Some(1.04), Some(true));
+        let mut king = self.acquire(102, -2);
+        let clock = if self.reduced { 0. } else { t };
+        let kx = ((0.759 + 0.023 * narrow) * w - x) / size;
+        self.place(
+            &mut king,
+            Pose::new(lord_stance_js(clock)),
+            kx,
+            0.,
+            -0.14,
+            foe / size,
+            clock,
+            0.,
+            0.,
+            false,
+            0.,
+        );
+        self.footing(&mut king, 0., false, 0., 0., false);
+        let flame = socket(king.socket("hand").lerp(king.socket("tip"), 0.47));
+        self.active.push(king);
+        self.flush(J::UNDEFINED, flame);
+        self.c.restore();
+    }
+    #[wasm_bindgen(js_name=bladeSamples)]
+    pub fn blade_samples(&self, id: Option<i32>) -> J {
+        self.active
+            .iter()
+            .find(|a| a.id == id.unwrap_or(-1))
+            .map_or_else(|| array(&[]), |a| a.trail.samples(self.frame))
+    }
+    pub fn flush(&mut self, overlay: J, flame: J) {
+        let s = get(&overlay, "s");
+        let enemies = get(&s, "enemies");
+        self.marks = items(&get(&overlay, "marks")).collect();
+        self.isolated = enemies.is_truthy()
+            && match n(&enemies, "length") as usize {
+                1 => kind(&lookup(&enemies, js(0))) == 6,
+                0 => self.marks.iter().any(|m| {
+                    n(m, "target") == -6. && flag(m, "pose") && self.time - n(m, "start") < 0.92
+                }),
+                _ => false,
+            };
+        self.ratio = n(&overlay, "ratio");
+        for m in &self.marks {
+            let e = self.event(m);
+            if kind(m) == fx::CUT && get(&e, "rising").is_undefined() {
+                put(&e, "rising", n(&s, "combo") == 2.);
+            }
+            if kind(m) == fx::RIPOSTE
+                && items(&get(&overlay, "casts")).any(|c| {
+                    kind(&c) == fx::DASH
+                        && (0. ..15. / FPS - 1e-6).contains(&(n(m, "tick") - n(&c, "start")))
+                })
+            {
+                put(&e, "dash", true)
+            }
+        }
+        let tip = if flame.is_truthy() {
+            flame
+        } else if self.drawing {
+            self.active
+                .iter()
+                .find(|a| a.r.key == 0)
+                .map_or(J::UNDEFINED, |a| a.trail.tip())
+        } else {
+            J::UNDEFINED
+        };
+        call!(&self.light, "gather", &overlay, tip);
+        let dt = (self.time - self.last).max(0.);
+        self.last = self.time;
+        for a in &mut self.active {
+            let p = a.pose.as_ref().unwrap();
+            a.r.cloth(&p.p, &p.c, a.clock, dt);
+            a.r.sync();
+            call!(&self.light, "apply", &a.r.shader, a.x, a.y);
+        }
+        call!(&self.light, "reflect");
+        let fox = self.spirit.frame(&overlay, self.reduced);
+        if let Some(f) = &fox {
+            let mesh = self
+                .meshes
+                .entry(FOX)
+                .or_insert_with(|| self.gpu.upload(FOX, Rc::new(rig::procedural(FOX)), &[]));
+            let r = self.fox.get_or_insert_with(|| Rig::new(FOX, &mesh.asset));
+            let z = mix(0.15, 0.83, smooth((f.age - 4.) / 3.));
+            let v = kitsune::pose(
+                f.age,
+                f.u,
+                f.charge,
+                f.release,
+                f.rise,
+                f.reduced,
+                f.slot as usize,
+            );
+            r.root.pos = V::new(f.x, (-f.y + pitch() * z) / rise(), z);
+            r.root.scale = V::splat(f.size);
+            r.root.q = Quat::from_rotation_y(v[1]);
+            r.edit("head").pos.x = v[2];
+            for (i, name) in [
+                "hips", "torso", "head", "weapon", "hair", "scarf", "tail", "arm", "elbow", "hand",
+                "thigh", "knee", "foot", "offArm", "offElbow", "offHand", "offThigh", "offKnee",
+                "offFoot",
+            ]
+            .iter()
+            .enumerate()
+            {
+                r.edit(name).q = Quat::from_rotation_z(v[7 + i]);
+            }
+            r.uniform("age", v[0]);
+            r.uniform("fire", f.fire);
+            r.uniform("fan", f.fan);
+            r.uniform("lift", v[3]);
+            r.tint("light", V::from_slice(&v[4..]));
+            self.gpu.draw(FOX, mesh, r, false);
+        }
+        for transparent in [false, true] {
+            for a in &mut self.active {
+                let reset = a.drop_club(self.time, self.reduced);
+                self.gpu
+                    .draw(a.r.key, &self.meshes[&a.r.key], &a.r, transparent);
+                if let Some((i, b)) = reset {
+                    a.r.bones[i] = b;
+                }
+            }
+        }
+        for a in &mut self.active {
+            a.trail.paint(&self.c, self.time, self.frame);
+        }
+        let g = &self.gpu;
+        self.c
+            .draw_image_with_html_canvas_element_and_dw_and_dh(
+                &g.layer,
+                g.left,
+                -g.top,
+                g.width,
+                g.top - g.bottom,
+            )
+            .unwrap_throw();
+    }
+}
+
+impl ModelStage {
+    // Resolve pack spacing before integrating road travel. A stationary paw
+    // on a scrolling stone contributes no extra distance to the gait.
+    fn plant(&mut self) {
+        let pack: Vec<_> = self
+            .active
+            .iter()
+            .filter_map(|a| {
+                a.pack
+                    .as_ref()
+                    .filter(|_| a.r.key == 2)
+                    .map(|(m, _)| m.clone())
+            })
+            .collect();
+        for a in &mut self.active {
+            let Some((m, tremor)) = a.pack.take() else {
+                continue;
+            };
+            let e = get(&m, "e");
+            let p = get(&m, "p");
+            let clock = n(&m, "time");
+            let fraction = n(&m, "fraction");
+            let incoming = n(&m, "incoming");
+            let wolf = a.r.key == 2;
+            let slot = n(&e, "slot");
+            let leader = n(&e, "leader");
+            let tell = n(&e, "tell");
+            let howl = attack_id(&e) == attack::HOWL;
+            let fresh = a.gait.is_none();
+            let x = n(&p, "x");
+            let size = n(&p, "size");
+            let depth = lane(&p, &e);
+            let g = a.gait.get_or_insert_with(|| Gait {
+                clock,
+                phase: if wolf && leader != 0. {
+                    (leader * 0.381966 + 0.25 * slot) % 1.
+                } else {
+                    (a.id as f64 * 0.381966) % 1.
+                },
+                world: self.scroll + x,
+                ..Default::default()
+            });
+            let dt = (clock - g.clock).max(0.);
+            let mut dx = 0.;
+            let mut dy = 0.;
+            if wolf {
+                if slot != 0. && leader != 0. && tell != 0. && howl {
+                    g.howl = Some((clock + (tell - fraction) / FPS, p.clone()));
+                }
+                let mut rear = x;
+                let mut crowd: f64 = 0.;
+                let mut push = 0.;
+                for other in &pack {
+                    if *other == m {
+                        continue;
+                    }
+                    let oe = get(other, "e");
+                    let ox = n(&get(other, "p"), "x");
+                    if attack_id(&oe) == attack::HOWL {
+                        rear = rear.max(ox)
+                    }
+                    let gap = x - ox;
+                    let near = clamp((1.37 - gap.abs()) / 0.65);
+                    crowd = crowd.max(near);
+                    push += near
+                        * if gap == 0. {
+                            (a.id as f64 - n(&oe, "id")).signum()
+                        } else {
+                            gap.signum()
+                        };
+                }
+                let escort =
+                    howl && slot > 0. && (leader != 0. || flag(&e, "open") && incoming < 0.4);
+                let rank = escort || leader != 0. && howl;
+                let room = clamp((self.gpu.left + self.gpu.width - rear) / 0.54);
+                let spread = if rank {
+                    crowd * mix((slot - 2.5) * 0.085, (slot - 1.) * 0.183, room)
+                } else {
+                    0.21 * push.clamp(-1., 1.)
+                };
+                let lane = crowd
+                    * if rank {
+                        if slot % 2. != 0. {
+                            0.126
+                        } else {
+                            -0.098
+                        }
+                    } else if depth == 0. {
+                        0.
+                    } else {
+                        depth.signum() * 0.094
+                    };
+                let blend = if fresh { 1. } else { 1. - (-dt * 16.).exp() };
+                g.spread = mix(g.spread, spread, blend);
+                g.lane = mix(g.lane, lane, blend);
+                let weight = clamp((x - 0.73) / if rank { 0.51 } else { 0.82 })
+                    * smooth(if escort {
+                        1.
+                    } else if tell != 0. {
+                        (tell - fraction) / 10.
+                    } else {
+                        (incoming - 0.15) / 0.18
+                    });
+                dx = g.spread * weight;
+                dy = g.lane * weight;
+                a.r.root.pos.x += dx;
+                a.r.root.pos.z += dy / pitch();
+                a.x += dx;
+                a.y += dy;
+            }
+            let world = self.scroll + x + dx;
+            let grounded = !["tell", "stun", "retreat", "open", "leap"]
+                .iter()
+                .any(|k| flag(&e, k));
+            let step = if fresh || self.resized || !grounded {
+                0.
+            } else {
+                (g.world - world).max(0.)
+            };
+            let stride = if wolf {
+                wolf_stride_for(a.id as f64)
+            } else {
+                road_stride(kind(&e) as f64)
+            };
+            g.world = world;
+            g.phase += step / (size * stride);
+            if dt > 0. || step > 0. || !grounded {
+                g.run = (step > 1e-10) as u8 as f64
+            }
+            g.clock = clock;
+            let launch = if tell != 0. {
+                clamp(1. - (tell - fraction) / if howl { 15. } else { 10. })
+            } else {
+                1. - clamp(incoming / 0.19)
+            };
+            let q = a.pose.as_ref().unwrap();
+            a.r.gait(
+                &q.p,
+                &q.c,
+                g.phase,
+                g.run,
+                launch,
+                0.,
+                a.id as f64,
+                tremor / size,
+            );
+            self.shadow.footing(
+                &a.r,
+                n(&p, "y") + dy,
+                false,
+                depth + dy,
+                0.,
+                (!self.reduced).then_some((&mut a.soles, clock, self.scroll, self.resized)),
+            );
+        }
+    }
+    fn release(&self, a: &mut Actor, m: &J, age: f64, y: f64, style: &'static str) {
+        let dt = self.time - a.last;
+        if a.pose.is_none() || dt <= 0. || dt > 0.08 || age < -0.085 || age >= dt {
+            return;
+        }
+        let e = get(m, "e");
+        let source = if style == "slam" && attack_id(&e) != attack::SLAM {
+            get(m, "prev")
+        } else {
+            e
+        };
+        if !source.is_truthy() {
+            return;
+        }
+        let p = get(m, "p");
+        let start = (age - dt).max(-0.085);
+        let end = age.min(0.);
+        let steps = ((end - start) * 240. - 1e-7).ceil() as usize;
+        let root = a.r.root.pos;
+        for i in 1..=steps {
+            if i == steps && end == age {
+                break;
+            }
+            let t = if i == steps {
+                end
+            } else {
+                mix(start, end, i as f64 / steps as f64)
+            };
+            let ago = age - t;
+            let f = 1. - ago / dt;
+            let x = mix(root.x, n(&p, "x"), f);
+            let height = mix(root.y, (-y + pitch() * root.z) / rise(), f);
+            let sample = copy(m);
+            let pose = copy(&p);
+            let enemy = copy(&source);
+            put(
+                &enemy,
+                "tell",
+                if attack_id(&source) == attack::WAVE {
+                    n(&source, "tell") - n(m, "fraction") + ago * FPS
+                } else {
+                    -t * FPS
+                },
+            );
+            put(&pose, "x", x);
+            put(&pose, "y", pitch() * root.z - rise() * height);
+            put(&sample, "p", pose);
+            put(&sample, "e", enemy);
+            put(&sample, "fraction", 0.);
+            put(&sample, "time", n(m, "time") - ago);
+            put(
+                &sample,
+                "incoming",
+                if t == 0. { 0. } else { f64::INFINITY },
+            );
+            let q = monster_stance_js(&sample);
+            a.r.root.pos = V::new(x, height, root.z);
+            a.r.pose(&q, &q.channels(), n(m, "time") - ago, 0.);
+            a.trail.record(
+                &a.r,
+                style,
+                self.time - age,
+                true,
+                self.time - ago,
+                self.time,
+                self.frame,
+            );
+        }
+    }
+}
+
+#[wasm_bindgen]
+impl ModelStage {
+    pub fn foe(&mut self, motion: J) -> J {
+        let m = copy(&motion);
+        let p = copy(&get(&m, "p"));
+        put(&m, "p", &p);
+        let e = get(&m, "e");
+        let k = kind(&e);
+        let boss = n(&m, "bossId") as u32;
+        let id = n(&e, "id") as i32;
+        let key = if k == 6 { 100 + boss } else { k as u32 };
+        let clock = n(&m, "time");
+        let locked = flag(&m, "locked");
+        if k == 6 {
+            self.boss = motion;
+            put(&p, "size", n(&p, "size") * self.keeper(boss));
+        }
+        if !flag(&e, "leader") && matches!(k, 1 | 2 | 4) {
+            let x = n(&p, "x");
+            put(
+                &p,
+                "x",
+                x + match k {
+                    4 => 0.102,
+                    2 => -0.094,
+                    _ => -0.022,
+                } * smooth((x - 0.88) / 0.86),
+            );
+        }
+        let mut a = self.acquire(key, id);
+        let mv = attack_id(&e);
+        let tell = n(&e, "tell");
+        let fraction = n(&m, "fraction");
+        if k == 2 && flag(&e, "slot") && mv == attack::HOWL && tell == 0. && flag(&e, "open") {
+            if let Some((end, prev)) = a.gait.as_ref().and_then(|g| g.howl.as_ref()) {
+                let age = clock - end;
+                if (0. ..0.4).contains(&age) {
+                    let f = smooth(age / (0.16 + 0.03 * n(&e, "slot")));
+                    let l = lane(&p, &e);
+                    let depth = mix(get(prev, "depth").as_f64().unwrap_or(l), l, f);
+                    put(&m, "incoming", age);
+                    put(&p, "depth", depth);
+                    put(&p, "y", n(&p, "y") + depth - l);
+                    for name in ["x", "size"] {
+                        put(&p, name, mix(n(prev, name), n(&p, name), f));
+                    }
+                }
+            }
+        }
+        let lord = key == 102;
+        let reaction_end = if lord { 0.73 } else { 0.432 };
+        let time = self.time;
+        let same = |v: &J| n(v, "id") == id as f64;
+        let age = |v: &J| time - n(v, "start");
+        let guarded = self.find(|v| {
+            same(v)
+                && n(v, "target") > 0.
+                && (kind(v) == fx::PARRY
+                    || lord && (kind(v) == fx::TIDE || blade_strike(n(v, "kind"))))
+                && !flag(v, "damage")
+                && age(v) >= 0.
+                && age(v) < n(&m, "wound").min(reaction_end)
+        });
+        let wound = if guarded.is_truthy() {
+            age(&guarded)
+        } else {
+            n(&m, "wound")
+        };
+        let lunge = self.marks.iter().find(|v| {
+            lord && !locked
+                && same(v)
+                && n(v, "target") == 6.
+                && blade_strike(n(v, "kind"))
+                && age(v) < 0.
+                && age(v) > -0.14
+        });
+        let mark = if guarded.is_truthy() {
+            guarded
+        } else {
+            self.find(|v| {
+                wound < reaction_end
+                    && same(v)
+                    && n(v, "target") > 0.
+                    && flag(v, "damage")
+                    && kind(v) != fx::HIT
+                    && (age(v) - wound).abs() < 1e-5
+            })
+        };
+        if tell > a.tell {
+            a.combo = a.combo % 3 + 1
+        }
+        a.tell = tell;
+        let prev_slam = attack_id(&get(&m, "prev")) == attack::SLAM;
+        a.slam = key == 100 && wave_step(&e, fraction) < 1. && (prev_slam || a.slam);
+        let hold = self.hold(&mark);
+        let reaction = reaction_time(wound, hold, 0.29);
+        let tremor = impact_tremor(wound, hold);
+        let blow = self.find(|v| {
+            !self.reduced
+                && !locked
+                && k == 6
+                && same(v)
+                && kind(v) == fx::HIT
+                && (0. ..0.31).contains(&age(v))
+                && melee(v)
+        });
+        let incoming = n(&m, "incoming");
+        let chained_blow = blow.is_truthy() && mv == attack::WAVE && tell != 0.;
+        let elapsed = if chained_blow {
+            (n(&e, "windup") - tell + fraction) / FPS
+        } else {
+            incoming
+        };
+        let pose_age =
+            if blow.is_truthy() && !(boss == 0 && n(&blow, "attack") == attack::SLAM as f64) {
+                checked_time(
+                    elapsed,
+                    0.,
+                    if chained_blow { 0.15 } else { 0.29 },
+                    impact_duration_js(&blow, false),
+                )
+            } else {
+                elapsed
+            };
+        let recoil = if !locked && hold != 0. && wound <= incoming {
+            wound - reaction
+        } else {
+            0.
+        };
+        let pm = copy(&m);
+        let t = if locked {
+            clock
+        } else {
+            clock
+                - if hold != 0. {
+                    wound - reaction
+                } else if elapsed == pose_age {
+                    0.
+                } else {
+                    elapsed - pose_age
+                }
+        };
+        put(&pm, "time", t);
+        put(&pm, "wound", reaction);
+        if let Some(v) = lunge {
+            put(
+                &pm,
+                "approach",
+                clamp(-age(v) / (0.14f64).min(n(v, "start") - n(v, "tick"))),
+            );
+        }
+        if blow.is_truthy() {
+            put(&pm, "landed", get(&blow, "attack"));
+            if lord {
+                put(&pm, "clashAge", elapsed);
+            }
+        }
+        if chained_blow {
+            put(&pm, "fraction", pose_age * FPS - (n(&e, "windup") - tell));
+        } else {
+            put(&pm, "incoming", (pose_age - recoil).max(0.));
+        }
+        put(&pm, "hit", &mark);
+        put(&pm, "risingCut", flag(&self.event(&mark), "rising"));
+        if a.combo != 0 {
+            put(&pm, "combo", a.combo);
+        }
+        put(&pm, "slamChain", a.slam);
+        let mut q = Pose::new(monster_stance_js(&pm));
+        let size = n(&p, "size");
+        let x = n(&p, "x") + q.c[23] * size;
+        let cut_age = lord_cut_age_js(&m);
+        let odachi = cut_age.is_some();
+        let y = if (odachi || lord && flag(&e, "retreat")) && !flag(&e, "leap") {
+            0.
+        } else {
+            n(&p, "y")
+        };
+        let hit = tell != 0. && tell - fraction < 7. || incoming < 0.15;
+        let keeper = matches!(key, 100 | 102);
+        let walk = !["tell", "stun", "retreat", "open"]
+            .iter()
+            .any(|s| flag(&e, s));
+        let plant =
+            mv == attack::SLAM && tell == 0. && incoming <= if key == 100 { 0.45 } else { 0.15 }
+                || keeper && walk;
+        let slam = mv == attack::SLAM && key == 100 || a.slam;
+        let chained = mv == attack::WAVE && prev_slam;
+        let cut = odachi && !chained;
+        let age = if chained {
+            (n(&e, "windup") - tell + fraction) / FPS
+        } else {
+            cut_age.unwrap_or(if tell != 0. {
+                (fraction - tell) / FPS
+            } else {
+                incoming
+            })
+        };
+        if !self.reduced && !locked && (cut || slam) {
+            self.release(&mut a, &m, age, y, if cut { "odachi" } else { "slam" });
+        }
+        let instant = locked
+            || odachi
+            || slam
+            || lunge.is_some()
+            || wound < 0.29
+            || lord && kind(&mark) == fx::TIDE
+            || flag(&mark, "breaksSeal")
+            || kind(&mark) == fx::RIPOSTE;
+        a.damp(
+            &mut q,
+            time,
+            if instant {
+                0.
+            } else if hit {
+                88.
+            } else {
+                27.
+            },
+            plant,
+        );
+        let depth = lane(&p, &e);
+        let z = depth / pitch() - if k == 6 { 0.02 } else { 0.06 };
+        self.place(
+            &mut a,
+            q,
+            x,
+            y,
+            z,
+            size,
+            clock,
+            clamp(1. - n(&m, "wound") * 10.5).powi(2) * 0.88,
+            0.,
+            locked,
+            tremor,
+        );
+        if k != 2 {
+            if k == 7 && !flag(&e, "stun") && !flag(&e, "retreat") {
+                let w = clamp(if tell != 0. {
+                    (tell - fraction) / 2.
+                } else {
+                    (incoming - 0.15) / 0.18
+                });
+                if w > 0. {
+                    a.r.bow(w);
+                }
+            }
+            let q = a.pose.as_ref().unwrap();
+            a.r.creature(
+                t,
+                tell - fraction,
+                tell != 0.,
+                0.,
+                if self.reduced { 0. } else { id as f64 },
+                &q.p,
+                &q.c,
+            );
+        }
+        let air = matches!(n(&p, "sprite") as i32, 2 | 4);
+        if k == 2 || !air && !keeper && walk && incoming >= if odachi { 0.52 } else { 0.31 } {
+            a.pack = Some((pm, tremor));
+        } else {
+            a.gait = None;
+            self.footing(&mut a, y, air, depth, 0., keeper);
+        }
+        let sickle = k == 1 && mv == attack::SLASH && !(flag(&e, "leader") && flag(&e, "slot"));
+        if !self.reduced
+            && !locked
+            && (k == 6 || k == 4 || sickle)
+            && (cut || sickle || mv == attack::SLAM || chained)
+            && age >= if cut { -0.08 } else { -0.085 }
+            && age <= if cut || slam { 0. } else { 1. / FPS }
+        {
+            a.trail.record(
+                &a.r,
+                if cut {
+                    "odachi"
+                } else if sickle {
+                    "sickle"
+                } else {
+                    "slam"
+                },
+                time - age,
+                true,
+                time,
+                time,
+                self.frame,
+            );
+        }
+        let tip = socket(a.socket(if k == 2 { "head" } else { "tip" }));
+        self.active.push(a);
+        tip
+    }
+    pub fn defeated(&mut self, m: J, clock: f64, locked: bool) {
+        let p = get(&m, "pose");
+        let k = -n(&m, "target") as u32;
+        let id = n(&m, "id") as i32;
+        let keeper = n(&m, "keeper") as u32;
+        let start = n(&m, "start");
+        let age = self.time - start;
+        if age < 0. {
+            if flag(&m, "held") {
+                self.foe(record!(
+                    ("e", get(&m, "held")),
+                    ("p", p),
+                    ("bossId", keeper),
+                    ("time", clock),
+                    ("fraction", 1.),
+                    ("incoming", 1.),
+                    ("wound", 1.),
+                    ("locked", locked),
+                    ("reduced", self.reduced)
+                ));
+            }
+            return;
+        }
+        let mut a = self.acquire(if k == 6 { 100 + keeper } else { k }, id);
+        let hold = self.hold(&m);
+        let fall = checked_time(age, 0., 0.36, hold);
+        if a.fall.is_none() {
+            a.fall = Some((
+                a.pose.take().unwrap_or_else(|| {
+                    Pose::new(hero_stance_js(&idle(), self.time, false, false, f64::NAN))
+                }),
+                start,
+            ));
+        }
+        let base = &a.fall.as_ref().unwrap().0;
+        let Some(impact) = defeat_stance_js(
+            &m,
+            &base.p,
+            &base.c,
+            if hold != 0. { start + fall } else { self.time },
+            flag(&self.event(&m), "rising"),
+            self.reduced,
+        ) else {
+            return;
+        };
+        let v = impact.fall();
+        let (x, y, flash, fade) = (v[0], v[1], v[2], v[3]);
+        if fade >= 1. {
+            return;
+        }
+        let size = n(&p, "size") * if k == 6 { self.keeper(keeper) } else { 1. };
+        let depth = n(&p, "depth");
+        let z = depth / pitch() - if k == 6 { 0.02 } else { 0.06 };
+        let tremor = impact_tremor(age, hold);
+        let pose = if age == 0. {
+            Pose {
+                p: base.p.clone(),
+                c: base.c.clone(),
+            }
+        } else {
+            Pose::new(impact)
+        };
+        self.place(
+            &mut a,
+            pose,
+            x,
+            y,
+            z,
+            size,
+            self.time,
+            if hold != 0. {
+                flash.min(clamp(1. - age * 12.))
+            } else {
+                flash
+            } * 0.88,
+            fade,
+            false,
+            tremor,
+        );
+        let rgb = stage_light::impact_hue(m.clone(), J::UNDEFINED) as u32;
+        a.r.tint(
+            "embers",
+            V::new(
+                (rgb >> 16) as f64,
+                ((rgb >> 8) & 255) as f64,
+                (rgb & 255) as f64,
+            ) / 255.,
+        );
+        let cause = get(&m, "cause").as_f64().unwrap_or(n(&m, "kind")) as i32;
+        a.r.uniform(
+            "fracture",
+            match cause {
+                fx::SHATTER | fx::BOLT | fx::STAR => 1.79,
+                fx::DASH => 0.11,
+                _ if id % 2 != 0 => -0.68,
+                _ => 0.68,
+            },
+        );
+        a.r.uniform(
+            "split",
+            if kind(&m) == fx::BANISH {
+                0.
+            } else {
+                clamp(age * 8.6)
+            },
+        );
+        let q = a.pose.as_ref().unwrap();
+        if k == 2 {
+            a.r.gait(
+                &q.p,
+                &q.c,
+                a.gait.as_ref().map_or(0., |g| g.phase),
+                a.gait.as_ref().map_or(0., |g| g.run) * (1. - clamp((fall - 0.037) / 0.138)),
+                0.,
+                clamp((fall - 0.074) / 0.223),
+                id as f64,
+                tremor / size,
+            );
+        } else {
+            a.r.creature(
+                start + fall,
+                0.,
+                false,
+                clamp(fall * 5.),
+                if self.reduced { 0. } else { id as f64 },
+                &q.p,
+                &q.c,
+            );
+        }
+        self.footing(
+            &mut a,
+            y,
+            matches!(n(&p, "sprite") as i32, 2 | 4),
+            depth,
+            fade,
+            false,
+        );
+        self.active.push(a);
+    }
+}
+fn meet(hero: &mut Actor, edge: Option<&Actor>, target: V, weight: f64) {
+    let r = edge.unwrap_or(hero);
+    let a = r.socket("weapon");
+    let d = r.socket("tip") - a;
+    let u =
+        clamp((target - a).truncate().dot(d.truncate()) / d.truncate().length_squared().max(1e-6));
+    let delta = target - a - d * u;
+    let gap = delta.truncate().length();
+    let shift = delta.z
+        * weight
+        * (1. - ease((gap - 0.095) / 0.16))
+        * if edge.is_some() { -1. } else { 1. };
+    hero.r.root.pos += V::new(0., pitch(), rise()) * shift;
+}
+#[wasm_bindgen]
+impl ModelStage {
+    pub fn hero(&mut self, frame: J, size: Option<f64>, menu: Option<bool>) -> J {
+        self.plant();
+        let menu = menu.unwrap_or(false);
+        let size = size.unwrap_or(self.duel);
+        let time = self.time;
+        let f = copy(&frame);
+        let mut a = self.acquire(0, -1);
+        if !menu && !self.reduced {
+            let boss = get(&self.boss, "e");
+            let threat = if flag(&boss, "tell") && !flag(&boss, "stun") {
+                clamp(
+                    1. - (n(&boss, "tell") - n(&self.boss, "fraction"))
+                        / n(&boss, "windup").max(1.),
+                )
+            } else {
+                0.
+            };
+            put(&f, "threat", threat);
+            put(&f, "road", !self.boss.is_truthy());
+        }
+        let root = &mut a.r.root;
+        root.pos.y += (0.57 - root.pos.z) * pitch() / rise();
+        root.pos.z = 0.57;
+        let cut = n(&f, "cut");
+        let dash_age = n(&f, "dash");
+        let dash = dash_age >= 0.;
+        let slash = (-0.125..0.35).contains(&cut);
+        let combo = n(&f, "combo") as i32;
+        let heavy = combo == 3;
+        let spell = flag(&f, "spell");
+        let block = flag(&f, "block");
+        let run = flag(&f, "run");
+        let stagger = n(&f, "stagger");
+        let mut x = n(&f, "x");
+        let mut y = n(&f, "y");
+        if flag(&f, "windup") {
+            let ticks = time * FPS;
+            let frac = ticks - (ticks + 1e-7).floor();
+            put(&f, "windup", clamp(n(&f, "windup") - (1. - frac) / 4.));
+            if combo == 2 && cut >= 0.345 && !dash && !spell && !block {
+                y = 0.;
+            }
+        }
+        if dash && !self.reduced {
+            let evade = self.find(|m| {
+                kind(m) == fx::EVADE
+                    && n(m, "tick") >= time - dash_age - 1e-6
+                    && n(m, "start") <= time
+            });
+            if evade.is_truthy() {
+                put(&f, "evadeAt", n(&evade, "start") - (time - dash_age));
+            }
+        }
+        let mark = self
+            .marks
+            .iter()
+            .find(|m| {
+                !self.reduced
+                    && !dash
+                    && slash
+                    && cut >= 0.
+                    && matches!(kind(m), fx::FINISH | fx::CUT)
+                    && !flag(m, "order")
+                    && flag(m, "damage")
+                    && flag(m, "target")
+                    && (n(m, "tick") - (time - cut)).abs() < 1e-5
+            })
+            .cloned()
+            .unwrap_or_default();
+        let cut_age = if mark.is_truthy() {
+            finisher_time(
+                cut,
+                n(&mark, "start") - n(&mark, "tick"),
+                heavy,
+                self.hold(&mark),
+            )
+        } else {
+            cut
+        };
+        let flight = cut_flight_time(cut_age, heavy || flag(&f, "riposte"));
+        if flight != cut && !dash && !spell && !block && stagger >= 0.135 {
+            if y < 0. {
+                y *= (PI * flight / 0.255).sin() / (PI * cut / 0.255).sin();
+            }
+            let follow = |t: f64| ease(t / 0.05) * (1. - ease((t - 0.1) / 0.18));
+            x += 0.17 * (follow(flight) - follow(cut));
+        }
+        put(&f, "x", x);
+        put(&f, "y", y);
+        let blocked = self.find(|m| {
+            block
+                && kind(m) == fx::HIT
+                && !flag(m, "damage")
+                && (0. ..0.148).contains(&(time - n(m, "start")))
+        });
+        if block {
+            if blocked.is_truthy() {
+                a.block = Some(n(&blocked, "start"));
+            } else {
+                a.block.get_or_insert(time);
+            }
+        } else if a.block.is_some_and(|t| time - t >= 0.221) {
+            a.block = None
+        }
+        if run && !self.reduced {
+            a.run = Some(time)
+        } else if menu
+            || dash
+            || slash
+            || flag(&f, "windup")
+            || block
+            || spell
+            || stagger < 0.135
+            || a.run.is_some_and(|t| time - t >= 0.38)
+        {
+            a.run = None
+        }
+        let stop = a.run.filter(|_| !run).map(|t| time - t);
+        let block_hold = self.hold(&blocked);
+        let struck = self.find(|m| {
+            stagger < 0.27
+                && kind(m) == fx::HIT
+                && flag(m, "damage")
+                && (time - n(m, "start") - stagger).abs() < 1e-5
+        });
+        let hold = self.hold(&struck);
+        let reaction = reaction_time(stagger, hold, 0.135);
+        let counter = self.find(|m| {
+            dash && !self.reduced
+                && kind(m) == fx::RIPOSTE
+                && n(m, "tick") >= time - dash_age - 1e-6
+                && flag(m, "target")
+                && flag(m, "damage")
+        });
+        let at = n(&counter, "start") - (time - dash_age);
+        let counter_hold = self.hold(&counter);
+        let dash_cut = |age| {
+            if counter.is_truthy() {
+                dash_counter_time(age, at, counter_hold)
+            } else {
+                age
+            }
+        };
+        let duel = self
+            .active
+            .iter()
+            .find(|o| dash && !self.reduced && o.r.key == 102)
+            .map(|o| o.r.root.scale.y);
+        let pass = if duel.is_some() {
+            duel_dash_offset(dash_age, x, self.ratio)
+        } else {
+            0.
+        };
+        let incoming = blocked.is_truthy() || struck.is_truthy();
+        let hit = if blocked.is_truthy() {
+            blocked.clone()
+        } else if incoming {
+            struck.clone()
+        } else if dash {
+            counter.clone()
+        } else if slash && !spell && !block {
+            if mark.is_truthy() {
+                mark
+            } else {
+                self.marks
+                    .iter()
+                    .find(|m| {
+                        kind(m) == fx::RIPOSTE && (time - cut - scalar(m, "flight")).abs() < 1e-5
+                    })
+                    .cloned()
+                    .unwrap_or_default()
+            }
+        } else {
+            J::UNDEFINED
+        };
+        let other = self
+            .active
+            .iter()
+            .position(|o| hit.is_truthy() && o.id as f64 == n(&hit, "id"));
+        let mut target = None;
+        let mut weight = 0.;
+        if let Some(i) = other.filter(|_| !menu) {
+            let o = &self.active[i];
+            let age = time - n(&hit, "start");
+            let end = self.hold(&hit);
+            if incoming && melee(&hit) {
+                weight = 1. - ease((age - end) / 0.054);
+                if block {
+                    let grip = o.socket("weapon");
+                    let tip = o.socket("tip");
+                    let cross = (grip.x - 0.24 * size) / (grip.x - tip.x).max(0.01);
+                    let overhead = n(&hit, "attack") == attack::SLAM as f64;
+                    let p = grip.lerp(
+                        tip,
+                        if overhead {
+                            0.33
+                        } else {
+                            cross.clamp(0.082, 0.19)
+                        },
+                    );
+                    target = Some(p);
+                    let v = socket(p);
+                    put(&v, "weight", weight);
+                    put(&v, "size", size);
+                    put(&v, "overhead", overhead);
+                    put(&f, "contact", v);
+                }
+            } else if !incoming {
+                let returning = kind(&hit) == fx::RIPOSTE;
+                weight = clamp(
+                    1. + if dash {
+                        age / 0.026
+                    } else {
+                        (cut_age - 0.036) / 0.011
+                    },
+                ) * (1. - ease((age - end) / 0.036));
+                let ev = self.event(&hit);
+                let prev = get(&ev, "contact");
+                let p = if prev.is_truthy() {
+                    V::new(n(&prev, "x"), n(&prev, "y"), n(&prev, "depth"))
+                } else {
+                    let mut p = o.socket("hips").lerp(
+                        o.socket(if o.r.has("neck") { "neck" } else { "head" }),
+                        if returning {
+                            0.74
+                        } else if heavy {
+                            0.16
+                        } else if combo == 2 {
+                            0.85
+                        } else {
+                            0.42
+                        },
+                    );
+                    if !dash
+                        && matches!(n(&hit, "keeper") as i32, 0 | 2)
+                        && n(&hit, "target").abs() == 6.
+                    {
+                        p.x -= (0.105 * size).min((p.x - 1.28 * size).max(0.));
+                    }
+                    if age >= 0. {
+                        put(&ev, "contact", socket(p));
+                    }
+                    p
+                };
+                target = Some(p);
+                if returning && !dash {
+                    put(&f, "riposte", true);
+                    if !heavy && y == 0. && p.x < 1.58 * size {
+                        let v = socket(p);
+                        put(&v, "impact", n(&hit, "start") - n(&hit, "flight"));
+                        put(&v, "hold", end);
+                        put(&f, "riposteTarget", v);
+                    }
+                }
+                let dist = (p.x - x - pass) / size;
+                weight *= clamp((dist - 0.23) / 0.18) * clamp((1.66 - dist) / 0.12);
+                if !flag(&f, "riposteTarget") && if dash { weight > 0. } else { p.x < 1.58 * size }
+                {
+                    let v = socket(p);
+                    put(&v, "size", size);
+                    put(&v, "weight", weight);
+                    put(&f, "contact", v);
+                }
+            }
+        }
+        let live = copy(&f);
+        put(&live, "cut", cut_age);
+        put(&live, "stagger", reaction);
+        put(&live, "dashCut", dash_cut(dash_age));
+        put(&live, "lowPass", duel.is_some());
+        if let Some(t) = a.block {
+            put(
+                &live,
+                "blockAge",
+                reaction_time(time - t, block_hold, 0.148),
+            );
+        }
+        if let Some(t) = stop {
+            put(&live, "stopAge", t);
+        }
+        if struck.is_truthy() {
+            put(&live, "hitMove", get(&struck, "attack"));
+        }
+        if counter.is_truthy() {
+            put(&live, "counterAge", dash_age - at);
+        }
+        let mut pose = self.sample_hero(
+            &live,
+            if self.reduced {
+                0.
+            } else if hold != 0. {
+                time + (reaction - stagger)
+            } else {
+                time + (cut_age - cut)
+            },
+            menu,
+        );
+        if let Some(height) = duel {
+            x += pass;
+            y -= (height - 1.07) * dash_phase(dash_age).vault;
+        }
+        let cutting = slash
+            && !spell
+            && !block
+            && stagger >= 0.135
+            && cut >= -0.018
+            && cut <= 0.036 + EXPOSURE;
+        let victory = n(&f, "victory");
+        let salute = victory > 0.521 && victory < 0.712;
+        let style = if dash {
+            "dash"
+        } else if salute {
+            "salute"
+        } else if heavy {
+            "spin"
+        } else if combo == 2 {
+            "rising"
+        } else {
+            "kesa"
+        };
+        self.drawing = !self.reduced
+            && !menu
+            && if dash {
+                dash_age >= 0.056 - EXPOSURE && dash_age <= 0.246
+            } else {
+                cutting || salute
+            };
+        let dt = time - a.last;
+        let age = if dash {
+            dash_age
+        } else if salute {
+            victory
+        } else {
+            cut
+        };
+        let fury = flag(&f, "fury");
+        // Sample the wrist up to contact, splitting a dash exactly at launch.
+        if self.drawing && (dash || cutting) && !salute && a.pose.is_some() && dt > 0. && dt <= 0.08
+        {
+            let r = &mut a.r;
+            let origin = r.root.pos;
+            let scale = r.root.scale.y;
+            let start = (age - dt).max(if dash { 0.056 - EXPOSURE } else { -0.018 });
+            let end = age.min(if dash { 0.246 } else { 0.036 });
+            let hz = if !dash && end > 0.02 { 480. } else { 240. };
+            let apex = if dash && start < 0.056 {
+                end.min(0.056)
+            } else {
+                end
+            };
+            let before = ((apex - start) * hz - 1e-7).ceil() as i32;
+            let after = ((end - apex) * hz - 1e-7).ceil() as i32;
+            for i in 1..=before + after {
+                if i == before + after && end == age {
+                    break;
+                }
+                let at = if i <= before {
+                    mix(start, apex, i as f64 / before as f64)
+                } else {
+                    mix(apex, end, (i - before) as f64 / after as f64)
+                };
+                let ago = age - at;
+                let fwd = 1. - ago / dt;
+                let travel = if !dash && y < 0. {
+                    (at - age + dt) / (end - age + dt)
+                } else {
+                    fwd
+                };
+                r.root.scale = V::splat(mix(scale, size, fwd));
+                if dash && start < 0.056 && end >= 0.056 {
+                    let push = clamp((at - 0.056) / (end - 0.056).max(1e-7));
+                    let load = clamp((at - start) / (0.056 - start));
+                    r.root.pos.x = origin.x * (1. - load) + x * push;
+                    r.root.pos.y = (pitch() * 0.57 - y * push) / rise();
+                } else {
+                    r.root.pos.x = mix(origin.x, x, travel);
+                    r.root.pos.y = mix(origin.y, (-y + pitch() * 0.57) / rise(), travel);
+                }
+                let sample = copy(&f);
+                put(&sample, "cut", if dash { cut - ago } else { at });
+                put(&sample, "dash", if dash { at } else { -1. });
+                put(&sample, "dashCut", dash_cut(at));
+                if counter.is_truthy() {
+                    put(&sample, "counterAge", time - ago - n(&counter, "start"));
+                }
+                if flag(&f, "contact") {
+                    let v = copy(&get(&f, "contact"));
+                    put(
+                        &v,
+                        "weight",
+                        weight.min(if dash && counter.is_truthy() {
+                            clamp(1. + (time - ago - n(&counter, "start")) / 0.026)
+                        } else {
+                            clamp((at - 0.025) / 0.011)
+                        }),
+                    );
+                    put(&sample, "contact", v);
+                }
+                put(&sample, "lowPass", duel.is_some());
+                put(&sample, "x", r.root.pos.x);
+                put(&sample, "y", pitch() * 0.57 - rise() * r.root.pos.y);
+                let q = self.sample_hero(&sample, time - ago, false);
+                r.pose(&q.p, &q.c, time - ago, 0.);
+                a.trail
+                    .record(r, style, time - age, fury, time - ago, time, self.frame);
+            }
+        }
+        let rate = if stagger < 0.135 || block || spell || dash || slash && cut <= 0.19 {
+            0.
+        } else if slash {
+            77.
+        } else if run || stop.is_some() {
+            51.
+        } else {
+            24.
+        };
+        a.damp(
+            &mut pose,
+            time,
+            rate,
+            run || dash || slash || stop.unwrap_or(0.) >= 0.055,
+        );
+        let tremor = if blocked.is_truthy() {
+            impact_tremor(time - n(&blocked, "start"), block_hold)
+        } else {
+            impact_tremor(stagger, hold)
+        };
+        self.place(
+            &mut a,
+            pose,
+            x,
+            y,
+            0.57,
+            size,
+            if self.reduced { 0. } else { time },
+            clamp(1. - stagger * 15.) * 0.27,
+            0.,
+            false,
+            tremor,
+        );
+        if let Some(i) = other.filter(|_| weight != 0.) {
+            if let Some(p) = target {
+                meet(&mut a, None, p, weight)
+            } else if incoming {
+                let p = a.socket(if n(&hit, "attack") == attack::SLAM as f64 {
+                    "offKnee"
+                } else {
+                    "torso"
+                });
+                meet(&mut a, Some(&self.active[i]), p, weight);
+            }
+        }
+        self.footing(&mut a, y, false, 0., 0., !menu);
+        if self.drawing && (dash || salute || cut <= 0.036) {
+            a.trail
+                .record(&a.r, style, time - age, fury, time, time, self.frame);
+        } else if menu || block || spell || stagger < 0.135 {
+            a.trail.clear();
+        }
+        a.r.tint("scarfPull", a.trail.pull(time, size));
+        let output = record!(
+            ("tip", socket(a.socket("tip"))),
+            ("hand", socket(a.socket("hand"))),
+            ("palm", socket(a.socket("offHand"))),
+            ("bladeSamples", a.trail.samples(self.frame))
+        );
+        self.active.push(a);
+        output
+    }
+}

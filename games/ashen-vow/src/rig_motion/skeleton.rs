@@ -2675,7 +2675,7 @@ impl MotionPose {
         r.write(data)
     }
 }
-mod cloth;
+pub(crate) mod cloth;
 
 #[cfg(test)]
 mod tests {

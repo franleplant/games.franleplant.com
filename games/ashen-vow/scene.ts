@@ -51,7 +51,7 @@ async function painted(c: CanvasRenderingContext2D) {
   return wasm.paintedSprites(c, sheets, skills);
 }
 
-export async function scene(canvas: HTMLCanvasElement, rigBytes: Uint8Array<ArrayBuffer>) {
+export async function scene(canvas: HTMLCanvasElement, rigBytes?: Uint8Array<ArrayBuffer>) {
   wasm.ensureWasm();
   const c = canvas.getContext("2d", { alpha: false })!;
   const models = modelStage(c, reduced, rigBytes);

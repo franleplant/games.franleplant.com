@@ -2,7 +2,6 @@ import { measure } from "../../arcade/metrics.ts";
 import { checkpoint } from "../../src/checkpoint.ts";
 import { enable } from "./audio.ts";
 import bytes from "./engine.wasm";
-import rigBytes from "./rig.wasm";
 import { chainStopped, encounter, promptFor } from "./prompts.ts";
 import { scene } from "./scene.ts";
 import {
@@ -24,7 +23,7 @@ async function boot() {
   // The scene owns image decoding, the model stage and its canvas fallback.
   // Keep the replay engine isolated from Wasm's prompt scratch frame.
   const sim = battle(bytes);
-  const view = await scene(document.querySelector<HTMLCanvasElement>("#world")!, rigBytes);
+  const view = await scene(document.querySelector<HTMLCanvasElement>("#world")!);
   start_app(sim, view, countPlay, {
     enable,
     checkpoint: (capture: () => Run | null | undefined) =>

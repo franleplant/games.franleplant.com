@@ -1,4 +1,4 @@
-//! Canvas adapters and the boundary with the live Three.js scene.
+//! Canvas adapters and the boundary with the live WebGL stage.
 //! Keep handles for shared sockets, materials and effects. Copying a mark
 //! would disconnect the wound and the light that follows it.
 pub(crate) use crate::hero_motion::{duel_dash_offset, wave_front};
@@ -90,10 +90,10 @@ pub fn method(obj: &J, k: &str, args: &[J]) -> J {
     method_on(&get(obj, k), obj, args)
 }
 
-thread_local! {static THREE:RefCell<J>=RefCell::default();static POSED:RefCell<J>=RefCell::default();}
+thread_local! {static ART_VECTORS:RefCell<J>=RefCell::default();static POSED:RefCell<J>=RefCell::default();}
 #[wasm_bindgen(js_name=bindArtVectors)]
-pub fn bind_art_vectors(three: J) {
-    THREE.with(|v| v.replace(three));
+pub fn bind_art_vectors(vectors: J) {
+    ART_VECTORS.with(|v| v.replace(vectors));
 }
 
 #[wasm_bindgen(js_name=bindPosedRig)]
@@ -107,7 +107,7 @@ pub fn posed_rig(shader: J) -> J {
 
 pub fn construct(k: &str, args: &[J]) -> J {
     let class = match k {
-        "Vector3" | "CatmullRomCurve3" | "Quaternion" => THREE.with(|v| get(&v.borrow(), k)),
+        "Vector3" => ART_VECTORS.with(|v| get(&v.borrow(), k)),
         _ => get(&js_sys::global(), k),
     };
     Reflect::construct(

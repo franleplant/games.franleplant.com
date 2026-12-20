@@ -132,9 +132,10 @@ Checkpoint replay supports up to 24 hours of active game time in one run. Time s
 
 ## Development
 
-Use Node.js 24 LTS from the repository root. Tests and the regular build use the checked-in `engine.wasm` and `rig.wasm`. After editing `engine.rs`, `rig.rs` or `sdf.rs`, install the target once with `rustup target add wasm32-unknown-unknown`, then rebuild with `node games/ashen-vow/compile.ts` before testing.
+Use Node.js 24 LTS from the repository root. The browser loads the checked-in `engine.wasm` and `pkg/ashen_vow_bg.wasm`. Rig tests and tools also use `rig.wasm` and Three.js. After editing Rust, rebuild with `node games/ashen-vow/compile.ts` before testing. Install the target once with `rustup target add wasm32-unknown-unknown` and match the wasm-bindgen CLI version to `Cargo.toml`.
 
 ```sh
+cargo test --manifest-path games/ashen-vow/Cargo.toml
 node --test games/ashen-vow/*.test.ts
 node games/ashen-vow/balance.ts 24 60
 npm test
@@ -144,7 +145,7 @@ npm run serve
 
 The balance command accepts a seed count and a time limit in minutes, defaulting to 24 and 60. It compares 14 play styles. Use `idle`, `auto` and `casual` for low-input play. Compare `spam`, `timed` and `trained` to isolate timing and talents. Compare `optimized` and `pair` to test all four skills against Dash and Bloom alone. The `patient` and `counters` policies read enemy warnings. The `signature` and `expert` policies spend shared charge on top of the counters and optimized strategies. Compare `hunter` with `expert` for timed spirit calls and `mash` with `spam` for immediate follow-ups.
 
-Rust advances combat at 30 ticks per second. TypeScript handles controls, rendering, audio and saves. The renderer shares target contact times with Web Audio. Checkpoints replay the seed, starting talents and input journal up to the saved tick. Bump the journal version in `sim.ts` whenever rule changes invalidate replays.
+Rust advances combat at 30 ticks per second. The renderer in `src/webgl/` shares target contact times with Web Audio. The browser loader fetches GLBs and decodes their embedded images. The Rust parser expects the shipped single-skin triangle meshes with embedded buffers, material atlases and named controls. The stage uses procedural models until the imports are ready. Checkpoints replay the seed, starting talents and input journal up to the saved tick. Bump the journal version in `sim.ts` whenever rule changes invalidate replays.
 
 ### Sculpting a joint
 

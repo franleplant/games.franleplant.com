@@ -1012,10 +1012,6 @@ pub(crate) fn strokes() -> J {
 struct ReleaseSmear {
     c: J,
     poses: J,
-    rotation: J,
-    turn: J,
-    guards: J,
-    directions: J,
     base: J,
     blade: J,
     steps: f64,
@@ -1204,39 +1200,9 @@ impl ReleaseSmear {
         }
         // Centripetal splines follow the measured lead and wrist through
         // abrupt speed changes. Normalize the axis to preserve blade length.
-        if scalar(&self.poses, "length") > 2.0 {
-            put(
-                &self.guards,
-                "points",
-                js(items(&self.poses)
-                    .enumerate()
-                    .map(|(_index, item)| {
-                        let p: J = item;
-                        get(&p, "base")
-                    })
-                    .collect::<js_sys::Array>()),
-            );
-            put(
-                &self.directions,
-                "points",
-                js(items(&self.poses)
-                    .enumerate()
-                    .map(|(_index, item)| {
-                        let p: J = item;
-                        get(&p, "axis")
-                    })
-                    .collect::<js_sys::Array>()),
-            );
-        } else {
-            method(
-                &self.rotation,
-                "setFromUnitVectors",
-                &[
-                    get(&lookup(&self.poses, js(0.0)), "axis"),
-                    get(&lookup(&self.poses, js(1.0)), "axis"),
-                ],
-            );
-        }
+        let read = |v: J| glam::DVec3::new(scalar(&v, "x"), scalar(&v, "y"), scalar(&v, "z"));
+        let bases: Vec<_> = items(&self.poses).map(|p| read(get(&p, "base"))).collect();
+        let axes: Vec<_> = items(&self.poses).map(|p| read(get(&p, "axis"))).collect();
         // Hero heights per second. The dash travels along the blade, with
         // much less angular acceleration than a two-handed cut.
         let full_speed: f64 = if kind.clone() == js("dash") {
@@ -1258,35 +1224,10 @@ impl ReleaseSmear {
             let a: J = lookup(&self.poses, js(j));
             let b: J = lookup(&self.poses, js(j + 1.0));
             let u: f64 = clamp((t - scalar(&a, "t")) / (scalar(&b, "t") - scalar(&a, "t")));
-            if scalar(&self.poses, "length") > 2.0 {
-                let f: f64 = (j + u) / (scalar(&self.poses, "length") - 1.0);
-                method(&self.guards, "getPoint", &[js(f), self.base.clone()]);
-                method(
-                    &method(&self.directions, "getPoint", &[js(f), self.blade.clone()]),
-                    "normalize",
-                    &[],
-                );
-            } else {
-                method(
-                    &self.base,
-                    "lerpVectors",
-                    &[get(&a, "base"), get(&b, "base"), js(u)],
-                );
-                method(
-                    &method(&self.blade, "copy", &[get(&a, "axis")]),
-                    "applyQuaternion",
-                    &[method(
-                        &method(&self.turn, "identity", &[]),
-                        "slerp",
-                        &[self.rotation.clone(), js(u)],
-                    )],
-                );
-            }
-            method(
-                &self.blade,
-                "multiplyScalar",
-                &[js(mix(scalar(&a, "length"), scalar(&b, "length"), u))],
-            );
+            let (base, axis) = crate::webgl::blade_arc(&bases, &axes, j as usize, u);
+            method(&self.base, "set", &base.to_array().map(js));
+            let blade = axis * mix(scalar(&a, "length"), scalar(&b, "length"), u);
+            method(&self.blade, "set", &blade.to_array().map(js));
             let p: J = lookup(&self.strip, js(i));
             let speed: f64 = clamp(mix(scalar(&a, "speed"), scalar(&b, "speed"), u) / full_speed);
             put(
@@ -1490,10 +1431,6 @@ pub fn release_smear(c: &Context) -> J {
     let mut instance = ReleaseSmear::default();
     instance.c = c.clone().into();
     instance.poses = array(&[]);
-    instance.rotation = construct("Quaternion", &[]);
-    instance.turn = construct("Quaternion", &[]);
-    instance.guards = construct("CatmullRomCurve3", &[]);
-    instance.directions = construct("CatmullRomCurve3", &[]);
     instance.base = construct("Vector3", &[]);
     instance.blade = construct("Vector3", &[]);
     instance.steps = 80.0;

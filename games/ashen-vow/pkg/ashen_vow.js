@@ -180,6 +180,64 @@ export class Cue {
 }
 if (Symbol.dispose) Cue.prototype[Symbol.dispose] = Cue.prototype.free;
 
+export class Drape {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        DrapeFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_drape_free(ptr, 0);
+    }
+    /**
+     * @param {number} enemy
+     * @param {number} keeper
+     * @param {Float64Array} spec
+     */
+    constructor(enemy, keeper, spec) {
+        const ptr0 = passArrayF64ToWasm0(spec, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.drape_new(enemy, keeper, ptr0, len0);
+        this.__wbg_ptr = ret;
+        DrapeFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * @param {number} enemy
+     * @param {number} keeper
+     * @param {Float64Array} spec
+     */
+    rebind(enemy, keeper, spec) {
+        const ptr0 = passArrayF64ToWasm0(spec, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.drape_rebind(this.__wbg_ptr, enemy, keeper, ptr0, len0);
+    }
+    /**
+     * @param {MotionPose} pose
+     * @param {Float64Array} channels
+     * @param {Float64Array} data
+     * @param {Float64Array} output
+     * @param {number} time
+     * @param {number} road_y
+     * @param {number} step
+     * @returns {boolean}
+     */
+    update(pose, channels, data, output, time, road_y, step) {
+        _assertClass(pose, MotionPose);
+        const ptr0 = passArrayF64ToWasm0(channels, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        var ptr1 = passArrayF64ToWasm0(data, wasm.__wbindgen_export);
+        var len1 = WASM_VECTOR_LEN;
+        var ptr2 = passArrayF64ToWasm0(output, wasm.__wbindgen_export);
+        var len2 = WASM_VECTOR_LEN;
+        const ret = wasm.drape_update(this.__wbg_ptr, pose.__wbg_ptr, ptr0, len0, ptr1, len1, addHeapObject(data), ptr2, len2, addHeapObject(output), time, road_y, step);
+        return ret !== 0;
+    }
+}
+if (Symbol.dispose) Drape.prototype[Symbol.dispose] = Drape.prototype.free;
+
 export class Entrance {
     static __wrap(ptr) {
         const obj = Object.create(Entrance.prototype);
@@ -251,6 +309,17 @@ export class Entrance {
     }
 }
 if (Symbol.dispose) Entrance.prototype[Symbol.dispose] = Entrance.prototype.free;
+
+/**
+ * @enum {0 | 1 | 2 | 3 | 4}
+ */
+export const Follower = Object.freeze({
+    Streamer: 0, "0": "Streamer",
+    Ponytail: 1, "1": "Ponytail",
+    Mane: 2, "2": "Mane",
+    Hem: 3, "3": "Hem",
+    Flame: 4, "4": "Flame",
+});
 
 export class Herald {
     __destroy_into_raw() {
@@ -350,6 +419,118 @@ export class Mastery {
     }
 }
 if (Symbol.dispose) Mastery.prototype[Symbol.dispose] = Mastery.prototype.free;
+
+export class MotionPose {
+    static __wrap(ptr) {
+        const obj = Object.create(MotionPose.prototype);
+        obj.__wbg_ptr = ptr;
+        MotionPoseFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        MotionPoseFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_motionpose_free(ptr, 0);
+    }
+    /**
+     * @param {Float64Array} channels
+     * @param {Float64Array} data
+     * @param {number} time
+     * @param {number} tremor
+     */
+    applyStance(channels, data, time, tremor) {
+        const ptr0 = passArrayF64ToWasm0(channels, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        var ptr1 = passArrayF64ToWasm0(data, wasm.__wbindgen_export);
+        var len1 = WASM_VECTOR_LEN;
+        wasm.motionpose_applyStance(this.__wbg_ptr, ptr0, len0, ptr1, len1, addHeapObject(data), time, tremor);
+    }
+    /**
+     * @returns {Float64Array}
+     */
+    channels() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.motionpose_channels(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export4(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @param {Float64Array} channels
+     * @param {Float64Array} data
+     */
+    diveWings(channels, data) {
+        const ptr0 = passArrayF64ToWasm0(channels, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        var ptr1 = passArrayF64ToWasm0(data, wasm.__wbindgen_export);
+        var len1 = WASM_VECTOR_LEN;
+        wasm.motionpose_diveWings(this.__wbg_ptr, ptr0, len0, ptr1, len1, addHeapObject(data));
+    }
+    /**
+     * @returns {Float64Array}
+     */
+    fall() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.motionpose_fall(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export4(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @param {Float64Array} channels
+     * @param {Float64Array} data
+     * @param {number} phase
+     */
+    roadGait(channels, data, phase) {
+        const ptr0 = passArrayF64ToWasm0(channels, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        var ptr1 = passArrayF64ToWasm0(data, wasm.__wbindgen_export);
+        var len1 = WASM_VECTOR_LEN;
+        wasm.motionpose_roadGait(this.__wbg_ptr, ptr0, len0, ptr1, len1, addHeapObject(data), phase);
+    }
+    /**
+     * @returns {number}
+     */
+    get vaultStart() {
+        const ret = wasm.motionpose_vaultStart(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @param {Float64Array} channels
+     * @param {Float64Array} data
+     * @param {number} phase
+     * @param {number} run
+     * @param {number} launch
+     * @param {number} fall
+     * @param {number} id
+     * @param {number} tremor
+     */
+    wolfGait(channels, data, phase, run, launch, fall, id, tremor) {
+        const ptr0 = passArrayF64ToWasm0(channels, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        var ptr1 = passArrayF64ToWasm0(data, wasm.__wbindgen_export);
+        var len1 = WASM_VECTOR_LEN;
+        wasm.motionpose_wolfGait(this.__wbg_ptr, ptr0, len0, ptr1, len1, addHeapObject(data), phase, run, launch, fall, id, tremor);
+    }
+}
+if (Symbol.dispose) MotionPose.prototype[Symbol.dispose] = MotionPose.prototype.free;
 
 export class Record {
     static __wrap(ptr) {
@@ -1285,6 +1466,16 @@ export function award(id, ticks, hits) {
 }
 
 /**
+ * @param {number} time
+ * @param {number} id
+ * @returns {number}
+ */
+export function batBeat(time, id) {
+    const ret = wasm.batBeat(time, id);
+    return ret;
+}
+
+/**
  * @param {Float32Array} min
  * @param {Float32Array} max
  * @param {Uint32Array} resolution
@@ -1299,6 +1490,42 @@ export function beginSculpt(min, max, resolution) {
     const len2 = WASM_VECTOR_LEN;
     const ret = wasm.beginSculpt(ptr0, len0, ptr1, len1, ptr2, len2);
     return ret !== 0;
+}
+
+/**
+ * @param {Follower} kind
+ * @param {number} driver
+ * @param {number} next
+ * @param {Float64Array} train
+ * @param {Float64Array} vertices
+ * @returns {Float64Array}
+ */
+export function bindFollowers(kind, driver, next, train, vertices) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArrayF64ToWasm0(train, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF64ToWasm0(vertices, wasm.__wbindgen_export);
+        const len1 = WASM_VECTOR_LEN;
+        wasm.bindFollowers(retptr, kind, driver, next, ptr0, len0, ptr1, len1);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v3 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v3;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * @param {number} phase
+ * @param {number} start
+ * @returns {number}
+ */
+export function bladeSnap(phase, start) {
+    const ret = wasm.bladeSnap(phase, start);
+    return ret;
 }
 
 /**
@@ -1330,6 +1557,17 @@ export function canCast(skill) {
 }
 
 /**
+ * @param {number} age
+ * @param {number} hit
+ * @param {number} duration
+ * @returns {number}
+ */
+export function castTime(age, hit, duration) {
+    const ret = wasm.castTime(age, hit, duration);
+    return ret;
+}
+
+/**
  * @param {number} chain
  * @returns {boolean}
  */
@@ -1343,6 +1581,18 @@ export function chainStopped(chain) {
  */
 export function challenge(keeper) {
     wasm.challenge(keeper);
+}
+
+/**
+ * @param {number} age
+ * @param {number} hit
+ * @param {number} resume
+ * @param {number} duration
+ * @returns {number}
+ */
+export function checkedTime(age, hit, resume, duration) {
+    const ret = wasm.checkedTime(age, hit, resume, duration);
+    return ret;
 }
 
 /**
@@ -1362,6 +1612,21 @@ export function choose(slot) {
 }
 
 /**
+ * @param {number} time
+ * @param {number} start
+ * @param {number} end
+ * @param {number} from
+ * @param {number} to
+ * @param {number} entry
+ * @param {number} exit
+ * @returns {number}
+ */
+export function clipArc(time, start, end, from, to, entry, exit) {
+    const ret = wasm.clipArc(time, start, end, from, to, entry, exit);
+    return ret;
+}
+
+/**
  * @returns {number | undefined}
  */
 export function createRig() {
@@ -1369,8 +1634,158 @@ export function createRig() {
     return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
 }
 
+/**
+ * @param {number} age
+ * @param {boolean} heavy
+ * @returns {number}
+ */
+export function cutFlightTime(age, heavy) {
+    const ret = wasm.cutFlightTime(age, heavy);
+    return ret;
+}
+
+/**
+ * @param {number} age
+ * @param {number} windup
+ * @returns {Float64Array}
+ */
+export function cutLink(age, windup) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.cutLink(retptr, age, windup);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * @param {number} combo
+ * @param {number} t
+ * @returns {number}
+ */
+export function cutPitch(combo, t) {
+    const ret = wasm.cutPitch(combo, t);
+    return ret;
+}
+
+/**
+ * @param {number} x
+ * @param {number} end
+ * @returns {number}
+ */
+export function cutTime(x, end) {
+    const ret = wasm.cutTime(x, end);
+    return ret;
+}
+
+/**
+ * @param {number} t
+ * @returns {number}
+ */
+export function dashClipPhase(t) {
+    const ret = wasm.dashClipPhase(t);
+    return ret;
+}
+
+/**
+ * @param {number} age
+ * @param {number} at
+ * @param {number} hold
+ * @returns {number}
+ */
+export function dashCounterTime(age, at, hold) {
+    const ret = wasm.dashCounterTime(age, at, hold);
+    return ret;
+}
+
+/**
+ * @param {number} t
+ * @param {number} x
+ * @returns {number}
+ */
+export function dashFootTravel(t, x) {
+    const ret = wasm.dashFootTravel(t, x);
+    return ret;
+}
+
+/**
+ * @param {number} t
+ * @returns {Float64Array}
+ */
+export function dashPhase(t) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.dashPhase(retptr, t);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * @param {any} cast
+ * @param {number} age
+ * @param {boolean} reduced
+ * @returns {Float64Array}
+ */
+export function dashPose(cast, age, reduced) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.dashPose(retptr, addBorrowedObject(cast), age, reduced);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        heap[stack_pointer++] = undefined;
+    }
+}
+
+/**
+ * @param {any} mark
+ * @param {MotionPose} base
+ * @param {Float64Array} channels
+ * @param {number} time
+ * @param {boolean} rising
+ * @param {boolean} reduced
+ * @returns {MotionPose | undefined}
+ */
+export function defeatStance(mark, base, channels, time, rising, reduced) {
+    try {
+        _assertClass(base, MotionPose);
+        const ptr0 = passArrayF64ToWasm0(channels, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.defeatStance(addBorrowedObject(mark), base.__wbg_ptr, ptr0, len0, time, rising, reduced);
+        return ret === 0 ? undefined : MotionPose.__wrap(ret);
+    } finally {
+        heap[stack_pointer++] = undefined;
+    }
+}
+
 export function denied() {
     wasm.denied();
+}
+
+/**
+ * @param {number} t
+ * @param {number} x
+ * @param {number} ratio
+ * @returns {number}
+ */
+export function duelDashOffset(t, x, ratio) {
+    const ret = wasm.duelDashOffset(t, x, ratio);
+    return ret;
 }
 
 /**
@@ -1419,6 +1834,58 @@ export function enemyPose(m) {
 export function extractSculpt() {
     const ret = wasm.extractSculpt();
     return ret;
+}
+
+/**
+ * @param {number} age
+ * @param {number} impact
+ * @param {boolean} heavy
+ * @param {number} hold
+ * @returns {number}
+ */
+export function finisherTime(age, impact, heavy, hold) {
+    const ret = wasm.finisherTime(age, impact, heavy, hold);
+    return ret;
+}
+
+/**
+ * @param {number} phase
+ * @param {number} hit
+ * @param {number} end
+ * @returns {Float64Array}
+ */
+export function followThrough(phase, hit, end) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.followThrough(retptr, phase, hit, end);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * @param {number} phase
+ * @param {number} distance
+ * @param {number} plant
+ * @returns {Float64Array}
+ */
+export function footPath(phase, distance, plant) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.footPath(retptr, phase, distance, plant);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
 }
 
 /**
@@ -1480,6 +1947,72 @@ export function groundLane(e) {
 }
 
 /**
+ * @param {number} progress
+ * @returns {Float64Array}
+ */
+export function guardCoil(progress) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.guardCoil(retptr, progress);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * @param {any} frame
+ * @param {number} time
+ * @param {boolean} menu
+ * @param {boolean} has_sampler
+ * @param {number} vault
+ * @returns {MotionPose}
+ */
+export function heroStance(frame, time, menu, has_sampler, vault) {
+    try {
+        const ret = wasm.heroStance(addBorrowedObject(frame), time, menu, has_sampler, vault);
+        return MotionPose.__wrap(ret);
+    } finally {
+        heap[stack_pointer++] = undefined;
+    }
+}
+
+/**
+ * @param {number} age
+ * @returns {Float64Array}
+ */
+export function hitPhase(age) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.hitPhase(retptr, age);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * @param {number} swing
+ * @param {number} dash
+ * @param {Float64Array} enemies
+ * @returns {boolean}
+ */
+export function imminentSwing(swing, dash, enemies) {
+    const ptr0 = passArrayF64ToWasm0(enemies, wasm.__wbindgen_export);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.imminentSwing(swing, dash, ptr0, len0);
+    return ret !== 0;
+}
+
+/**
  * @param {any} e
  * @param {Array<any>} marks
  * @param {number} t
@@ -1493,6 +2026,76 @@ export function impactAge(e, marks, t) {
         heap[stack_pointer++] = undefined;
         heap[stack_pointer++] = undefined;
     }
+}
+
+/**
+ * @param {any} mark
+ * @param {boolean} dash_return
+ * @returns {number}
+ */
+export function impactDuration(mark, dash_return) {
+    try {
+        const ret = wasm.impactDuration(addBorrowedObject(mark), dash_return);
+        return ret;
+    } finally {
+        heap[stack_pointer++] = undefined;
+    }
+}
+
+/**
+ * @param {number} age
+ * @param {number} hold
+ * @returns {number}
+ */
+export function impactTremor(age, hold) {
+    const ret = wasm.impactTremor(age, hold);
+    return ret;
+}
+
+/**
+ * @param {number} x
+ * @param {number} drop
+ * @param {number} pitch
+ * @returns {Float64Array}
+ */
+export function legAngles(x, drop, pitch) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.legAngles(retptr, x, drop, pitch);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * @param {any} frame
+ * @returns {number | undefined}
+ */
+export function lordCutAge(frame) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.lordCutAge(retptr, addBorrowedObject(frame));
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r2 = getDataViewMemory0().getFloat64(retptr + 8 * 1, true);
+        return r0 === 0 ? undefined : r2;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        heap[stack_pointer++] = undefined;
+    }
+}
+
+/**
+ * @param {number} time
+ * @returns {MotionPose}
+ */
+export function lordStance(time) {
+    const ret = wasm.lordStance(time);
+    return MotionPose.__wrap(ret);
 }
 
 /**
@@ -1517,6 +2120,19 @@ export function medalName(id) {
 }
 
 /**
+ * @param {any} frame
+ * @returns {MotionPose}
+ */
+export function monsterStance(frame) {
+    try {
+        const ret = wasm.monsterStance(addBorrowedObject(frame));
+        return MotionPose.__wrap(ret);
+    } finally {
+        heap[stack_pointer++] = undefined;
+    }
+}
+
+/**
  * @param {number} id
  * @returns {string | undefined}
  */
@@ -1531,6 +2147,32 @@ export function moveName(id) {
             v1 = getStringFromWasm0(r0, r1).slice();
             wasm.__wbindgen_export4(r0, r1 * 1, 1);
         }
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * @returns {MotionPose}
+ */
+export function neutralPose() {
+    const ret = wasm.neutralPose();
+    return MotionPose.__wrap(ret);
+}
+
+/**
+ * @param {number} age
+ * @returns {Float64Array}
+ */
+export function parryPhase(age) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.parryPhase(retptr, age);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
         return v1;
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
@@ -1590,6 +2232,36 @@ export function reaction(key) {
 }
 
 /**
+ * @param {number} age
+ * @param {number} hold
+ * @param {number} end
+ * @returns {number}
+ */
+export function reactionTime(age, hold, end) {
+    const ret = wasm.reactionTime(age, hold, end);
+    return ret;
+}
+
+/**
+ * @param {number} time
+ * @param {boolean} menu
+ * @returns {Float64Array}
+ */
+export function readyGuard(time, menu) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.readyGuard(retptr, time, menu);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
  * @param {any} p
  * @param {any} before
  * @param {number} age
@@ -1603,6 +2275,35 @@ export function recoverPose(p, before, age) {
         heap[stack_pointer++] = undefined;
         heap[stack_pointer++] = undefined;
     }
+}
+
+/**
+ * @param {number} age
+ * @param {number} phase
+ * @returns {Float64Array}
+ */
+export function recoveryPhase(age, phase) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.recoveryPhase(retptr, age, phase);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * @param {number} fraction
+ * @param {number} slope
+ * @returns {number}
+ */
+export function releaseCurve(fraction, slope) {
+    const ret = wasm.releaseCurve(fraction, slope);
+    return ret;
 }
 
 /**
@@ -1627,6 +2328,26 @@ export function rigBuffer(handle, id) {
 }
 
 /**
+ * @param {number} age
+ * @param {number} impact
+ * @param {number} hold
+ * @returns {number}
+ */
+export function riposteTime(age, impact, hold) {
+    const ret = wasm.riposteTime(age, impact, hold);
+    return ret;
+}
+
+/**
+ * @param {number} kind
+ * @returns {number}
+ */
+export function roadStride(kind) {
+    const ret = wasm.roadStride(kind);
+    return ret;
+}
+
+/**
  * @param {number} id
  * @returns {number}
  */
@@ -1643,6 +2364,24 @@ export function rootOf(id) {
 export function runXP(kills, stage) {
     const ret = wasm.runXP(kills, stage);
     return ret;
+}
+
+/**
+ * @param {number} angle
+ * @returns {Float64Array}
+ */
+export function sandalRoll(angle) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.sandalRoll(retptr, angle);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
 }
 
 /**
@@ -1681,6 +2420,19 @@ export function seconds(ticks) {
 }
 
 /**
+ * @param {any} mark
+ * @returns {boolean}
+ */
+export function signatureImpact(mark) {
+    try {
+        const ret = wasm.signatureImpact(addBorrowedObject(mark));
+        return ret !== 0;
+    } finally {
+        heap[stack_pointer++] = undefined;
+    }
+}
+
+/**
  * Optional observer receives a copy of each Int32Array frame in sim.ts layout.
  * @param {number} seed
  * @param {Strategy} policy
@@ -1694,12 +2446,78 @@ export function simulate(seed, policy, seconds, observe) {
 }
 
 /**
+ * @param {boolean} human
+ * @returns {number}
+ */
+export function soleHeight(human) {
+    const ret = wasm.soleHeight(human);
+    return ret;
+}
+
+/**
+ * @param {number} kind
+ * @returns {number}
+ */
+export function spellDuration(kind) {
+    const ret = wasm.spellDuration(kind);
+    return ret;
+}
+
+/**
+ * @param {number} kind
+ * @param {number} age
+ * @returns {number}
+ */
+export function spellPose(kind, age) {
+    const ret = wasm.spellPose(kind, age);
+    return ret;
+}
+
+/**
+ * @param {number} cycle
+ * @param {number} stride
+ * @param {number} yaw
+ * @returns {Float64Array}
+ */
+export function sprintFoot(cycle, stride, yaw) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.sprintFoot(retptr, cycle, stride, yaw);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
  * @param {number} keeper
  * @returns {number | undefined}
  */
 export function startTrial(keeper) {
     const ret = wasm.startTrial(keeper);
     return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
+}
+
+/**
+ * @param {number} age
+ * @returns {Float64Array}
+ */
+export function stopPhase(age) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.stopPhase(retptr, age);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayF64FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 8, 8);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
 }
 
 /**
@@ -1720,6 +2538,18 @@ export function strategies() {
 }
 
 /**
+ * @param {number} age
+ * @param {boolean} fury
+ * @param {boolean} spin
+ * @param {boolean} counter
+ * @returns {number}
+ */
+export function swordPhase(age, fury, spin, counter) {
+    const ret = wasm.swordPhase(age, fury, spin, counter);
+    return ret;
+}
+
+/**
  * @param {Mastery} book
  * @param {number} id
  * @param {boolean} in_run
@@ -1729,6 +2559,16 @@ export function talentDetails(book, id, in_run) {
     _assertClass(book, Mastery);
     const ret = wasm.talentDetails(book.__wbg_ptr, id, in_run);
     return ret === 0 ? undefined : Talent.__wrap(ret);
+}
+
+/**
+ * @param {number} x
+ * @param {number} edge
+ * @returns {number}
+ */
+export function tideTime(x, edge) {
+    const ret = wasm.tideTime(x, edge);
+    return ret;
 }
 
 /**
@@ -1797,6 +2637,16 @@ export function visibleBoss(boss, marks, t) {
 }
 
 /**
+ * @param {number} t
+ * @param {number} edge
+ * @returns {number}
+ */
+export function waveFront(t, edge) {
+    const ret = wasm.waveFront(t, edge);
+    return ret;
+}
+
+/**
  * @param {any} e
  * @param {number} fraction
  * @returns {number}
@@ -1809,12 +2659,24 @@ export function waveStep(e, fraction) {
         heap[stack_pointer++] = undefined;
     }
 }
+
+/**
+ * @param {number} id
+ * @returns {number}
+ */
+export function wolfStrideFor(id) {
+    const ret = wasm.wolfStrideFor(id);
+    return ret;
+}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
         __wbg_Q_61ff85d20c92a707: function(arg0) {
             const ret = getObject(arg0).Q;
             return addHeapObject(ret);
+        },
+        __wbg___wbindgen_copy_to_typed_array_7a3f7b938f93cf12: function(arg0, arg1, arg2) {
+            new Uint8Array(getObject(arg2).buffer, getObject(arg2).byteOffset, getObject(arg2).byteLength).set(getArrayU8FromWasm0(arg0, arg1));
         },
         __wbg___wbindgen_debug_string_0accd80f45e5faa2: function(arg0, arg1) {
             const ret = debugString(getObject(arg1));
@@ -1825,6 +2687,14 @@ function __wbg_get_imports() {
         },
         __wbg___wbindgen_is_falsy_d7ed49840e6d9abb: function(arg0) {
             const ret = !getObject(arg0);
+            return ret;
+        },
+        __wbg___wbindgen_is_null_87c3bfe968c6a5ad: function(arg0) {
+            const ret = getObject(arg0) === null;
+            return ret;
+        },
+        __wbg___wbindgen_is_undefined_67b456be8673d3d7: function(arg0) {
+            const ret = getObject(arg0) === undefined;
             return ret;
         },
         __wbg___wbindgen_jsval_eq_1068e624fa87f6ab: function(arg0, arg1) {
@@ -2150,6 +3020,9 @@ const AttemptFinalization = (typeof FinalizationRegistry === 'undefined')
 const CueFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_cue_free(ptr, 1));
+const DrapeFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_drape_free(ptr, 1));
 const EntranceFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_entrance_free(ptr, 1));
@@ -2159,6 +3032,9 @@ const HeraldFinalization = (typeof FinalizationRegistry === 'undefined')
 const MasteryFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_mastery_free(ptr, 1));
+const MotionPoseFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_motionpose_free(ptr, 1));
 const RecordFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_record_free(ptr, 1));
@@ -2273,6 +3149,11 @@ function dropObject(idx) {
 function getArrayF32FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getFloat32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
+}
+
+function getArrayF64FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getFloat64ArrayMemory0().subarray(ptr / 8, ptr / 8 + len);
 }
 
 function getArrayI32FromWasm0(ptr, len) {

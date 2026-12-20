@@ -125,7 +125,7 @@ svg {
   vertical-align: middle;
 }
 nav,
-#back,
+#destinations,
 #leave,
 #closePanel {
   position: fixed;
@@ -133,7 +133,7 @@ nav,
   display: flex;
   align-items: center;
 }
-#back,
+#destinations,
 #leave,
 #closePanel {
   left: var(--edge);
@@ -142,6 +142,20 @@ nav,
 #back svg,
 #leave svg {
   transform: rotate(180deg);
+}
+#destinations {
+  gap: clamp(13px, 2vw, 32px);
+}
+#films {
+  gap: 0.45em;
+  color: #932017;
+  text-shadow: 0 0 5px var(--cream);
+}
+#films svg {
+  width: 1.25em;
+  height: 1.25em;
+  fill: currentColor;
+  stroke: none;
 }
 nav {
   right: var(--edge);
@@ -361,6 +375,14 @@ footer {
   }
   #titleScreen:before {
     background: linear-gradient(145deg, #f1e7d494, transparent 21%);
+  }
+  #destinations:before {
+    content: "";
+    position: absolute;
+    inset: -3px -11px;
+    z-index: -1;
+    background: #f1e7d4ed;
+    mask: var(--stroke) center/100% 100% no-repeat;
   }
   #back {
     color: #131315;
@@ -814,6 +836,18 @@ kbd {
   color: #26180c;
   transition: none;
   filter: drop-shadow(0 0 11px #ffa731c9);
+}
+#hud #evade.rise {
+  --paint: #acccff;
+  color: #171526;
+  filter: drop-shadow(0 0 11px #7599ffbd);
+}
+#hud #evade.rise svg {
+  color: inherit;
+  transform: rotate(-70deg);
+}
+#hud #evade.rise:after {
+  background: #fefffb;
 }
 #parry.cooling {
   color: #b1a99d;
@@ -1318,11 +1352,13 @@ h2 {
   min-height: min(40vw, 57vh, 526px);
   padding: 3% 2.7%;
   --accent: #ffda7e;
+  container-type: size;
 }
 #tempest {
   --accent: #81f6df;
 }
 .choice .relic,
+.choice:has(.talisman):before,
 .opponent:before,
 .choice:after,
 .opponent:after {
@@ -1359,17 +1395,52 @@ h2 {
   background: url("./relics.jpg") no-repeat;
   background-size: 400% 200%;
 }
+.choice .talisman {
+  background-image: url("./talismans.jpg");
+  background-size: 500% 200%;
+  mask-image: radial-gradient(circle, black 51%, transparent 71%);
+}
+.choice:has(.talisman):before {
+  background: linear-gradient(125deg, #362122, #0c0e16 54%, #17232e);
+}
+@media (min-aspect-ratio: 109/100) {
+  .choice .talisman {
+    inset: 0 6% auto auto;
+    height: 81%;
+    aspect-ratio: 1;
+  }
+  .choice:has(.talisman):after {
+    background: linear-gradient(0deg, #07090cfa 5%, #07090ced 28%, transparent 60%);
+  }
+}
 .opponent:before {
   background: url("./rivals.jpg") 0 0/200% 100% no-repeat;
 }
-#architect:before {
+#moth:before,
+#warden:before {
+  background-image: url("./sovereigns.jpg");
+}
+#architect:before,
+#warden:before {
   background-position: 100% 0;
+}
+/* Crop each half of a square portrait spread independently. Narrow cards
+   take their height from the viewport and can be twice as tall as wide. */
+@supports (width: 1cqh) {
+  .opponent:before {
+    background-size: auto max(100cqw, 100%);
+    background-position: calc(50% + max(50cqw, 50cqh)) 35%;
+  }
+  #architect:before,
+  #warden:before {
+    background-position: calc(50% - max(50cqw, 50cqh)) 35%;
+  }
 }
 #fox {
   --accent: #ff96b7;
 }
 #fox:before {
-  background: url("./fox.jpg") 50% center / cover no-repeat;
+  background: url("./fox.jpg") 50% 34% / cover no-repeat;
 }
 .choice:after,
 .opponent:after {
@@ -1497,11 +1568,21 @@ h2 {
     bottom: auto;
     transform: translateY(-50%);
   }
+  .choice .relic {
+    max-width: clamp(128px, 17.5vh, 210px);
+    left: 20%;
+    translate: -50% 0;
+  }
   .opponent:before {
     width: 58%;
     height: 100%;
     aspect-ratio: auto;
-    background-size: 200% 100%;
+    background-size: 200% auto;
+    background-position: 0 32%;
+  }
+  #architect:before,
+  #warden:before {
+    background-position: 100% 32%;
   }
   .choice:after,
   .opponent:after {
@@ -1611,11 +1692,45 @@ h2 {
     padding: 7px 9px 7px 39%;
   }
   .choice .relic {
-    max-width: 36vh;
-    max-height: 120px;
+    max-width: 111px;
   }
   .choice small {
     font-size: 13px;
+  }
+}
+@media (orientation: landscape) and (max-height: 450px) {
+  [data-mode="upgrade"] article {
+    max-width: 82vw;
+  }
+  [data-mode="upgrade"] #headline {
+    margin-block: 0.2vh 1vh;
+    font-size: 28px;
+  }
+  [data-mode="upgrade"] #report {
+    margin-block: 0;
+    gap: 2vw;
+    font-size: 9px;
+  }
+  [data-mode="upgrade"] #report strong {
+    font-size: 22px;
+  }
+  [data-mode="upgrade"] #copy p {
+    margin-block: 0.45vh;
+    font-size: 13px;
+    line-height: 1.2;
+  }
+  [data-mode="upgrade"] #options {
+    margin-block: 1vh 0;
+  }
+  .choice {
+    min-height: 36vh;
+    padding: 0.7em;
+  }
+  .choice small {
+    font-size: 12px;
+  }
+  #bank {
+    min-height: 34px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1898,4 +2013,105 @@ body[data-mode="photo"] :is(#fx, #rain, #sound, #fullscreen) {
   font-size: 12px;
   margin-bottom: 6px;
   color: #fff3d7;
+}
+
+/* The second act carries ten checkpoints and two taller challengers. */
+#route {
+  gap: clamp(4px, 1.1vw, 9px);
+}
+#route i {
+  width: clamp(6px, 1vw, 9px);
+  height: clamp(6px, 1vw, 9px);
+  flex-shrink: 0;
+}
+#route i:nth-child(6) {
+  margin-left: 7px;
+}
+#swatches {
+  gap: min(1vw, 10px);
+}
+#swatches button {
+  min-width: 0;
+  min-height: 0;
+  width: min(4.25vw, 9vh);
+}
+#secondAct {
+  color: var(--red);
+}
+#moth {
+  --accent: #82f2d8;
+}
+#warden {
+  --accent: #ff8d68;
+}
+#panel[data-brief="duels"] {
+  padding-inline: max(4vw, var(--edge));
+}
+#panel[data-brief="duels"] article {
+  max-width: min(100%, 1540px);
+}
+#panel[data-brief="duels"] #options {
+  gap: min(1vw, 18px);
+}
+@media (min-aspect-ratio: 109/100) {
+  .opponent {
+    min-height: min(35vw, 55vh, 500px);
+    padding: 2% 1.25%;
+  }
+  .opponent strong {
+    font-size: clamp(20px, 2.35vw, 36px);
+  }
+  .opponent small {
+    font-size: clamp(13px, 1.21vw, 18px);
+  }
+  .opponent em {
+    font-size: clamp(9px, 0.82vw, 12px);
+    padding: 0.65em 0.8em;
+  }
+  .opponent:after {
+    background: linear-gradient(0deg, #060608f5 9%, #06080dba 40%, transparent 72%);
+  }
+}
+@media (max-aspect-ratio: 109/100) {
+  #swatches button {
+    width: min(9vw, 7.2vh);
+  }
+  .opponent {
+    min-height: min(13.6vh, 32vw);
+    gap: 0.32em;
+    padding: 1vh 2% 1vh 45%;
+  }
+  .opponent strong {
+    font-size: clamp(18px, min(6.2vw, 3.25vh), 32px);
+  }
+  .opponent small {
+    font-size: clamp(12px, 3.4vw, 15px);
+  }
+  #panel[data-brief="duels"] #headline {
+    font-size: min(7vh, 11vw);
+    margin-block: 1vh;
+  }
+  .secondary:has(#secondAct:not([hidden])) {
+    gap: min(2vw, 0.8em);
+    flex-wrap: wrap;
+    max-width: 91vw;
+  }
+  .secondary:has(#secondAct:not([hidden])) button {
+    font-size: clamp(9px, 2.75vw, 12px);
+  }
+}
+@media (max-height: 490px) and (orientation: landscape) {
+  .opponent {
+    min-height: 59vh;
+    gap: 0.28em;
+  }
+  .opponent strong {
+    font-size: min(3.1vw, 22px);
+  }
+  .opponent small {
+    font-size: min(2vw, 13px);
+  }
+  .opponent em {
+    font-size: 8px;
+  }
 }

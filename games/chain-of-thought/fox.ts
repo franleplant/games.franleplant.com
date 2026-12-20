@@ -17,6 +17,8 @@ export class Fox {
   private avoided = false;
   private learned = false;
   private charged = 0;
+  private retreats = 0;
+  shadow = false;
   // A read is shown with crossed swords before the first tap. The response
   // is a real attack, so you can deliberately draw it and parry it.
   reading = false;
@@ -51,6 +53,14 @@ export class Fox {
       this.remaining = f.secondPhase ? ["leap", "cut", "cut"] : ["leap", "cut"];
       this.charged = 0;
     }
+    // In Broken Oath the Fox can vault between paired slashes. Earlier
+    // encounters have already taught the red landing and gold parry cues.
+    if (f.run.stage === 8 && !f.run.assist) {
+      if (this.round === 3) this.remaining = ["cut", "leap", "cut"];
+      else if (f.secondPhase)
+        this.remaining =
+          this.round % 2 ? ["leap", "cut", "cut", "cut"] : ["cut", "leap", "cut", "leap"];
+    }
     this.blocked = 0;
     this.next(f, u, true);
   }
@@ -74,7 +84,7 @@ export class Fox {
   // cannot cancel an attack already in progress or steal a landing.
   provoke(f: Fight, u: Unit) {
     this.blocked++;
-    if (f.run.assist || u.wind || u.swing || this.leap || this.retreat) return;
+    if (f.run.assist || u.wind || u.swing || this.leap || this.retreat || this.shadow) return;
     this.start(f, u);
     if (u.wind) u.wind = 0.48;
   }
@@ -141,9 +151,22 @@ export class Fox {
     this.retreat = { from: pos(u), to, progress: 0 };
     u.delay = f.secondPhase ? 0.09 : 0.22;
   }
+  reveal(f: Fight, u: Unit) {
+    this.shadow = false;
+    this.open(f, u, true);
+    f.say("Shadow cut  ·  Strike now");
+    f.effect("shatter", u, 1.25, u.face);
+    f.hit(u, 2, true);
+  }
   // Advance the actual body along the same route and clock used by the
   // landing indicator. Only a missed red strike exposes the swordsman.
   move(f: Fight, u: Unit, dt: number) {
+    if (this.shadow) {
+      if (f.echoes.some((e) => e.shadow && !e.fired)) return true;
+      this.shadow = false;
+      this.start(f, u);
+      return true;
+    }
     const motion = this.leap ?? this.retreat;
     if (!motion) return false;
     const event = travel(
@@ -165,6 +188,23 @@ export class Fox {
       f.hitstop = Math.max(f.hitstop, 0.056);
     }
     if (!(event & 1)) return true;
+    if (this.retreat && f.run.stage === 8 && ++this.retreats % 2) {
+      this.shadow = true;
+      const h = pos(f.hero),
+        theta = Math.atan2(h.x - u.x, h.z - u.z);
+      const end = f.limit({ x: h.x + 5 * Math.sin(theta), z: h.z + 5 * Math.cos(theta) });
+      f.echoes.push({
+        path: [pos(u), h, end],
+        time: 0,
+        delay: f.run.assist ? 1.65 : 1.02,
+        sealed: true,
+        fired: false,
+        shadow: true,
+      });
+      u.face = theta;
+      f.effect("draw", u, 1.35, theta);
+      f.say("Fox shadow  ·  Reverse on white");
+    }
     this.retreat = undefined;
     if (this.leap) {
       this.leap = undefined;

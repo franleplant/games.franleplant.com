@@ -40,9 +40,10 @@ export function entrance(
     const k = (t - 0.49) / 0.51;
     const pan = smooth((k - 0.35) / 0.65);
     const coil = !!f.storm;
-    const height = coil ? 2.36 : boss.kind === "god" ? 4.29 : 2.29;
+    const height = coil ? 2.36 : boss.kind === "god" ? 4.29 : boss.sovereign ? 2.51 : 2.29;
     const radius =
-      (coil ? 10.2 : boss.kind === "god" ? 5.74 : 3.35) + (portrait ? (coil ? 2.2 : 0.9) : 0);
+      (coil ? 10.2 : boss.kind === "god" ? 5.74 : boss.sovereign ? 4.72 : 3.35) +
+      (portrait ? (coil || boss.sovereign ? 2.2 : 0.9) : 0);
     const distance = radius + k * 0.93;
     const yaw = boss.face + (coil ? -0.12 : 0.41) * (1 - k * 1.35);
     const weight = 1 - pan;
@@ -96,13 +97,19 @@ export class FinalCut {
     const r = f.rival,
       h = f.hero;
     // Remember the last position before a lethal cut removes the model.
-    if (f.run.duel && !f.fox) {
-      const boss = f.storm?.head ?? f.boss;
+    if ((f.run.duel && !f.fox) || f.throne) {
+      const boss = f.storm?.head ?? f.boss ?? f.rival;
       if (boss?.hp) {
         this.last.set(boss.x, 0, boss.z);
         this.ending = false;
         this.size = f.storm ? 1 : 2;
-      } else if (f.decided && !this.ending && this.size && !f.dash && f.gap > 0.67) {
+      } else if (
+        (f.decided || (f.throne && !f.rival)) &&
+        !this.ending &&
+        this.size &&
+        !f.dash &&
+        f.gap > 0.56
+      ) {
         this.ending = true;
         this.time = 0;
         this.center.set(
@@ -194,25 +201,46 @@ export class DuelCamera {
       const x = r.x - h.x,
         z = r.z - h.z;
       const gap = Math.hypot(x, z);
-      if (!f.fox?.leap && !f.dash && !f.clash) {
-        if (Math.abs(x) > 1.48 && !f.fox?.retreat) this.direction = Math.sign(x);
+      const throne = !!f.throne;
+      // Start framing the exit on commitment. Waiting until the end of a
+      // Crosscut can put the hero directly behind a wing through hitstop.
+      const exit = throne && f.dash?.cross?.exit;
+      if (!f.fox?.leap && (!f.dash || exit || (throne && f.dash.sky)) && !f.clash) {
+        const dx = exit ? r.x - exit.x : x;
+        const dz = exit ? r.z - exit.z : z;
+        // The next attack can start from inside 1.4 m. A wide hysteresis
+        // here preserves the wrong shoulder after crossing at close range.
+        if (Math.abs(dx) > (throne ? 0.41 : 1.48) && !f.fox?.retreat)
+          this.direction = Math.sign(dx);
+        else if (throne && Math.abs(this.yaw) > 0.3 && dz)
+          this.direction = -Math.sign(this.yaw * dz);
+        const bearing = Math.atan2(Math.abs(dz), Math.abs(dx));
         const target =
           -this.direction *
-          Math.sign(z) *
-          Math.min(0.63, Math.atan2(Math.abs(z), Math.abs(x)) * 0.57);
-        const limit = dt * 1.72;
+          Math.sign(dz) *
+          (throne
+            ? Math.min(0.77 + 0.15 * narrow, bearing * 0.81)
+            : Math.min(0.63, bearing * 0.57));
+        const limit = dt * (exit ? 2.42 : 1.72);
         this.yaw += this.range ? clamp((target - this.yaw) * t, -limit, limit) : target;
       }
-      const width = Math.abs(x * Math.cos(this.yaw) - z * Math.sin(this.yaw)) + 3.13;
+      // Reserve the full wingspan at range. In a bind the blades cross
+      // inside that span, so give the masks more of a portrait screen.
+      const span = throne
+        ? (f.sovereign === "moth" ? 3.54 : 3.12) + 0.76 * smooth((gap - 2.4) / 2.4)
+        : 3.13;
+      const width = Math.abs(x * Math.cos(this.yaw) - z * Math.sin(this.yaw)) + span;
       const depth = Math.abs(x * Math.sin(this.yaw) + z * Math.cos(this.yaw));
       const fit = (width * 0.56) / (a * Math.tan((camera.fov * Math.PI) / 360)) + depth * 0.49;
-      const arc = f.fox?.leap;
+      const arc = f.fox?.leap ?? f.throne?.warning;
       const space = arc
         ? (1 - narrow * 0.69) * 5.72 * Math.sin(Math.PI * arc.progress) ** 0.54
         : 0;
-      const range = Math.max(fit, 8.62 + narrow * 2.25 + gap * 0.74) + space;
+      const range =
+        Math.max(fit, (throne ? 10.81 + narrow * 0.56 : 8.62 + narrow * 2.25) + gap * 0.74) +
+        space;
       this.range += (range - this.range) * (range > this.range ? Math.max(t, 0.34) : t * 0.7);
-      const lift = (f.fox?.height ?? 0) * 0.68;
+      const lift = f.throne ? 0.38 + f.throne.air * 0.82 : (f.fox?.height ?? 0) * 0.68;
       this.center.lerp(pos.set((h.x + r.x) * 0.5, 1.26 + lift, (h.z + r.z) * 0.5), t);
     }
     if (!this.range) return;
@@ -269,8 +297,11 @@ export class BossCamera {
       // The next flank pair materialises at opposite edges of the roof.
       // Start widening before they arrive, while the clock is running.
       const portrait = 1 - width;
-      const spread =
-        dragon ? 0 : f.units.length > 1 ? 1 : 1 - smooth(f.bossTimer / (0.42 + portrait * 0.22));
+      const spread = dragon
+        ? 0
+        : f.units.length > 1
+          ? 1
+          : 1 - smooth(f.bossTimer / (0.42 + portrait * 0.22));
       const focus = (1 - edge * 0.44) * close * width * (1 - spread * 0.78);
       // Step to one shoulder on a narrow roof when the pair is in line.
       // Ease back to a straight view once a flank attack separates them.

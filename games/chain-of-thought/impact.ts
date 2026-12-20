@@ -3,7 +3,20 @@ import { chargeVisible } from "./rhythm.ts";
 import type { View } from "./view.ts";
 
 type Context = CanvasRenderingContext2D;
-type Call = "PARRY" | "PARRIED" | "FINISHER" | "DASH" | "CROSSCUT" | "FLANK" | "HOLD" | "RELEASE";
+type Call =
+  | "PARRY"
+  | "PARRIED"
+  | "FINISHER"
+  | "DASH"
+  | "CROSSCUT"
+  | "FLANK"
+  | "HOLD"
+  | "RELEASE"
+  | "RISE"
+  | "PLUNGE"
+  | "METEOR"
+  | "WAIT"
+  | "TAP";
 const mint = "#85ffdc";
 const gold = "#ffda64";
 const scarlet = "#ff4932";
@@ -33,10 +46,12 @@ function brush(c: Context, span: number, height: number, fill: string) {
 // airborne fighter's path across the center of the screen.
 function callout(v: View, text: Call, age: number, still: boolean, boss: boolean, f?: Fight) {
   const { width: w, height: h, ctx: c } = v;
-  const charging = text === "HOLD" || text === "RELEASE";
+  const sky = f?.dash?.sky;
+  const charging = text === "HOLD" || text === "RELEASE" || text === "WAIT" || text === "TAP";
   const prompt = text === "PARRY" || text === "DASH" || charging || text === "FLANK";
   const size = clamp(Math.min(w * 0.069, h * 0.045), 17, 42);
-  const bottom = boss && v.screen(v.hero.group.position, 1).z < h * 0.62;
+  // Keep the release cue in one place as the airborne camera tracks the hip.
+  const bottom = sky || (boss && v.screen(v.hero.group.position, 1).z < h * 0.62);
   const y =
     w <= h && bottom
       ? 0.734 * h
@@ -45,7 +60,14 @@ function callout(v: View, text: Call, age: number, still: boolean, boss: boolean
         : Math.min(h * 0.305, Math.max(149, h * 0.226));
   const hot = text === "DASH" || text === "FINISHER";
   const cross = text === "CROSSCUT" || text === "FLANK" || charging;
-  const ink = cross ? mint : hot ? scarlet : gold;
+  const ink =
+    sky || text === "METEOR" || text === "PLUNGE"
+      ? "#b4daff"
+      : cross
+        ? mint
+        : hot
+          ? scarlet
+          : gold;
   c.save();
   const flank = (boss || text === "DASH") && w > h;
   c.translate(w * (flank ? 0.218 : 0.5), flank ? Math.max(83, h * 0.227) : y);
@@ -60,25 +82,28 @@ function callout(v: View, text: Call, age: number, still: boolean, boss: boolean
   c.textBaseline = "middle";
   const span = charging ? size * 3 : c.measureText(text).width * 0.5 + size * 0.87;
   if (prompt) brush(c, span * 1.08, size * 1.65, "#211117de");
-  const lit = prompt && text !== "HOLD";
+  const lit = prompt && text !== "HOLD" && text !== "WAIT";
   brush(c, span, size * 1.56, lit ? (hot ? "#dc1935" : ink) : "#110c10f5");
   c.save();
   c.translate(0, size * 0.61);
   if (charging && f) {
     // Two approaching blades predict the leading edge of the release
     // window. During the window their bright tails recede toward the point.
-    const fill = f.drawReady
-      ? 1 - clamp((f.drawTime - f.drawStart) / (f.drawEnd - f.drawStart), 0, 1)
-      : clamp(f.drawTime / f.drawStart, 0, 1);
+    const ready = sky?.ready ?? f.drawReady;
+    const fill = sky
+      ? sky.cue
+      : f.drawReady
+        ? 1 - clamp((f.drawTime - f.drawStart) / (f.drawEnd - f.drawStart), 0, 1)
+        : clamp(f.drawTime / f.drawStart, 0, 1);
     c.scale(size, size);
     c.strokeStyle = "#101420";
     c.lineWidth = 0.055;
     for (const side of [-1, 1]) {
       c.save();
       c.scale(side, 1);
-      const tip = f.drawReady ? -0.24 : 3.02 - 3.02 * fill;
-      const end = f.drawReady ? 0.27 + 3.2 * fill : tip + 1.93;
-      c.fillStyle = f.drawReady ? "#faffed" : mint;
+      const tip = ready ? -0.24 : 3.02 - 3.02 * fill;
+      const end = ready ? 0.27 + 3.2 * fill : tip + 1.93;
+      c.fillStyle = ready ? "#faffed" : ink;
       c.beginPath();
       c.moveTo(tip, -0.04);
       c.quadraticCurveTo(tip + 0.32, 0.17, end, 0.15);
@@ -87,7 +112,7 @@ function callout(v: View, text: Call, age: number, still: boolean, boss: boolean
       c.stroke();
       c.fill();
       c.fillStyle = "#183735";
-      c.strokeStyle = f.drawReady ? "#fffcdb" : mint;
+      c.strokeStyle = ready ? "#fffcdb" : ink;
       c.lineWidth = 0.055;
       c.fillRect(end, 0.17, 0.59, 0.15);
       c.strokeRect(end, 0.17, 0.59, 0.15);
@@ -99,7 +124,7 @@ function callout(v: View, text: Call, age: number, still: boolean, boss: boolean
     }
   } else brush(c, span * 0.81, size * 0.1, prompt ? "#fff3c6" : ink);
   c.restore();
-  c.fillStyle = lit ? (hot ? "#fff5df" : "#1f1316") : cross ? mint : hot ? "#ffebd6" : "#ffe483";
+  c.fillStyle = lit ? (hot ? "#fff5df" : "#1f1316") : cross ? ink : hot ? "#ffebd6" : "#ffe483";
   c.fillText(text, 0, -size * 0.05);
   c.restore();
 }
@@ -188,7 +213,19 @@ export class Ink {
     );
     const boss = !!(f.boss || f.storm);
     // A fresh input always outranks the previous success.
-    if (f.danger) callout(v, "DASH", 0, still, boss);
+    const sky = f.dash?.sky;
+    if (sky && !sky.diving) {
+      const cue = sky.held
+        ? sky.ready
+          ? "RELEASE"
+          : "HOLD"
+        : sky.ready
+          ? "TAP"
+          : sky.slice
+            ? "WAIT"
+            : "RISE";
+      callout(v, cue, 0, still, true, f);
+    } else if (f.danger) callout(v, "DASH", 0, still, boss);
     else if (f.canFlank && !f.dash && !f.buffered && !f.focus)
       callout(v, "FLANK", 0, still, boss);
     else if (f.canParry) callout(v, "PARRY", 0, still, boss);
@@ -198,9 +235,13 @@ export class Ink {
         v,
         final.event.kind === "parry"
           ? "PARRIED"
-          : final.event.size >= 3
-            ? "CROSSCUT"
-            : "FINISHER",
+          : final.event.size >= 5
+            ? "METEOR"
+            : final.event.size >= 4
+              ? "PLUNGE"
+              : final.event.size >= 3
+                ? "CROSSCUT"
+                : "FINISHER",
         final.age,
         still,
         boss,

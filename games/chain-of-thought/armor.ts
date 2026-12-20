@@ -23,7 +23,7 @@ export const armor = [
     trim: 0xff58df,
     silk: 0xb640f4,
     region: 2,
-    goal: "Finish the campaign.",
+    goal: "Finish Act I by defeating the Architect.",
   },
   {
     name: "Sunbreaker",
@@ -57,10 +57,28 @@ export const armor = [
     region: 0,
     goal: "Defeat the Fox in Boss Duel.",
   },
+  {
+    name: "Moon silk",
+    shell: 0xeff7f2,
+    trim: 0x56ffd7,
+    silk: 0x177b78,
+    region: 1,
+    goal: "Defeat Veil Moth in Trial 07 or Boss Duel.",
+  },
+  {
+    name: "Last bell",
+    shell: 0x7c2525,
+    trim: 0xfcc657,
+    silk: 0x301632,
+    region: 4,
+    goal: "Defeat Bell Warden in Trial 10 or Boss Duel.",
+  },
 ] as const;
 
 export function award(j: Journey) {
   if (j.memory) return 4;
+  if (!j.endless && j.stage === 6) return 7;
+  if (!j.endless && j.stage === 9) return 8;
   if (j.duel) return j.stage === 0 ? 6 : j.stage === 1 ? 5 : 3;
   if (j.endless) return 0;
   return j.stage === 4 ? 2 : j.stage === 0 ? 1 : 0;
@@ -71,6 +89,8 @@ export class Armory {
   equipped = 0;
   constructor(campaign: Journey | null) {
     if (campaign?.stage) this.unlocked.add(1);
+    if (campaign && campaign.stage >= 5) this.unlocked.add(2);
+    if (campaign && campaign.stage >= 7) this.unlocked.add(7);
     try {
       if (localStorage.getItem("cot:duel:standard") || localStorage.getItem("cot:duel:story"))
         this.unlocked.add(3);
@@ -78,12 +98,17 @@ export class Armory {
         this.unlocked.add(5);
       if (localStorage.getItem("cot:fox:standard") || localStorage.getItem("cot:fox:story"))
         this.unlocked.add(6);
+      if (localStorage.getItem("cot:moth:standard") || localStorage.getItem("cot:moth:story"))
+        this.unlocked.add(7);
+      if (localStorage.getItem("cot:warden:standard") || localStorage.getItem("cot:warden:story"))
+        this.unlocked.add(8);
       const data = JSON.parse(localStorage.getItem("cot:armory") || "null");
       if (Array.isArray(data?.earned))
         for (const n of data.earned) if (Number.isInteger(n) && armor[n]) this.unlocked.add(n);
       if (this.unlocked.has(data?.selected)) this.equipped = data.selected;
       // Preserve previously earned gear if the player replaces a legacy checkpoint.
-      if (campaign?.stage && !data?.earned?.includes?.(1)) this.save();
+      if (campaign?.stage && [...this.unlocked].some((n) => !data?.earned?.includes?.(n)))
+        this.save();
     } catch {}
   }
   private save() {

@@ -154,6 +154,18 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     c.fillStyle = edge;
     c.fillRect(0, 0, w, h);
   }
+  if (f.lanterns) {
+    for (const u of f.units) {
+      if (u.kind !== "eye" || u.hp <= 0) continue;
+      const p = v.screen(u, 1.28);
+      const radius = Math.max(17, v.pixels(u) * 0.78);
+      ring(p, radius, "#130b2550", 5);
+      ring(p, radius, "#ffcf58", 2.8, f.reinforcement / f.gateTime);
+      const a = tau * (f.reinforcement / f.gateTime - 0.25);
+      const spark = { x: p.x + radius * Math.cos(a), z: p.z + radius * Math.sin(a) };
+      ring(spark, 2, "#fff9dc", 3.5);
+    }
+  }
   for (const r of f.rifts) {
     const path = [v.screen(r.a, 0.11), v.screen(r.b, 0.11)];
     const t = clamp(r.time / 1.15, 0, 1);

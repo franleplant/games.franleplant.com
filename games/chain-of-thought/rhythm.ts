@@ -10,6 +10,21 @@ export const chargeVisible = (f: Fight) => f.drawTime > 0.088;
 export function duelHint(f: Fight, touch: boolean): string | undefined {
   const parry = touch ? "Parry" : "F";
   const cut = touch ? "Cut" : "Space";
+  const sky = f.dash?.sky;
+  if (sky) {
+    if (sky.diving) return "";
+    if (sky.ready) {
+      if (!sky.sliced) return sky.held ? "Release to plunge" : "Tap " + cut + " now to plunge";
+      return sky.held
+        ? touch
+          ? "Lift now for Meteor"
+          : "Release Space for Meteor"
+        : "Tap " + cut + " now for Meteor";
+    }
+    if (sky.held) return touch ? "Lift at the high chime" : "Release at the high chime";
+    if (sky.slice) return "Tap " + cut + " at the chime or dash out";
+    return "Hold " + cut + " for Meteor";
+  }
   const rival = f.rival;
   const first = rival && !f.run.duel && !f.run.endless && !f.run.stage && f.wave === 1;
   if (f.danger) return touch ? "Dash out of red!" : "Shift  /  Dash out of red!";
@@ -32,6 +47,7 @@ export function duelHint(f: Fight, touch: boolean): string | undefined {
   if (f.echoes.some((echo) => f.canReverse(echo)))
     return touch ? "Tap Reverse now!" : "Shift  ·  Reverse now!";
   if (f.crosscut) return "";
+  if (f.canRise) return (touch ? "Rise" : "Shift") + " to launch  ·  Hold " + cut + " in the air";
   if (f.messageTime && f.message === "Too late  ·  Recover!")
     return touch
       ? "Too late  ·  Lift when the blades meet"
@@ -46,6 +62,27 @@ export function duelHint(f: Fight, touch: boolean): string | undefined {
     if (dragon?.rage && !f.run.duel && !f.run.assist)
       return "Hold " + cut + " for a finishing Crosscut!";
     if (f.fox?.reading) return "She’ll counter  ·  Hold " + cut + " to Crosscut";
+    if (
+      f.combo < 2 &&
+      !f.meteors &&
+      (f.fox || f.throne) &&
+      rival &&
+      rival.hp + f.combo > 4 &&
+      (f.run.charge || f.mod(10))
+    ) {
+      // Count accepted taps as well as hits. A second tap can be waiting
+      // behind the first cut while the blades are still locked.
+      const cutting = (f.dash || f.buffered) && f.marks[0] === rival.id;
+      const taps = f.combo + Number(!!cutting) + Number(f.hasQueuedCut);
+      if (taps > 2) return "";
+      if (f.airInput)
+        return f.airInput.held ? "Hold until the high chime" : "Hold " + cut + " for Meteor";
+      if (taps === 2) return touch ? "Wait for Rise, then tap it" : "Shift after the second hit";
+      const launch = touch ? "Rise" : "Shift";
+      return taps
+        ? "Tap " + cut + " once more, then " + launch
+        : "Tap " + cut + " twice, then " + launch + " to launch";
+    }
     if (first) {
       if (!f.combo) return "Guard broken  ·  Tap " + cut + " three times!";
       if (f.combo === 1) return "Tap " + cut + " twice more or hold for Crosscut";

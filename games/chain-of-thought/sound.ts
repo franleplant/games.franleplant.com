@@ -30,6 +30,9 @@ class Stage {
   lastCut = -1;
   tension?: GainNode;
   drawReady = false;
+  crest = false;
+  rising = false;
+  sliced = false;
   bait = false;
   dash?: Fight["dash"];
   skipUntil = new Map<string, number>();
@@ -159,6 +162,24 @@ export function bladeCue(f: Fight) {
   const m = mix;
   if (!m) return;
   const p = position(f.hero.x);
+  const sky = f.dash?.sky;
+  if (sky && !m.rising) {
+    m.duck(0.17);
+    m.play("draw", 0.19, 0.89, p);
+    m.play("shear", 0.29, 1.21, p, 0.06, false, -p);
+  }
+  if (sky?.sliced && !m.sliced) {
+    m.play("cut", 0.3, 1.34, -p);
+    m.play("harp", 0.135, pitch(7), p);
+  }
+  if (sky?.ready && !m.crest) {
+    m.duck(0.13);
+    m.play("release", 0.3, 1.28, p);
+    m.play("chime", 0.22, 1.75, -p, 0.023);
+  }
+  m.rising = !!sky;
+  m.crest = !!sky?.ready;
+  m.sliced = !!sky?.sliced;
   const bait = !!f.fox?.reading;
   if (bait && !m.bait) {
     m.play("block", 0.19, 0.83, -p);
@@ -224,6 +245,18 @@ export function sound(e: Effect) {
     case "finisher":
       m.duck(0.29);
       m.skipUntil.set("contact", m.ctx.currentTime + 0.064);
+      if (e.size >= 4) {
+        const meteor = e.size >= 5;
+        m.play("drop", 0.54, meteor ? 0.72 : 0.93, p);
+        m.play("shear", 0.39, 0.85, -p, 0.018, false, p);
+        m.play("crack", 0.33, 0.74, p, 0.027);
+        if (meteor) {
+          m.play("gong", 0.155, 1.15, -p, 0.079);
+          for (const [i, note] of [7, 12, 14, 19].entries())
+            m.play("harp", 0.168, pitch(note), p, 0.036 + i * 0.052);
+        }
+        break;
+      }
       if (e.size >= 3) {
         const from = p || 0.48;
         m.play("shear", 0.49, 1.2, -from, 0, false, from);

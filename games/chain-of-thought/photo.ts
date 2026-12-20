@@ -15,7 +15,10 @@ export function photoMode(view: View, fight: Fight, resume: () => void) {
   let touch: { id: number; x: number; y: number } | undefined;
   const enemy = fight.storm?.head ?? fight.boss ?? fight.rival;
   const subjects = ["Scene", "Ronin"];
-  if (enemy?.hp) subjects.push(fight.storm ? "Stormcoil" : fight.boss ? "Architect" : "Fox");
+  if (enemy?.hp)
+    subjects.push(
+      fight.throne?.title ?? (fight.storm ? "Stormcoil" : fight.boss ? "Architect" : "Fox"),
+    );
   let subject = 0;
   const render = () => {
     const flat = Math.cos(pitch) * range;
@@ -45,9 +48,8 @@ export function photoMode(view: View, fight: Fight, resume: () => void) {
       } else if (foe) center.set(foe.x, 2.28, foe.z);
       yaw = (foe ? foe.face : fight.hero.face) + 0.38;
       pitch = foe && fight.storm ? 0.33 : 0.073;
-      range =
-        (foe ? (fight.storm ? 10.24 : fight.boss ? 9.6 : 5.35) : 4.65) *
-        Math.max(1, 0.68 / camera.aspect);
+      const distance = fight.storm ? 10.24 : fight.boss ? 9.6 : fight.throne ? 6.79 : 5.35;
+      range = (foe ? distance : 4.65) * Math.max(1, 0.68 / camera.aspect);
     }
     render();
   }

@@ -1,6 +1,19 @@
 # Chain of Thought artwork
 
-The JPEG assets were generated with OpenAI's built-in image generation tool and converted to JPEG for the arcade bundle. The playable characters, rooftop, lighting, weather and combat effects are rendered in real time by the game.
+The original cover, painted landscapes, first three portraits and first eight relics use OpenAI's built-in image generation tool. The game renders the characters, rooftop, lighting, weather and combat effects in real time. The two new portraits use the playable rigs, and the second act's relics are drawn from individual vector paths.
+
+## Act II
+
+`sovereigns.jpg` pairs Veil Moth and Bell Warden. Each portrait uses the fighter's guard pose with a close camera aimed at the head, two directional lights and a pass that adds ink contours and brush strokes. `talismans.jpg` holds ten gilded seals, arranged in campaign order from Phoenix Ash through Falling Star.
+
+To refresh these two sheets from the repository root, use Node 24 and Chrome. Set `PLAYWRIGHT` to your local `playwright-core/index.mjs` if needed.
+
+```sh
+node tools/cot-portraits.ts
+node tools/cot-relics.ts
+```
+
+The stage ornaments and floor seals live in [shrines.ts](shrines.ts). They share the temple's existing geometry batches, wind animation and reflection pass. [rooftop.ts](rooftop.ts) lights the stages and reuses the original sky paintings. Check the new scenery in both landscape and portrait using `node tools/cot-review.ts moth frames=130,250` and `node tools/cot-review.ts warden phone frames=130,250`.
 
 ## Reviewing the boss models
 

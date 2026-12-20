@@ -179,11 +179,13 @@ export function terracePrint(
         "M-.03 .004Q.21 -.1 .55 -.127L.17 -.031Z " +
         "M-.92 -.024L-.64 -.17 -.68 -.126 -.29 -.226 -.76 -.05Z",
     );
-    g.translate(0, 0.035);
-    g.fillStyle = "#ffc68c85";
+    g.lineJoin = "bevel";
+    g.translate(0, 0.068);
+    g.fillStyle = "#ffc68cc4";
     g.fill(skid);
-    g.translate(0, -0.035);
-    g.fillStyle = "#221221ed";
+    g.translate(0, -0.068);
+    edge(skid, "#321725b0", 0.032);
+    g.fillStyle = "#160f1b";
     g.fill(skid);
     const friction = layer();
     heat = friction.canvas;
@@ -237,7 +239,7 @@ export function terracePrint(
     const branches = new Path2D();
     const hot = new Path2D();
     const tips = new Path2D();
-    stain("#180e1dea", bolt ? "#32153045" : "#4a211843");
+    stain("#100b18f2", bolt ? "#29102978" : "#38192366");
     // Break out to opposite bed joints. Catch the nearest corner on
     // each side, run down its bevel, then split across the next stone.
     for (const side of [-1, 1]) {
@@ -289,15 +291,24 @@ export function terracePrint(
       hot.lineTo(a, near);
       hot.lineTo(u, v);
     }
-    if (!bolt) {
-      g.fillStyle = "#190f19df";
-      g.fill(pool(0.23, 0.063, 26));
+    if (bolt) {
+      // Spall and soot spread beyond the narrow conducting joint.
+      g.fillStyle = "#110d1db5";
+      g.fill(pool(0.32, 0.105, 42));
+    } else {
+      const pit = pool(0.28, 0.074, 26);
+      g.translate(0, 0.075);
+      g.fillStyle = "#d397708f";
+      g.fill(pit);
+      g.translate(0, -0.075);
+      g.fillStyle = "#160e1af2";
+      g.fill(pit);
       for (let i = 0; i < 7; i++) {
         const a = i * 2.4 + seed;
         branches.moveTo(0, 0);
         branches.lineTo(0.35 * cos(a), 0.35 * sin(a));
         branches.lineTo(0.45 * cos(a + 0.21), 0.45 * sin(a + 0.21));
-        branches.lineTo(0.72 * cos(a), 0.72 * sin(a));
+        branches.lineTo(0.86 * cos(a), 0.86 * sin(a));
       }
     }
     // Project the centerlines before stroking. A joint running toward
@@ -313,21 +324,21 @@ export function terracePrint(
     g.save();
     g.scale(1, 1 / pitch);
     g.lineJoin = "bevel";
-    edge(vein, "#57211a44", 0.089);
-    edge(vein, "#2a0e1c80", 0.048);
-    g.translate(0, 0.007);
-    edge(hairlines, "#edc9b56a", 0.008);
-    edge(vein, "#ffcea49a", 0.018);
-    g.translate(0, -0.007);
-    edge(hairlines, "#190e1dc9", 0.009);
-    edge(vein, "#110c18", bolt ? 0.021 : 0.025);
+    edge(vein, bolt ? "#200e2478" : "#57211a5c", 0.112);
+    edge(vein, "#210e1db0", 0.063);
+    g.translate(0, 0.015);
+    edge(hairlines, "#edc9b590", 0.013);
+    edge(vein, bolt ? "#eacadbb3" : "#ffd2abd1", 0.031);
+    g.translate(0, -0.015);
+    edge(hairlines, "#140a18e3", 0.014);
+    edge(vein, "#0c0912", bolt ? 0.032 : 0.039);
     g.restore();
     g.fillStyle = "#110c18";
     g.fill(tips);
     for (let i = 1; i <= 47; i++) {
       const a = 2.4 * i + seed;
       const d = 0.15 + 0.61 * sin(i * 13) ** 2;
-      const r = 0.012 + 0.024 * cos(i * 3) ** 2;
+      const r = 0.016 + 0.032 * cos(i * 3) ** 2;
       const u = d * cos(a),
         v = d * sin(a);
       g.fillStyle = i % 5 ? "#110e1bbd" : "#ceaab49c";
@@ -346,11 +357,11 @@ export function terracePrint(
     lava.lineWidth = 0.059;
     lava.stroke(vein);
     lava.strokeStyle = bolt ? "#b568ff" : "#ff6929";
-    lava.lineWidth = 0.012;
+    lava.lineWidth = 0.017;
     lava.setLineDash([0.097, 0.017, 0.14, 0.031]);
     lava.stroke(vein);
     lava.strokeStyle = bolt ? "#f5dcff" : "#ffdc86";
-    lava.lineWidth = 0.007;
+    lava.lineWidth = 0.01;
     lava.setLineDash([]);
     lava.stroke(project(hot));
   } else if (kind === fx.tide) {
@@ -371,7 +382,7 @@ export function terracePrint(
       g.transform(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f);
       // Let pigment wick beyond the standing water into the porous rim.
       g.scale(1.12, 1.12);
-      stain("#05203489", "#0820365c");
+      stain("#052034a3", "#08203678");
       g.restore();
     }
     const water = layer();
@@ -380,7 +391,7 @@ export function terracePrint(
     g.clip(wet);
     // Leave the real stone grain visible through the glaze. The bevels
     // interrupt the reflection and the recessed mortar stays dark.
-    g.fillStyle = "#0618293a";
+    g.fillStyle = "#06182964";
     g.fillRect(-1.1, -1, 2.2, 2);
     for (const { top, bottom, seams } of pavingRows(x, y, radius)) {
       if (bottom < -1 || top > 1) continue;
@@ -398,19 +409,19 @@ export function terracePrint(
         water.clip();
         const wash = water.createLinearGradient(0, top, 0, bottom);
         wash.addColorStop(0, "#26638c26");
-        wash.addColorStop(0.47 + 0.24 * tilt, sky + "51");
+        wash.addColorStop(0.47 + 0.24 * tilt, sky + "87");
         wash.addColorStop(1, "#16456621");
         water.fillStyle = wash;
-        water.globalAlpha = 0.76 + 0.23 * tilt;
+        water.globalAlpha = 0.82 + 0.17 * tilt;
         water.fillRect(-1.1, top, 2.2, bottom - top);
         for (const light of [-0.32, 0.41]) {
           const warm = light > 0;
           const v = top + (bottom - top) * (0.53 + 0.26 * tilt);
           water.save();
           water.translate(light + 0.074 * tilt, v);
-          water.scale(warm ? 0.28 : 0.38, 0.15);
+          water.scale(warm ? 0.32 : 0.41, 0.19);
           stain(
-            (warm ? lantern : sky) + "ab",
+            (warm ? lantern : sky) + "d9",
             warm ? "#ffac6423" : "#69e7ff39",
             water,
           );
@@ -426,7 +437,7 @@ export function terracePrint(
         water.restore();
       }
     }
-    water.fillStyle = "#b8f3fc65";
+    water.fillStyle = "#c7fcffb3";
     water.fill(
       new Path2D(
         "M-.87 .24Q-.77 .42 -.57 .4Q-.78 .49 -.87 .24 M-.54 .41L-.37 .48 -.47 .47Z " +

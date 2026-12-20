@@ -1367,7 +1367,7 @@ h2 {
   );
   pointer-events: none;
   font-variant-numeric: tabular-nums;
-  background: linear-gradient(#0b091064, transparent 18% 78%, #060509aa);
+  background: linear-gradient(#0b091064, transparent 18% 84%, #06050970);
 }
 #hud.trial #rankPips {
   bottom: 14%;
@@ -1715,6 +1715,13 @@ h2 {
   background:
     radial-gradient(ellipse 2% 13% at 94% 48%, #fff7, transparent),
     radial-gradient(
+      circle at 45% 40%,
+      transparent 41%,
+      #08021c4d 61%,
+      #fff4da1a 68%,
+      transparent 72%
+    ),
+    radial-gradient(
       circle closest-side,
       transparent 45%,
       #10061c52 61%,
@@ -1867,8 +1874,9 @@ h2 {
   margin-left: 0.22em;
 }
 #level,
-#kills {
-  color: #fff5d9;
+#kills,
+#meters {
+  color: #fff9e8;
   font-weight: inherit;
 }
 #journey {
@@ -1923,7 +1931,7 @@ h2 {
 #area {
   --name-size: clamp(16px, min(5.2vw, 2.65vh), 24px);
   font: bold var(--name-size) / 1 var(--display);
-  color: #ffedc3;
+  color: #e5cca1;
   letter-spacing: 0.035em;
   text-shadow:
     0 -1px #613a20,
@@ -2188,8 +2196,16 @@ h2 {
 }
 #duel.opening,
 #duel.go {
-  --signal: #87f4db;
+  --signal: #a4ffeb;
   --ember: #129e9254;
+}
+#duel.opening #phase,
+#duel.warning #tip {
+  text-shadow: var(--digits);
+}
+#duel.warning #tip,
+#cue {
+  color: #fffced;
 }
 #clock {
   position: absolute;
@@ -2271,11 +2287,27 @@ h2 {
 }
 .spellLabel {
   grid-row: 2;
-  color: #fff6df;
+  color: #fffaed;
 }
 #signatures .spellLabel {
   font-size: 0.94em;
   letter-spacing: 0.01em;
+}
+/* Keep the existing skill tracks and stat line at their desktop heights. */
+@media (min-width: 1024px) and (min-height: 900px) {
+  .spellLabel {
+    font-size: 17px;
+  }
+  #signatures .spellLabel {
+    font-size: 15.75px;
+  }
+  #level,
+  #kills,
+  #meters {
+    font-size: 16px;
+    line-height: 15px;
+    vertical-align: top;
+  }
 }
 .spell em,
 .spell.refused:not(.prompt, .active, .fox)::after {
@@ -2301,6 +2333,10 @@ h2 {
 }
 .spell em:not(:empty) {
   animation: hintIn 150ms ease-out;
+}
+.spell.parry em {
+  background: linear-gradient(#fffad9, #ffcf69);
+  color: #090508;
 }
 @keyframes hintIn {
   from {
@@ -2427,7 +2463,7 @@ kbd {
 }
 .dormant .spellLabel,
 .cool .spellLabel {
-  color: #e2d8c9;
+  color: #eee5d6;
 }
 .cool .icon::after {
   background:
@@ -2447,7 +2483,7 @@ kbd {
     0 0 10px #ffbf4544;
 }
 .spell:is(.prompt, .active, .fox) .spellLabel {
-  color: var(--gold);
+  color: #ffe0a4;
 }
 .spell.fox .icon {
   --accent: #ffab46;
@@ -2578,10 +2614,10 @@ kbd {
 .reaction span {
   display: block;
   background: linear-gradient(
-    #ffe5aa 16%,
-    #fffbe6 37%,
-    #ffd68c 60%,
-    #ff8432 82%
+    #ffedbf 16%,
+    #fffef2 37%,
+    #ffe3a4 60%,
+    #ffa34b 82%
   );
   background-clip: text;
   color: transparent;
@@ -2603,8 +2639,8 @@ kbd {
   background-image: linear-gradient(
     #ffe4af 8%,
     #fffdf1 36%,
-    #b9fbff 55%,
-    #48c5f6 85%
+    #dcfdff 55%,
+    #71dbff 85%
   );
 }
 .reaction:has(span:empty),
@@ -2993,6 +3029,23 @@ dialog h2,
 }
 #trialDetails .trialGoal {
   margin-block-start: clamp(3px, 0.75vh, 8px);
+}
+#trialDetails :is(.trialGoal, .trialBest) {
+  color: #ffe3ae;
+}
+@media (min-width: 1024px) and (min-height: 900px) {
+  #trialDetails .trialBest {
+    font-size: 16px;
+    line-height: 18px;
+  }
+  #trialDetails .trialGoal {
+    font-size: 19px;
+    line-height: 22.5px;
+    padding-top: calc(0.55 * 18px);
+  }
+  .trialGoal .trialMedal {
+    font-size: 18px;
+  }
 }
 .trialIllustration {
   box-shadow:

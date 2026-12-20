@@ -40,6 +40,25 @@ export function warningPhase(
   };
 }
 
+// Frames from release to contact. Start raising a queued ranged warning
+// before its handoff to the projectile, even on a long flight.
+const flightTicks: Record<number, number> = {
+  [move.crossfire]: 24,
+  [move.snipe]: 13,
+  [move.orb]: 22,
+  [move.barrage]: 22,
+  [move.rain]: 21,
+  [move.wave]: 21,
+  [move.volley]: 16,
+};
+export function warningGain(e: Enemy, fraction: number, primary: boolean) {
+  if (primary) return 1;
+  const left = max(0, e.tell - fraction);
+  const release = flightTicks[e.move] ?? 0;
+  const ramp = release ? 7 : min(15, e.windup * 0.4);
+  return 0.18 + 0.62 * ease(1 - (left - release) / max(1, ramp));
+}
+
 export const jade = "#46ffac",
   orange = "#ff7b21",
   aqua = "#25dbff",
@@ -170,11 +189,6 @@ export function bladeStrike(k: number) {
 
 function moonStrike(m: Mark) {
   return m.cause === fx.fury && !!m.damage && bladeStrike(m.kind);
-}
-
-// A cast and automatic cut can share a tick. The wound owns that cross.
-function moonContact(f: OverlayFrame, start: number) {
-  return f.marks.some((m) => m.tick === start && moonStrike(m));
 }
 
 type Point = { x: number; y: number };
@@ -1110,43 +1124,42 @@ export function blinkPrint(c: Gfx) {
 }
 
 // A curved belly and a pair of dry tips leave a crisp white cutting edge.
-const slash = plate(
+const dashSlash = plate(
   "M-1.62 -.28 Q-.77 .06 -.12 -.061 L-.29 -.008 " +
     "Q.57 -.09 1.16 -.56 Q.77 -.09 .39 .026 L.68 -.034 " +
     "Q-.19 .33 -1.29 -.105 L-.89 -.037Z",
 );
-const edge = plate(
+const dashEdge = plate(
   "M-1.34 -.16 Q.03 .24 1.08 -.48 Q.39 .2 -.29 .082Z " +
     "M-.73 .071 Q-.04 .26 .42 .106 Q.09 .29 -.73 .071Z",
 );
-const bloodEdge = plate(
-  "M-1.15 -.116 Q.06 .23 1.04 -.443 Q.22 .245 -1.15 -.116Z",
+// Use the same origin and tangent behind and in front of the victim.
+const moonBlade = plate(
+  "M-1 -.21 Q-.45 -.08 0 -.11 Q.42 -.12 1 -.34 " +
+    "Q.49 .09 0 .11 Q-.44 .12 -1 -.21Z",
 );
-function slashArc(
-  c: Gfx,
-  size: number,
-  width: number,
-  blood: boolean,
-  core = 1,
-) {
+function eclipseCuts(c: Gfx, age: number, reduced: boolean, front: boolean) {
+  const duration = front ? 0.105 : 0.235;
+  if (age < 0 || age >= duration) return;
   c.save();
-  c.scale(size, width);
-  printCel(
-    c,
-    slash(),
-    blood ? "#bd0033" : "#ff2616",
-    blood ? "#230821" : "#23082199",
-    blood ? 0.056 : 0.031,
-  );
-  c.globalAlpha *= core;
-  if (core > 0)
-    printCel(
-      c,
-      blood ? bloodEdge() : edge(),
-      "#fffdeb",
-      blood ? "#ff4556" : "#ff9a1e",
-      0.024,
-    );
+  const open = reduced ? 0.65 : ease(age / 0.105);
+  c.globalAlpha *=
+    (front && reduced ? 0.58 : 1) * (1 - ease(aftermath(age, duration)));
+  for (let i = 0; i < 2; i++) {
+    c.save();
+    if (i) c.rotate(PI + 1.03);
+    const reach = (0.48 + 0.36 * open) * (i ? 0.76 : 1);
+    c.scale(reach, (front ? 0.24 : 0.91) * (1 - 0.55 * open));
+    const ink = c.createLinearGradient(-1, 0, 1, 0);
+    ink.addColorStop(0, "#76002400");
+    ink.addColorStop(0.24, front ? "#ff394533" : "#ad002c82");
+    ink.addColorStop(0.5, front ? "#fffef2" : "#ff1438");
+    ink.addColorStop(0.76, front ? "#ff394533" : "#ad002c82");
+    ink.addColorStop(1, "#76002400");
+    c.fillStyle = ink;
+    c.fill(moonBlade());
+    c.restore();
+  }
   c.restore();
 }
 
@@ -1164,13 +1177,65 @@ export function skillPlates(c: Gfx, reduced: boolean) {
   const sunfire = new Path2D(
     "M0 0 Q-.146 -.05 -.092 -.64 L-.051 -.47 0 -2.58 .061 -.67 .12 -.87 Q.12 -.17 0 0Z",
   );
-  function splash(age: number, floor: number) {
+  const backwash = new Path2D(
+    "M-.42 0 Q-.19 -.008 -.25 -.11 L-.11 -.041 Q-.08 -.12 -.11 -.19 " +
+      "Q-.004 -.14 .04 -.047 Q.14 -.16 .28 -.14 Q.13 -.04 .49 0 " +
+      "Q.14 .059 -.09 .019 L-.2 .034Z",
+  );
+  function collapse(u: number, side: number, floor: number) {
+    if (u >= 1) return;
+    c.save();
+    c.translate(side, floor);
+    c.scale(side, 1);
+    c.globalAlpha *= 1 - u * u;
+    // The sheet buckles into a short crown, then spreads along the stone.
+    const spread = ease(u);
+    c.save();
+    c.scale(
+      0.42 + spread,
+      Math.abs(side) * (0.24 + sin(PI * Math.sqrt(u)) - 0.19 * u),
+    );
+    printCel(c, backwash, "#139abd", "#122854", 0.018);
+    c.scale(0.88, 0.67);
+    c.fillStyle = "#d8ffff";
+    c.fill(backwash);
+    c.restore();
+    c.beginPath();
+    c.ellipse(0.12 * spread, 0, 0.44 * spread, 0.082 * spread, 0, 0.12, 2.84);
+    c.lineWidth = 0.018 * (1 - u);
+    c.strokeStyle = "#aaffff";
+    c.stroke();
+    for (let j = 0; j < 5; j++) {
+      const dx = 0.51 * cos(4 * j) + 0.19;
+      const lift = 0.6 + 0.39 * sin(j * 7);
+      c.beginPath();
+      c.ellipse(
+        dx * u,
+        -lift * u * (1 - u),
+        0.034 * (1 - u),
+        0.012,
+        Math.atan2(lift * (2 * u - 1), dx),
+        0,
+        tau,
+      );
+      c.fillStyle = j % 2 ? "#f5fff9" : "#79faff";
+      c.fill();
+    }
+    c.restore();
+  }
+  function splash(age: number, floor: number, parried: boolean) {
     // Thin sheets torn from the barrel. Trace the leading bead and
     // trailing edge along the same parabola as gravity takes over.
+    const flight = min(0.33, 0.26 + 0.06 * floor);
     for (let i = 0; i < 4; i++) {
-      const u = (age - 0.012 - i * 0.012) / min(0.33, 0.26 + 0.06 * floor);
-      if (u <= 0 || u >= 1) continue;
+      const elapsed = age - 0.012 - i * 0.012;
+      const u = elapsed / flight;
       const width = i === 1 ? -0.67 : 0.94 - 0.14 * i;
+      if (u >= 1) {
+        if (i < 2) collapse((elapsed - flight) / 0.18, width, floor);
+        continue;
+      }
+      if (u <= 0 || parried) continue;
       const arc = 1.54 + 0.68 * sin(i * 7.4);
       const y = (t: number) => t * (arc * (t - 1) + floor * t);
       const tail = u * u;
@@ -1186,7 +1251,7 @@ export function skillPlates(c: Gfx, reduced: boolean) {
       );
       sheet.quadraticCurveTo(width * mid, bend, width * tail, y(tail));
       c.save();
-      c.globalAlpha *= clamp((1 - u) * 4);
+      c.globalAlpha *= clamp((1 - u) * 9);
       printCel(c, sheet, "#e9ffff", "#008abe", 0.019);
       c.beginPath();
       c.arc(width * u, y(u), 0.031 * sin(PI * u), 0, tau);
@@ -1206,34 +1271,6 @@ export function skillPlates(c: Gfx, reduced: boolean) {
           tau,
         );
         c.fill();
-      }
-      c.restore();
-    }
-  }
-  function eclipseCuts(age: number) {
-    // Pull the two edges into a dark notch, then release one drawing apart.
-    // The cores are gone before the return light crosses the silhouette.
-    for (let i = 0; i < 2; i++) {
-      const t = age - i * 0.016;
-      if (t < -0.067 || t >= 0.235) continue;
-      c.save();
-      if (i) c.rotate(PI + 1.03);
-      if (t < 0) {
-        const draw = clamp(-t / 0.067);
-        c.globalAlpha *= 0.85 * (1 - draw);
-        c.translate(-0.36 * draw, 0.13 * draw);
-        slashArc(c, 0.16 + 0.44 * draw, 0.22, true, 0);
-      } else {
-        const open = reduced ? 0.56 : ease(t / 0.112);
-        const core = 1 - ease((t - 0.026) / 0.047);
-        c.globalAlpha *= clamp((0.235 - t) / 0.19) ** 1.5;
-        slashArc(
-          c,
-          (0.54 + 0.52 * open) * (i ? 0.86 : 1),
-          0.37 + 0.72 * (1 - open) + 0.24 * core,
-          true,
-          core,
-        );
       }
       c.restore();
     }
@@ -1314,25 +1351,24 @@ export function skillPlates(c: Gfx, reduced: boolean) {
         c.rotate(-0.52);
         c.globalAlpha *= detail;
         corona(c, r, "#b50634", "#ff6555", 0.078 * (1 - u));
-        if (!reduced && !moonContact(f, cast.start)) {
-          c.scale(0.64, 0.64);
-          eclipseCuts(age);
-        }
       }
       c.restore();
     }
     for (const m of f.marks) {
       const age = f.t - m.start;
-      if (f.t < m.tick || age >= 0.38 || m.breaksSeal) continue;
-      const { moon, overload } = impactWeight(m);
-      if (age < 0 && m.kind !== fx.star && !moon) continue;
-      if (m.kind === fx.tide && m.target && !m.parried && !reduced) {
+      if (f.t < m.tick || (age < 0 && m.kind !== fx.star)) continue;
+      if (m.kind === fx.tide) {
+        if (!m.target || reduced || age >= 0.54) continue;
+        const y = m.contact?.y ?? m.y;
         c.save();
-        c.translate(m.x * f.ratio, m.y);
+        c.translate(m.contact?.x ?? m.x * f.ratio, y);
         c.globalAlpha *= detail;
-        splash(age, (m.before?.depth ?? 0) - m.y);
+        splash(age, (m.before?.depth ?? 0) - y, !!m.parried || !!m.breaksSeal);
         c.restore();
+        continue;
       }
+      if (age >= 0.38 || m.breaksSeal) continue;
+      const { moon, overload } = impactWeight(m);
       if (
         !moon &&
         m.kind !== fx.bolt &&
@@ -1365,10 +1401,10 @@ export function skillPlates(c: Gfx, reduced: boolean) {
           }
         }
       } else {
-        c.translate(m.x * f.ratio, m.y);
+        c.translate(m.contact?.x ?? m.x * f.ratio, m.contact?.y ?? m.y);
         if (moon) {
-          c.rotate(m.contact?.angle ?? -0.48);
-          eclipseCuts(age);
+          c.rotate(m.contact?.angle ?? strikeAngle(m.kind, false));
+          eclipseCuts(c, age, reduced, false);
         } else if (m.kind === fx.shatter) shatter(age / 0.38, m.id);
         else starfall(m, age);
       }
@@ -1592,6 +1628,32 @@ export function tideCrest(c: Gfx, reduced: boolean) {
       }
     }
     c.restore();
+    // Fast beads clear the lip before impact. Each breaks away with a
+    // smaller satellite, then curls down as the advancing front catches up.
+    if (!reduced && curl > 0 && crash < 1) {
+      for (let i = 0; i < 15; i++) {
+        const u = (age - 0.082 - i * 0.011) / (0.081 + 0.02 * sin(i * 5));
+        if (u <= 0 || u >= 1) continue;
+        const reach = 0.28 + 0.13 * cos(i * 7);
+        const lift = 0.45 + 0.27 * sin(i * 9);
+        const size = (0.89 + 0.34 * cos(i * 4)) * sin(PI * u);
+        c.save();
+        c.globalAlpha *= curl * (1 - crash);
+        c.translate(
+          -0.03 + reach * u * (2 - 1.24 * u),
+          -0.83 + 0.095 * (i % 4) - lift * u * (1 - u) + 0.35 * u * u,
+        );
+        c.rotate(
+          Math.atan2(lift * (2 * u - 1) + 0.7 * u, reach * (2 - 2.48 * u)),
+        );
+        c.scale(size, size);
+        print(drop, i % 3 ? "#ffffed" : "#89ffff", 0.011);
+        c.translate(-0.077, 0.031 * cos(i));
+        c.scale(0.46, 0.55);
+        print(drop, "#edfffe");
+        c.restore();
+      }
+    }
     // Stagger the white fingers so the crest folds over itself. The
     // falling prongs separate into spray instead of recycling at the lip.
     if (crash > 0 && scatter < 1) {
@@ -1769,18 +1831,15 @@ export function battlefield(
         stamp(
           fx.dash,
           a.start + 0.246,
-          0.94,
+          1.8,
           heel + 0.24,
           0.012,
-          0.51,
+          0.63,
           a.start * fps,
         );
       } else if (a.kind === fx.bloom) {
         stamp(fx.bloom, a.start + 0.15, 1.15, 0, 0.045, 1.08);
-      } else if (
-        a.kind === fx.frost ||
-        (a.kind === fx.fury && !moonContact(f, a.start))
-      ) {
+      } else if (a.kind === fx.frost) {
         stamp(a.kind, a.start + 0.15, 1.1, 0.57, 0.04, 1.42);
       } else if (
         a.kind === fx.storm &&
@@ -1789,12 +1848,12 @@ export function battlefield(
         stamp(fx.star, a.start + 0.15, 1.1, 0.76, 0, 0.85);
       }
     }
-    // Leave a final imprint as the multi-second signature field collapses,
-    // even if there was no enemy left to shatter or cut.
-    const remaining = f.s.frost || f.s.fury || f.s.storm;
+    // Only a wound leaves a Blood Moon cross. The other fields also
+    // imprint the stone when their area of effect collapses.
+    const remaining = f.s.frost || f.s.storm;
     if (remaining && remaining <= 7 && sealEnd !== f.s.tick + remaining) {
       sealEnd = f.s.tick + remaining;
-      const kind = f.s.frost ? fx.frost : f.s.fury ? fx.fury : fx.star;
+      const kind = f.s.frost ? fx.frost : fx.star;
       stamp(
         kind,
         (sealEnd - 7) / fps,
@@ -1809,6 +1868,7 @@ export function battlefield(
       const { slam, moon } = impactWeight(m);
       // Give the club its compression frames to find the lowest socket.
       if (slam && time - m.start < 0.085) continue;
+      if (moon && time - m.start < 0.054) continue;
       seen.add(m);
       const x = m.x * f.ratio;
       const y = m.before?.depth ?? 0;
@@ -1816,16 +1876,16 @@ export function battlefield(
         stamp(
           fx.hit,
           m.start,
-          1.43,
+          2.2,
           m.slam?.x ?? 0.19,
           max(-0.06, min(0.04, m.slam?.y ?? 0)),
-          m.target === 6 ? 1.27 : 0.83,
+          m.target === 6 ? 1.38 : 0.95,
           m.id,
         );
       } else if (m.kind === fx.tide) {
-        stamp(fx.tide, m.start, 1.57, x, y, 1.06, m.id);
+        stamp(fx.tide, m.start, 2.15, x, y, 1.18, m.id);
       } else if (m.kind === fx.bolt) {
-        stamp(fx.bolt, m.start, 0.94, x, y, m.held?.soaked ? 1.1 : 0.83, m.id);
+        stamp(fx.bolt, m.start, 2, x, y, m.held?.soaked ? 1.2 : 0.97, m.id);
       } else if (m.kind === fx.shatter || m.kind === fx.star) {
         stamp(
           m.kind === fx.star ? fx.star : fx.frost,
@@ -1837,7 +1897,7 @@ export function battlefield(
           m.id,
         );
       } else if (moon) {
-        stamp(fx.fury, m.start + 0.054, 1.31, x, y, 0.9, m.id);
+        stamp(fx.fury, m.start + 0.054, 1.31, m.contact?.x ?? x, y, 0.69, m.id);
       }
     }
   }
@@ -1876,7 +1936,7 @@ export function battlefield(
           0.48 * min(0.5, max(0, u - 1)) +
           0.21 * min(0.25, max(0, u - 1.5));
         const r = (0.14 + 0.69 * travel) * (1 + 0.26 * sin(a * 7));
-        const size = 0.021 + 0.06 * (0.5 + 0.5 * sin(a * 5)) ** 2;
+        const size = 0.03 + 0.064 * (0.5 + 0.5 * sin(a * 5)) ** 2;
         const depth = size * (0.51 + 0.48 * cos(a * 11) ** 2);
         const spin = (i % 2 ? -1 : 1) * (3.8 + 2.5 * sin(9 * a));
         const angle = a + spin * travel;
@@ -1892,10 +1952,10 @@ export function battlefield(
         // The split face catches firelight when it rolls upward.
         c.fillStyle = "#20112491";
         c.fill(cleft);
-        c.globalAlpha *= 0.55 + 0.4 * cos(rotation - 0.48);
+        c.globalAlpha *= 0.72 + 0.28 * cos(rotation - 0.48);
         c.fillStyle = i % 2 ? "#d4a07f" : "#b7938c";
         c.fill(facet);
-        c.fillStyle = u < 1 ? "#ffe1af" : "#c69b88";
+        c.fillStyle = u < 1 ? "#ffe1af" : "#e4b696";
         c.fill(rim);
       } else {
         const rise = u * 0.5;
@@ -1968,17 +2028,16 @@ export function battlefield(
 
   // Ripples shear the reflected light only. Let the thin outer film
   // evaporate first, leaving dark damp stone after the last glint.
-  function wetStone(image: Sprite, age: number, seed: number) {
-    const dry = clamp((age - 0.23) / 1.02);
+  function wetStone(image: Sprite, age: number, seed: number, dry: number) {
     if (dry >= 1) return;
     for (let row = 0; row < 12; row++) {
       const depth = (row - 5.5) / 5.5;
-      const water = clamp((1 - dry * (1 + 0.92 * Math.abs(depth))) * 2);
+      const water = clamp((1 - dry * (1 + 0.48 * Math.abs(depth))) * 3);
       if (!water) continue;
       const ripple = reduced
         ? 0
-        : sin(row * 2.31 + seed - age * 18) * 0.036 * (1 - ease(age / 0.88));
-      const width = 512 * (1 - dry * (0.47 + 0.18 * cos(row + seed)));
+        : sin(row * 2.31 + seed - age * 18) * 0.036 * (1 - ease(age / 1.36));
+      const width = 512 * (1 - dry * (0.29 + 0.12 * cos(row + seed)));
       const left = (512 - width) * 0.5;
       c.save();
       c.globalAlpha *= water;
@@ -2053,17 +2112,20 @@ export function battlefield(
         continue;
       }
       const age = time - start;
-      const dry = kind === fx.tide ? clamp((age - 0.27) / 1.3) : 0;
-      // Spent effects must not flare back up as a warning disappears.
+      const dry =
+        kind === fx.tide ? clamp((age - 0.52) / (end - start - 0.52)) : 0;
+      // Warnings suppress light and sparks more than physical damage.
+      // Keep a running minimum so they cannot flare back up on release.
+      const local = kind === fx.hit || kind === fx.bolt || kind === fx.tide;
+      const physical = local || kind === fx.dash;
       slot.strength = min(slot.strength, detail);
       const alpha =
         ease(age / 0.086) *
         ease((end - time) / 0.52) *
-        (1 - 0.79 * dry) *
-        slot.strength;
+        (1 - 0.31 * dry) *
+        (physical ? mix(0.73, 1, slot.strength) : slot.strength);
       const center = x - scroll;
       if (center - radius > f.edge || center + radius < -2) continue;
-      const local = kind === fx.hit || kind === fx.bolt || kind === fx.tide;
       let print = local ? slot.print : prints.get(kind);
       if (!print) {
         print = terracePrint(kind, origin + x, y, radius, seed, sky, lantern);
@@ -2089,7 +2151,11 @@ export function battlefield(
         c.clip();
       }
       c.drawImage(print.tile, -256 / 224, -72 / 224, 512 / 224, 144 / 224);
-      const cooling = kind === fx.dash ? 0.32 : kind === fx.fury ? 1.18 : 0.73;
+      if (print.reflection) wetStone(print.reflection, age, seed, dry);
+      if (kind === fx.hit && !reduced) ejecta(age, seed, true);
+      if (physical) c.globalAlpha *= slot.strength;
+      const cooling =
+        kind === fx.dash ? 0.49 : kind === fx.fury ? 1.18 : local ? 1.06 : 0.73;
       if (print.heat && age < cooling) {
         c.save();
         c.globalAlpha *= (1 - age / cooling) ** 1.55;
@@ -2098,11 +2164,9 @@ export function battlefield(
         c.restore();
       }
       if (print.fissure && !reduced) ionize(print.fissure, age, seed);
-      if (print.reflection) wetStone(print.reflection, age, seed);
       if (kind === fx.frost) shimmer(age, seed);
       if (!reduced) {
-        if (kind === fx.hit || kind === fx.star)
-          ejecta(age, seed, kind === fx.hit);
+        if (kind === fx.star) ejecta(age, seed, false);
         if (kind === fx.dash) skidGrit(age, seed);
       }
       c.restore();
@@ -2327,6 +2391,18 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.strokeStyle = color;
     c.stroke(p);
   }
+  // The scene sends each formation link and archer sight as a stack
+  // of strokes on one path. Keep the common underdrawing quiet. The
+  // captain's link and each bow's sight get their timed accents separately.
+  let underdrawing: Path2D | undefined;
+  function sceneLine(p: Path2D, color: string, width: number) {
+    if (color === "#160f2bba" || color === "#bc131583") underdrawing = p;
+    if (p !== underdrawing) return line(p, color, width);
+    const alpha = c.globalAlpha;
+    c.globalAlpha *= 0.2;
+    line(p, color, width);
+    c.globalAlpha = alpha;
+  }
   function ring(
     x: number,
     y: number,
@@ -2387,6 +2463,8 @@ export function canvasArt(c: Gfx, reduced: boolean) {
   }
   function star(x: number, y: number, r: number, color: string, rotation = 0) {
     c.save();
+    // The travelling pin on each formation link should stay below the clock.
+    if (color === "white" && r === 0.084) c.globalAlpha *= 0.35;
     c.translate(x, y);
     c.rotate(rotation);
     c.fillStyle = color;
@@ -2455,7 +2533,31 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.moveTo(x, y);
     c.quadraticCurveTo(cx + nx * w, cy + ny * w, tx, ty);
     c.quadraticCurveTo(cx - nx * w, cy - ny * w, x, y);
-    c.fillStyle = color;
+    // Spectral ribbons already use wound-local coordinates. Give their
+    // crossing bristles one shared falloff, independent of tip travel.
+    if (
+      x < 0 &&
+      tx > 0 &&
+      (color === "#960d32" ||
+        color === "#ff1831" ||
+        color === "#ffdb79" ||
+        color === "#ed1934")
+    ) {
+      const ink = c.createRadialGradient(0, 0, 0, 0, 0, 0.52);
+      ink.addColorStop(0, color);
+      ink.addColorStop(0.52, color + "60");
+      ink.addColorStop(1, color + "00");
+      c.fillStyle = ink;
+    } else if (
+      length > 0.35 &&
+      (color === "#ea396876" || color === "#fffbd5")
+    ) {
+      // Feather long blade-to-wound bridges from the contact end.
+      const wash = c.createLinearGradient(tx, ty, x, y);
+      wash.addColorStop(0, color);
+      wash.addColorStop(min(1, 0.7 / length), color.slice(0, 7) + "00");
+      c.fillStyle = wash;
+    } else c.fillStyle = color;
     c.fill();
   }
 
@@ -3106,7 +3208,9 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const u = reduced ? 0.5 : ease(age / 0.18);
     c.save();
     c.globalAlpha *= 0.69;
-    slashArc(c, 0.65 + 0.34 * u, 1.04 - 0.61 * u, false);
+    c.scale(0.65 + 0.34 * u, 1.04 - 0.61 * u);
+    printCel(c, dashSlash(), "#ff2616", "#23082199", 0.031);
+    printCel(c, dashEdge(), "#fffdeb", "#ff9a1e", 0.024);
     c.restore();
     if (!reduced)
       for (let i = 0; i < 9; i++) {
@@ -3141,7 +3245,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       return;
     }
     const type = contactType(m);
-    const { weight, sweep, slam } = impactWeight(m);
+    const { weight, sweep, slam, moon } = impactWeight(m);
     const water =
       (m.cause ?? k) === fx.tide ||
       (k === fx.hit && (m.attack === move.orb || m.attack === move.rain));
@@ -3163,6 +3267,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.rotate(axis);
     c.lineJoin = "round";
     c.lineCap = "butt";
+    if (moon) eclipseCuts(c, age, reduced, true);
     const size = (reduced ? 0.67 : 1) * (0.84 + 0.17 * weight);
     c.scale(size, size);
     c.globalAlpha *= (reduced ? 0.62 : 1) * (1 - ease((age - 0.078) / 0.125));
@@ -3174,7 +3279,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       m.cause === fx.frost;
     c.globalAlpha *=
       (signature ? 0.69 : 1) * (1 - (slam ? 0.47 : 0.27) * weight);
-    if (k === fx.dash && age < 0.18) {
+    if (k === fx.dash && !moon && age < 0.18) {
       c.save();
       // Carry sparks with the moving body even if the blade rolls back.
       c.rotate(strikeAngle(k, false) - axis);
@@ -3224,7 +3329,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     ) {
       const r = 0.074 * (1 - ease((age - debrisDelay) / 0.05));
       const tint = type === "ink" ? orange : type === "magic" ? aqua : jade;
-      star(0, 0, r, type === "ink" ? red : tint);
+      star(0, 0, r, moon ? "#fff8e1" : type === "ink" ? red : tint);
       glow(0, 0, r * 0.83, tint);
       ellipse(0, 0, r * 0.24, r * 0.19, "#fffef9");
     }
@@ -3317,7 +3422,10 @@ export function canvasArt(c: Gfx, reduced: boolean) {
 
   // Project onto the causeway below the player. The two live edges converge
   // exactly at impact and hold still when a Winter Seal freezes the tell.
+  let leadId: number | undefined;
   function ground(e: Enemy, fraction: number) {
+    // The scene also calls this for the leader of a displaced HUD clock.
+    leadId = e.id;
     if (e.kind !== 6 && !e.leader && e.move !== move.slam) return;
     const { progress: f, feint } = warningPhase(e, fraction);
     const hue = feint ? violet : red;
@@ -3390,6 +3498,30 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       e.move === move.volley ||
       e.move === move.barrage;
     c.save();
+    const gain = warningGain(e, fraction, primary || e.id === leadId);
+    c.globalAlpha *= gain;
+    // A displaced clock gets a second call with shot=0. Keep the sight
+    // at the original hand and release it when the arrow starts moving.
+    const crossfire = e.move === move.crossfire;
+    if (
+      (crossfire || e.move === move.snipe) &&
+      e.shot < 0 &&
+      e.tell - fraction >= flightTicks[e.move]
+    ) {
+      const x = max(0.61, p.x - p.size * 0.31);
+      const y = p.y - p.size * 0.56;
+      const lift = crossfire ? 0.21 + 0.19 * e.slot : 0.075;
+      const sight = new Path2D();
+      sight.moveTo(x, y);
+      sight.quadraticCurveTo(
+        (x + 0.085) / 2,
+        (y - 0.51) / 2 - 2 * lift,
+        0.085,
+        -0.51,
+      );
+      line(sight, "#bc131583", 0.027);
+      line(sight, "#ffddb4b7", 0.008);
+    }
     if (shot && e.shot < 0) {
       const charge = clamp(f * 2);
       const radius = (e.leader ? 0.12 : 0.2) * charge + 0.034;
@@ -3417,7 +3549,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     if (rain && e.shot < 0) {
       const charge = ease(f * 2);
       const y = -2.11;
-      c.globalAlpha = charge;
+      c.globalAlpha *= charge;
       for (let i = -1; i <= 1; i++) {
         const x = i * 0.41;
         glow(x, y - i * i * 0.09, 0.25, aqua);
@@ -3491,7 +3623,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const rain = e.move === move.rain,
       wave = e.move === move.wave,
       barrage = e.move === move.barrage;
-    const frames = rain || wave ? 21 : e.move === move.volley ? 16 : 22;
+    const frames = flightTicks[e.move] ?? 22;
     const a = clamp((e.tell - fraction) / frames);
     const color = spellColor(e);
     c.save();
@@ -3544,7 +3676,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     returnLight,
     footDust,
     crescent,
-    line,
+    line: sceneLine,
     ring,
     ellipse,
     glow,

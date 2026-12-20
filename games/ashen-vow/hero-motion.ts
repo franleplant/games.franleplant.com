@@ -133,6 +133,10 @@ export function hitPhase(age: number) {
   return {
     recoil: beat(-0.017, 0.013, 0.046, 0.139),
     lag: beat(-0.005, 0.028, 0.068, 0.17),
+    // Leave the first checked drawing grounded. Return the leading
+    // sandal before the rear step and the transition back to guard.
+    flight: beat(1 / 60, 0.059, 0.064, 0.128),
+    fold: smooth((age - 0.024) / 0.076),
     catchStep: beat(0.016, 0.091, 0.115, 0.234),
     reset: beat(0.104, 0.173, 0.19, 0.27),
     settle: beat(0.161, 0.214, 0.225, 0.27),

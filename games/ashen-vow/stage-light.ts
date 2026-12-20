@@ -1,6 +1,7 @@
 import { Vector3, type ShaderMaterial } from "three";
 import {
   anchorImpact,
+  aqua,
   battlefield,
   bladeStrike,
   blinkPrint,
@@ -12,13 +13,16 @@ import {
   ease,
   impactFrame,
   impactWeight,
+  jade as jadeInk,
   mix,
+  orange,
   project,
   rearImpact,
   releaseSmear,
   skillPlates,
   steamDuration,
   tideCrest,
+  warningGain,
   warningPhase,
   warningRim,
   type ImpactBlade,
@@ -472,6 +476,31 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       const { progress, closing } = warningPhase(e, f.fraction);
       detail = min(detail, 1 - 0.19 * progress - 0.45 * ease(closing));
     }
+    // Formation members share the captain's clock. Accent only the
+    // link adjoining the captain, behind the models and their weapons.
+    for (const { e, p } of f.actors) {
+      if (!e.leader || e.slot || !e.tell || e.stun) continue;
+      const next = f.actors.find(
+        (a) => a.e.leader === e.leader && a.e.slot === 1,
+      );
+      if (!next || next.e.stun) continue;
+      const a = next.p;
+      const y = p.y - p.size * 0.69;
+      const end = a.y - a.size * 0.69;
+      c.save();
+      c.globalAlpha *= warningGain(e, f.fraction, warning === e);
+      c.beginPath();
+      c.moveTo(p.x, y);
+      c.quadraticCurveTo((p.x + a.x) / 2, min(y, end) - 0.41, a.x, end);
+      c.lineWidth = 0.036;
+      c.strokeStyle =
+        e.move === move.howl ? orange : e.move === move.wall ? aqua : jadeInk;
+      c.stroke();
+      c.lineWidth = 0.011;
+      c.strokeStyle = "#ffffdb";
+      c.stroke();
+      c.restore();
+    }
     const left = s.fury || s.frost || s.storm;
     const duration = s.fury ? 150 : s.frost ? 90 : 120;
     eclipse =
@@ -643,7 +672,9 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         x,
         y,
         hue,
-        amount * (e.kind === 6 ? 0.92 : 0.54),
+        amount *
+          (e.kind === 6 ? 0.92 : 0.54) *
+          (e.shot >= 0 ? 1 : warningGain(e, f.fraction, e === warning)),
         1.34,
         oniFire ? fx.ember : undefined,
       );

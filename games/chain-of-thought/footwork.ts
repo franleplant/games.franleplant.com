@@ -128,6 +128,7 @@ class Plant {
     stepping: boolean,
     running: boolean,
     anchor: false | "turn" | "hold" = false,
+    sideways = false,
   ) {
     const dx = foot.x - this.x,
       dz = foot.z - this.z;
@@ -161,7 +162,7 @@ class Plant {
       ? 1
       : Math.min(
           released ? 1 : max(0, distance - limit) / max(0.001, distance),
-          (dt * (stepping ? 12 : 8)) / max(0.001, distance),
+          (dt * (sideways ? 19 : stepping ? 12 : 8)) / max(0.001, distance),
           1 - Math.exp(-dt * (stepping ? 68 : 22 + 16 * follow)),
         );
     if (this.collect) {
@@ -300,10 +301,13 @@ export class Footwork {
 
   // Start on the foot already in front. Keep the same support through
   // acceleration, then let the rear leg overtake it on the next stride.
-  phase(step: number, stride: number) {
+  phase(step: number, stride: number, sidestep = false) {
     if (!this.dt || stride < 0.04) this.running = false;
     if (!this.running && stride > 0.08) {
-      this.offset = (this.plants[1].z > this.plants[0].z ? 0.56 : 0.06) - step;
+      const start = sidestep && Math.abs(this.lateral) > 0.4
+        ? this.lateral < 0 ? 0.173 : 0.673
+        : this.plants[1].z > this.plants[0].z ? 0.56 : 0.06;
+      this.offset = start - step;
       this.running = true;
     }
     return this.running ? step + this.offset : step;

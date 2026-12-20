@@ -33,6 +33,8 @@ export type Motion = {
   riposte?: boolean;
   backcut?: number;
   flank?: number;
+  sidestep?: boolean;
+  pushOff?: boolean;
   landingMark?: { x: number; z: number; yaw: number };
   swingDuration?: number;
   drawLoad?: number;

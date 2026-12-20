@@ -753,6 +753,7 @@ export class View {
       riposte: f.dash?.riposte,
       backcut: f.dash?.backcut?.turn,
       flank: flank || 0,
+      sidestep: !!watching,
       swingDuration: active ? f.dash?.length : undefined,
       // The Architect hovers. His last rendered waist is a stable sight
       // line for the cut, including while the spell is breaking.
@@ -875,7 +876,7 @@ export class View {
       else a.landing = u.age ? Math.max(0, a.landing - real) : 0;
       const retreat = f.fox?.retreat;
       const turnRate = u.kind === "god" ? 0.46
-        : retreat?.struck ? T.MathUtils.smoothstep(retreat.progress, 0.04, 0.23)
+        : retreat?.struck ? 0.52 * T.MathUtils.smoothstep(retreat.progress, 0.035, 0.19)
         : 1 - 0.93 * T.MathUtils.smoothstep(a.landing, 0, 0.132);
       group.rotation.y =
         (f.fox || phrase || u.kind === "god") && (!bound || u.kind === "god") && real && u.age > 0
@@ -910,6 +911,7 @@ export class View {
           clash: bound ? contact : 0,
           leap: jump,
           retreat: f.fox?.retreat?.progress,
+          pushOff: !!(f.fox && u.landed && u.swing && !retreat),
           time: clock,
           run: a.walk,
           stunned: f.fox?.reading || prediction ? 0 : Math.min(1, u.stun * 5),

@@ -425,6 +425,36 @@ for (const fps of [30, 60, 120]) {
     assert.ok(struck(-1) - struck(1) > 0.9, "no directional response");
   });
 
+  test(`lateral entry loads a stationary toe on either flank at ${fps} Hz`, () => {
+    for (const side of [-1, 1]) {
+      const rig = actor("hero");
+      const root = rig.root.parent!;
+      root.position.z = 1.8;
+      root.rotation.y = Math.PI;
+      pose(rig, idle);
+      const support = rig.legs[side > 0 ? 1 : 0];
+      let patch: Vector3 | undefined;
+      let flex = 0;
+      let duration = 0;
+      for (let i = 1; i <= fps * 0.26; i++) {
+        const time = i / fps;
+        root.position.x = side * time * 7;
+        root.rotation.y = Math.atan2(-root.position.x, -root.position.z);
+        pose(rig, {
+          ...idle, time, run: 1 - Math.exp(-time * 20), step: time * 18,
+          sidestep: true, flank: time > 0.17 ? side : 0,
+        });
+        const toe = support.foot.localToWorld(new Vector3(0, -0.118, 0.25));
+        if (time < 0.124 || toe.y > 0.01) continue;
+        patch ??= toe;
+        assert.ok(Math.hypot(patch.x - toe.x, patch.z - toe.z) < 0.005, "skated through the catch");
+        flex = Math.max(flex, support.knee.rotation.x);
+        duration += 1 / fps;
+      }
+      assert.ok(flex > 1.5 && duration > 0.09, "stiff supporting knee");
+    }
+  });
+
   test(`the Backcut chamber can be cancelled or carried into a strike at ${fps} Hz`, () => {
     for (const flank of [-1, 1]) {
       for (const strike of [false, true]) {

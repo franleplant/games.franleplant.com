@@ -38,6 +38,24 @@ fn pulse(t: f64, start: f64, peak: f64, release: f64, end: f64) -> f64 {
     smooth((t - start) / (peak - start)) * (1. - smooth((t - release) / (end - release)))
 }
 
+// Shared by the sampled clip, absolute spine goals and weapon IK.
+// The damage socket at .42 lies on the way to the distal peaks.
+struct CutWave {
+    belt: f64,
+    ribs: f64,
+    arm: f64,
+    edge: f64,
+}
+
+fn cut_wave(t: f64) -> CutWave {
+    CutWave {
+        belt: pulse(t, 0.025, 0.245, 0.25, 0.53),
+        ribs: pulse(t, 0.155, 0.39, 0.405, 0.66),
+        arm: pulse(t, 0.30, 0.465, 0.49, 0.705),
+        edge: pulse(t, 0.45, 0.60, 0.635, 0.91),
+    }
+}
+
 fn wave_step(e: Enemy, fraction: f64) -> f64 {
     if e.tell == 0. || e.attack != attack::WAVE as f64 || e.windup > 32. || e.x > 270. {
         1.
@@ -440,6 +458,7 @@ struct Recoil {
 #[derive(Clone, Copy)]
 struct Meta {
     paving: Option<f64>,
+    cut_height: Option<f64>,
     planted_armour: bool,
     action: Action,
     airborne: Spine,
@@ -458,6 +477,7 @@ impl Default for Meta {
     fn default() -> Self {
         Self {
             paving: None,
+            cut_height: None,
             planted_armour: false,
             action: Action::default(),
             airborne: Spine::default(),
@@ -1266,8 +1286,8 @@ mod tests {
         };
         let plant = sample(0.);
         let seat = sample(0.102);
-        let breath = sample(0.19);
-        let lift = sample(0.31);
+        let breath = sample(0.25);
+        let lift = sample(0.49);
         assert_eq!(
             (plant.heel, plant.toe, plant.meta.strike.plant),
             (0., 0., 1.)
@@ -1277,7 +1297,9 @@ mod tests {
         assert!(breath.meta.action.spine.chest < seat.meta.action.spine.chest);
         assert_eq!(breath.meta.strike.plant, 1.);
         assert!(lift.meta.strike.plant < 0.5);
-        for i in 0..40 {
+        assert_eq!(sample(0.49).meta.action.clip, motion::SLAM);
+        assert!(!sample(0.743).meta.action.present);
+        for i in 0..74 {
             let t = i as f64 * 0.01;
             assert!(sample(t + 0.01).meta.action.phase > sample(t).meta.action.phase);
         }

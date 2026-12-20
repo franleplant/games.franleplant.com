@@ -82,17 +82,10 @@ fn hero_cut(p: &mut Stance, clip: f64, phase: f64, weight: f64, high: f64, ripos
     };
     // The full turn begins on the pivot. Kesa opens over the front
     // knee, gyaku-kesa drives up from underneath the opposite shoulder.
-    let push = if spin {
-        pulse(phase, 0.157, 0.231, 0.268, 0.402)
-    } else {
-        pulse(phase, 0.21, if up { 0.267 } else { 0.256 }, 0.31, 0.452)
-    };
-    let ribs = if spin {
-        pulse(phase, 0.21, 0.297, 0.332, 0.404)
-    } else {
-        pulse(phase, if up { 0.27 } else { 0.255 }, 0.32, 0.357, 0.416)
-    };
-    let whip = pulse(phase, 0.334, 0.411, 0.44, 0.535);
+    let wave = cut_wave(phase);
+    let push = wave.belt;
+    let ribs = wave.ribs;
+    let whip = wave.arm;
     let carry = pulse(phase, 0.39, 0.5, 0.54, 0.74);
     let brake = pulse(phase, 0.47, if up { 0.61 } else { 0.635 }, 0.68, 0.87);
     let check = pulse(phase, 0.44, 0.535, 0.56, 0.695);
@@ -301,7 +294,7 @@ fn hero_cut(p: &mut Stance, clip: f64, phase: f64, weight: f64, high: f64, ripos
         + (if up { -0.16 } else { 0.08 }) * check
         - 0.12 * unwind;
     a.extend = -0.32 * load - 0.27 * push + 0.87 * whip - 0.31 * brake;
-    a.lag = sign * (0.31 * pulse(phase, 0.24, 0.344, 0.365, 0.42) - 0.12 * carry);
+    a.lag = sign * (0.31 * pulse(phase, 0.24, 0.344, 0.365, 0.42) - 0.23 * wave.edge);
     p.meta.action = a;
 }
 
@@ -349,12 +342,7 @@ fn strike(p: &mut Stance, f: HeroFrame, release: f64) {
     }
     let clip = cut_clip(f.combo);
     let (positions, rotations) = crate::rig::motion_palette(clip, phase);
-    let weight = smooth(phase / 0.085)
-        * (1.0
-            - smooth(
-                (phase - (if active(p.link) { 0.71 } else { 0.86 }))
-                    / (if active(p.link) { 0.24 } else { 0.14 }),
-            ));
+    let weight = smooth(phase / 0.085) * (1. - smooth((phase - 0.75) / 0.25));
     hero_cut(p, clip, phase, weight, high, f.riposte);
     if heavy && cut < 0.0 && !active(p.link) {
         // The rear knee starts bending during the first held drawing,
@@ -1084,7 +1072,46 @@ pub(super) fn hero_stance(
     // The approach also lifts the stage root for ordinary passing cuts
     // (up to .028, or .11 for a finisher). Only an airborne target, dash
     // or launch should take the supporting foot off the causeway.
-    let aerial = !f.riposte && f.attack_y < -0.93 && f.y < -1e-8;
+    // Preview carries the previous target until the swing tick. Recognize a
+    // high approach by its lift above even the largest grounded skip.
+    let preview = active(f.windup) && f.cut >= 0.255;
+    let age = if preview {
+        -0.125 * (1. - f.windup)
+    } else {
+        f.cut
+    };
+    let aerial = !menu
+        && !f.riposte
+        && !f.block
+        && !active(f.spell)
+        && f.stagger >= 0.135
+        && f.dash < 0.
+        && f.y < -1e-8
+        && (-0.095..0.255).contains(&age)
+        && (if preview || age < 0. {
+            f.y < -0.11
+        } else {
+            f.attack_y < -0.93
+        });
+    if aerial {
+        // Stage lift is a reach request. Keep the flight on the same
+        // clock as the folded shin, even during impact checks.
+        let flight = cut_flight_time(age, f.combo == 3.);
+        // Scale shallow approaches down so a low bat remains in reach.
+        let apex = if preview || age < 0. {
+            (-f.y).min(0.39)
+        } else {
+            let edge = if f.combo == 2. {
+                0.97
+            } else if f.combo == 3. {
+                0.5
+            } else {
+                0.66
+            };
+            (-f.attack_y - edge).clamp(0.08, 0.39)
+        };
+        p.meta.cut_height = Some(apex * cut_height(flight));
+    }
     if menu || (!aerial && f.dash < 0. && f.stagger >= 0.135) {
         p.meta.paving = Some(fallback(f.y, 0.) / crate::stage::rise());
     }
@@ -1240,6 +1267,13 @@ pub(super) fn hero_stance(
             },
             0.0,
         );
+    }
+    // Bend before springing out of the draw, including a preview whose
+    // target has not yet been committed by the simulation.
+    if f.dash < 0. && !f.riposte && (f.y < -0.11 || f.attack_y < -0.93) {
+        let load = pulse(age, -0.125, -0.097, -0.088, -0.033);
+        p.crouch += 0.065 * load;
+        p.meta.action.sink += 0.065 * load;
     }
     if active(f.spell) && f.dash < 0.0 {
         cast_pose(&mut p, f.spell, f.cast);

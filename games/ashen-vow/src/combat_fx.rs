@@ -1144,11 +1144,9 @@ impl ReleaseSmear {
         let width = scalar(&source, "width");
         let frames = scalar(&source, "frames");
         let duration: f64 = frames / 60.0;
-        let end: f64 = (if kind.clone() == js("odachi") {
-            2.0
-        } else {
-            1.0
-        }) / 60.0;
+        let odachi = kind == js("odachi");
+        let lead = if odachi { 2.0 } else { 1.0 } / 60.0;
+        let end = if odachi { EMBER_DURATION } else { lead };
         if (age < ((-duration) - 0.042)) || (age >= (end - 1e-7)) {
             self.reset();
             return;
@@ -1223,7 +1221,7 @@ impl ReleaseSmear {
         {
             method(&self.poses, "shift", &[]);
         }
-        if (scalar(&self.poses, "length") < 2.0) || (age < ((end - duration) - 1e-7)) {
+        if (scalar(&self.poses, "length") < 2.0) || (age < ((lead - duration) - 1e-7)) {
             return;
         }
         let from: f64 = f64::max(start, num(&get(&lookup(&self.poses, js(0.0)), "t")));
@@ -1310,14 +1308,19 @@ impl ReleaseSmear {
                 put(&lookup(&self.strip, js(i)), "dy", dx * scale);
             }
         }
-        // A 30 Hz display can straddle the entire release. Show the sampled
-        // contact at full heat on that first frame, never extend the cutoff.
-        if age >= (-1e-7) {
+        // Short strokes can straddle a 30 Hz frame. The odachi instead
+        // follows its continuous 300 ms release.
+        if !odachi && age >= (-1e-7) {
             if self.peak_frame.borrow().clone().is_undefined() {
                 *self.peak_frame.borrow_mut() = js(time);
             };
         }
-        let peak: f64 = if js(time) == self.peak_frame.borrow().clone() {
+        let peak: f64 = if odachi {
+            // Hold the sampled arc while its heat drains. A late frame
+            // should never replay the peak of a spent stroke.
+            crate::foes::smooth((age + duration - lead) / (duration - lead))
+                * crate::foes::smooth(1.0 - age / end)
+        } else if js(time) == self.peak_frame.borrow().clone() {
             1.0
         } else {
             1.0 - clamp(age.abs() / (if age < 0.0 { duration } else { end }))
@@ -1428,13 +1431,14 @@ impl ReleaseSmear {
             ctx(&self.c).restore();
             return;
         }
-        if kind.clone() == js("odachi") {
+        if odachi {
+            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * 0.32 * peak);
             band(0.0, 1.0, 0.0, 1.03, ink.clone(), js(0.56));
             band(0.025, 1.0, 0.04, 0.96, js("#bb1033"), js(0.54));
             band(0.1, 1.0, 0.08, 0.69, js("#ff5715"), js(0.6));
             band(0.19, 1.0, 0.12, 0.48, js("#ffb219"), js(0.32));
-            band(0.31, 1.0, 0.15, 0.33, js("#fff59c"), J::UNDEFINED);
-            band(0.52, 1.0, 0.17, 0.24, js("#fffef0"), J::UNDEFINED);
+            band(0.31, 1.0, 0.15, 0.33, js("#e99744"), J::UNDEFINED);
+            band(0.52, 1.0, 0.17, 0.24, js("#ffc47d"), J::UNDEFINED);
             ctx(&self.c).restore();
             return;
         }
@@ -1714,14 +1718,13 @@ impl Blossom {
         ctx(&self.c).restore();
     }
     fn reflect(&self, age: f64, x: f64, y: f64) {
-        let u: f64 = age / 0.295;
+        let u: f64 = age / EMBER_DURATION;
         if (u < 0.0) || (u >= 1.0) {
             return;
         }
         ctx(&self.c).save();
         ctx(&self.c).translate(x, y).unwrap_throw();
-        ctx(&self.c)
-            .set_global_alpha(ctx(&self.c).global_alpha() * (0.74 * clamp((1.0 - u) * 2.0)));
+        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (0.24 * ember_envelope(age)));
         let fan: f64 = if self.reduced { 0.55 } else { ease(u * 1.42) };
         ctx(&self.c).rotate(0.21 + (fan * 0.29)).unwrap_throw();
         corona(
@@ -1804,6 +1807,17 @@ fn blossom(c: J, reduced: bool) -> J {
         .into_js_value()
     });
     api
+}
+
+pub(crate) const EMBER_DURATION: f64 = 0.300;
+
+// The contact core, its lamp and the coals share a 50 ms rise and 250 ms decay.
+pub(crate) fn ember_envelope(age: f64) -> f64 {
+    crate::foes::smooth(age / 0.050) * crate::foes::smooth((EMBER_DURATION - age) / 0.250)
+}
+
+pub(crate) fn lord_contact(m: &J) -> bool {
+    scalar(m, "target").abs() == 6.0 && get(m, "keeper") == js(2.0)
 }
 
 pub(crate) const COLD_PEAK: f64 = 0.45;
@@ -2370,7 +2384,7 @@ impl SkillPlates {
             0.018,
         );
         ctx(&self.c).scale(0.88, 0.67).unwrap_throw();
-        ctx(&self.c).set_fill_style_str("#d8ffff");
+        ctx(&self.c).set_fill_style_str("#92cebf");
         ctx(&self.c).fill_with_path_2d(as_path(&self.backwash));
         ctx(&self.c).restore();
         ctx(&self.c).begin_path();
@@ -2386,7 +2400,7 @@ impl SkillPlates {
             )
             .unwrap_throw();
         ctx(&self.c).set_line_width(0.018 * (1.0 - u));
-        ctx(&self.c).set_stroke_style_str("#aaffff");
+        ctx(&self.c).set_stroke_style_str("#92cebf");
         ctx(&self.c).stroke();
         for j in 0..5 {
             let j = f64::from(j);
@@ -2404,13 +2418,7 @@ impl SkillPlates {
                     TAU,
                 )
                 .unwrap_throw();
-            ctx(&self.c).set_fill_style(
-                &(if truth(j % 2.0) {
-                    js("#f5fff9")
-                } else {
-                    js("#79faff")
-                }),
-            );
+            ctx(&self.c).set_fill_style_str("#92cebf");
             ctx(&self.c).fill();
         }
         ctx(&self.c).restore();
@@ -2452,7 +2460,7 @@ impl SkillPlates {
             print_cel(
                 self.c.clone(),
                 sheet.clone(),
-                js("#e9ffff"),
+                js("#92cebf"),
                 js("#008abe"),
                 0.019,
             );
@@ -2619,14 +2627,14 @@ impl SkillPlates {
                 method(&tail, "draw", &[get(&f, "t")]);
             }
         }
-        if (get(&get(&f, "s"), "shield")).is_truthy() {
+        if crate::flag(&f, "guardStrength") {
             method(
                 &self.bloom,
                 "ward",
                 &[
-                    get(&f, "hero"),
+                    get(&f, "guardRoot"),
                     get(&f, "t"),
-                    js(clamp(scalar(&get(&f, "s"), "shield") / 5.0)),
+                    js(0.38 * scalar(&f, "guardStrength")),
                 ],
             );
         }
@@ -2690,7 +2698,7 @@ impl SkillPlates {
                         y,
                     )
                     .unwrap_throw();
-                ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * detail);
+                ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * detail * TIDE_PEAK);
                 self.splash(
                     age,
                     ({
@@ -2829,10 +2837,11 @@ pub fn skill_plates(c: &Context, reduced: bool) -> J {
     }
 }
 
-// Block-print layers over the translucent breaker in overlays.back.
-// All paths share its lip at x = 0 and leave the barrel open to the stage.
+// Composite the complete print once so overlapping foam, rim and ink
+// share the same alpha ceiling even where all three cover the same pixel.
 #[derive(Default)]
 struct TideCrest {
+    destination: J,
     c: J,
     reduced: bool,
     draw_in: J,
@@ -2851,10 +2860,31 @@ struct TideCrest {
     finger: J,
 }
 
-pub(crate) const TIDE_DURATION: f64 = 0.446;
+const TIDE_TAIL: f64 = 0.320;
+pub(crate) const TIDE_DURATION: f64 = 0.586; // 266 ms through the break, then 320 ms of mist.
+const TIDE_PEAK: f64 = 0.28;
 
-pub(crate) fn tide_alpha(age: f64) -> f64 {
-    crate::foes::smooth(age / 0.120) * crate::foes::smooth((TIDE_DURATION - age) / 0.180)
+fn tide_remaining(age: f64) -> f64 {
+    clamp((TIDE_DURATION - age) / TIDE_TAIL)
+}
+
+fn tide_alpha(age: f64) -> f64 {
+    TIDE_PEAK * crate::foes::smooth(age / 0.120) * tide_remaining(age).powi(3)
+}
+
+fn tide_width(age: f64, lift: f64) -> f64 {
+    (1.1 + lift.min(0.6)) * ease(age / 0.129)
+}
+
+fn tide_height(age: f64, lift: f64) -> f64 {
+    tide_width(age, lift) * crate::foes::smooth(tide_remaining(age))
+}
+
+// Match tide_time through the farthest hit. Brake the foam over 60 ms
+// so the wake can dissipate in view instead of travelling offscreen.
+pub(crate) fn tide_front(age: f64, edge: f64) -> f64 {
+    let coast = (age - 0.327).clamp(0.0, 0.060);
+    wave_front(age.min(0.327) + coast * (1.0 - coast / 0.120), edge).max(0.05)
 }
 
 impl TideCrest {
@@ -2891,12 +2921,14 @@ impl TideCrest {
         let curl: f64 = self.phase(age, 0.066, 0.139);
         let crash: f64 = self.phase(age, 0.233, 0.319);
 
-        let height: f64 = (1.1 + f64::min(0.6, lift)) * ease(age / 0.129);
-        ctx(&self.c).save();
-        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * opacity);
-        ctx(&self.c)
-            .translate(f64::max(0.05, x), 0.012)
-            .unwrap_throw();
+        let height = tide_height(age, lift);
+        let width = tide_width(age, lift);
+        // Work in crest space with a fixed registration point for the lip.
+        let layer = ctx(&self.c);
+        layer.clear_rect(0., 0., 960., 576.);
+        layer.save();
+        layer.translate(720., 432.).unwrap_throw();
+        layer.scale(240., 240.).unwrap_throw();
         if form < 1.0 {
             let pull: f64 = self.phase(age, 0.0, 0.086);
             ctx(&self.c).save();
@@ -2906,22 +2938,19 @@ impl TideCrest {
                 .unwrap_throw();
             self.print(self.draw_in.clone(), js("#0b81a6"), js(0.019));
             ctx(&self.c).scale(0.91, 0.75).unwrap_throw();
-            self.print(self.draw_in.clone(), js("#befeff"), J::UNDEFINED);
+            self.print(self.draw_in.clone(), js("#83cbc2"), J::UNDEFINED);
             ctx(&self.c).restore();
         }
-        ctx(&self.c).scale(height, height).unwrap_throw();
         ctx(&self.c).set_line_join("round");
         ctx(&self.c).save();
         // Widen the undertow as the crown collapses. Pin the lip to x=0
         // and compensate the target window for the horizontal stretch.
         let spread: f64 = (1.0 + (0.13 * curl)) + (0.24 * crash);
         ctx(&self.c).scale(spread, 1.0).unwrap_throw();
-        // The model is composited over two water layers. Open the block print
-        // around the shoulders so the translucent sea below shows through.
-        // Keep the ink contour solid and cool the white underprint at the lip.
+        // Open the ink around the shoulders while the lip crosses the target.
         let dx: f64 = if target.is_truthy() {
             ((scalar(&target, "x") + (0.12 * scalar(&target, "size"))) - f64::max(0.05, x))
-                / (height * spread)
+                / (width * spread)
         } else {
             0.0
         };
@@ -2931,7 +2960,7 @@ impl TideCrest {
             0.0
         };
         let radius: f64 = if target.is_truthy() {
-            (0.53 * scalar(&target, "size")) / height
+            (0.53 * scalar(&target, "size")) / width
         } else {
             0.0
         };
@@ -2967,10 +2996,10 @@ impl TideCrest {
         ctx(&self.c).clip_with_path_2d(as_path(&self.shadow));
         let body = js(ctx(&self.c).create_linear_gradient(-0.33, -0.98, -0.48, 0.0));
         gradient(&body)
-            .add_color_stop(0.0_f32, "#bffff2ca")
+            .add_color_stop(0.0_f32, "#98d4c6ca")
             .unwrap_throw();
         gradient(&body)
-            .add_color_stop(0.28_f32, "#23d8bda8")
+            .add_color_stop(0.28_f32, "#35aa98a8")
             .unwrap_throw();
         gradient(&body)
             .add_color_stop(0.51_f32, "#046e9187")
@@ -3009,7 +3038,7 @@ impl TideCrest {
         );
         self.print(
             lookup(&self.bristles, js(1.0)),
-            js("#44e5c895"),
+            js("#5abdaa95"),
             J::UNDEFINED,
         );
         ctx(&self.c)
@@ -3017,24 +3046,24 @@ impl TideCrest {
             .unwrap_throw();
         self.print(
             lookup(&self.bristles, js(2.0)),
-            js("#abfff499"),
+            js("#98d4c699"),
             J::UNDEFINED,
         );
-        self.print(self.light.clone(), js("#92fff778"), J::UNDEFINED);
+        self.print(self.light.clone(), js("#98d4c678"), J::UNDEFINED);
         ctx(&self.c).restore();
         self.print(
             self.light.clone(),
-            glass(js("#54e9e2"), js("#54e9e23d")),
+            glass(js("#499fa6"), js("#499fa63d")),
             J::UNDEFINED,
         );
         self.print(
             self.front.clone(),
-            glass(js("#21dedf"), js("#21dedf53")),
+            glass(js("#2aadb2"), js("#2aadb253")),
             js(0.016),
         );
         self.print(
             self.lip.clone(),
-            glass(js("#f1fffb"), js("#bfffff73")),
+            glass(js("#98d4c6"), js("#98d4c673")),
             J::UNDEFINED,
         );
         ctx(&self.c).save();
@@ -3052,20 +3081,20 @@ impl TideCrest {
         ctx(&self.c).translate(0.46, 0.83).unwrap_throw();
         self.print(
             self.cap.clone(),
-            glass(js("#d8f7f9"), js("#27779599")),
+            glass(js("#74bdb5"), js("#27779599")),
             js(0.014),
         );
         ctx(&self.c).save();
         ctx(&self.c).clip_with_path_2d(as_path(&self.cap));
         let foam = js(ctx(&self.c).create_linear_gradient(-0.38, -1.06, -0.29, -0.65));
         gradient(&foam)
-            .add_color_stop(0.0_f32, "#ffda8e")
+            .add_color_stop(0.0_f32, "#7cbfb1")
             .unwrap_throw();
         gradient(&foam)
-            .add_color_stop(0.29_f32, "#fffde6")
+            .add_color_stop(0.29_f32, "#98d4c6")
             .unwrap_throw();
         gradient(&foam)
-            .add_color_stop(0.6_f32, "#f2fffeb0")
+            .add_color_stop(0.6_f32, "#98d4c6b0")
             .unwrap_throw();
         gradient(&foam)
             .add_color_stop(1.0_f32, "#408ebbbd")
@@ -3077,7 +3106,7 @@ impl TideCrest {
         ctx(&self.c).restore();
         self.print(
             self.hook.clone(),
-            glass(js("#53dadd"), js("#53dadd80")),
+            glass(js("#399ea4"), js("#399ea480")),
             J::UNDEFINED,
         );
         self.print(
@@ -3087,7 +3116,7 @@ impl TideCrest {
         );
         self.print(
             self.sunlit.clone(),
-            glass(js("#fffde1"), js("#fffde18a")),
+            glass(js("#98d4c6"), js("#98d4c68a")),
             J::UNDEFINED,
         );
         // Expose pockets of blue through the foam as the crown starts to tear.
@@ -3101,11 +3130,11 @@ impl TideCrest {
             ctx(&self.c).restore();
         }
         if overlap {
-            // Retain a narrow white rim on the fingers inside the window.
+            // Retain a narrow seafoam rim on the fingers inside the window.
             ctx(&self.c).save();
             ctx(&self.c).clip_with_path_2d(as_path(&self.cap));
             ctx(&self.c).set_line_width(0.023);
-            ctx(&self.c).set_stroke_style(&glass(js("#fffef300"), js("#fffef3")));
+            ctx(&self.c).set_stroke_style(&glass(js("#98d4c600"), js("#98d4c6")));
             ctx(&self.c).stroke_with_path(as_path(&self.cap));
             ctx(&self.c).restore();
         }
@@ -3132,12 +3161,12 @@ impl TideCrest {
                     .rotate(atan2((h * ((2.0 * u) - 1.0)) + (0.38 * u), dx))
                     .unwrap_throw();
                 ctx(&self.c).scale(size, size).unwrap_throw();
-                self.print(self.drop.clone(), js("#fffef4"), js(0.017));
+                self.print(self.drop.clone(), js("#98d4c6"), js(0.017));
                 ctx(&self.c)
                     .translate(-0.083, 0.026 * sin(i))
                     .unwrap_throw();
                 ctx(&self.c).scale(0.47, 0.58).unwrap_throw();
-                self.print(self.drop.clone(), js("#acffff"), js(0.019));
+                self.print(self.drop.clone(), js("#98d4c6"), js(0.019));
                 ctx(&self.c).restore();
             }
         }
@@ -3173,9 +3202,9 @@ impl TideCrest {
                 self.print(
                     self.drop.clone(),
                     if truth(i % 3.0) {
-                        js("#ffffed")
+                        js("#71b9b5")
                     } else {
-                        js("#89ffff")
+                        js("#98d4c6")
                     },
                     js(0.011),
                 );
@@ -3183,11 +3212,11 @@ impl TideCrest {
                     .translate(-0.077, 0.031 * cos(i))
                     .unwrap_throw();
                 ctx(&self.c).scale(0.46, 0.55).unwrap_throw();
-                self.print(self.drop.clone(), js("#edfffe"), J::UNDEFINED);
+                self.print(self.drop.clone(), js("#98d4c6"), J::UNDEFINED);
                 ctx(&self.c).restore();
             }
         }
-        // Stagger the white fingers so the crest folds over itself. The
+        // Stagger the foam fingers so the crest folds over itself. The
         // falling prongs separate into spray instead of recycling at the lip.
         if crash > 0.0 {
             for i in 0..4 {
@@ -3215,9 +3244,9 @@ impl TideCrest {
                 self.print(
                     self.finger.clone(),
                     if i == 1.0 {
-                        js("#b9fafa")
+                        js("#71b9b5")
                     } else {
-                        js("#fffef3")
+                        js("#98d4c6")
                     },
                     js(0.014),
                 );
@@ -3232,7 +3261,7 @@ impl TideCrest {
         ctx(&self.c)
             .scale(0.53, (0.19 + (0.19 * curl)) - (0.15 * crash))
             .unwrap_throw();
-        self.print(self.cap.clone(), js("#d9ffff"), js(0.023));
+        self.print(self.cap.clone(), js("#98d4c6"), js(0.023));
         self.print(self.hook.clone(), js("#168cac"), J::UNDEFINED);
         ctx(&self.c).restore();
         // The breaking fan loses speed at release. Keep it on screen as
@@ -3245,7 +3274,7 @@ impl TideCrest {
             );
             ctx(&self.c)
                 .translate(
-                    (-0.18) - (((0.65 * speed) * (age - 0.233)) / height),
+                    (-0.18) - (((0.65 * speed) * (age - 0.233)) / width),
                     (-0.79) + (0.41 * crash),
                 )
                 .unwrap_throw();
@@ -3263,9 +3292,9 @@ impl TideCrest {
                 self.print(
                     self.spray.clone(),
                     if truth(i % 2.0) {
-                        js("#86f9ff")
+                        js("#71b9b5")
                     } else {
-                        js("#fffef2")
+                        js("#98d4c6")
                     },
                     js(0.011),
                 );
@@ -3279,14 +3308,14 @@ impl TideCrest {
             ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (0.27 * sin(PI * fade)));
             ctx(&self.c)
                 .translate(
-                    (-0.45) - ((speed * (age - 0.27)) / height),
+                    (-0.45) - ((speed * (age - 0.27).min(0.065)) / width),
                     (-0.09) - (0.12 * fade),
                 )
                 .unwrap_throw();
             ctx(&self.c)
                 .scale(1.15 + fade, 0.45 + (0.37 * fade))
                 .unwrap_throw();
-            self.print(self.draw_in.clone(), js("#cbffff"), J::UNDEFINED);
+            self.print(self.draw_in.clone(), js("#98d4c6"), J::UNDEFINED);
             ctx(&self.c).restore();
         }
         if (!self.reduced) && (crash > 0.0) {
@@ -3311,7 +3340,7 @@ impl TideCrest {
                 ctx(&self.c)
                     .translate(
                         (((-0.12) - (0.075 * (i % 3.0))) + (dx * f))
-                            - (((0.89 * speed) * dt) / height),
+                            - (((0.89 * speed) * dt.min(0.065)) / width),
                         (((-0.88) + (0.14 * (i % 3.0))) - ((h * f) * (1.0 - f))) + ((0.67 * f) * f),
                     )
                     .unwrap_throw();
@@ -3322,9 +3351,9 @@ impl TideCrest {
                 self.print(
                     self.drop.clone(),
                     if truth(i % 3.0) {
-                        js("#fffeeb")
+                        js("#71b9b5")
                     } else {
-                        js("#95ffff")
+                        js("#98d4c6")
                     },
                     js(0.01),
                 );
@@ -3332,9 +3361,25 @@ impl TideCrest {
             }
         }
         ctx(&self.c).restore();
+        let dest = ctx(&self.destination);
+        dest.save();
+        // Lighten keeps the ink from darkening bright scenery before the
+        // foam passes. Limit the entire layer, including the palest #98d4c6.
+        dest.set_global_composite_operation("lighten")
+            .unwrap_throw();
+        dest.set_global_alpha(dest.global_alpha() * opacity);
+        stretch(
+            dest,
+            &image(layer),
+            x.max(0.05) - 3.0 * width,
+            0.012 - 1.8 * height,
+            4.0 * width,
+            2.4 * height,
+        );
+        dest.restore();
         {
             let record = object();
-            put(&record, "x", js(f64::max(0.05, x) - (0.14 * height)));
+            put(&record, "x", js(f64::max(0.05, x) - (0.14 * width)));
             put(&record, "y", js((-(0.49 - (0.26 * crash))) * height));
             put(
                 &record,
@@ -3349,7 +3394,8 @@ impl TideCrest {
 #[wasm_bindgen(js_name=tideCrest)]
 pub fn tide_crest(c: &Context, reduced: bool) -> J {
     let mut instance = TideCrest::default();
-    instance.c = c.clone().into();
+    instance.destination = c.clone().into();
+    instance.c = surface(960., 576.).into();
     instance.reduced = reduced;
     instance.draw_in = js(Path2d::new_with_path_string(concat!(
         "M-1.08 -.04 Q-.62 -.038 -.12 -.18 L-.24 -.12 .08 -.155 Q-.18 -.015 -.72 -.018 ",
@@ -4620,7 +4666,12 @@ impl RearImpact {
                     },
                 )
                 .unwrap_throw();
-            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * clamp((1.0 - f) * 3.0));
+            let gain = if lord_contact(&m) {
+                0.38 * ember_envelope(age)
+            } else {
+                clamp((1.0 - f) * 3.0)
+            };
+            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * gain);
             if slam {
                 heave_road(self.c.clone(), age);
                 if scalar(&m, "target") != 6.0 {
@@ -5335,13 +5386,16 @@ impl CanvasArt {
             // Release the last wave early enough to clear the torso. Only one
             // dark flake and two coals per fifteen particles ride the long draft.
             let linger: bool = (((i % 15.0) == 1.0) || ((i % 15.0) == 8.0)) || ((i % 15.0) == 13.0);
-            if (!linger) && (seconds >= (fade + 0.095)) {
+            let coal = lord && i % 5.0 >= 3.0;
+            if !coal && (!linger) && (seconds >= (fade + 0.095)) {
                 continue;
             }
             let seed: f64 = (scalar(&m, "id") * 3.71) + (i * 2.4);
             let phase: f64 = 0.03 + ((0.92 * (i + (0.35 * sin(seed)))) / count);
             let birth: f64 = mix(start, fade - 0.065, phase);
-            let end: f64 = if linger {
+            let end: f64 = if coal {
+                birth + EMBER_DURATION
+            } else if linger {
                 fade + mix(0.28, drift_time, 0.5 - (0.5 * cos(seed)))
             } else {
                 f64::min(
@@ -5383,7 +5437,13 @@ impl CanvasArt {
                 .unwrap_throw();
             ctx(&self.c).set_global_alpha(
                 ctx(&self.c).global_alpha()
-                    * (clamp(elapsed / 0.025) * (1.0 - pow(life, if linger { 3.0 } else { 2.0 }))),
+                    * if coal {
+                        0.38 * ember_envelope(elapsed)
+                    } else if lord {
+                        0.40 * crate::foes::smooth(elapsed / 0.055) * crate::foes::smooth(1. - life)
+                    } else {
+                        clamp(elapsed / 0.025) * (1.0 - pow(life, if linger { 3.0 } else { 2.0 }))
+                    },
             );
             if (i % 5.0) == 0.0 {
                 ctx(&self.c).set_global_alpha(
@@ -5420,7 +5480,13 @@ impl CanvasArt {
                     0.0,
                     0.0,
                     r * (if linger { 4.5 } else { 3.5 }),
-                    if hot { gold() } else { js("#dc143c") },
+                    if coal {
+                        orange()
+                    } else if hot {
+                        gold()
+                    } else {
+                        js("#dc143c")
+                    },
                     J::UNDEFINED,
                 );
                 self.ellipse(
@@ -5428,7 +5494,13 @@ impl CanvasArt {
                     0.0,
                     r * 0.65,
                     r * 1.55,
-                    if hot { js("#ffdf79") } else { js("#ff4431") },
+                    if coal {
+                        js("#f4ad63")
+                    } else if hot {
+                        js("#ffdf79")
+                    } else {
+                        js("#ff4431")
+                    },
                     js(drift * 4.0),
                 );
             }
@@ -5723,7 +5795,7 @@ impl CanvasArt {
                         }
                     }),
             );
-            let drift: f64 = if skeletal {
+            let drift: f64 = if skeletal || lord {
                 self.ash_drift
             } else {
                 f64::min(self.ash_drift, 1.0 - fade)
@@ -5870,7 +5942,11 @@ impl CanvasArt {
                     ctx(&self.c).stroke_with_path(as_path(&get(&shard, "path")));
                     ctx(&self.c).restore();
                 }
-                ctx(&self.c).set_global_alpha(sin(shatter * PI));
+                ctx(&self.c).set_global_alpha(if lord_contact(&m) {
+                    0.32 * ember_envelope(seconds - shatter_start * duration)
+                } else {
+                    sin(shatter * PI)
+                });
                 let debris: f64 = 1.0 + (shatter * 0.92);
                 self.draw(lookup(&cinders, js(4.0)), 0.09, 0.47, debris, J::UNDEFINED);
             }
@@ -5887,7 +5963,11 @@ impl CanvasArt {
                         -0.82
                     })
                     .unwrap_throw();
-                ctx(&self.c).set_global_alpha(clamp(1.0 - (f * 4.76)));
+                ctx(&self.c).set_global_alpha(if lord_contact(&m) {
+                    0.28 * crate::foes::smooth(seconds / 0.05) * crate::foes::smooth(1.0 - f * 4.76)
+                } else {
+                    clamp(1.0 - (f * 4.76))
+                });
                 self.brush(0.0, 0.0, 0.0, sweep * 1.13, 0.078, color.clone());
             }
             ctx(&self.c).restore();
@@ -5900,7 +5980,12 @@ impl CanvasArt {
         // Return a single lit mote to the hero. A curved path makes its motion
         // distinct from incoming spells and gathers the visual noise quickly.
         ctx(&self.c).save();
-        ctx(&self.c).set_global_alpha(pulse * clamp((1.0 - f) * 14.0));
+        let mote_alpha = if lord_contact(&m) {
+            0.34 * crate::foes::smooth(pulse) * crate::foes::smooth((duration - seconds) / 0.280)
+        } else {
+            pulse * clamp((1.0 - f) * 14.0)
+        };
+        ctx(&self.c).set_global_alpha(mote_alpha);
         let mote: J = self.return_light(
             x,
             y - 0.12,
@@ -5926,6 +6011,24 @@ impl CanvasArt {
         }
         ctx(&self.c).restore();
     }
+    // A small amber core and four drifting coals replace the white
+    // crossing rays on the Lord. All share one continuous light curve.
+    fn ember_contact(&self, age: f64) {
+        let t = age / EMBER_DURATION;
+        self.glow(0., 0., 0.125, orange(), J::UNDEFINED);
+        self.ellipse(0., 0., 0.034, 0.018, js("#ffc07c"), J::UNDEFINED);
+        if self.reduced {
+            return;
+        }
+        for angle in [-2.85, -0.4, 0.16, 2.68] {
+            let distance = 0.045 + 0.23 * ease(t);
+            let x = distance * cos(angle);
+            let y = distance * sin(angle) + 0.11 * t * t;
+            self.glow(x, y, 0.041, orange(), J::UNDEFINED);
+            self.ellipse(x, y, 0.023, 0.009, js("#ef9a57"), js(angle + t));
+        }
+    }
+
     // Pin the brightest value to contact. Two unequal pairs of fine rays
     // follow the blades, opening clear wedges between the fighters.
     fn contact_spark(&self, age: f64, second: f64) {
@@ -6329,7 +6432,7 @@ impl CanvasArt {
             x = scalar(&get(&m, "contact"), "x");
             y = scalar(&get(&m, "contact"), "y");
         }
-        if ((((age < 0.0) || (age >= 0.27)) || (!crate::flag(&m, "target")))
+        if ((((age < 0.0) || (age >= EMBER_DURATION)) || (!crate::flag(&m, "target")))
             || crate::flag(&m, "breaksSeal"))
             || crate::flag(&m, "parried")
         {
@@ -6396,7 +6499,15 @@ impl CanvasArt {
         }
         let size: f64 = (if self.reduced { 0.67 } else { 1.0 }) * (0.84 + (0.17 * weight));
         ctx(&self.c).scale(size, size).unwrap_throw();
-        let alpha = if cold_light(k) || cold_light(scalar(&m, "cause")) {
+        let cold = cold_light(k) || cold_light(scalar(&m, "cause"));
+        if lord_contact(&m) && !cold && !water && !moon && r#type != js("magic") {
+            let gain = if self.reduced { 0.22 } else { 0.36 };
+            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * gain * ember_envelope(age));
+            self.ember_contact(age);
+            ctx(&self.c).restore();
+            return;
+        }
+        let alpha = if cold {
             cold_contact(age) * if self.reduced { 0.62 } else { 1.0 }
         } else {
             (if self.reduced { 0.42 } else { 0.68 }) * contact_fade(age)
@@ -7333,17 +7444,88 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tide_and_cold_effects_open_and_dissipate_smoothly() {
+    fn tide_opacity_and_height_dissolve_over_320_ms() {
         for (age, expected) in [
             (0., 0.),
-            (0.06, 0.5),
-            (0.12, 1.),
-            (0.266, 1.),
-            (0.356, 0.5),
-            (0.446, 0.),
+            (0.060, 0.14),
+            (0.120, 0.28),
+            (0.266, 0.28),
+            (0.346, 0.118125),
+            (0.426, 0.035),
+            (0.506, 0.004375),
+            (0.586, 0.0),
         ] {
             assert!((tide_alpha(age) - expected).abs() < 1e-12);
         }
+        for lift in [0.0, 0.6, 0.87] {
+            let peak = tide_height(0.266, lift);
+            for ms in 266..586 {
+                let age = ms as f64 / 1000.;
+                let next = age + 0.001;
+                assert!(tide_alpha(age) > tide_alpha(next));
+                let drop = (tide_height(age, lift) - tide_height(next, lift)) / peak;
+                assert!(drop > 0.0 && drop < 0.005);
+            }
+            assert!(tide_alpha(0.585) < 2e-8);
+            assert!(tide_height(0.585, lift) < 0.00005);
+            assert_eq!(tide_height(0.586, lift), 0.0);
+            assert_eq!(tide_alpha(0.586), 0.0);
+        }
+    }
+
+    #[test]
+    fn tide_composite_gain_is_bounded_at_25_hz() {
+        for ms in -40..=586 {
+            let age = ms as f64 / 1000.;
+            let alpha = tide_alpha(age);
+            assert!((0.0..=0.55).contains(&alpha));
+            assert!((tide_alpha(age + 0.040) - alpha).abs() < 0.18);
+        }
+        for ms in 75..=327 {
+            let age = ms as f64 / 1000.;
+            assert_eq!(tide_front(age, 4.), wave_front(age, 4.));
+        }
+        assert_eq!(tide_front(0.387, 4.), tide_front(0.586, 4.));
+    }
+
+    #[test]
+    fn tide_lighten_stays_below_a_tenth_on_static_srgb() {
+        // Bound every channel independently over every 8-bit backdrop.
+        // This isolates the crest from scenery motion and other lamps.
+        let linear = |v: f64| {
+            let s = v / 255.;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let mut bound = 0.0;
+        for (channel, weight) in [(0x98, 0.2126), (0xd4, 0.7152), (0xc6, 0.0722)] {
+            let max_step = (0..=255)
+                .map(|v| {
+                    let bright = mix(v as f64, v.max(channel) as f64, TIDE_PEAK).ceil();
+                    linear(bright) - linear(v as f64)
+                })
+                .fold(0.0, f64::max);
+            bound += weight * max_step;
+        }
+        assert!(bound < 0.1, "crest luminance step {bound}");
+    }
+
+    #[test]
+    fn ember_pulse_has_one_peak_and_a_quarter_second_decay() {
+        assert_eq!(ember_envelope(0.), 0.);
+        assert_eq!(ember_envelope(0.050), 1.);
+        assert_eq!(ember_envelope(0.300), 0.);
+        for ms in 0..300 {
+            let delta = ember_envelope((ms + 1) as f64 / 1000.) - ember_envelope(ms as f64 / 1000.);
+            assert!(if ms < 50 { delta > 0. } else { delta < 0. });
+        }
+    }
+
+    #[test]
+    fn cold_effects_open_and_dissipate_smoothly() {
         for (rise, end) in [
             (45, 240),
             (80, 240),

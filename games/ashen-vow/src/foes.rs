@@ -25,12 +25,39 @@ pub(crate) fn grounded_keeper(id: usize) -> bool {
     matches!(id, 0 | 2 | 4 | 5 | 7)
 }
 
-// Warp the interior of the leap only. Every muzzle still arrives on
-// the shared attack tick, with different takeoff and extension times.
+// A wolf keeps its attack mechanics when the formation changes slots.
+#[derive(Clone, Copy)]
+pub(crate) struct PounceProfile {
+    pub delay: f64,
+    pub height: f64,
+    pub style: f64,
+}
+
+pub(crate) fn pounce_profile(id: f64) -> PounceProfile {
+    match id as usize % 3 {
+        0 => PounceProfile {
+            delay: 0.,
+            height: 0.115,
+            style: -1.,
+        },
+        1 => PounceProfile {
+            delay: 0.09,
+            height: 0.39,
+            style: 0.,
+        },
+        _ => PounceProfile {
+            delay: 0.24,
+            height: 0.76,
+            style: 1.,
+        },
+    }
+}
+
 pub(crate) fn wolf_phase(id: f64, phase: f64) -> f64 {
-    let u = clamp(phase);
-    let bias = 2. * beat(id * 0.38196601125) - 1.;
-    u + 0.86 * bias * u * (1. - u)
+    let profile = pounce_profile(id);
+    let u = clamp((phase - profile.delay) / (1. - profile.delay));
+    // The skimmer extends early. All three arrive on the damage tick.
+    u - 0.23 * profile.style * u * (1. - u)
 }
 
 fn beat(n: f64) -> f64 {
@@ -338,11 +365,7 @@ fn pose(e: Enemy, m: Motion) -> Pose {
     let leap = if e.kind == 2 && tell && matches!(e.attack, HOWL | POUNCE) {
         let howl = e.attack == HOWL;
         let u = wolf_phase(e.id as f64, 1. - left / if howl { 15. } else { 10. });
-        let height = if howl {
-            0.42 + e.slot as f64 * 0.1
-        } else {
-            0.33
-        };
+        let height = pounce_profile(e.id as f64).height * if howl { 1. } else { 0.76 };
         4. * height * u * (1. - u)
     } else {
         mix(old_leap, e.leap, fraction) / 100.
@@ -717,7 +740,7 @@ fn pose(e: Enemy, m: Motion) -> Pose {
             .copied()
             .unwrap_or_default();
         x -= spread * (1. - contact);
-        y -= rear * (0.099 + 0.41 * flight);
+        y -= rear * (0.099 + 0.06 * flight);
         if flank {
             scale *= 0.84;
             if tell && left > 4. && left < 16. && e.stun == 0. {
@@ -870,6 +893,10 @@ mod tests {
             )
         };
         assert!((sample(11, 10.).y - sample(12, 10.).y).abs() > 0.05);
+        let [low, mid, high] = [12, 13, 14].map(|id| sample(id, 6.).y);
+        assert!(low - mid > 0.2 && mid - high > 0.2, "{low} {mid} {high}");
+        assert_eq!(wolf_phase(14., 0.2), 0.);
+        assert!(wolf_phase(12., 0.2) > wolf_phase(13., 0.2));
         assert_eq!(wolf_phase(11., 1.), wolf_phase(12., 1.));
         assert_eq!(wolf_phase(11., 0.), wolf_phase(12., 0.));
     }

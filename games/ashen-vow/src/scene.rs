@@ -15,6 +15,78 @@ const JADE: &str = "#46ffac";
 const ORANGE: &str = "#ff7b21";
 const AQUA: &str = "#25dbff";
 
+fn guard_strength(s: &J, t: f64, casts: &Array, marks: &Array) -> f64 {
+    if flag(s, "shield") {
+        let rise = casts
+            .iter()
+            .rev()
+            .find(|a| kind(a) == fx::BLOOM)
+            .map_or(1.0, |a| foes::smooth(age(t, &a) / 0.15));
+        return rise * foes::smooth(scalar(s, "shield") / 8.);
+    }
+    // A block can consume the shield in one tick. Let the rim settle
+    // around the same root as the receding contact arc.
+    marks
+        .iter()
+        .rev()
+        .find(|m| kind(m) == fx::HIT && !flag(m, "damage") && age(t, m) >= 0.)
+        .map_or(0., |m| foes::smooth(1. - age(t, &m) / 0.25))
+}
+
+pub(crate) fn draw_guard(
+    c: &Context,
+    v: &J,
+    x: f64,
+    y: f64,
+    t: f64,
+    shield: f64,
+    strength: f64,
+    reduced: bool,
+) {
+    if strength <= 0.0 {
+        return;
+    }
+    c.save();
+    c.set_global_alpha(c.global_alpha() * 0.46 * strength);
+    let r = 0.637;
+    let guard = c
+        .create_radial_gradient(x, y - 0.48, r * 0.45, x, y - 0.48, r)
+        .unwrap_throw();
+    stop(&guard, 0.0, "#0e876700");
+    stop(&guard, 0.82, "#23cf9b24");
+    stop(&guard, 1.0, "#94ffcc81");
+    c.set_fill_style_canvas_gradient(&guard);
+    c.begin_path();
+    c.arc(x, y - 0.48, r, 0.0, TAU).unwrap_throw();
+    c.fill();
+    call!(v, "crescent", x, y - 0.48, -0.45, r, 0.019, "#99debb");
+    call!(v, "crescent", x, y - 0.48, 2.69, r, 0.012, "#83d9ae");
+    call!(
+        v,
+        "ring",
+        x,
+        y - 0.48,
+        r * 1.043,
+        "#00a67dc4",
+        0.012,
+        if reduced { 0.0 } else { t },
+        f64::min(TAU, (TAU * shield) / 60.0)
+    );
+    for j in steps_from(0.0, 4.0, 1.0, false) {
+        let a = (if reduced { 0.0 } else { t * 2.0 }) + j * PI * 0.5;
+        call!(
+            v,
+            "star",
+            x + r * cos(a),
+            y - 0.48 + r * sin(a),
+            0.057,
+            "#a0e3bd",
+            a
+        );
+    }
+    c.restore();
+}
+
 fn ground_strike(attack: f64) -> bool {
     matches!(attack as i32, attack::SLAM | attack::WALL)
 }
@@ -1817,44 +1889,16 @@ impl Scene {
         };
         if !skeletal {
             self.shadow(x, 1.0, 0.0, f64::max(0.0, -y));
-        }
-        if flag(s, "shield") {
-            let r = 0.637;
-            let guard = c
-                .create_radial_gradient(x, y - 0.48, r * 0.45, x, y - 0.48, r)
-                .unwrap_throw();
-            stop(&guard, 0.0, "#0e876700");
-            stop(&guard, 0.82, "#23cf9b24");
-            stop(&guard, 1.0, "#94ffcc81");
-            c.set_fill_style_canvas_gradient(&guard);
-            c.begin_path();
-            c.arc(x, y - 0.48, r, 0.0, TAU).unwrap_throw();
-            c.fill();
-            call!(v, "crescent", x, y - 0.48, -0.45, r, 0.019, "#effff1");
-            call!(v, "crescent", x, y - 0.48, 2.69, r, 0.012, "#ccffd5");
-            call!(
+            draw_guard(
+                c,
                 v,
-                "ring",
                 x,
-                y - 0.48,
-                r * 1.043,
-                "#00a67dc4",
-                0.012,
-                if reduced { 0.0 } else { t },
-                f64::min(TAU, (TAU * scalar(s, "shield")) / 60.0)
+                y,
+                t,
+                scalar(s, "shield"),
+                guard_strength(s, t, &self.casts, &self.marks),
+                reduced,
             );
-            for j in steps_from(0.0, 4.0, 1.0, false) {
-                let a = (if reduced { 0.0 } else { t * 2.0 }) + j * PI * 0.5;
-                call!(
-                    v,
-                    "star",
-                    x + r * cos(a),
-                    y - 0.48 + r * sin(a),
-                    0.057,
-                    "#eaffdc",
-                    a
-                );
-            }
         }
         if !skeletal && !busy && !settling && follow > 0.1 {
             c.save();
@@ -2155,7 +2199,7 @@ impl Scene {
         c.restore();
     }
 
-    fn strike(&self, m: &J, t: f64, unit: f64, visual_scroll: f64, tip: &J) {
+    fn strike(&self, m: &J, t: f64, unit: f64, visual_scroll: f64, tip: &J, root: &J) {
         let c = &self.c;
         let v = &self.v;
         let reduced = self.reduced;
@@ -2255,6 +2299,7 @@ impl Scene {
             return;
         }
         let incoming = k == fx::HIT as f64 || k == fx::EVADE as f64;
+        let lord = combat_fx::lord_contact(m);
         if tip.is_truthy()
             && (k == fx::CUT as f64 || k == fx::FINISH as f64 || k == fx::DASH as f64)
             && age < 0.086
@@ -2266,7 +2311,16 @@ impl Scene {
             let bend = (if combo == 2.0 { 1.0 } else { -1.0 })
                 * f64::min(0.24, reach * (if skeletal { 0.24 } else { 0.54 }));
             c.save();
-            c.set_global_alpha(strength * (if reduced { 0.48 } else { 1.0 }));
+            c.set_global_alpha(
+                strength
+                    * (if lord {
+                        0.25
+                    } else if reduced {
+                        0.48
+                    } else {
+                        1.0
+                    }),
+            );
             call!(
                 v,
                 "filament",
@@ -2368,7 +2422,9 @@ impl Scene {
             let f = clamp(age / 0.302);
             if f < 1.0 {
                 c.save();
-                c.set_global_alpha(1.0 - f);
+                c.translate(scalar(root, "x"), scalar(root, "y"))
+                    .unwrap_throw();
+                c.set_global_alpha(0.32 * combat_fx::ember_envelope(age));
                 call!(
                     v,
                     "ring",
@@ -2386,28 +2442,40 @@ impl Scene {
                     0.0,
                     -0.48,
                     0.65 + 0.21 * ease(f),
-                    "#ebfffe",
+                    "#93dcc9",
                     0.03,
                     -0.51,
                     1.02
                 );
                 c.restore();
-                call!(v, "burst", m, t, 0.62, -0.5);
+                call!(
+                    v,
+                    "burst",
+                    m,
+                    t,
+                    scalar(root, "x") + 0.62,
+                    scalar(root, "y") - 0.5
+                );
             }
             return;
         }
         if k == fx::EVADE as f64 {
             return;
         }
+        let cinder_duration = if lord {
+            combat_fx::EMBER_DURATION
+        } else {
+            0.18
+        };
         if incoming
-            && age < 0.18
+            && age < cinder_duration
             && (scalar(m, "attack") == attack::POUNCE as f64
                 || scalar(m, "attack") == attack::SLASH as f64
                 || scalar(m, "attack") == attack::RUSH as f64
                 || scalar(m, "attack") == attack::FEINT as f64
                 || scalar(m, "attack") == attack::HOWL as f64)
         {
-            let f = age / 0.18;
+            let f = age / cinder_duration;
             c.save();
             c.translate(0.21, -0.566).unwrap_throw();
             c.rotate(if scalar(m, "attack") == attack::POUNCE as f64 {
@@ -2416,7 +2484,11 @@ impl Scene {
                 0.57
             })
             .unwrap_throw();
-            c.set_global_alpha(clamp(1.0 - f));
+            c.set_global_alpha(if lord {
+                0.32 * combat_fx::ember_envelope(age)
+            } else {
+                clamp(1.0 - f)
+            });
             call!(v, "draw", at(cinders, 3.0), -0.12 * f, 0.15, 0.31);
             c.restore();
         } else {
@@ -2445,7 +2517,7 @@ impl Scene {
                 if k == fx::TIDE as f64 && age < 0.175 {
                     let surge = ease(age / 0.175);
                     c.save();
-                    c.set_global_alpha(1.0 - surge);
+                    c.set_global_alpha(0.35 * (1.0 - surge));
                     call!(
                         v,
                         "filament",
@@ -2455,9 +2527,9 @@ impl Scene {
                         y - 0.3 - surge * 0.18,
                         0.23,
                         0.053,
-                        "#b3fffc"
+                        "#88c9bd"
                     );
-                    call!(v, "star", x, y, 0.14, "#ebfff9", -0.91);
+                    call!(v, "star", x, y, 0.14, "#98d4c6", -0.91);
                     c.restore();
                 } else {
                     if k == fx::BREAK as f64 && age < 0.58 {
@@ -3197,6 +3269,12 @@ impl Scene {
             ("scroll", road_scroll),
             ("edge", (w - ox) / body),
             ("hero", &hero),
+            ("guardArt", v),
+            ("guardRoot", &hero),
+            (
+                "guardStrength",
+                guard_strength(s, t, &self.casts, &self.marks)
+            ),
             ("sockets", &sockets),
             ("casts", &self.casts)
         );
@@ -3211,8 +3289,9 @@ impl Scene {
         } else {
             painted_tip(&hero)
         };
+        let guard_root = get(&overlay, "guardRoot");
         for m in self.marks.iter() {
-            self.strike(&m, t, ratio, visual_scroll, &tip)
+            self.strike(&m, t, ratio, visual_scroll, &tip, &guard_root)
         }
         call!(&self.layers, "front", &overlay);
         for m in self.marks.iter() {

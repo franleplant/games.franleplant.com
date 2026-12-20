@@ -1055,6 +1055,20 @@ pub fn checked_time(age: f64, hit: f64, resume: f64, duration: f64) -> f64 {
     age - span * depth * (PI * u).sin().powi(2) / PI
 }
 
+// Round the ends of the ballistic arc over 40 ms. The middle has
+// constant downward acceleration, with zero velocity at both plants.
+pub(crate) fn cut_height(age: f64) -> f64 {
+    let u = clamp((age + 0.095) / 0.350);
+    let t = u.min(1. - u);
+    let ramp = 0.04 / 0.350;
+    let peak_speed = 4.0;
+    if t < ramp {
+        0.5 * peak_speed * t * t / ramp
+    } else {
+        1. - (0.5 - t).powi(2) * peak_speed / (1. - 2. * ramp)
+    }
+}
+
 // Keep the root and tucked legs on the same drawing. Allow the heavy
 // ascent more time to catch up, preserving the landing at 255 ms.
 #[wasm_bindgen(js_name=cutFlightTime)]
@@ -1082,8 +1096,8 @@ fn recovery_time(age: f64, fury: bool) -> f64 {
 #[wasm_bindgen(js_name=swordPhase)]
 pub fn sword_phase(age: f64, fury: bool, spin: bool, counter: bool) -> f64 {
     let heavy = spin || counter;
-    let load = if spin { -0.085 } else { -0.066 };
-    let coil = if spin { 0.15 } else { 0.21 };
+    let load = if spin { -0.095 } else { -0.087 };
+    let coil = if spin { 0.12 } else { 0.145 };
     if age < load {
         return coil * smooth((age + 0.125) / (load + 0.125));
     }
@@ -1116,8 +1130,8 @@ pub(crate) fn cut_link(age: f64, windup: f64) -> CutLink {
             } else {
                 1.0 - smooth((age - 0.34) / 0.145)
             }),
-        release: finish * smooth(windup / 0.19),
-        load: clamp((windup - 0.10) / 0.90),
+        release: finish * smooth(windup / 0.42),
+        load: clamp((windup - 0.24) / 0.76),
     }
 }
 

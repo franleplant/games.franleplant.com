@@ -199,9 +199,7 @@ struct Overlays {
     arrow: J,
     petal: J,
     seal: J,
-    breaker: J,
-    foam: J,
-    curl: J,
+    breaker: std::cell::OnceCell<J>,
     ivory: J,
     carmine: J,
     corona: J,
@@ -316,10 +314,33 @@ impl Overlays {
         {
             return;
         }
+        // The rig pass draws Bloom after the projected root is available.
+        if k == crate::fx::BLOOM as f64 && crate::flag(&f, "sockets") {
+            return;
+        }
+        if k == crate::fx::TIDE as f64 {
+            // The rig pass composites the crest with its target window.
+            // Sprite mode uses the same print without a second foam layer.
+            if !crate::flag(&f, "sockets") {
+                let edge = scalar(&f, "edge");
+                let breaker = self
+                    .breaker
+                    .get_or_init(|| crate::combat_fx::tide_crest(ctx(&self.c), self.reduced));
+                invoke(
+                    breaker,
+                    &[
+                        js(age),
+                        js(crate::combat_fx::tide_front(age, edge)),
+                        get(&a, "lift"),
+                        js(edge / 0.252),
+                        J::UNDEFINED,
+                    ],
+                );
+            }
+            return;
+        }
         ctx(&self.c).save();
-        let opacity = if k == crate::fx::TIDE as f64 {
-            crate::combat_fx::tide_alpha(age)
-        } else if k == crate::fx::BOLT as f64 {
+        let opacity = if k == crate::fx::BOLT as f64 {
             crate::foes::smooth((0.31 - age) / 0.095)
         } else {
             crate::combat_fx::clamp((1.0 - u) * 1.67)
@@ -427,89 +448,6 @@ impl Overlays {
                         js(0.34 + (0.46 * land)),
                         js(0.06 * (1.0 - land)),
                         gold(),
-                    ],
-                );
-            }
-        } else if k == (crate::fx::TIDE as f64) {
-            let x: f64 = f64::max(0.05, wave_front(age, scalar(&f, "edge")));
-            let height: f64 =
-                (1.1 + f64::min(0.6, scalar(&a, "lift"))) * crate::combat_fx::ease(age / 0.129);
-            if height > 0.0 {
-                ctx(&self.c).save();
-                ctx(&self.c).translate(x, 0.012).unwrap_throw();
-                ctx(&self.c).scale(height, height).unwrap_throw();
-                invoke(
-                    &self.line,
-                    &[self.breaker.clone(), js("#101b398e"), js(0.022)],
-                );
-                let sea = js(ctx(&self.c).create_linear_gradient(0.0, -1.0, 0.0, 0.0));
-                gradient(&sea)
-                    .add_color_stop(0.0_f32, "#78e0f6ed")
-                    .unwrap_throw();
-                gradient(&sea)
-                    .add_color_stop(0.34_f32, "#0e78a0b2")
-                    .unwrap_throw();
-                gradient(&sea)
-                    .add_color_stop(0.68_f32, "#183d6481")
-                    .unwrap_throw();
-                gradient(&sea)
-                    .add_color_stop(0.9_f32, "#101f4374")
-                    .unwrap_throw();
-                gradient(&sea)
-                    .add_color_stop(1.0_f32, "#117e9dd3")
-                    .unwrap_throw();
-                ctx(&self.c).set_fill_style(&sea);
-                ctx(&self.c).fill_with_path_2d(as_path(&self.breaker));
-                self.fill(self.curl.clone(), js("#81edffca"));
-                self.fill(self.foam.clone(), js("#c6fffc"));
-                for i in 0..5 {
-                    let i = f64::from(i);
-                    let d: f64 = frac((i * 0.217) + ((if self.reduced { 0.0 } else { u }) * 0.95));
-                    let x: f64 = (-0.98) + (0.63 * d);
-                    let y: f64 = (-0.16) - ((0.67 * d) * d);
-                    invoke(
-                        &self.brush,
-                        &[
-                            js(x),
-                            js(y),
-                            js((-0.33) - (0.9 * d)),
-                            js(0.082),
-                            js(0.022),
-                            js("#72eaff"),
-                        ],
-                    );
-                }
-                invoke(&self.line, &[self.foam.clone(), js("#f8ffff"), js(0.012)]);
-                if !self.reduced {
-                    for j in 0..10 {
-                        let j = f64::from(j);
-                        let phase: f64 = frac((j * 0.387) + (u * 1.64));
-                        let dx: f64 = ((-0.17) - (0.91 * phase)) + (0.12 * sin(j));
-                        let dy: f64 = ((-0.91) + (0.67 * phase))
-                            - ((0.43 * sin(phase * PI)) * frac(j * 0.61));
-                        invoke(
-                            &self.brush,
-                            &[
-                                js(dx),
-                                js(dy),
-                                js((-0.52) + (phase * 1.28)),
-                                js(0.022 + (0.041 * phase)),
-                                js(0.016),
-                                frost(),
-                            ],
-                        );
-                    }
-                }
-                ctx(&self.c).restore();
-                invoke(
-                    &self.brush,
-                    &[
-                        js(x - 0.69),
-                        js(0.018),
-                        js(0.0),
-                        js(0.83),
-                        js(0.053),
-                        frost(),
                     ],
                 );
             }
@@ -2090,24 +2028,6 @@ pub fn overlays(c: &Context, v: J, reduced: bool) -> J {
                 .unwrap_throw();
         }
     }
-    // The leading lip stays at x=0 in wave space so it crosses each
-    // target on tideTime, regardless of the height of the crest.
-    instance.breaker = js(Path2d::new_with_path_string(concat!(
-        "M-1.54 0 Q-.84 -.03 -.57 -.68 Q-.38 -1.16 -.04 -.94 L0 -.8 Q-.2 -.94 -.19 -.71 ",
-        "Q-.17 -.54 -.04 -.53 Q-.4 -.31 -.03 0Z",
-    ))
-    .unwrap_throw());
-    instance.foam = js(Path2d::new_with_path_string(concat!(
-        "M-1.26 -.04 Q-.86 -.16 -.58 -.73 Q-.38 -1.15 -.04 -.94 L0 -.8 Q-.08 -.91 -.16 ",
-        "-.86 L-.1 -.81 Q-.23 -.87 -.23 -.72 L-.28 -.81 Q-.35 -.71 -.3 -.63 L-.37 -.72 ",
-        "Q-.66 -.12 -1.26 -.04Z",
-    ))
-    .unwrap_throw());
-    instance.curl = js(Path2d::new_with_path_string(concat!(
-        "M-1.02 -.03 Q-.5 -.27 -.38 -.66 Q-.46 -.13 -1.02 -.03 M-.72 -.04 Q-.36 -.12 -.31 ",
-        "-.43 Q-.29 -.11 -.72 -.04",
-    ))
-    .unwrap_throw());
     instance.ivory = instance.lacquer(true);
     instance.carmine = instance.lacquer(false);
     instance.corona = instance.plate(|b: J| {

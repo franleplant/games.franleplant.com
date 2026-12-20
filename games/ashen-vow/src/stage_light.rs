@@ -504,7 +504,9 @@ pub fn ink_contact(c: &Context, frame: J, ratio: f64) {
     c.begin_path();
     c.arc(0.0, 0.0, 1.0, 0.0, TAU).unwrap_throw();
     c.clip();
-    let peak = if crate::combat_fx::cold_light(scalar(&mark, "kind")) {
+    let peak = if crate::combat_fx::lord_contact(&mark) {
+        0.26 * crate::foes::smooth(progress)
+    } else if crate::combat_fx::cold_light(scalar(&mark, "kind")) {
         crate::combat_fx::COLD_PEAK
     } else {
         1.0
@@ -928,16 +930,6 @@ impl StageLight {
                 },
             );
         }
-        if crate::flag(&s, "shield") {
-            self.add(
-                scalar(&hero, "x") + 0.35,
-                scalar(&hero, "y") - 0.28,
-                JADE,
-                0.62 * crate::combat_fx::clamp(scalar(&s, "shield") / 6.0),
-                1.25,
-                js(crate::fx::BLOOM as f64),
-            );
-        }
         if crate::flag(&s, "foxTails") {
             let age: f64 = (scalar(&s, "foxAge") + (t * (crate::FPS as f64))) - scalar(&s, "tick");
             let through: f64 = (age - 4.0) / 13.0;
@@ -1037,7 +1029,7 @@ impl StageLight {
                     &self.breaker,
                     &[
                         js(age),
-                        js(wave_front(age, scalar(&f, "edge"))),
+                        js(crate::combat_fx::tide_front(age, scalar(&f, "edge"))),
                         get(&a, "lift"),
                         js(wave_front(1.0, scalar(&f, "edge"))
                             - wave_front(0.0, scalar(&f, "edge"))),
@@ -1074,10 +1066,13 @@ impl StageLight {
             } else {
                 get(&get(&f, "sockets"), "tip")
             };
-            invoke(
-                &self.cast_ink,
-                &[get(&a, "kind"), js(age), hero.clone(), source.clone()],
-            );
+            // Bloom is placed after the hero's root is solved in apply.
+            if scalar(&a, "kind") != crate::fx::BLOOM as f64 {
+                invoke(
+                    &self.cast_ink,
+                    &[get(&a, "kind"), js(age), hero.clone(), source.clone()],
+                );
+            }
             if (age < 0.0) || (age > 0.42) {
                 continue;
             }
@@ -1236,7 +1231,13 @@ impl StageLight {
             {
                 method(&self.contact_lamps, "set", &[m.clone(), J::UNDEFINED]);
             }
-            if (((age < 0.0) || (age > (if ending { 0.83 } else { 0.285 })))
+            if (((age < 0.0)
+                || (age
+                    > (if ending {
+                        0.83
+                    } else {
+                        crate::combat_fx::EMBER_DURATION
+                    })))
                 || (scalar(&m, "kind") == (crate::fx::FOX as f64)))
                 || (scalar(&m, "kind") == (crate::fx::BANISH as f64))
             {
@@ -1305,7 +1306,10 @@ impl StageLight {
             };
             let element: J = impact_element(strike.clone());
             let cold = crate::combat_fx::cold_light(num(&element));
-            let fade = if cold {
+            let lord = crate::combat_fx::lord_contact(&m);
+            let fade = if lord && !cold {
+                0.47 * crate::combat_fx::ember_envelope(age)
+            } else if cold {
                 crate::combat_fx::cold_contact(age) / crate::combat_fx::COLD_PEAK
             } else {
                 crate::combat_fx::contact_fade(age)
@@ -1340,7 +1344,9 @@ impl StageLight {
                 || (element.clone() == js(crate::fx::DASH as f64)))
                 || (element.clone() == js(crate::fx::TIDE as f64));
             let power = if ending {
-                let peak = if cold {
+                let peak = if lord {
+                    0.19
+                } else if cold {
                     crate::combat_fx::COLD_PEAK
                 } else {
                     0.50
@@ -1364,8 +1370,8 @@ impl StageLight {
                     },
                 );
             }
-            // The shield uses a fixed arc. Keep spent light at the last
-            // resolved wound once debris has separated from the fighter.
+            // Seed the lamp in hero space. The posed rig refines this
+            // position when resolving the shield arc or crossing blades.
             let x: f64 = if incoming {
                 scalar(&hero, "x") + (if sweep || slam { 0.13 } else { 0.0 })
             } else {
@@ -1376,11 +1382,14 @@ impl StageLight {
             } else {
                 scalar(&m, "y")
             };
-            let flame: bool = ((oni && incoming) && (!guard))
-                && (slam || (get(&m, "attack") == js(crate::attack::WAVE as f64)));
+            let flame = (lord && !guard && !element.is_truthy())
+                || (oni
+                    && incoming
+                    && !guard
+                    && (slam || get(&m, "attack") == js(crate::attack::WAVE as f64)));
             let lamp: J = self.add(
                 if guard {
-                    0.62
+                    scalar(&hero, "x") + 0.62
                 } else {
                     {
                         let lhs = get(&get(&m, "contact"), "x");
@@ -1392,7 +1401,7 @@ impl StageLight {
                     }
                 },
                 if guard {
-                    -0.5
+                    scalar(&hero, "y") - 0.5
                 } else {
                     {
                         let lhs = get(&get(&m, "contact"), "y");
@@ -1538,8 +1547,9 @@ impl StageLight {
             let chest: J = if guard {
                 {
                     let record = object();
-                    put(&record, "x", js(0.62));
-                    put(&record, "y", js(-0.5));
+                    let anchor = get(&f, "guardRoot");
+                    put(&record, "x", scalar(&anchor, "x") + 0.62);
+                    put(&record, "y", scalar(&anchor, "y") - 0.5);
                     record
                 }
             } else {
@@ -1697,10 +1707,38 @@ impl StageLight {
                 J::UNDEFINED
             }
         };
+        let frame = self.frame.borrow().clone();
+        if !rig.is_truthy() && crate::flag(&frame, "guardArt") {
+            // Procedural actors have no published root while the GLBs load.
+            // ModelStage supplies their solved centers and queues the hero
+            // last. Convert the center to the ward's foot-relative convention.
+            let root = object();
+            put(&root, "x", x);
+            put(&root, "y", y + 0.53);
+            put(&frame, "guardRoot", root);
+        }
         if rig.is_truthy() {
-            if (self.frame.borrow().clone()).is_truthy() && crate::flag(&self.contact_lamps, "size")
+            // Rig::sync has applied the aerial timing, IK and foot placement.
+            // Project this frame's root before resolving guard hits or drawing.
+            if frame.is_truthy()
+                && !crate::flag(&actor, "enemy")
+                && get(&actor, "keeper").is_undefined()
             {
-                self.focus_contacts(self.frame.borrow().clone(), rig.clone());
+                let root = crate::combat_fx::project(get(&get(&rig, "root"), "position"));
+                put(&frame, "guardRoot", &root);
+                if crate::flag(&frame, "guardStrength") {
+                    self.add(
+                        scalar(&root, "x") + 0.35,
+                        scalar(&root, "y") - 0.28,
+                        JADE,
+                        0.27 * scalar(&frame, "guardStrength"),
+                        1.25,
+                        js(crate::fx::BLOOM as f64),
+                    );
+                }
+            }
+            if frame.is_truthy() && crate::flag(&self.contact_lamps, "size") {
+                self.focus_contacts(frame, rig.clone());
             }
             put(
                 &get(&u, "screenPixel"),
@@ -2178,7 +2216,7 @@ impl StageLight {
         put(
             &get(&u, "odachiHeat"),
             "value",
-            js((fade * flicker) * (1.0 - (0.78 * quench))),
+            js(0.54 * fade * flicker * (1.0 - (0.78 * quench))),
         );
         let length: f64 = hypot(dx, dy);
         let r = num(&get(&get(&get(&rig, "root"), "scale"), "y")) * 0.16;
@@ -2194,7 +2232,7 @@ impl StageLight {
             .set_global_composite_operation("screen")
             .unwrap_throw();
         ctx(&self.c).set_global_alpha(
-            ctx(&self.c).global_alpha() * (0.68 * scalar(&get(&u, "odachiHeat"), "value")),
+            ctx(&self.c).global_alpha() * (0.40 * scalar(&get(&u, "odachiHeat"), "value")),
         );
         ctx(&self.c)
             .draw_image_with_html_canvas_element_and_dw_and_dh(
@@ -2320,7 +2358,12 @@ impl StageLight {
                     && ((scalar(&m, "kind") == (crate::fx::HIT as f64))
                         || (scalar(&m, "kind") == (crate::fx::EVADE as f64))))
                     && (scalar(&f, "t") >= scalar(&m, "start")))
-                    && ((scalar(&f, "t") - scalar(&m, "start")) < 0.04)
+                    && ((scalar(&f, "t") - scalar(&m, "start"))
+                        < if lord {
+                            crate::combat_fx::EMBER_DURATION
+                        } else {
+                            0.04
+                        })
             })
             .unwrap_or(J::UNDEFINED);
         let attack: f64 = {
@@ -2722,6 +2765,32 @@ impl StageLight {
             let marks = get(&source, "marks");
             let ratio = scalar(&source, "ratio");
             let t = scalar(&source, "t");
+            let root = get(&source, "guardRoot");
+            if crate::flag(&source, "guardArt") {
+                crate::scene::draw_guard(
+                    ctx(&self.c),
+                    &get(&source, "guardArt"),
+                    scalar(&root, "x"),
+                    scalar(&root, "y"),
+                    t,
+                    scalar(&get(&source, "s"), "shield"),
+                    scalar(&source, "guardStrength"),
+                    self.reduced,
+                );
+            }
+            for a in items(&get(&source, "casts")) {
+                if scalar(&a, "kind") == crate::fx::BLOOM as f64 {
+                    invoke(
+                        &self.cast_ink,
+                        &[
+                            get(&a, "kind"),
+                            js(t - scalar(&a, "start")),
+                            root.clone(),
+                            get(&get(&source, "sockets"), "palm"),
+                        ],
+                    );
+                }
+            }
             invoke(
                 &self.plates,
                 &[self.frame.borrow().clone(), js(self.detail.get())],

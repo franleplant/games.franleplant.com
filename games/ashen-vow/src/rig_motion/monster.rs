@@ -4,6 +4,21 @@ const HEAVY_RELEASE: f64 = 3.0 / 60.0;
 const ONI_SEAT: f64 = 0.102;
 const ONI_RELEASE: f64 = 0.145;
 
+const ONI_RECOVERY: f64 = 0.45 * 1.65;
+
+// Preserve the impact and compression. Ease the retrieval clock down
+// over the first pull so the whole post-impact action lasts 742.5 ms.
+fn oni_clock(t: f64) -> f64 {
+    if t <= ONI_SEAT {
+        return t;
+    }
+    let ramp = 0.06;
+    let rate = (0.45 - ONI_SEAT - ramp / 2.) / (ONI_RECOVERY - ONI_SEAT - ramp / 2.);
+    let elapsed = t - ONI_SEAT;
+    let u = elapsed.min(ramp);
+    ONI_SEAT + rate * elapsed + (1. - rate) * u * (1. - 0.5 * u / ramp)
+}
+
 fn oni_compression(t: f64) -> f64 {
     smooth(t / ONI_SEAT)
 }
@@ -81,6 +96,12 @@ fn ground_slam(p: &mut Stance, m: MonsterFrame) {
         incoming
     };
     let oni = !ogre && boss_id == 0.0;
+    // A chained wave owns the next tell and its shared backstep.
+    let t = if oni && !m.slam_chain {
+        oni_clock(t)
+    } else {
+        t
+    };
     let lord = !ogre && boss_id == 2.0;
     let hold = if active(e.tell) {
         smooth(elapsed / (if oni { 4.0 } else { 10.0 }))
@@ -146,13 +167,20 @@ fn ground_slam(p: &mut Stance, m: MonsterFrame) {
         // The iron stays down while the pelvis starts to rise.
         let crush = oni_compression(t) * (1.0 - smooth((t - ONI_SEAT) / 0.21));
         let torque = pulse(t, 0.014, ONI_SEAT, 0.11, 0.214);
+        // Transfer weight onto the forward knee before peeling the
+        // rear boot. The collar follows, with the rim still pinned.
+        let knee = pulse(t, ONI_SEAT, 0.159, 0.184, 0.257);
+        p.sway -= 0.047 * knee;
+        p.meta.action.shift += 0.052 * knee;
+        p.meta.action.bank -= 0.12 * knee;
         let recoil = pulse(t, ONI_SEAT, 0.187, 0.19, 0.292);
         let stall = pulse(t, 0.188, 0.257, 0.264, 0.363);
         let heave = pulse(t, 0.251, 0.338, 0.349, 0.445);
         let drive = pulse(t, -0.085, -0.033, -0.021, 0.0);
         // Keep the falling belt between the ankles through the last turn.
         // Reaching with either leg here makes the hips bob before impact.
-        p.meta.action.center = pulse(t, -0.125, -0.072, -0.021, 0.012);
+        p.meta.action.center =
+            pulse(t, -0.125, -0.072, -0.021, 0.012) + pulse(t, 0.185, 0.27, 0.36, 0.45);
         p.meta.action.pelvis -= 0.42 * drive;
         let shoulder = pulse(t, -0.046, -0.019, 0.009, 0.042);
         // Pull against the planted rim, yield back over it, then drive
@@ -181,7 +209,8 @@ fn ground_slam(p: &mut Stance, m: MonsterFrame) {
         let seat = pulse(t, -0.052, 0.0, 0.285, 0.39);
         if active(seat) {
             p.meta.action.seat = Seat {
-                depth: 0.143 + 0.121 * crush - 0.032 * recoil + 0.035 * stall - 0.023 * heave,
+                depth: 0.143 + 0.121 * crush - 0.018 * knee - 0.022 * recoil + 0.035 * stall
+                    - 0.023 * heave,
                 weight: seat,
                 present: true,
             };
@@ -1886,7 +1915,9 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
         && !active(e.open)
         && !active(e.stun)
         && !executing
-        && !((oni || lord) && e.attack == attack::SLAM as f64 && m.incoming < 0.45)
+        && !((oni || lord)
+            && e.attack == attack::SLAM as f64
+            && m.incoming < if oni { ONI_RECOVERY } else { 0.45 })
         && (!prev.present || prev.x > e.x);
     p.yaw = -0.51;
     p.twist += 0.043 * swing;
@@ -1907,20 +1938,11 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
         } else {
             m.incoming
         };
-        // Alternate low stalkers and high vaulters. The slot survives the
-        // formation breaking, so a wolf keeps its landing rhythm.
         let howl = e.attack == attack::HOWL as f64;
-        let style = if howl {
-            [-0.48, 1.0, -1.0, 0.45]
-                .get(e.slot as usize)
-                .copied()
-                .unwrap_or(0.)
-        } else {
-            f64::sin(e.id * 2.4)
-        };
-        let style = 0.69 * style + 0.31 * (e.id * 1.73).sin();
+        let profile = crate::foes::pounce_profile(e.id);
+        let style = profile.style;
         let spring = (if howl { 15.0 } else { 10.0 }) / FPS;
-        let load = t + spring + 0.079 * style;
+        let load = t + spring * (1. - profile.delay);
         let gather = (0.87 - 0.24 * style) * pulse(load, -0.32, -0.083, -0.014, 0.143);
         let land = (0.92 + 0.21 * style)
             * pulse(
@@ -1944,7 +1966,7 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
             style,
             present: true,
         };
-        p.look = (0.28 + 0.21 * style) * gather - 0.21 * land + 0.19 * (e.id * 2.13).sin() * leap;
+        p.look = (0.28 + 0.21 * style) * gather - 0.21 * land + (0.08 - 0.32 * style) * leap;
         p.open = pulse(t, -spring, -0.09, -0.036, 0.028);
         p.head_turn = -0.24 * gather + 0.21 * land;
     } else if walking && oni {
@@ -2380,7 +2402,9 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
         0.0
     };
     if active(e.open) || active(e.stun) || active(rising) {
-        let club = if oni {
+        let club = if oni && slam {
+            smooth((m.incoming - (ONI_RECOVERY - 0.17)) / 0.17)
+        } else if oni {
             smooth((m.incoming - 0.45) / 0.105)
         } else {
             0.0

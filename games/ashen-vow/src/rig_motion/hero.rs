@@ -1,6 +1,6 @@
 use super::*;
 
-// Load the knee under the belt, spring off the ball and crest in flight.
+// Transfer support across the two balls of the feet without a flight gap.
 fn sprint(p: &mut Stance, phase: f64, stride: f64) {
     p.yaw = -0.19;
     let near = sprint_foot(phase, stride, p.yaw);
@@ -19,13 +19,14 @@ fn sprint(p: &mut Stance, phase: f64, stride: f64) {
     let support = f64::cos(TAU * (phase - 0.1));
     p.shift = 0.048 + 0.016 * drive;
     p.sway = 0.017 * support;
-    p.crouch = 0.045 + 0.032 * load + 0.053 * f64::cos(TAU * (step - 0.23));
-    p.lean = 0.433 + 0.014 * drive;
-    p.pelvis = 0.21 * f64::cos(TAU * (phase + 0.069));
-    let ribs = f64::cos(TAU * (phase + 0.014));
-    p.twist = -p.pelvis - 0.19 * ribs;
-    p.bank = 0.061 * support;
-    p.look = -0.068 - 0.023 * load;
+    p.crouch = 0.039 + 0.035 * load + 0.011 * (TAU * (step - 0.23)).cos();
+    p.lean = (21. + 1.6 * drive).to_radians();
+    let ribs = (TAU * (phase + 0.014)).cos();
+    p.pelvis = 10_f64.to_radians() * (TAU * (phase + 0.055)).cos();
+    // Twist is local to the pelvis. Cancel it before applying the opposite yaw.
+    p.twist = -p.pelvis - 10_f64.to_radians() * ribs;
+    p.bank = 0.049 * support;
+    p.look = 0.31 * p.lean - 0.036 - 0.009 * load;
     p.head_turn = -p.pelvis - 0.28 * p.twist;
     // Lead the short forward punch with the shoulder. Keep the elbow
     // closed past reversal, then open it through the longer pull back.
@@ -33,10 +34,12 @@ fn sprint(p: &mut Stance, phase: f64, stride: f64) {
     let reach = pulse(pump, 0.0, 0.385, 0.39, 1.0);
     let bend = pulse(frac(phase - 0.665), 0.0, 0.42, 0.46, 1.0);
     let wrist = f64::cos(TAU * (phase - 0.088));
-    p.shoulder = 0.115 - 0.31 * reach;
-    p.off = -1.17 + 1.78 * pulse(frac(pump - 0.042), 0.0, 0.39, 0.401, 1.0);
+    // Shoulder sockets share the torso joint. A large pump here
+    // counteracts the rib swing, so keep the reach in the upper arm.
+    p.shoulder = 0.018 - 0.036 * reach;
+    p.off = -0.97 + 1.54 * pulse(frac(pump - 0.042), 0.0, 0.39, 0.401, 1.0);
     p.bend = 0.89 + 0.96 * bend + 0.08 * load;
-    p.arm = -0.51 - 0.26 * ribs;
+    p.arm = -0.51 - 0.26 * ribs + 0.24 * (reach - 0.5);
     p.elbow = 0.97 - 0.18 * wrist;
     p.blade = -0.405 + 0.049 * wrist;
     p.sweep = -0.12;
@@ -340,7 +343,7 @@ fn strike(p: &mut Stance, f: HeroFrame, release: f64) {
         mix(sword_phase(cut, f.fury, heavy, f.riposte), 1.0, release)
     };
     let high = clamp((-f.attack_y - 0.6) * 1.48);
-    let leap = heavy || f.attack_y < -0.93;
+    let leap = !f.riposte && (heavy || f.attack_y < -0.93);
     if phase == 1.0 && active(f.windup) {
         return;
     }
@@ -438,7 +441,7 @@ fn strike(p: &mut Stance, f: HeroFrame, release: f64) {
     p.meta.action.bank -= side * 0.21 * catch_weight;
     p.meta.action.sink += 0.063 * catch_weight;
     // Seat the forward sole before the edge turns through the release.
-    let step = pulse(phase, 0.18, 0.33, 0.715, 0.95);
+    let step = pulse(phase, 0.042, 0.196, 0.715, 0.95);
     if f.contact.present && !f.riposte && !leap {
         // Carry a long cut with a passing step. Both soles settle before
         // the grip solve, leaving the arm lengths and blade scale untouched.
@@ -446,7 +449,7 @@ fn strike(p: &mut Stance, f: HeroFrame, release: f64) {
         let advance = pass * pulse(phase, 0.245, 0.385, 0.55, 0.745);
         p.meta.action.shift += (if f.combo == 2.0 { 0.3 } else { 0.25 }) * advance;
         p.right += (if f.combo == 2.0 { 0.305 } else { 0.255 }) * advance;
-        p.left += 0.14 * advance;
+        p.left += 0.14 * pass * step;
         p.heel += 0.057
             * pass
             * (f64::powi(arc((phase - 0.245) / 0.14), 2)
@@ -495,7 +498,7 @@ fn strike(p: &mut Stance, f: HeroFrame, release: f64) {
             p.left += (0.08 * press - 0.156 * close) * step;
         }
     }
-    if leap && f.y < 0.0 && f.cut > 0.0 {
+    if leap && p.meta.paving.is_none() && f.y < -1e-8 && f.cut > 0.0 {
         // Drive the lead knee over a folded shin. Keep both ankles relative
         // to the moving pelvis, including the held contact drawing.
         let flight = cut_flight_time(f.cut, heavy || f.riposte);
@@ -530,7 +533,7 @@ fn strike(p: &mut Stance, f: HeroFrame, release: f64) {
         p.meta.action.lunge =
             (if heavy { 0.23 } else { 0.42 }) * pulse(phase, 0.34, 0.415, 0.43, 0.54);
         p.meta.action.shift += (if f.combo == 2.0 { 0.017 } else { 0.042 }) * split;
-        p.meta.action.sink += (if f.combo == 2.0 { 0.17 } else { 0.14 }) * split;
+        p.meta.action.sink += (if f.combo == 2.0 { 0.085 } else { 0.07 }) * split;
         let push = planted * pulse(phase, if leap { 0.316 } else { 0.211 }, 0.354, 0.482, 0.714);
         roll_heel(
             p,
@@ -556,7 +559,7 @@ fn strike(p: &mut Stance, f: HeroFrame, release: f64) {
                 }
             }) * step;
             p.toe += 0.048
-                * (f64::powi(arc((phase - 0.18) / 0.15), 2)
+                * (f64::powi(arc((phase - 0.042) / 0.154), 2)
                     + f64::powi(arc((phase - 0.715) / 0.235), 2));
             // Spring off the front toe and brake on the back leg. Keep the
             // outgoing high/low guard available for the next linked draw.
@@ -571,7 +574,7 @@ fn strike(p: &mut Stance, f: HeroFrame, release: f64) {
             p.brake -= 0.44 * spring;
         }
     }
-    if heavy {
+    if heavy && !f.riposte {
         // Pivot on the ball of the rear foot and carry the other knee
         // around the turn before folding into the jump.
         let pivot = pulse(phase, 0.128, 0.216, 0.271, 0.318);
@@ -584,7 +587,7 @@ fn strike(p: &mut Stance, f: HeroFrame, release: f64) {
     if leap {
         // A grounded finisher plants during release. Keep that same mark
         // through the landing pose instead of restarting the step at .193.
-        let grounded = f.y >= 0.0 && f.cut < 0.255;
+        let grounded = p.meta.paving.is_some() && f.cut < 0.255;
         let plant = clamp(
             (phase - (if heavy { 0.264 } else { 0.18 })) / (if heavy { 0.066 } else { 0.15 }),
         );
@@ -601,7 +604,7 @@ fn strike(p: &mut Stance, f: HeroFrame, release: f64) {
         // A hurried clip can already be in guard at contact. Give the clip
         // and the underlying stance one seat height throughout the descent.
         let seat = pulse(f.cut, 0.155, 0.224, 0.315, 0.35);
-        let depth = mix(0.139, 0.256, load);
+        let depth = mix(0.104, 0.159, load);
         p.meta.action.seat = Seat {
             depth,
             weight: seat,
@@ -937,8 +940,8 @@ fn land_vault(p: &mut Stance, step: DashPhase) {
         p.heel = mix(p.heel, sandal_roll(-p.right_pitch).y, gather);
         p.toe = mix(p.toe, sandal_roll(-p.left_pitch).y, gather);
     }
-    p.crouch = mix(p.crouch, 0.276, step.settle);
-    p.lean = mix(p.lean, 0.68, step.fold);
+    p.crouch = mix(p.crouch, 0.156, step.settle);
+    p.lean = mix(p.lean, 0.46, step.fold);
     p.look -= 0.061 * step.fold;
     p.shift += 0.072 * step.settle;
     p.impact += step.settle;
@@ -955,7 +958,7 @@ fn dash(p: &mut Stance, t: f64, travel: f64) -> DashPhase {
     let flight = pose.flight;
     let whip = pose.whip;
     let fly = drive * (1.0 - brake);
-    // Aerial checks freeze the tucked limbs and the rotation together.
+    // Keep the tucked limbs and the rotation on the same clock.
     // Ground crossings still use the travel clock for both planted soles.
     let step = if t == travel {
         pose
@@ -967,7 +970,7 @@ fn dash(p: &mut Stance, t: f64, travel: f64) -> DashPhase {
     let stab = smooth((t - 0.031) / 0.035);
     let tuck = smooth((t - 0.246) / 0.092);
     {
-        let amount = pulse(t, 0.0, 0.029, 0.432, 0.465);
+        let amount = pulse(t, 0.0, 0.029, RETURN_END - 0.065, RETURN_END);
         if amount > 0.0 {
             p.lean = mix(
                 p.lean,
@@ -976,7 +979,7 @@ fn dash(p: &mut Stance, t: f64, travel: f64) -> DashPhase {
             );
             p.crouch = mix(
                 p.crouch,
-                0.13 - 0.095 * fly + 0.034 * brace + 0.071 * plant - 0.088 * recoil,
+                0.115 - 0.036 * fly + 0.028 * brace + 0.033 * plant - 0.017 * recoil,
                 amount,
             );
             p.arm = mix(
@@ -1007,10 +1010,10 @@ fn dash(p: &mut Stance, t: f64, travel: f64) -> DashPhase {
                 -0.166 - 0.119 * step.flight - 0.071 * catch_step + 0.026 * recoil,
                 amount,
             );
-            p.heel = mix(p.heel, step.flight * 0.107 + recoil * 0.163, amount);
-            p.toe = mix(p.toe, step.flight * 0.193 + recoil * 0.232, amount);
-            p.left_pitch = mix(p.left_pitch, -0.65 * step.flight - 0.66 * recoil, amount);
-            p.right_pitch = mix(p.right_pitch, -0.84 * step.flight - 0.81 * recoil, amount);
+            p.heel = mix(p.heel, step.flight * 0.084 + recoil * 0.066, amount);
+            p.toe = mix(p.toe, step.flight * 0.111 + recoil * 0.089, amount);
+            p.left_pitch = mix(p.left_pitch, -0.44 * step.flight - 0.36 * recoil, amount);
+            p.right_pitch = mix(p.right_pitch, -0.55 * step.flight - 0.41 * recoil, amount);
             p.shift = mix(p.shift, -0.06 + 0.102 * drive - 0.042 * brake, amount);
             p.pelvis = mix(p.pelvis, -0.21 + 0.45 * drive - 0.39 * tuck, amount);
             p.twist = mix(
@@ -1023,7 +1026,8 @@ fn dash(p: &mut Stance, t: f64, travel: f64) -> DashPhase {
             p.look = mix(p.look, 0.18 * fly, amount);
         }
     };
-    p.roll += hop * TAU;
+    // Stay square to the road as the feet switch direction.
+    p.roll += 0.23 * recoil;
     p.brake = 1.14 * plant - 0.68 * recoil;
     p.impact = step.plant;
     catch_landing(p, step.skid_roll);
@@ -1077,6 +1081,13 @@ pub(super) fn hero_stance(
         p.off = guard.off;
         p.bend = guard.bend;
     };
+    // The approach also lifts the stage root for ordinary passing cuts
+    // (up to .028, or .11 for a finisher). Only an airborne target, dash
+    // or launch should take the supporting foot off the causeway.
+    let aerial = !f.riposte && f.attack_y < -0.93 && f.y < -1e-8;
+    if menu || (!aerial && f.dash < 0. && f.stagger >= 0.135) {
+        p.meta.paving = Some(fallback(f.y, 0.) / crate::stage::rise());
+    }
     if menu {
         return p;
     }
@@ -1103,15 +1114,15 @@ pub(super) fn hero_stance(
         p.guard_lift = weight * (0.035 * load + 0.145 * catch_blade);
         p.sweep -= weight * 0.28 * load;
     }
-    if f.run {
+    if f.run && f.dash < 0. && !f.riposte {
         sprint(&mut p, f.stride, f.pace * 0.94);
         p.meta.sprint_origin = f.x;
-    } else if f.dash < 0.0 && f64::abs(f.y) < 1e-8 {
+    } else if f.dash < 0.0 && (f.riposte || f64::abs(f.y) < 1e-8) {
         // The jump ends at sin(PI), just shy of zero. Lock the soles
         // while the last horizontal follow-through finishes.
         p.meta.ground_travel = f.x;
     }
-    if f.settle {
+    if f.settle && f.dash < 0. {
         {
             p.arm = -0.05;
             p.elbow = 0.28;
@@ -1129,7 +1140,7 @@ pub(super) fn hero_stance(
             p.crouch = 0.023;
         };
     }
-    if !f.stop_age.is_nan() {
+    if f.dash < 0. && !f.stop_age.is_nan() {
         stop(&mut p, f.stop_age);
     }
     // Use the outgoing blade line as the base of the next windup.
@@ -1181,8 +1192,18 @@ pub(super) fn hero_stance(
                 }
             };
         };
+        // Keep moving through the interval after the clip has eased
+        // out. Let the hips lead the next draw and the point trail it.
+        let side = if low { 1. } else { -1. };
+        let unwind = |delay: f64| carry * smooth((f.cut - 0.155 - delay) / 0.255);
+        p.shift -= 0.047 * unwind(0.);
+        p.crouch -= 0.039 * unwind(0.012);
+        p.pelvis -= side * 0.24 * unwind(0.);
+        p.twist -= side * 0.26 * unwind(0.036);
+        p.lean -= side * 0.14 * unwind(0.025);
+        p.blade += side * 0.35 * unwind(0.059);
     }
-    if f.stagger >= 0.135 && f.cut >= -0.125 && f.cut < 0.35 {
+    if f.dash < 0. && f.stagger >= 0.135 && f.cut >= -0.125 && f.cut < 0.35 {
         strike(&mut p, f, if chain { link.release } else { 0.0 });
     }
     if f.combo == 3.0 && active(p.guard) && !active(f.windup) && !f.block && f.dash < 0.0 {
@@ -1205,7 +1226,7 @@ pub(super) fn hero_stance(
         p.crouch += 0.117 * pulse(f.cut, 0.315, 0.35, 0.39, 0.48);
         p.whip -= 0.43 * pulse(f.cut, 0.316, 0.376, 0.403, 0.48);
     }
-    if f.stagger >= 0.135 && active(f.windup) && !p.meta.action.present {
+    if f.dash < 0. && f.stagger >= 0.135 && active(f.windup) && !p.meta.action.present {
         // Play the same loaded pose on both sides of the tick that changes
         // the combo. Fading the joints for the entire windup can take the
         // opposite quaternion path halfway through the spinning cut.
@@ -1257,9 +1278,12 @@ pub(super) fn hero_stance(
         p.meta.action.lunge = pulse(phase, 0.54, 0.65, 0.66, 0.75);
     }
     if f.dash >= 0.0 {
-        if has_sampler && f.dash >= 0.318 {
+        if has_sampler && f.dash >= RETURN_START {
             *vault_start = time - f.dash;
         }
+        // Pin the supporting sole through takeoff, the far brake, and
+        // the final catch. The stage supplies the height between plants.
+        p.meta.paving = Some(0.);
         let cut = fallback(f.dash_cut, f.dash);
         let values = dash(&mut p, cut, f.dash);
         let hop = values.hop;
@@ -1270,7 +1294,7 @@ pub(super) fn hero_stance(
             &mut p,
             motion::DASH,
             dash_clip_phase(cut),
-            pulse(cut, 0.0, 0.014, 0.283, 0.477),
+            pulse(cut, 0.0, 0.047, 0.283, 0.477),
         );
         let launch = pulse(f.dash, 0.009, 0.05, 0.056, 0.091);
         p.meta.action.vault = vault;
@@ -1304,11 +1328,11 @@ pub(super) fn hero_stance(
         let skid = pulse(p.meta.action.phase, 0.46, 0.58, 0.635, 0.68);
         // The blade may be checked mid-pass. Seat the hips on the actual
         // road clock, then push off into the return vault.
-        let load_knee = pulse(f.dash, 0.246, 0.298, 0.3, 0.336);
+        let load_knee = pulse(f.dash, LANDING, 0.278, RETURN_START, 0.335);
         p.meta.action.center = pulse(f.dash, 0.204, 0.241, 0.291, 0.327);
         p.meta.action.seat = Seat {
-            depth: 0.166 + 0.134 * load_knee,
-            weight: pulse(f.dash, 0.201, 0.242, 0.318, 0.351),
+            depth: 0.132 + 0.072 * load_knee,
+            weight: pulse(f.dash, 0.201, 0.242, RETURN_START, 0.342),
             present: true,
         };
         let values = follow_through(p.meta.action.phase, 0.58, 0.68);
@@ -1352,8 +1376,8 @@ pub(super) fn hero_stance(
             // paving and leave the airborne return on its own arc.
             let skim = pulse(f.dash, 0.062, 0.11, 0.19, 0.232);
             p.heel -= 0.055 * skim;
-            p.toe -= 0.115 * skim;
-            p.lift -= f64::min(0.155, f64::max(0.0, -f.y) * 0.86) * skim;
+            p.toe -= 0.067 * skim;
+            p.crouch += 0.036 * skim;
             p.meta.action.pitch += 0.12 * skim;
             p.meta.action.lag -= 0.14 * skim;
         }
@@ -1398,7 +1422,7 @@ pub(super) fn hero_stance(
         let start = *vault_start;
         if !start.is_nan() {
             let age = time - start;
-            if !(0.5 - 1e-7..0.63).contains(&age)
+            if !(0.5 - 1e-7..RETURN_END + 0.165).contains(&age)
                 || p.meta.action.present
                 || f.stagger < 0.27
                 || active(f.spell)

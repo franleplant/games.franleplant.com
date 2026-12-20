@@ -67,7 +67,7 @@ pub(super) fn defeat_stance(m: Mark, base: Stance, t: f64, rising: bool, reduced
     };
     // Each body has one destination pose. Release the interrupted action
     // on the same clock as the stance, without replaying a live hit reaction.
-    let enter = smooth(seconds / (if boss || ogre { 0.069 } else { 0.042 }));
+    let enter = smooth(seconds / (if boss || ogre { 0.112 } else { 0.09 }));
     let interrupted = base.meta.action;
     if interrupted.present && enter < 1.0 {
         p.meta.action = Action {

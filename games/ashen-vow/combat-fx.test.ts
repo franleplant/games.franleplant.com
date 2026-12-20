@@ -25,7 +25,7 @@ function mark(kind: number, target: number, start: number): Mark {
   return { kind, target, start, tick: 1, order: 0, x: 0, y: 0, id: 1, damage: 2, scroll: 0 };
 }
 
-test("Winter ink follows the keeper wound updated by the later rig pass", () => {
+test("Winter ink follows the keeper wound without full-screen paper inversion", () => {
   const track = impactTrack(false);
   const boss = mark(fx.shatter, -6, 1.15);
   track.queue([mark(fx.frost, 0, 1), mark(fx.shatter, -1, 1.1), boss], outcome.resonance);
@@ -36,21 +36,25 @@ test("Winter ink follows the keeper wound updated by the later rig pass", () => 
   assert.equal(ink.mark.contact, boss.contact);
   assert.equal(ink.tier, 3);
   assert.equal(ink.accent, "#46dcff");
-  assert.equal(track.sample(1.232)?.paper, true);
-  assert.equal(track.sample(1.233), undefined);
+  assert.equal(ink.paper, undefined);
+  assert.ok(track.sample(1.38) !== undefined);
+  assert.equal(track.sample(1.4)?.contactAlpha, 0);
+  assert.ok((track.sample(1.4)?.tintAlpha ?? 1) <= 0.032);
+  assert.equal(track.sample(1.78), undefined);
 });
 
-test("A delayed refund preempts steel and consumes the return during cooldown", () => {
+test("Photosafe impact cooldown prevents rapid strobing and honors reduced motion", () => {
   const track = impactTrack(false);
   track.queue([mark(fx.riposte, 1, 1.24)], 0);
   track.queue([mark(fx.bloom, 0, 1)], outcome.resonance);
   track.queue([mark(fx.parry, 1, 1.09)], 0);
   assert.equal(track.sample(1.095)?.style, "steel");
-  assert.equal(track.sample(1.1)?.style, "surge");
-  assert.equal(track.sample(1.128)?.paper, false);
-  assert.equal(track.sample(1.24), undefined);
-  track.queue([mark(fx.finish, 1, 1.28)], 0);
-  assert.equal(track.sample(1.28)?.tier, 1);
+  // Rapid follow-ups inside the 700 ms photosafe cooldown do not strobe or invert.
+  assert.equal(track.sample(1.1)?.style, "steel");
+  assert.equal(track.sample(1.1)?.paper, undefined);
+  assert.equal(track.sample(1.4), undefined);
+  track.queue([mark(fx.finish, 1, 1.85)], 0);
+  assert.equal(track.sample(1.85)?.tier, 1);
   const reduced = impactTrack(true);
   reduced.queue([mark(fx.break, -6, 1)], 0);
   assert.equal(reduced.sample(1), undefined);

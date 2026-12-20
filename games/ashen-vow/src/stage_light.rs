@@ -1,4 +1,4 @@
-//! Directional stage exposure, reflected spell light and sumi-e impact frames.
+//! Directional stage lighting, reflected spell light and sumi-e contact strokes.
 #![allow(clippy::approx_constant, deprecated)]
 use crate::canvas::*;
 
@@ -388,10 +388,7 @@ fn reflected_hue(lamp: J) -> f64 {
 fn spell_gain(element: J) -> f64 {
     {
         let key_value = element.clone();
-        if key_value == js(crate::fx::BOLT as f64)
-            || key_value == js(crate::fx::DASH as f64)
-            || key_value == js(crate::fx::FURY as f64)
-        {
+        if key_value == js(crate::fx::DASH as f64) || key_value == js(crate::fx::FURY as f64) {
             1.68
         } else if key_value == js(crate::fx::TIDE as f64)
             || key_value == js(crate::fx::BLOOM as f64)
@@ -439,268 +436,115 @@ fn focal_point(source: J, ratio: f64) -> J {
     }
 }
 
-// Dry brush bundles share a vanishing point. Vary pressure, the split
-// between bristles and the length of the unpainted tip, never the clock.
+// One source-over wash, behind both sprite and rig layers. Clamp again
+// at the exported canvas boundary so a malformed JS frame cannot raise it.
 #[wasm_bindgen(js_name=inkBackdrop)]
-pub fn ink_backdrop(c: &Context, frame: J, ratio: f64) {
-    let source = frame.clone();
-    let mark = get(&source, "mark");
-    let tier = scalar(&source, "tier");
-    let style = get(&source, "style");
-    let paper: bool = crate::flag(&source, "paper");
-    let accent = get(&source, "accent");
-    let source = focal_point(frame.clone(), ratio);
-    let x = scalar(&source, "x");
-    let y = scalar(&source, "y");
-    let winter: bool = style.clone() == js("winter");
-    let moon: bool = style.clone() == js("moon");
-    let black: J = if winter { js("#101342") } else { js("#060509") };
-    let white: J = if winter { js("#efffff") } else { js("#fffef3") };
-    let line: J = if paper { black.clone() } else { white.clone() };
-    let source = js(c.canvas().unwrap_throw());
-    let width = scalar(&source, "width");
-    let height = scalar(&source, "height");
-    let span: f64 = hypot(width, height) / num(&get(&js(c.get_transform().unwrap_throw()), "a"));
-    c.save();
-    c.reset_transform().unwrap_throw();
-    if tier == 1.0 {
-        c.set_global_composite_operation("color").unwrap_throw();
-        c.set_fill_style_str("#777");
-        c.fill_rect(0.0, 0.0, width, height);
-        c.set_global_composite_operation("source-over")
-            .unwrap_throw();
-        c.set_fill_style_str("#101227ac");
-    } else {
-        c.set_fill_style(
-            &(if paper {
-                if winter {
-                    white.clone()
-                } else {
-                    js("#fff0bd")
-                }
-            } else {
-                black.clone()
-            }),
-        );
+pub fn ink_backdrop(c: &Context, frame: J, _ratio: f64) {
+    let alpha = scalar(&frame, "tintAlpha");
+    if !alpha.is_finite() || alpha <= 0.0 || scalar(&frame, "tier") != 3.0 {
+        return;
     }
-    c.fill_rect(0.0, 0.0, width, height);
-    c.restore();
+    let tint = match get(&frame, "style").as_string().as_deref() {
+        Some("winter") => "#579db8",
+        Some("moon") => "#9b526b",
+        Some("sun") => "#ba8d52",
+        Some("boss") => "#926555",
+        _ => return,
+    };
     c.save();
-    c.translate(x, y).unwrap_throw();
-    if moon || (style.clone() == js("sun")) {
-        c.save();
-        c.rotate(-0.58).unwrap_throw();
-        c.set_fill_style(&accent);
-        c.begin_path();
-        c.arc(0.0, 0.0, 1.2, 0.0, PI * 2.0).unwrap_throw();
-        c.fill();
-        c.set_fill_style(&black);
-        c.begin_path();
-        c.arc(
-            if moon { 0.23 } else { 0.0 },
-            0.0,
-            if moon { 1.17 } else { 1.08 },
-            0.0,
-            PI * 2.0,
-        )
+    c.set_global_composite_operation("source-over")
         .unwrap_throw();
-        c.fill();
-        c.restore();
-    }
-    let seed = scalar(&mark, "id") + round(scalar(&mark, "tick") * (crate::FPS as f64));
-    let count: f64 = if tier == 1.0 { 46.0 } else { 53.0 };
-    for i in steps_from(0.0, count, 1.0, false) {
-        let n: f64 = seed + (i * 13.71);
-        let heavy: bool = (i % 4.0) == 0.0;
-        let tip: f64 = (if heavy { 0.38 } else { 0.81 }) + (0.71 * (1.0 + cos(n * 3.2)));
-        let end: f64 = if truth(i % 3.0) {
-            span
-        } else {
-            (tip + 1.4) + sin(n)
-        };
-        let pressure: f64 = (if heavy { 0.057 } else { 0.016 }) * (1.12 + (0.63 * sin(n * 5.0)));
-        c.save();
-        c.rotate(((2.0 * PI) * (i + (0.46 * sin(n)))) / count)
-            .unwrap_throw();
-        let colored: bool = ((i % 5.0) == 1.0) || ((style.clone() == js("sun")) && heavy);
-        c.set_fill_style(
-            &(if (tier == 1.0) && truth(i % 3.0) {
-                black.clone()
-            } else if colored {
-                accent.clone()
-            } else {
-                line.clone()
-            }),
-        );
-        c.begin_path();
-        for j in steps_from(0.0, if heavy { 7.0 } else { 3.0 }, 1.0, false) {
-            let start: f64 = tip + (j * (0.28 + (0.22 * sin(n + j))));
-            if end <= start {
-                continue;
-            }
-            let edge: f64 = pressure * (if truth(j) { 0.86 + (j * 0.21) } else { 0.0 });
-            let w: f64 = pressure
-                * (if truth(j) {
-                    0.11 + (0.07 * cos(j * n))
-                } else {
-                    1.0
-                });
-            let shoulder: f64 = crate::combat_fx::mix(start, end, 0.59 + (0.21 * cos(n + j)));
-            c.move_to(start, start * edge);
-            c.line_to(shoulder, shoulder * (edge - (w * 0.15)));
-            c.line_to(end, end * (edge + (w * 0.38)));
-            c.line_to(shoulder, shoulder * (edge + w));
-            c.close_path();
-        }
-        c.fill();
-        if (moon && truth(i % 3.0)) || ((tier == 1.0) && heavy) {
-            if moon && truth(i % 2.0) {
-                c.set_fill_style(&accent);
-            }
-            let center: f64 = 1.64 + (1.17 * sin(n));
-            for j in 0..9 {
-                let j = f64::from(j);
-                let r: f64 = 0.006 + (0.04 * pow(cos(n + j), 8.0));
-                c.begin_path();
-                c.ellipse(
-                    center + (0.4 * sin((7.0 * n) + j)),
-                    0.12 * cos(j * n),
-                    r * (if truth(j) { 1.4 } else { 4.0 }),
-                    r,
-                    0.0,
-                    0.0,
-                    2.0 * PI,
-                )
-                .unwrap_throw();
-                c.fill();
-            }
-        }
-        if ((tier == 2.0) || winter) && heavy {
-            // Chipped edges and forked cracks, with a second ice facet.
-            c.scale(1.0 + (0.39 * cos(n)), sin(n) * 1.19).unwrap_throw();
-            c.begin_path();
-            c.move_to(0.1, 0.0);
-            c.line_to(0.96, -0.21);
-            c.line_to(0.88, -0.08);
-            c.line_to(1.47, -0.34);
-            c.line_to(2.76, -0.19);
-            c.line_to(1.54, -0.26);
-            c.line_to(1.84, 0.06);
-            c.line_to(1.44, -0.25);
-            c.line_to(0.7, if winter { 0.18 } else { 0.03 });
-            c.line_to(0.83, -0.14);
-            c.fill();
-            if winter {
-                c.set_fill_style(&accent);
-                c.begin_path();
-                c.move_to(0.7, 0.18);
-                c.line_to(1.44, -0.25);
-                c.line_to(2.38, 0.02);
-                c.line_to(1.1, -0.02);
-                c.fill();
-            }
-        }
-        c.restore();
-    }
+    crate::stage::signature_shade(c, js(tint), alpha.min(crate::combat_fx::MAX_TINT_ALPHA));
     c.restore();
-    // The caller restores this after the transparent actor layer. Crush
-    // midtones on the models alone, keeping the canvas HUD in full color.
-    c.set_filter(&text(
-        &(if paper {
-            js("grayscale(1) brightness(0.65) contrast(3)")
-        } else {
-            js("grayscale(1) brightness(1.18) contrast(2.2) invert(1)")
-        }),
-    ));
 }
 
 #[wasm_bindgen(js_name=inkContact)]
 pub fn ink_contact(c: &Context, frame: J, ratio: f64) {
-    let source = frame.clone();
-    let mark = get(&source, "mark");
-    let tier = scalar(&source, "tier");
-    let accent = get(&source, "accent");
-    let style = get(&source, "style");
-    let paper: bool = crate::flag(&source, "paper");
-    let source = focal_point(frame.clone(), ratio);
-    let x = scalar(&source, "x");
-    let y = scalar(&source, "y");
-    let axis: f64 = {
-        let lhs = get(&get(&mark, "contact"), "angle");
-        if lhs.is_undefined() || lhs.is_null() {
-            if scalar(&mark, "kind") == (crate::fx::FINISH as f64) {
-                0.48
-            } else {
-                -0.52
-            }
-        } else {
-            num(&lhs)
-        }
+    let mark = get(&frame, "mark");
+    let alpha = scalar(&frame, "contactAlpha");
+    let progress = scalar(&frame, "progress");
+    if !crate::flag(&mark, "target")
+        || !(0.0..=1.0).contains(&progress)
+        || !alpha.is_finite()
+        || alpha <= 0.0
+    {
+        return;
+    }
+    let point = if crate::flag(&mark, "slam") {
+        get(&mark, "slam")
+    } else {
+        focal_point(frame.clone(), ratio)
     };
-    let cross: f64 = {
-        let lhs = get(&get(&mark, "contact"), "crossing");
-        if lhs.is_undefined() || lhs.is_null() {
-            axis + 1.39
+    let (x, y) = (scalar(&point, "x"), scalar(&point, "y"));
+    if !x.is_finite() || !y.is_finite() {
+        return;
+    }
+    let axis = get(&point, "angle").as_f64().unwrap_or(
+        if scalar(&mark, "kind") == crate::fx::FINISH as f64 {
+            0.48
         } else {
-            num(&lhs)
-        }
-    };
+            -0.52
+        },
+    );
+    // Resolve the center once in device pixels. Clip after resetting the
+    // transform so zoom, aspect ratio and stroke widths cannot grow the cap.
+    let view = c.get_transform().unwrap_throw();
+    let width = f64::from(c.canvas().unwrap_throw().width());
+    let radius =
+        (width * 0.18).min(hypot(view.a(), view.b()) * (0.40 + 0.07 * scalar(&frame, "tier")));
     c.save();
-    c.translate(x, y).unwrap_throw();
-    for entry in items(&array(&[js(axis), js(cross)])) {
-        let angle = num(&entry);
+    c.reset_transform().unwrap_throw();
+    c.translate(
+        view.a() * x + view.c() * y + view.e(),
+        view.b() * x + view.d() * y + view.f(),
+    )
+    .unwrap_throw();
+    c.scale(radius, radius).unwrap_throw();
+    c.rotate(axis).unwrap_throw();
+    c.begin_path();
+    c.arc(0.0, 0.0, 1.0, 0.0, TAU).unwrap_throw();
+    c.clip();
+    let peak = if crate::combat_fx::cold_light(scalar(&mark, "kind")) {
+        crate::combat_fx::COLD_PEAK
+    } else {
+        1.0
+    };
+    let opacity = c.global_alpha() * peak * alpha.min(1.0);
+    let accent = get(&frame, "accent");
+    // Broken ensō, with a fine trailing bristle and a heavier leading arc.
+    let r = 0.23 + 0.58 * progress;
+    c.set_global_alpha(opacity * 0.44);
+    c.set_line_cap("round");
+    for (from, to, weight) in [(0.23, 3.82, 0.046), (3.94, 5.8, 0.017)] {
+        c.begin_path();
+        c.arc(0.0, 0.0, r, from, to).unwrap_throw();
+        c.set_line_width(weight * (1.0 - 0.55 * progress));
+        c.set_stroke_style(&accent);
+        c.stroke();
+    }
+    // A tapered, split ink ribbon and a small spray along the blade tangent.
+    c.set_global_alpha(opacity * 0.92);
+    c.set_fill_style_str("#211728");
+    c.begin_path();
+    c.move_to(-0.88, 0.10);
+    c.quadratic_curve_to(-0.36, -0.11, 0.13, -0.073);
+    c.line_to(0.04, -0.13);
+    c.line_to(0.94, -0.09);
+    c.quadratic_curve_to(0.22, 0.08, -0.51, 0.12);
+    c.line_to(-0.35, 0.055);
+    c.fill();
+    c.set_fill_style(&accent);
+    for (angle, length, weight) in [(0.0, 0.93, 0.028), (-0.31, 0.73, 0.016), (0.24, 0.6, 0.012)] {
+        let tail = 0.47 * progress;
         c.save();
         c.rotate(angle).unwrap_throw();
-        let sweep: bool = (style.clone() == js("moon")) || (style.clone() == js("boss"));
-        let length: f64 = (if sweep {
-            3.6
-        } else if tier == 1.0 {
-            1.05
-        } else {
-            1.86
-        }) * (if angle == axis { 1.0 } else { 0.68 });
-        let bend: f64 = if sweep {
-            if angle == axis {
-                0.96
-            } else {
-                -0.68
-            }
-        } else {
-            0.0
-        };
-        for entry in items(&array(&[js(-1.0), js(1.0)])) {
-            let side = num(&entry);
-            c.save();
-            c.scale(length * side, 1.0).unwrap_throw();
-            for entry in items(&array(&[js(false), js(true)])) {
-                let core: bool = (entry).is_truthy();
-                let w: f64 = if core {
-                    0.022
-                } else if sweep {
-                    0.068
-                } else {
-                    0.052
-                };
-                c.set_fill_style(&(if core { js("#fff") } else { accent.clone() }));
-                c.begin_path();
-                c.move_to(0.0, -w);
-                c.quadratic_curve_to(0.6, (-w) * 0.66, 1.0, bend);
-                c.quadratic_curve_to(0.58, w * 0.33, 0.0, w);
-                c.fill();
-            }
-            c.restore();
-        }
+        c.begin_path();
+        c.move_to(tail, -weight);
+        c.line_to(length, -0.05);
+        c.line_to(tail, weight);
+        c.fill();
         c.restore();
     }
-    c.rotate(axis + 0.7).unwrap_throw();
-    c.set_fill_style(&(if paper { js("#111131") } else { js("#fff") }));
-    c.begin_path();
-    for i in 0..8 {
-        let i = f64::from(i);
-        let radius: f64 = if truth(i % 2.0) { 0.058 } else { 0.22 };
-        c.line_to(radius * cos((i * PI) / 4.0), radius * sin((i * PI) / 4.0));
-    }
-    c.fill();
     c.restore();
 }
 
@@ -750,14 +594,8 @@ struct StageLight {
     katana_stroke: J,
     keeper_stroke: J,
     atmosphere: J,
-    shade_brush: J,
-    ground: J,
-    vignette: J,
     contacts: J,
     hero_rig: RefCell<J>,
-    lens: J,
-    glass: J,
-    mask: J,
     frame: RefCell<J>,
     counter: RefCell<J>,
     seal: RefCell<J>,
@@ -791,105 +629,6 @@ struct StageLight {
 }
 
 impl StageLight {
-    fn blood_moon(&self, f: J) {
-        let age: f64 = ((150.0 - scalar(&get(&f, "s"), "fury")) + scalar(&f, "fraction"))
-            / (crate::FPS as f64);
-        let pulse: f64 = if self.reduced || (age >= 0.37) {
-            0.0
-        } else {
-            sin((PI * age) / 0.37)
-        };
-        let radius: f64 =
-            crate::overlays::moon_radius(age, if self.reduced { 0.0 } else { scalar(&f, "t") })
-                * (0.86 + (0.12 * pulse));
-        if radius <= 0.01 {
-            return;
-        }
-        let x = scalar(&get(&f, "hero"), "x") - 0.36;
-        let y = scalar(&get(&f, "hero"), "y") - 1.24;
-        let view = js(ctx(&self.c).get_transform().unwrap_throw());
-        let r: f64 = radius * scalar(&view, "a");
-        ctx(&self.glass).clear_rect(
-            0.0,
-            0.0,
-            scalar(&self.lens, "width"),
-            scalar(&self.lens, "height"),
-        );
-        ctx(&self.glass)
-            .draw_image_with_html_canvas_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
-                js(ctx(&self.c).canvas().unwrap_throw()).unchecked_ref(),
-                (scalar(&view, "e") + (x * scalar(&view, "a"))) + (1.48 * r),
-                (scalar(&view, "f") + (y * scalar(&view, "d"))) - r,
-                2.0 * r,
-                2.0 * r,
-                0.0,
-                0.0,
-                scalar(&self.lens, "width"),
-                scalar(&self.lens, "height"),
-            )
-            .unwrap_throw();
-        ctx(&self.glass)
-            .set_global_composite_operation("destination-in")
-            .unwrap_throw();
-        ctx(&self.glass).set_fill_style(&self.mask);
-        ctx(&self.glass).fill_rect(
-            0.0,
-            0.0,
-            scalar(&self.lens, "width"),
-            scalar(&self.lens, "height"),
-        );
-        ctx(&self.glass)
-            .set_global_composite_operation("source-over")
-            .unwrap_throw();
-        ctx(&self.c).save();
-        ctx(&self.c).set_global_alpha(
-            ctx(&self.c).global_alpha()
-                * crate::combat_fx::clamp(
-                    (scalar(&get(&f, "s"), "fury") - scalar(&f, "fraction")) / 6.0,
-                ),
-        );
-        ctx(&self.c)
-            .draw_image_with_html_canvas_element_and_dw_and_dh(
-                self.lens.unchecked_ref(),
-                x - radius,
-                y - radius,
-                2.0 * radius,
-                2.0 * radius,
-            )
-            .unwrap_throw();
-        let halo = js(ctx(&self.c)
-            .create_radial_gradient(x, y, 0.0, x, y, radius * 2.35)
-            .unwrap_throw());
-        gradient(&halo)
-            .add_color_stop(0.0_f32, "#3a002694")
-            .unwrap_throw();
-        gradient(&halo)
-            .add_color_stop(0.37_f32, "#90002250")
-            .unwrap_throw();
-        gradient(&halo)
-            .add_color_stop(0.48_f32, "#fa002f88")
-            .unwrap_throw();
-        gradient(&halo)
-            .add_color_stop(1.0_f32, "#c0002200")
-            .unwrap_throw();
-        ctx(&self.c).set_fill_style(&halo);
-        ctx(&self.c).fill_rect(
-            x - (radius * 2.35),
-            y - (radius * 2.35),
-            radius * 4.7,
-            radius * 4.7,
-        );
-        if pulse > 0.0 {
-            crate::combat_fx::blood_shock(
-                ctx(&self.c),
-                x,
-                y,
-                radius * (1.04 + (0.86 * crate::combat_fx::ease(age / 0.37))),
-                pulse * 0.83,
-            );
-        }
-        ctx(&self.c).restore();
-    }
     fn trail_opacity(&self, m: J) -> f64 {
         return if (((self.counter.borrow().clone()).is_truthy()
             && (scalar(&m, "id") == num(&get(&self.counter.borrow().clone(), "id"))))
@@ -1025,7 +764,10 @@ impl StageLight {
             }
             return;
         }
+        ctx(&self.c).save();
+        ctx(&self.c).set_global_alpha(crate::combat_fx::MIST_ALPHA);
         invoke(&self.atmosphere, &[f.clone(), js(self.area.get())]);
+        ctx(&self.c).restore();
         let source = f.clone();
         let s = get(&source, "s");
         let t = scalar(&source, "t");
@@ -1143,9 +885,17 @@ impl StageLight {
         } else {
             120.0
         };
+        // Only the local rig and lamp follow the sustained spell. The scene
+        // owns the single, cooldown-gated atmospheric tint.
+        let fraction = crate::overlays::spell_fraction(&f);
+        let elapsed = (duration - left + fraction) / crate::FPS as f64;
+        let remaining = (left - fraction) / crate::FPS as f64;
         self.eclipse.set(
-            crate::combat_fx::ease(((duration - left) + scalar(&f, "fraction")) / 6.0)
-                * crate::combat_fx::clamp((left - scalar(&f, "fraction")) / 8.0),
+            0.32 * if crate::flag(&s, "fury") {
+                crate::overlays::moon_envelope(elapsed)
+            } else {
+                crate::foes::smooth(elapsed / 0.22) * crate::foes::smooth(remaining / 0.4)
+            },
         );
         self.accent.set(if crate::flag(&s, "fury") {
             BLOOD
@@ -1154,18 +904,6 @@ impl StageLight {
         } else {
             STAR
         });
-        crate::stage::signature_shade(
-            ctx(&self.c),
-            if crate::flag(&s, "fury") {
-                js("#460019")
-            } else if crate::flag(&s, "frost") {
-                js("#061937")
-            } else {
-                js("#31102a")
-            },
-            (self.eclipse.get() * (if crate::flag(&s, "fury") { 0.29 } else { 0.12 }))
-                * (if self.reduced { 0.45 } else { 1.0 }),
-        );
         invoke(
             &self.terrace,
             &[
@@ -1176,17 +914,7 @@ impl StageLight {
                 get(&lookup(&sunlight(), js(self.area.get())), "lanternColor"),
             ],
         );
-        if crate::flag(&s, "fury") {
-            self.blood_moon(f.clone());
-            self.add(
-                scalar(&hero, "x") - 0.36,
-                scalar(&hero, "y") - 1.24,
-                BLOOD,
-                (0.49 * self.eclipse.get()) * self.detail.get(),
-                1.26,
-                js(crate::fx::FURY as f64),
-            );
-        } else if crate::flag(&s, "frost") || crate::flag(&s, "storm") {
+        if crate::flag(&s, "frost") || crate::flag(&s, "storm") {
             self.add(
                 scalar(&hero, "x"),
                 scalar(&hero, "y") - 0.02,
@@ -1320,7 +1048,7 @@ impl StageLight {
                     && (scalar(&front, "power") > {
                         let lhs = get(&self.tide.borrow().clone(), "power");
                         if lhs.is_undefined() || lhs.is_null() {
-                            0.025
+                            0.0
                         } else {
                             num(&lhs)
                         }
@@ -1357,20 +1085,15 @@ impl StageLight {
             if !truth(color) {
                 continue;
             }
-            let cutoff: f64 = if scalar(&a, "kind") == (crate::fx::BOLT as f64) {
-                0.146
-            } else if scalar(&a, "kind") == (crate::fx::DASH as f64) {
-                0.275
-            } else {
-                if scalar(&a, "kind") == (crate::fx::FURY as f64) {
-                    0.16
-                } else {
-                    0.375
-                }
-            };
-            let power: f64 = (crate::combat_fx::ease(age * 16.0)
-                * crate::combat_fx::clamp(1.5 * (1.0 - (age / cutoff))))
-                * self.detail.get();
+            // Sustained signatures already have their own lamp. Avoid a
+            // second short peak at the instant the player casts.
+            if matches!(
+                scalar(&a, "kind") as i32,
+                crate::fx::FURY | crate::fx::FROST | crate::fx::STORM
+            ) {
+                continue;
+            }
+            let power = crate::combat_fx::cast_light(age) * self.detail.get();
             self.add(
                 {
                     let lhs = get(&source, "x");
@@ -1524,8 +1247,7 @@ impl StageLight {
             {
                 continue;
             }
-            // Replace stacked gold, red bounce and damage lights with one
-            // tight, fast pulse. Keep the longer boss defeat lighting.
+            // The seal owns the one reflected light at this socket.
             if crate::flag(&m, "breaksSeal") {
                 continue;
             }
@@ -1582,6 +1304,12 @@ impl StageLight {
                 m.clone()
             };
             let element: J = impact_element(strike.clone());
+            let cold = crate::combat_fx::cold_light(num(&element));
+            let fade = if cold {
+                crate::combat_fx::cold_contact(age) / crate::combat_fx::COLD_PEAK
+            } else {
+                crate::combat_fx::contact_fade(age)
+            };
             if (((scalar(&m, "kind") == (crate::fx::RIPOSTE as f64))
                 || (scalar(&m, "kind") == (crate::fx::PARRY as f64)))
                 || (scalar(&m, "kind") == (crate::fx::BREAK as f64)))
@@ -1595,7 +1323,7 @@ impl StageLight {
                     } else {
                         GOLD
                     },
-                    1.12 * (1.0 - crate::combat_fx::ease(age / 0.145)),
+                    0.36 * fade,
                     if element.is_truthy() { 0.77 } else { 0.49 },
                     element.clone(),
                 );
@@ -1611,32 +1339,15 @@ impl StageLight {
             let focused: bool = ((bolt || (element.clone() == js(crate::fx::FURY as f64)))
                 || (element.clone() == js(crate::fx::DASH as f64)))
                 || (element.clone() == js(crate::fx::TIDE as f64));
-            let decay: f64 = if bolt {
-                0.125
-            } else if focused {
-                0.19
+            let power = if ending {
+                let peak = if cold {
+                    crate::combat_fx::COLD_PEAK
+                } else {
+                    0.50
+                };
+                peak * crate::combat_fx::tint_envelope(age)
             } else {
-                0.285
-            };
-            let power: f64 = if ending {
-                1.63 * crate::combat_fx::clamp(1.52 - (age * 1.87))
-            } else {
-                (1.0 - crate::combat_fx::ease(age / decay))
-                    * (if (scalar(&m, "damage") < 0.0) || (scalar(&m, "target") < 0.0) {
-                        1.19
-                    } else {
-                        0.87
-                    })
-            };
-            // Fold the heavy accent into the material's own light. Stacking
-            // white, gold and red here washed the plate out beneath the spark.
-            let pulse: f64 = if (!incoming)
-                || ((scalar(&m, "kind") == (crate::fx::HIT as f64)) && crate::flag(&m, "damage"))
-            {
-                (weight * (1.0 - crate::combat_fx::ease(age / 0.15)))
-                    * (if self.reduced { 0.36 } else { 0.86 })
-            } else {
-                0.0
+                (0.24 + 0.12 * weight) * fade
             };
             let oni: bool = (scalar(&m, "target") == 6.0) && (get(&m, "keeper") == js(0.0));
             if crate::flag(&m, "slam") {
@@ -1697,14 +1408,9 @@ impl StageLight {
                 } else {
                     impact_hue(strike.clone(), element.clone())
                 },
-                gain * ((power + pulse)
-                    + (if (bolt && (!self.reduced)) && (!ending) {
-                        0.54 * (1.0 - crate::combat_fx::ease(age / 0.065))
-                    } else {
-                        0.0
-                    })),
+                gain * power,
                 if ending {
-                    2.18
+                    0.86
                 } else if bolt {
                     0.56
                 } else {
@@ -1969,7 +1675,7 @@ impl StageLight {
         );
         let blend: f64 = if ((self.frame.borrow().clone()).is_truthy() && (dt >= 0.0)) && (dt < 0.2)
         {
-            1.0 - exp((-dt) * 36.0)
+            1.0 - exp((-dt) * 14.0)
         } else {
             1.0
         };
@@ -2073,22 +1779,6 @@ impl StageLight {
                     "value",
                     js(self.counter_strength.get()),
                 );
-                // Preserve the dark armor under the contact star when another
-                // attack (e.g. a bolt) also triggers the seal's damage flash.
-                if (self.seal.borrow().clone()).is_truthy() {
-                    put(
-                        &get(&u, "flash"),
-                        "value",
-                        scalar(&get(&u, "flash"), "value")
-                            * (0.24
-                                + (0.76
-                                    * crate::combat_fx::ease(
-                                        (self.time.get()
-                                            - num(&get(&self.seal.borrow().clone(), "start")))
-                                            / 0.15,
-                                    ))),
-                    );
-                }
                 self.odachi_light(
                     rig.clone(),
                     shader.clone(),
@@ -2329,47 +2019,10 @@ impl StageLight {
                     ],
                 );
             }
-            // A flash should register on the contact frame even at high FPS.
-            method(
-                &power,
-                "lerp",
-                &[
-                    tint.clone(),
-                    (if num(&method(&tint, "lengthSq", &[])) > num(&method(&power, "lengthSq", &[]))
-                    {
-                        js(1.0)
-                    } else {
-                        js(blend)
-                    }),
-                ],
-            );
+            method(&power, "lerp", &[tint.clone(), js(blend)]);
         }
-        // Let the local color define a heavy hit instead of whitening all
-        // exposed planes while the wound and hot weapon overlap.
-        if portrait.is_truthy() || (rig.is_truthy() && (self.tide.borrow().clone()).is_truthy()) {
-            let exposure: f64 = f64::max(
-                num(&method(&get(&get(&u, "lightA"), "value"), "length", &[])),
-                num(&method(&get(&get(&u, "lightB"), "value"), "length", &[])),
-            );
-            put(
-                &get(&u, "flash"),
-                "value",
-                scalar(&get(&u, "flash"), "value")
-                    * (1.0 - (0.58 * crate::combat_fx::clamp((exposure - 0.65) / 0.92))),
-            );
-            if (self.tide.borrow().clone()).is_truthy() {
-                put(
-                    &get(&u, "flash"),
-                    "value",
-                    scalar(&get(&u, "flash"), "value")
-                        * (1.0
-                            - ((0.52 * num(&get(&self.tide.borrow().clone(), "power")))
-                                * crate::combat_fx::clamp(
-                                    1.0 - (num(&get(&self.tide.borrow().clone(), "x")) - x).abs(),
-                                ))),
-                );
-            }
-        }
+        // Matched across rig and painted paths. Preserve material colors.
+        put(&get(&u, "flash"), "value", 0.0);
     }
     // The odachi bows away from the guard-to-tip chord. Trace the foot
     // of its free tongues in the weapon's own frame, including blade roll.
@@ -2413,7 +2066,7 @@ impl StageLight {
         let flicker: f64 = if self.reduced {
             1.0
         } else {
-            (1.0 + (0.14 * sin(num(&clock) * 17.0))) + (0.075 * sin(num(&clock) * 29.0))
+            0.96 + 0.04 * sin(num(&clock) * 3.0)
         };
         // Use the delayed Tide contact, including a seal block. The soaked
         // status starts at cast time and lasts much longer than the splash.
@@ -3058,111 +2711,6 @@ impl StageLight {
             )
             .unwrap_throw();
     }
-    // Resolve after the rig pass has sampled the weapon and wound sockets.
-    // A Surge can hit a whole pack at once. Give the lens one focal point.
-    fn expose_impact(&self, f: J) {
-        let mut focus: J = J::UNDEFINED;
-        let mut tint: J = J::UNDEFINED;
-        let duration: f64 = 0.083;
-        for entry in items(&get(&f, "marks")) {
-            let m: J = entry;
-            let age = scalar(&f, "t") - scalar(&m, "start");
-            if ((!crate::flag(&m, "target")) || (age < 0.0)) || (age >= duration) {
-                continue;
-            }
-            let color: J;
-            if ((((scalar(&m, "kind") == (crate::fx::HIT as f64))
-                || (scalar(&m, "kind") == (crate::fx::EVADE as f64)))
-                && (scalar(&m, "target") == 6.0))
-                && (get(&m, "keeper") == js(0.0)))
-                && (get(&m, "attack") == js(crate::attack::SLAM as f64))
-            {
-                color = js("#ff6925");
-            } else if crate::combat_fx::response(&m).moon {
-                color = js("#ff2047");
-            } else {
-                if scalar(&m, "kind") == (crate::fx::FINISH as f64) {
-                    color = js("#ffbd48");
-                } else {
-                    if (scalar(&m, "kind") == (crate::fx::SHATTER as f64))
-                        && items(&get(&f, "casts")).any(|item| {
-                            let a: J = item;
-                            ((scalar(&a, "start") == scalar(&m, "tick"))
-                                && (scalar(&a, "kind") >= (crate::fx::DASH as f64)))
-                                && (scalar(&a, "kind") <= (crate::fx::BLOOM as f64))
-                        })
-                    {
-                        color = js("#55eeff");
-                    } else {
-                        continue;
-                    }
-                }
-            }
-            if focus.is_truthy()
-                && ((scalar(&focus, "start") > scalar(&m, "start"))
-                    || ((scalar(&focus, "start") == scalar(&m, "start"))
-                        && (scalar(&m, "target").abs() != 6.0)))
-            {
-                continue;
-            }
-            focus = m.clone();
-            tint = color.clone();
-        }
-        if focus.is_truthy() {
-            let hit: J = {
-                let lhs = get(&focus, "slam");
-                if lhs.is_undefined() || lhs.is_null() {
-                    get(&focus, "contact")
-                } else {
-                    lhs
-                }
-            };
-            let age = scalar(&f, "t") - scalar(&focus, "start");
-            let power: f64 = 1.0
-                - pow(
-                    crate::combat_fx::clamp((age - 0.016) / (duration - 0.016)),
-                    1.25,
-                );
-            crate::stage::impact_vignette(
-                ctx(&self.c),
-                {
-                    let lhs = get(&hit, "x");
-                    if lhs.is_undefined() || lhs.is_null() {
-                        scalar(&focus, "x") * scalar(&f, "ratio")
-                    } else {
-                        num(&lhs)
-                    }
-                },
-                {
-                    let lhs = get(&hit, "y");
-                    if lhs.is_undefined() || lhs.is_null() {
-                        scalar(&focus, "y")
-                    } else {
-                        num(&lhs)
-                    }
-                },
-                tint.clone(),
-                js(power),
-            );
-        } else {
-            let contact: J = items(&get(&f, "marks"))
-                .rev()
-                .find(|item| {
-                    let m: J = item.clone();
-                    crate::combat_fx::impact_frame(m.clone(), scalar(&f, "t") - scalar(&m, "start"))
-                })
-                .unwrap_or(J::UNDEFINED);
-            if contact.is_truthy() {
-                crate::stage::impact_vignette(
-                    ctx(&self.c),
-                    scalar(&contact, "x") * scalar(&f, "ratio"),
-                    scalar(&contact, "y"),
-                    J::UNDEFINED,
-                    J::UNDEFINED,
-                );
-            }
-        }
-    }
     // A reflected pool is confined to the paving and breaks up along its
     // horizontal seams. Paint each swatch once, then reuse it for each light.
     fn reflect(&self) {
@@ -3178,24 +2726,6 @@ impl StageLight {
                 &self.plates,
                 &[self.frame.borrow().clone(), js(self.detail.get())],
             );
-            if !self.reduced {
-                self.expose_impact(self.frame.borrow().clone());
-            }
-            if (self.counter.borrow().clone()).is_truthy() && (!self.reduced) {
-                let age: f64 = t - num(&get(&self.counter.borrow().clone(), "start"));
-                if (age >= 0.0) && (age < 0.115) {
-                    ctx(&self.c).set_global_alpha(0.26 * pow(1.0 - (age / 0.115), 2.0));
-                    ctx(&self.c)
-                        .draw_image_with_html_canvas_element_and_dw_and_dh(
-                            self.shade_brush.unchecked_ref(),
-                            (num(&get(&self.counter.borrow().clone(), "x")) * ratio) - 0.96,
-                            num(&get(&self.counter.borrow().clone(), "y")) - 0.74,
-                            1.92,
-                            1.48,
-                        )
-                        .unwrap_throw();
-                }
-            }
             self.anchor(scalar(&hero, "x"), scalar(&hero, "y"), 0.0, 1.0, 0.46);
             for entry in items(&actors) {
                 let source = entry;
@@ -3403,7 +2933,7 @@ impl StageLight {
             let element = get(&source, "element");
             let rgb: f64 = reflected_hue(lamp.clone());
             let k: f64 = road_power(lamp.clone());
-            if k < 0.02 {
+            if k < 0.02 && !crate::combat_fx::cold_light(num(&element)) {
                 continue;
             }
             let mut image: J = method(&self.glints, "get", &[js(rgb)]);
@@ -3539,29 +3069,6 @@ impl StageLight {
                 self.frame.borrow().clone(),
                 num(&get(&self.frame.borrow().clone(), "scroll")),
             );
-            // Posing has now resolved both blades and the chest socket.
-            if (get(&self.frame.borrow().clone(), "ink")).is_truthy() {
-                let m = get(&get(&self.frame.borrow().clone(), "ink"), "mark");
-                if (!crate::flag(&m, "target"))
-                    && (get(&self.frame.borrow().clone(), "sockets")).is_truthy()
-                {
-                    put(&m, "contact", {
-                        let record = object();
-                        extend(
-                            &record,
-                            &get(&get(&self.frame.borrow().clone(), "sockets"), "palm"),
-                        );
-                        put(&record, "dx", js(0.0));
-                        put(&record, "dy", js(0.0));
-                        record
-                    });
-                }
-                ink_backdrop(
-                    ctx(&self.c),
-                    get(&self.frame.borrow().clone(), "ink"),
-                    num(&get(&self.frame.borrow().clone(), "ratio")),
-                );
-            }
         }
     }
     fn reset(&self, shader: J) {
@@ -3625,50 +3132,8 @@ pub fn stage_light(c: &Context, reduced: bool) -> J {
     instance.katana_stroke = crate::combat_fx::release_smear(c);
     instance.keeper_stroke = crate::combat_fx::release_smear(c);
     instance.atmosphere = crate::stage::combat_atmosphere(c);
-    // A short value dip behind the clash leaves the models and HUD untouched.
-    instance.shade_brush = canvas();
-    put(&instance.shade_brush, "width", {
-        put(&instance.shade_brush, "height", 96.0);
-        scalar(&instance.shade_brush, "height")
-    });
-    instance.ground = context(&instance.shade_brush);
-    instance.vignette = js(ctx(&instance.ground)
-        .create_radial_gradient(48.0, 48.0, 0.0, 48.0, 48.0, 48.0)
-        .unwrap_throw());
-    gradient(&instance.vignette)
-        .add_color_stop(0.0_f32, "#160f2b")
-        .unwrap_throw();
-    gradient(&instance.vignette)
-        .add_color_stop(0.45_f32, "#160f2ba8")
-        .unwrap_throw();
-    gradient(&instance.vignette)
-        .add_color_stop(1.0_f32, "#160f2b00")
-        .unwrap_throw();
-    ctx(&instance.ground).set_fill_style(&instance.vignette);
-    ctx(&instance.ground).fill_rect(0.0, 0.0, 96.0, 96.0);
     instance.contacts = array(&[]);
     instance.hero_rig = RefCell::new(J::UNDEFINED);
-    // The moon is already baked into the back layer at this point. Refract
-    // nearby scenery through its dark center, feathering to zero before the
-    // painted rim. Keep this small and entirely on canvas (no pixel reads).
-    instance.lens = canvas();
-    put(&instance.lens, "width", {
-        put(&instance.lens, "height", 24.0);
-        scalar(&instance.lens, "height")
-    });
-    instance.glass = context(&instance.lens);
-    instance.mask = js(ctx(&instance.glass)
-        .create_radial_gradient(12.0, 12.0, 0.0, 12.0, 12.0, 12.0)
-        .unwrap_throw());
-    gradient(&instance.mask)
-        .add_color_stop(0.0_f32, "#fff9")
-        .unwrap_throw();
-    gradient(&instance.mask)
-        .add_color_stop(0.67_f32, "#fff7")
-        .unwrap_throw();
-    gradient(&instance.mask)
-        .add_color_stop(1.0_f32, "#fff0")
-        .unwrap_throw();
     instance.frame = RefCell::new(J::UNDEFINED);
     instance.counter = RefCell::new(J::UNDEFINED);
     instance.seal = RefCell::new(J::UNDEFINED);
@@ -3788,7 +3253,14 @@ pub fn stage_light(c: &Context, reduced: bool) -> J {
 }
 
 fn add_lamp(lamps: &J, x: f64, y: f64, rgb: f64, power: f64, radius: f64, element: J) -> J {
-    if power <= 0.025 {
+    let cold = crate::combat_fx::cold_light(num(&element));
+    let power = if cold {
+        power.min(crate::combat_fx::COLD_PEAK)
+    } else {
+        power
+    };
+    let threshold = if cold { 0.0 } else { 0.025 };
+    if power <= threshold {
         return J::UNDEFINED;
     }
     let lamp: J = {

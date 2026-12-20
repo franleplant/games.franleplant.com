@@ -37,17 +37,6 @@ fn sheet(img: &J, cells: &[[i32; 4]]) -> Vec<J> {
     cells.iter().map(|&r| sprite(img, r, &[])).collect()
 }
 
-fn white(img: &J) -> J {
-    let w = scalar(img, "width");
-    let h = scalar(img, "height");
-    let c = surface(w, h);
-    blit(&c, img, 0., 0.);
-    c.set_global_composite_operation("source-in").unwrap_throw();
-    c.set_fill_style_str("#fffada");
-    c.fill_rect(0., 0., w, h);
-    image(&c)
-}
-
 #[wasm_bindgen(js_name=paintedSprites)]
 pub fn painted_sprites(c: Context, images: J, skills: J) -> J {
     let [fox, a, b, ko, stroke, demon, foot, keepers, hunt, rites] =
@@ -174,19 +163,13 @@ pub fn painted_sprites(c: Context, images: J, skills: J) -> J {
             [538, 271, 212, 230],
         ],
     ));
-    let flashes = array(
-        &foes
-            .each_ref()
-            .map(|row| array(&row.iter().map(white).collect::<Vec<_>>())),
-    );
     record!(
         ("skills", skills),
         ("keeper", keeper_cels::keeper_sprites(c, keepers)),
         ("poses", poses),
         ("steps", steps),
         ("cuts", cuts),
-        ("foes", array(&foes.map(|r| array(&r)))),
-        ("flashes", flashes)
+        ("foes", array(&foes.map(|r| array(&r))))
     )
 }
 
@@ -314,6 +297,32 @@ struct LabelBox {
     size: f64,
 }
 
+// App owns the herald's visibility and can switch directly from a challenge
+// to victory. Distinct animation names restart the fade even without a hide.
+// Keep opacity transitions when reduced motion disables the spatial wipe.
+fn install_herald_fade() {
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+    if doc.get_element_by_id("ashen-herald-fade").is_some() {
+        return;
+    }
+    let style = doc.create_element("style").unwrap_throw();
+    style.set_id("ashen-herald-fade");
+    style.set_text_content(Some(
+        r#"
+        @keyframes heraldIn { from { opacity: 0 } to { opacity: 1 } }
+        @keyframes victoryIn { from { opacity: 0 } to { opacity: 1 } }
+        #herald { animation: heraldIn 200ms ease-in-out both !important }
+        #herald.victory { animation-name: victoryIn !important }
+    "#,
+    ));
+    doc.body()
+        .unwrap_throw()
+        .append_child(&style)
+        .unwrap_throw();
+}
+
 #[wasm_bindgen]
 pub struct Scene {
     c: Context,
@@ -324,6 +333,7 @@ pub struct Scene {
     sprites: J,
     v: J,
     layers: J,
+    moon: crate::overlays::BloodMoon,
     impacts: J,
     mist: J,
     spirit: crate::spectral::Spirit,
@@ -337,7 +347,7 @@ pub struct Scene {
     imprint: J,
     layout: Layout,
     direction: Cell<f64>,
-    departing: Option<(J, f64)>,
+    departing: Option<(J, Context, f64)>,
     boss_id: f64,
     escort: bool,
     frozen_ticks: f64,
@@ -367,6 +377,7 @@ impl Scene {
         images: Array,
         reduced: bool,
     ) -> Scene {
+        install_herald_fade();
         let props = images.get(0);
         let effect = images.get(1);
         let coals = images.get(2);
@@ -406,6 +417,7 @@ impl Scene {
             sprites: J::UNDEFINED,
             v,
             layers,
+            moon: crate::overlays::BloodMoon::new(),
             landscape,
             skies: images.slice(3, images.length()).into(),
             tree: sprite(
@@ -626,7 +638,7 @@ impl Scene {
                             "glow",
                             lx,
                             base - tree_h * 0.15,
-                            tree_h * (0.106 + 0.012 * sin(t * 6.0)),
+                            tree_h * (0.106 + if reduced { 0.0 } else { 0.006 * sin(t * 3.0) }),
                             ORANGE
                         );
                     }
@@ -643,7 +655,8 @@ impl Scene {
                     ("floor", floor),
                     ("body", body),
                     ("scroll", scroll * unit),
-                    ("t", t),
+                    // Slow the terrain lamp harmonics (12 and 22 rad/s).
+                    ("t", t * 0.25),
                     ("stageIndex", stage_index),
                     ("menu", menu),
                     ("reduced", reduced)
@@ -723,7 +736,7 @@ impl Scene {
         let transition = self.transition;
         let c = &self.c;
         let v = &self.v;
-        let f = clamp((t - transition) / (if reduced { 0.35 } else { 0.69 }));
+        let f = clamp((t - transition) / 0.90);
         if f < 1.0 && self.departing.is_none() && stage > 1.0 {
             let canvas = image(c);
             c.save();
@@ -740,56 +753,66 @@ impl Scene {
                 scalar(&image(&still), "width"),
                 scalar(&image(&still), "height"),
             );
-            // Feather the edge exposed as the old paving travels out of view.
-            let edge = still.create_linear_gradient(
-                scalar(&image(&still), "width") * 0.9,
-                0.0,
-                scalar(&image(&still), "width"),
-                0.0,
-            );
-            stop(&edge, 0.0, "transparent");
-            stop(&edge, 1.0, "black");
-            still
-                .set_global_composite_operation("destination-out")
-                .unwrap_throw();
-            still.set_fill_style_canvas_gradient(&edge);
-            still.fill_rect(
-                0.0,
-                0.0,
-                scalar(&image(&still), "width"),
-                scalar(&image(&still), "height"),
-            );
-            self.departing = Some((image(&still), scroll));
+            // Cache a narrow blend strip for the seam between panoramas.
+            let seam = surface(round(w * scale * 0.30).max(1.0), round(h * scale));
+            self.departing = Some((image(&still), seam, scroll));
         }
         self.scenery(stage - 1.0, scroll, t, false);
         if f >= 1.0 {
             self.departing = None;
             return;
         }
-        let Some((departing, old_scroll)) = &self.departing else {
+        let Some((departing, seam, old_scroll)) = &self.departing else {
             return;
         };
         c.save();
         let progress = f * f * (3.0 - 2.0 * f);
-        c.set_global_alpha(1.0 - progress);
-        crate::canvas::stretch(c, departing, (old_scroll - scroll) * unit, 0.0, w, h);
+        // Reveal the next landscape from the right. Only the 30%-wide
+        // boundary blends. No opacity animation spans the viewport.
+        let dx = (old_scroll - scroll) * unit;
+        let band = 0.30 * w;
+        let left = (w - progress * (w + band)).round();
+        if left > 0.0 {
+            c.save();
+            c.begin_path();
+            c.rect(0.0, 0.0, left, h);
+            c.clip();
+            stretch(c, departing, dx, 0.0, w, h);
+            c.restore();
+        }
+        let strip = image(seam);
+        let sw = scalar(&strip, "width");
+        let sh = scalar(&strip, "height");
+        seam.save();
+        seam.clear_rect(0.0, 0.0, sw, sh);
+        stretch(
+            seam,
+            departing,
+            (dx - left) * sw / band,
+            0.0,
+            w * sw / band,
+            sh,
+        );
+        let edge = seam.create_linear_gradient(0.0, 0.0, sw, 0.0);
+        stop(&edge, 0.0, "black");
+        // For the first 200 ms the right edge is still inside the seam.
+        let reveal = foes::smooth((t - transition) / 0.200);
+        stop(&edge, 1.0, &format!("rgba(0,0,0,{})", 1.0 - reveal));
+        seam.set_global_composite_operation("destination-in")
+            .unwrap_throw();
+        seam.set_fill_style_canvas_gradient(&edge);
+        seam.fill_rect(0.0, 0.0, sw, sh);
+        seam.restore();
+        stretch(c, &strip, left, 0.0, band, h);
         if !reduced {
             // Trace the passing light with a few windborne flecks of gold leaf.
-            c.set_global_composite_operation("lighter").unwrap_throw();
-            let strength = sin(PI * progress);
-            let x = w * (1.5 - 2.0 * progress);
-            let haze = c.create_linear_gradient(x - 0.51 * w, 0.0, x + 0.51 * w, -0.25 * w);
-            stop(&haze, 0.0, "#ffc76100");
-            stop(&haze, 0.46, "#ffce78");
-            stop(&haze, 1.0, "#ffb33d00");
-            c.set_global_alpha(0.24 * strength);
-            c.set_fill_style_canvas_gradient(&haze);
-            c.fill_rect(0.0, 0.0, w, h);
+            let strength = reveal * sin(PI * progress);
+            let x = left + 0.5 * band;
             for i in steps_from(0.0, 24.0, 1.0, false) {
                 let px = x + cos(i * 29.6) * w * 0.32;
                 let py = floor * (0.68 + 0.34 * sin(i * 4.1) - f * 0.17);
                 let r = body * (0.025 + 0.017 * cos(i));
-                c.set_global_alpha(strength * (0.68 + 0.3 * cos(i * 2.0 + f * 11.0)));
+                c.set_global_alpha(strength * (0.36 + 0.12 * cos(i * 2.0)));
                 call!(
                     v,
                     "ellipse",
@@ -923,7 +946,7 @@ impl Scene {
         }
         let timing = scalar(e, "tell") - fraction;
         if !skeletal {
-            let render = |px: f64, py: f64, flash: bool| {
+            let render = |px: f64, py: f64| {
                 if boss {
                     invoke(
                         &get(&self.sprites, "keeper"),
@@ -933,14 +956,11 @@ impl Scene {
                             js(px),
                             js(py),
                             js(size),
-                            js(flash),
+                            js(false),
                         ],
                     );
                 } else {
-                    let pair = at(
-                        &get(&self.sprites, if flash { "flashes" } else { "foes" }),
-                        sprite,
-                    );
+                    let pair = at(&get(&self.sprites, "foes"), sprite);
                     call!(v, "draw", at(&pair, frame), px, py, size, anchor);
                 }
             };
@@ -956,26 +976,21 @@ impl Scene {
                 let speed = sin(PI * backstep);
                 for i in steps_from(3.0, 0.0, -1.0, false) {
                     c.set_global_alpha((0.28 - i * 0.063) * speed);
-                    render(x - 0.13 * i * speed, y + 0.033 * i * speed, false);
+                    render(x - 0.13 * i * speed, y + 0.033 * i * speed);
                 }
                 c.restore();
             }
             if !reduced && flag(e, "tell") && rush && timing < 10.0 {
                 for i in steps_from(3.0, 0.0, -1.0, false) {
                     c.set_global_alpha((0.37 - i * 0.092) * clamp((10.0 - timing) * 0.7));
-                    render(x + i * 0.22, y, false);
+                    render(x + i * 0.22, y);
                 }
                 c.set_global_alpha(1.0);
             }
             c.save();
             c.translate(x, y).unwrap_throw();
             c.rotate(scalar(p, "angle")).unwrap_throw();
-            render(0.0, 0.0, false);
-            let flash = pow(clamp(1.0 - self.pain(e, t) * 10.5), 2.0);
-            if truth(flash) {
-                c.set_global_alpha(flash * (if reduced { 0.32 } else { 0.68 }));
-                render(0.0, 0.0, true);
-            }
+            render(0.0, 0.0);
             c.restore();
             if sprite == 5.0 && frame == 6.0 && (rush || backstep == 0.0) {
                 // Follow the katana from its high guard through the actual thrust.
@@ -1650,7 +1665,8 @@ impl Scene {
             );
             self.marks.push(&mark);
         }
-        if self.marks.length() > batch_start {
+        if self.marks.length() > batch_start && !self.reduced && !flag(&self.preference, "matches")
+        {
             call!(
                 &self.impacts,
                 "queue",
@@ -2106,7 +2122,7 @@ impl Scene {
         let leader = Path2d::new().unwrap_throw();
         let branches = Path2d::new().unwrap_throw();
         let hairs = Path2d::new().unwrap_throw();
-        let shimmer = if reduced { 0.0 } else { age * 21.0 };
+        let shimmer = if reduced { 0.0 } else { age * 3.0 };
         let scale = f64::min(1.0, f64::abs(y - ty) * 0.42);
         let direction = if ty == y { 0. } else { (ty - y).signum() };
         let bolt = Lightning {
@@ -2299,12 +2315,12 @@ impl Scene {
             // the ejected sparks and dust travel after the club hits the road.
             let front = -0.34;
             let ground = f64::max(-0.06, f64::min(0.04, source_y));
-            let flash = 1.0 - ease(age / 0.11);
+            let intensity = combat_fx::contact_fade(age);
             c.save();
             c.translate((scalar(m, "scroll") - visual_scroll) * unit, 0.0)
                 .unwrap_throw();
-            c.set_global_alpha((1.0 - f) * (if reduced { 0.47 } else { 1.0 }));
-            call!(v, "glow", source_x, ground, 0.33 + 0.21 * flash, hue);
+            c.set_global_alpha((1.0 - f) * (if reduced { 0.28 } else { 0.54 }));
+            call!(v, "glow", source_x, ground, 0.33 + 0.21 * intensity, hue);
             if !reduced && f < 0.42 {
                 let spread = 0.08 + 0.25 * ease(f * 2.4);
                 for i in steps_from(0.0, 5.0, 1.0, false) {
@@ -2340,10 +2356,10 @@ impl Scene {
                     mix(ground, 0.0, u) + 0.031 * sin(j * 8.6) * sin(PI * u),
                 );
             }
-            call!(v, "line", &crack, "#291627", 0.05 + 0.032 * flash);
-            call!(v, "line", &crack, hue, 0.025 + 0.025 * flash);
-            call!(v, "line", &crack, "#fff0af", 0.008 + 0.013 * flash);
-            call!(v, "glow", 0.0, -0.016, 0.21 + 0.12 * flash, hue);
+            call!(v, "line", &crack, "#291627", 0.05 + 0.032 * intensity);
+            call!(v, "line", &crack, hue, 0.025 + 0.025 * intensity);
+            call!(v, "line", &crack, "#fff0af", 0.008 + 0.013 * intensity);
+            call!(v, "glow", 0.0, -0.016, 0.21 + 0.12 * intensity, hue);
             call!(v, "footDust", source_x, ground, f, true);
             call!(v, "footDust", 0.0, 0.0, f, false);
             c.restore();
@@ -2404,9 +2420,9 @@ impl Scene {
             call!(v, "draw", at(cinders, 3.0), -0.12 * f, 0.15, 0.31);
             c.restore();
         } else {
-            if k == fx::BOLT as f64 && age < 0.24 {
+            if k == fx::BOLT as f64 && age < combat_fx::CONTACT_DURATION {
                 c.save();
-                c.set_global_alpha(clamp(1.33 - age * 5.6));
+                c.set_global_alpha(combat_fx::cold_contact(age));
                 self.arc(
                     x + 0.56 * sin(scalar(m, "id") * 41.3),
                     y - 3.7,
@@ -2828,7 +2844,7 @@ impl Scene {
             .collect()
     }
 
-    fn camera(&self, s: &J, t: f64, actors: &[Actor]) -> f64 {
+    fn camera(&self, s: &J, t: f64, actors: &[Actor], ink: &J) {
         let Layout {
             w,
             h,
@@ -2856,45 +2872,23 @@ impl Scene {
                     (ox + body * (scalar(p, "x") + if kind(e) == 6 { 0.38 } else { 0.23 })) / w,
                 ));
         }
-        // One directional impulse per group, even on a multi-target counter.
-        let mut impulse = 0f64;
+
         for m in self.marks.iter() {
             if scalar(&m, "target") == -6. && flag(&m, "pose") {
                 right = right.max((ox + body * (scalar(&get(&m, "pose"), "x") + 0.58)) / w);
             }
-            let elapsed = age(t, &m);
-            if self.reduced
-                || elapsed < 0.
-                || elapsed > 0.09
-                || !flag(&m, "damage")
-                || !flag(&m, "target")
-                || matches!(kind(&m), fx::HIT | fx::BANISH)
-            {
-                continue;
-            }
-            impulse = impulse.max(
-                (if scalar(&m, "damage") < 0. {
-                    0.017
-                } else {
-                    0.009
-                }) * pow(1. - elapsed / 0.09, 2.),
-            );
         }
-        let shake = if self.reduced {
-            0.
+        // Discard the per-hit camera kicks. One gentle, non-oscillating
+        // displacement follows the same accepted contact as the ink.
+        let drift = if ink.is_truthy() && flag(&get(ink, "mark"), "target") {
+            let u = clamp((t - scalar(ink, "start")) / combat_fx::CONTACT_DURATION);
+            0.006 * (PI * u).sin().powi(2)
         } else {
-            (0.029 * clamp(1. - (t - self.hurt) * 8.)).max(scalar(&shot, "shake") * 0.66)
+            0.0
         };
-        put(
-            &shot,
-            "pan",
-            scalar(&shot, "pan") + body / w * (impulse + shake * sin(73. * t)),
-        );
-        put(
-            &shot,
-            "drop",
-            scalar(&shot, "drop") + body / h * (shake * cos(51. * t) - impulse * 0.37),
-        );
+        put(&shot, "pan", drift * body / w);
+        put(&shot, "drop", -0.37 * drift * body / h);
+        put(&shot, "shake", 0.0);
         let lens = stage_camera::framing(&shot, ox / w, right, floor, body);
         self.c.save();
         self.c
@@ -2903,7 +2897,6 @@ impl Scene {
         self.c
             .scale(scalar(&lens, "zoom"), scalar(&lens, "zoom"))
             .unwrap_throw();
-        scalar(&shot, "shade")
     }
 
     fn track_hits(&self, actors: &[Actor], t: f64, visual_scroll: f64, ratio: f64) {
@@ -3067,18 +3060,25 @@ impl Scene {
         let motion_fraction = if locked { 0. } else { fraction };
         let clock = (tick + motion_fraction - self.frozen_ticks) / FPS;
         let actors = self.actors(s, t, fraction, motion_fraction);
-        let shade = self.camera(s, t, &actors);
+        // Keep the cooldown history even when motion preferences change.
+        let sample = call!(&self.impacts, "sample", t);
+        let ink = if self.reduced || flag(&self.preference, "matches") {
+            J::UNDEFINED
+        } else {
+            sample
+        };
+        self.camera(s, t, &actors, &ink);
         self.crossing(stage, visual_scroll, t);
         let c = &self.c;
         let models = &self.models;
         let v = &self.v;
         let skeletal = self.skeletal;
         let reduced = self.reduced;
-        if shade > 0. {
-            c.set_fill_style_str("#100d22");
-            c.set_global_alpha(shade);
-            c.fill_rect(0., 0., w, h);
-            c.set_global_alpha(1.);
+        if ink.is_truthy() {
+            stage_light::ink_backdrop(c, ink.clone(), ratio);
+        }
+        if flag(s, "fury") {
+            self.moon.draw(c, w, h, scalar(s, "fury") - fraction);
         }
         c.translate(ox, floor).unwrap_throw();
         c.scale(body, body).unwrap_throw();
@@ -3121,20 +3121,6 @@ impl Scene {
         }
         self.draw_links(&actors, t);
         self.track_hits(&actors, t, visual_scroll, ratio);
-        // The rig resolves its physical contact in flush. Sprites need the ink
-        // backdrop here. Both paths finish their exposure before the HUD pass.
-        let exposure = call!(&self.impacts, "sample", t);
-        let ink = if exposure.is_truthy() && !flag(&self.preference, "matches") {
-            exposure
-        } else {
-            J::UNDEFINED
-        };
-        if ink.is_truthy() {
-            c.save();
-            if !skeletal {
-                stage_light::ink_backdrop(c, ink.clone(), ratio)
-            }
-        }
         for Actor { e, p, prev } in &actors {
             self.actor(e, p, t, motion_fraction);
             if !skeletal {
@@ -3183,7 +3169,7 @@ impl Scene {
                 m,
                 t,
                 get(&self.sprites, "foes"),
-                get(&self.sprites, "flashes"),
+                J::UNDEFINED,
                 ratio,
                 at(&self.elements, 4.),
                 &self.cinders,
@@ -3202,7 +3188,6 @@ impl Scene {
             .map(|a| record!(("e", &a.e), ("prev", &a.prev), ("p", &a.p)))
             .collect();
         let overlay = record!(
-            ("ink", &ink),
             ("s", s),
             ("t", t),
             ("fraction", motion_fraction),
@@ -3215,32 +3200,35 @@ impl Scene {
             ("sockets", &sockets),
             ("casts", &self.casts)
         );
-        if !ink.is_truthy() {
-            call!(&self.layers, "back", &overlay);
-            self.spirit.back(c, v, &overlay, reduced);
-        }
+        call!(&self.layers, "back", &overlay);
+        self.spirit.back(c, v, &overlay, reduced);
         if skeletal {
             call!(models, "flush", &overlay);
         }
-        if ink.is_truthy() {
-            c.restore();
-            stage_light::ink_contact(c, ink, ratio)
+        self.spirit.front(c, v, &overlay, reduced, skeletal);
+        let tip = if skeletal {
+            get(&sockets, "tip")
         } else {
-            self.spirit.front(c, v, &overlay, reduced, skeletal);
-            let tip = if skeletal {
-                get(&sockets, "tip")
-            } else {
-                painted_tip(&hero)
-            };
-            for m in self.marks.iter() {
-                self.strike(&m, t, ratio, visual_scroll, &tip)
+            painted_tip(&hero)
+        };
+        for m in self.marks.iter() {
+            self.strike(&m, t, ratio, visual_scroll, &tip)
+        }
+        call!(&self.layers, "front", &overlay);
+        for m in self.marks.iter() {
+            // Keep ordinary ash motes. The keeper branch adds a second
+            // screen-spanning cut and landing blast outside the ink cooldown.
+            if flag(&m, "pose")
+                && scalar(&m, "target") != -6.0
+                && kind(&m) != fx::BANISH
+                && t >= scalar(&m, "start")
+            {
+                crate::requiem::break_seal(c, v.clone(), m.clone(), age(t, &m), reduced)
             }
-            call!(&self.layers, "front", &overlay);
-            for m in self.marks.iter() {
-                if flag(&m, "pose") && kind(&m) != fx::BANISH && t >= scalar(&m, "start") {
-                    crate::requiem::break_seal(c, v.clone(), m.clone(), age(t, &m), reduced)
-                }
-            }
+        }
+        // Flush resolves the rig contact. Keep all other passes continuous.
+        if ink.is_truthy() {
+            stage_light::ink_contact(c, ink, ratio);
         }
         self.hud(
             s,

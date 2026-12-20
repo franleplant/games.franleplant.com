@@ -20,6 +20,19 @@ pub(crate) fn smooth(x: f64) -> f64 {
 fn pulse(n: f64) -> f64 {
     (PI * clamp(n)).sin()
 }
+// These keepers have a supporting stance. The others hover or fly.
+pub(crate) fn grounded_keeper(id: usize) -> bool {
+    matches!(id, 0 | 2 | 4 | 5 | 7)
+}
+
+// Warp the interior of the leap only. Every muzzle still arrives on
+// the shared attack tick, with different takeoff and extension times.
+pub(crate) fn wolf_phase(id: f64, phase: f64) -> f64 {
+    let u = clamp(phase);
+    let bias = 2. * beat(id * 0.38196601125) - 1.;
+    u + 0.86 * bias * u * (1. - u)
+}
+
 fn beat(n: f64) -> f64 {
     n - n.floor()
 }
@@ -293,6 +306,8 @@ fn pose(e: Enemy, m: Motion) -> Pose {
         prev,
     } = m;
     let boss = e.kind == 6;
+    let armoured = boss && grounded_keeper(boss_id);
+    let recoil = if armoured { 0. } else { recoil };
     let sprite = if boss {
         [3, 4, 5, 4, 5, 3, 4, 5, 4]
             .get(boss_id)
@@ -320,7 +335,18 @@ fn pose(e: Enemy, m: Motion) -> Pose {
     let walking =
         !tell && e.retreat == 0. && e.stun == 0. && !e.open && prev.is_none_or(|(x, _)| x > e.x);
     let (from, old_leap) = prev.unwrap_or((e.x, e.leap));
-    let leap = mix(old_leap, e.leap, fraction) / 100.;
+    let leap = if e.kind == 2 && tell && matches!(e.attack, HOWL | POUNCE) {
+        let howl = e.attack == HOWL;
+        let u = wolf_phase(e.id as f64, 1. - left / if howl { 15. } else { 10. });
+        let height = if howl {
+            0.42 + e.slot as f64 * 0.1
+        } else {
+            0.33
+        };
+        4. * height * u * (1. - u)
+    } else {
+        mix(old_leap, e.leap, fraction) / 100.
+    };
     let step = if reduced || !walking || skeletal {
         0.
     } else {
@@ -437,7 +463,7 @@ fn pose(e: Enemy, m: Motion) -> Pose {
             } else {
                 (time * 4. + e.id as f64).sin() * 0.084
             };
-    } else if e.retreat != 0. {
+    } else if !armoured && e.retreat != 0. {
         y -= pulse(retreat) * if boss { 0.3 } else { 0.16 };
     }
 
@@ -680,7 +706,11 @@ fn pose(e: Enemy, m: Motion) -> Pose {
     }
     if e.leader && e.attack == HOWL {
         // Stagger the rear wolves' takeoff and separate their landing lines.
-        let flight = if tell { pulse((17. - left) / 17.) } else { 0. };
+        let flight = if tell {
+            pulse(wolf_phase(e.id as f64, 1. - left / 15.))
+        } else {
+            0.
+        };
         let rear = (e.slot % 2) as f64;
         let spread = [0.28, 0.13, -0.005, -0.116]
             .get(e.slot)
@@ -788,6 +818,62 @@ mod tests {
             },
         )
     }
+    #[test]
+    fn grounded_keepers_take_recoil_in_the_rig_without_stage_bounce() {
+        for boss_id in [0, 2, 4, 5, 7] {
+            let sample = |recoil| {
+                pose(
+                    Enemy {
+                        kind: 6,
+                        x: 310.,
+                        open: true,
+                        shot: -1.,
+                        ..Default::default()
+                    },
+                    Motion {
+                        boss_id,
+                        skeletal: true,
+                        ratio: 0.006,
+                        incoming: 1.,
+                        recoil,
+                        ..Default::default()
+                    },
+                )
+            };
+            let p = sample(1.);
+            assert_eq!((p.x, p.y, p.angle), (sample(0.).x, 0., 0.));
+        }
+    }
+
+    #[test]
+    fn wolf_leaps_separate_before_a_shared_contact() {
+        let sample = |id, tell| {
+            pose(
+                Enemy {
+                    id,
+                    kind: 2,
+                    attack: HOWL,
+                    x: 240.,
+                    leader: true,
+                    slot: 0,
+                    tell,
+                    windup: 26.,
+                    shot: -1.,
+                    ..Default::default()
+                },
+                Motion {
+                    skeletal: true,
+                    ratio: 0.006,
+                    incoming: 1.,
+                    ..Default::default()
+                },
+            )
+        };
+        assert!((sample(11, 10.).y - sample(12, 10.).y).abs() > 0.05);
+        assert_eq!(wolf_phase(11., 1.), wolf_phase(12., 1.));
+        assert_eq!(wolf_phase(11., 0.), wolf_phase(12., 0.));
+    }
+
     #[test]
     fn melee_edges_close_to_the_guard_even_during_recoil() {
         for (kind, attack, captain, x) in [

@@ -46,9 +46,116 @@ fn frac(x: f64) -> f64 {
     x - x.floor()
 }
 
+// Actor interpolation stops during Winter Seal. Spell lighting and ice
+// still follow the presentation clock between simulation ticks.
+pub(crate) fn spell_fraction(f: &J) -> f64 {
+    crate::foes::clamp(scalar(f, "t") * crate::FPS as f64 - scalar(&get(f, "s"), "tick"))
+}
+
+const MOON_PEAK: f64 = 0.38;
+const MOON_SECONDS: f64 = 150.0 / crate::FPS as f64;
+
+pub(crate) fn moon_envelope(age: f64) -> f64 {
+    crate::foes::smooth(age / 0.200) * crate::foes::smooth((MOON_SECONDS - age) / 0.260)
+}
+
 #[wasm_bindgen(js_name=moonRadius)]
-pub fn moon_radius(age: f64, clock: f64) -> f64 {
-    crate::combat_fx::ease(age * 4.0) * (0.46 + (0.023 * sin(4.0 * clock)))
+pub fn moon_radius(age: f64, _clock: f64) -> f64 {
+    0.46 * crate::foes::smooth(age / 0.200)
+}
+
+struct MoonFrame {
+    x: f64,
+    y: f64,
+    radius: f64,
+    alpha: f64,
+}
+
+// Device pixels throughout. The sustained Fury timer is independent of the
+// swing clock and survives checkpoint restores, including mid-dash.
+fn moon_frame(w: f64, h: f64, ticks_left: f64) -> MoonFrame {
+    let age = MOON_SECONDS - ticks_left / crate::FPS as f64;
+    MoonFrame {
+        x: 0.32 * w,
+        y: 0.245 * h,
+        radius: moon_radius(age, 0.0) * (0.21 * h).min(0.23 * w),
+        alpha: MOON_PEAK * moon_envelope(age),
+    }
+}
+
+pub(crate) struct BloodMoon(J);
+
+impl BloodMoon {
+    pub(crate) fn new() -> Self {
+        // Bake the clouds, crescent and feathered corona together. Compositing
+        // them individually would multiply the contrast where they overlap.
+        let c = surface(448.0, 448.0);
+        c.translate(224.0, 224.0).unwrap_throw();
+        c.scale(160.0, 160.0).unwrap_throw();
+        let disc = c
+            .create_radial_gradient(0.0, 0.0, 0.0, 0.0, 0.0, 1.4)
+            .unwrap_throw();
+        for (r, color) in [
+            (0.0, "#993641"),
+            (0.40, "#af263e"),
+            (0.59, "#ce2342"),
+            (0.66, "#f9404c"),
+            (0.69, "#ff794fe6"),
+            (0.73, "#f13a4966"),
+            (0.82, "#ec25462b"),
+            (1.0, "#ec254600"),
+        ] {
+            stop(&disc, r, color);
+        }
+        c.set_fill_style_canvas_gradient(&disc);
+        c.fill_rect(-1.4, -1.4, 2.8, 2.8);
+        c.set_global_composite_operation("source-atop")
+            .unwrap_throw();
+        for i in 0..24 {
+            let i = f64::from(i);
+            let x = sin(i * 34.31) - 0.52;
+            let y = 1.74 * frac(i * 0.347) - 0.79;
+            let w = 0.35 + 0.91 * frac(i * 0.61);
+            c.set_fill_style_str(if i % 3.0 == 0.0 {
+                "#80253885"
+            } else {
+                "#ff684c52"
+            });
+            c.begin_path();
+            c.move_to(x, y);
+            c.bezier_curve_to(
+                x + w * 0.6,
+                y - 0.26,
+                x + w * 0.34,
+                y + 0.12,
+                x + w,
+                y - 0.19,
+            );
+            c.quadratic_curve_to(x + w * 0.58, y + 0.06, x, y);
+            c.fill();
+        }
+        c.begin_path();
+        c.arc(0.0, 0.0, 0.95, 1.28, 3.66).unwrap_throw();
+        c.quadratic_curve_to(-0.72, 0.86, 0.95 * cos(1.28), 0.95 * sin(1.28));
+        c.set_fill_style_str("#ffb670b0");
+        c.fill();
+        Self(image(&c))
+    }
+
+    pub(crate) fn draw(&self, c: &Context, w: f64, h: f64, ticks_left: f64) {
+        let frame = moon_frame(w, h, ticks_left);
+        if frame.alpha <= 0.0 {
+            return;
+        }
+        let r = 1.4 * frame.radius;
+        c.save();
+        c.reset_transform().unwrap_throw();
+        c.set_global_composite_operation("soft-light")
+            .unwrap_throw();
+        c.set_global_alpha(frame.alpha);
+        stretch(c, &self.0, frame.x - r, frame.y - r, 2.0 * r, 2.0 * r);
+        c.restore();
+    }
 }
 
 // Run::trajectory and Run::lineup express the airborne portion of each
@@ -88,11 +195,6 @@ struct Overlays {
     g: J,
     glass: J,
     surface: J,
-    moon: J,
-    lunar: J,
-    halo: J,
-    disc: J,
-    umbra: J,
     blade: J,
     arrow: J,
     petal: J,
@@ -204,6 +306,8 @@ impl Overlays {
                 0.72
             } else if k == (crate::fx::BOLT as f64) {
                 0.31
+            } else if k == crate::fx::TIDE as f64 {
+                crate::combat_fx::TIDE_DURATION
             } else {
                 0.49
             });
@@ -213,9 +317,14 @@ impl Overlays {
             return;
         }
         ctx(&self.c).save();
-        ctx(&self.c).set_global_alpha(
-            ctx(&self.c).global_alpha() * crate::combat_fx::clamp((1.0 - u) * 1.67),
-        );
+        let opacity = if k == crate::fx::TIDE as f64 {
+            crate::combat_fx::tide_alpha(age)
+        } else if k == crate::fx::BOLT as f64 {
+            crate::foes::smooth((0.31 - age) / 0.095)
+        } else {
+            crate::combat_fx::clamp((1.0 - u) * 1.67)
+        };
+        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * opacity);
         if k == (crate::fx::DASH as f64) {
             let p: J = dash_pose(a.clone(), age, self.reduced);
             let tip: J = {
@@ -231,7 +340,11 @@ impl Overlays {
                     lhs
                 }
             };
-            if age < 0.06 {
+            if age < crate::combat_fx::CONTACT_DURATION {
+                ctx(&self.c).save();
+                ctx(&self.c).set_global_alpha(
+                    ctx(&self.c).global_alpha() * 0.56 * crate::combat_fx::contact_fade(age),
+                );
                 invoke(
                     &self.glow,
                     &[
@@ -252,7 +365,9 @@ impl Overlays {
                         gold(),
                     ],
                 );
-            } else if age < 0.27 {
+                ctx(&self.c).restore();
+            }
+            if (0.06..0.27).contains(&age) {
                 let past: J = dash_pose(a.clone(), f64::max(0.056, age - 0.072), self.reduced);
                 let dx = scalar(&p, "x") - scalar(&past, "x");
                 let dy = scalar(&p, "y") - scalar(&past, "y");
@@ -413,7 +528,11 @@ impl Overlays {
                         lhs
                     }
                 };
-                if age < 0.135 {
+                if age < crate::combat_fx::CONTACT_DURATION {
+                    ctx(&self.c).save();
+                    ctx(&self.c).set_global_alpha(
+                        ctx(&self.c).global_alpha() * 0.5 * crate::combat_fx::cast_light(age),
+                    );
                     invoke(
                         &self.glow,
                         &[
@@ -423,14 +542,17 @@ impl Overlays {
                             purple(),
                         ],
                     );
-                    self.bolt(
-                        scalar(&p, "x"),
-                        scalar(&p, "y"),
-                        scalar(&p, "x") + 0.18,
-                        scalar(&p, "y") - (age * 24.0),
-                        7.0,
-                        0.021,
-                    );
+                    // The rig already draws a forked leader along this path.
+                    if !crate::flag(&f, "sockets") {
+                        self.bolt(
+                            scalar(&p, "x"),
+                            scalar(&p, "y"),
+                            scalar(&p, "x") + 0.18,
+                            scalar(&p, "y") - (age.min(0.135) * 24.0),
+                            7.0,
+                            0.021,
+                        );
+                    }
                     invoke(
                         &self.star,
                         &[
@@ -441,7 +563,14 @@ impl Overlays {
                             js(-1.29),
                         ],
                     );
-                } else {
+                    ctx(&self.c).restore();
+                }
+                if age >= 0.135 {
+                    ctx(&self.c).set_global_alpha(
+                        ctx(&self.c).global_alpha()
+                            * crate::combat_fx::COLD_PEAK
+                            * crate::foes::smooth((age - 0.135) / 0.08),
+                    );
                     self.reflect(scalar(&get(&f, "hero"), "x"), 0.62, 0.39, purple());
                     ctx(&self.c)
                         .translate(scalar(&get(&f, "hero"), "x"), 0.0)
@@ -534,125 +663,6 @@ impl Overlays {
         }
         ctx(&self.c).restore();
     }
-    fn blood(&self, f: J, age: f64, clock: f64) {
-        let pulse: f64 = if self.reduced || (age >= 0.37) {
-            0.0
-        } else {
-            sin((PI * age) / 0.37)
-        };
-        let radius: f64 = moon_radius(age, clock) * (0.86 + (0.12 * pulse));
-        if radius <= 0.0 {
-            return;
-        }
-        ctx(&self.c).save();
-        ctx(&self.c)
-            .translate(
-                scalar(&get(&f, "hero"), "x") - 0.36,
-                scalar(&get(&f, "hero"), "y") - 1.24,
-            )
-            .unwrap_throw();
-        ctx(&self.c).scale(radius, radius).unwrap_throw();
-        if pulse > 0.0 {
-            let front: f64 = 1.04 + (crate::combat_fx::ease(age / 0.37) * 0.86);
-            invoke(
-                &self.crescent,
-                &[
-                    js(0.0),
-                    js(0.0),
-                    js(2.47),
-                    js(front),
-                    js(0.085 * pulse),
-                    crimson(),
-                ],
-            );
-            invoke(
-                &self.crescent,
-                &[
-                    js(0.0),
-                    js(0.0),
-                    js(-0.73),
-                    js(front),
-                    js(0.043 * pulse),
-                    js("#ffd77d"),
-                ],
-            );
-        }
-        ctx(&self.c)
-            .draw_image_with_html_canvas_element_and_dw_and_dh(
-                self.moon.unchecked_ref(),
-                -1.4,
-                -1.4,
-                2.8,
-                2.8,
-            )
-            .unwrap_throw();
-        invoke(
-            &self.crescent,
-            &[
-                js(0.0),
-                js(0.0),
-                js(2.47),
-                js(1.0),
-                js(0.116),
-                js("#ffae70"),
-            ],
-        );
-        invoke(
-            &self.crescent,
-            &[js(0.0), js(0.0), js(2.53), js(1.0), js(0.041), pearl()],
-        );
-        invoke(
-            &self.star,
-            &[
-                js(-0.84),
-                js(0.53),
-                js(0.16 + (0.26 * pulse)),
-                pearl(),
-                js(-0.42),
-            ],
-        );
-        // Petals ride the perimeter, then spiral out on short ink trails.
-        for i in steps_from(0.0, if self.reduced { 5.0 } else { 13.0 }, 1.0, false) {
-            let u: f64 = frac((i * 0.276) + (clock * 0.54));
-            let a: f64 = ((i * 2.4) + (clock * 1.48)) + u;
-            let r: f64 = 1.06 + ((0.65 * u) * u);
-            ctx(&self.c).save();
-            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * sin(PI * u));
-            if !truth(i % 3.0) {
-                method(
-                    &self.v,
-                    "filament",
-                    &[
-                        js((r - 0.13) * cos(a - 0.83)),
-                        js((r - 0.13) * sin(a - 0.83)),
-                        js(r * cos(a)),
-                        js(r * sin(a)),
-                        js(-0.23),
-                        js(0.054),
-                        crimson(),
-                    ],
-                );
-            }
-            ctx(&self.c)
-                .translate(r * cos(a), r * sin(a))
-                .unwrap_throw();
-            ctx(&self.c)
-                .rotate((a + PI) + (0.54 * sin(i + (clock * 5.0))))
-                .unwrap_throw();
-            ctx(&self.c).scale(0.14, 0.21).unwrap_throw();
-            invoke(&self.line, &[self.petal.clone(), js("#510b25"), js(0.18)]);
-            self.fill(
-                self.petal.clone(),
-                if truth(i % 3.0) {
-                    crimson()
-                } else {
-                    js("#ff7742")
-                },
-            );
-            ctx(&self.c).restore();
-        }
-        ctx(&self.c).restore();
-    }
     fn drain(&self, f: J, m: J, age: f64) {
         // Let the white blade contact finish first. Only the moving segment
         // of the return path is visible, never a persistent caster tether.
@@ -701,6 +711,10 @@ impl Overlays {
         }
         let front: f64 = (scalar(&f, "edge") + 1.0) * r;
         if (!self.reduced) && (age < 0.41) {
+            ctx(&self.c).save();
+            ctx(&self.c).set_global_alpha(
+                ctx(&self.c).global_alpha() * crate::foes::smooth((0.41 - age) / 0.16),
+            );
             invoke(&self.glow, &[js(front), js(-0.23), js(0.72), frost()]);
             invoke(
                 &self.brush,
@@ -713,6 +727,7 @@ impl Overlays {
                     frost(),
                 ],
             );
+            ctx(&self.c).restore();
         }
         for entry in items(&get(&f, "actors")) {
             let source = entry;
@@ -728,6 +743,8 @@ impl Overlays {
             if !truth(rise) {
                 continue;
             }
+            ctx(&self.c).save();
+            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * crate::foes::smooth(rise));
             invoke(
                 &self.brush,
                 &[
@@ -750,7 +767,7 @@ impl Overlays {
                 let px: f64 = x + ((spread * size) * 0.94);
                 self.crystal(px, y - len, len, 0.43 * spread, js(0.21));
                 let gleam = pow(
-                    f64::max(0.0, sin(((clock * 8.0) + (i * 1.17)) + scalar(&e, "id"))),
+                    f64::max(0.0, sin(((clock * 3.0) + (i * 1.17)) + scalar(&e, "id"))),
                     12.0,
                 );
                 if gleam > 0.05 {
@@ -766,6 +783,7 @@ impl Overlays {
                     );
                 }
             }
+            ctx(&self.c).restore();
         }
         if self.reduced {
             return;
@@ -789,13 +807,25 @@ impl Overlays {
     fn shatter(&self, f: J, m: J, age: f64) {
         let x = scalar(&m, "x") * scalar(&f, "ratio");
         let y = scalar(&m, "y");
-        let a: f64 = crate::combat_fx::clamp(age / 0.53);
-        ctx(&self.c).save();
-        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (1.0 - (a * a)));
+        // The 100 ms wind-up and impact share one glow. Keep its geometry
+        // continuous at contact and fade it separately from the flying ice.
         if age < 0.13 {
+            ctx(&self.c).save();
+            // Divide one glow between the halo and its white pin.
+            let glow = 0.5 * crate::combat_fx::cold_pulse(age + 0.100, 0.100, 0.230);
+            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * glow);
             invoke(&self.glow, &[js(x), js(y), js(0.29), frost()]);
-            invoke(&self.star, &[js(x), js(y), js(0.23), pearl(), js(-0.77)]);
+            invoke(&self.star, &[js(x), js(y), js(0.20), pearl(), js(-0.77)]);
+            ctx(&self.c).restore();
         }
+        if age <= 0.0 {
+            return;
+        }
+        let a = crate::combat_fx::clamp(age / 0.53);
+        ctx(&self.c).save();
+        ctx(&self.c).set_global_alpha(
+            ctx(&self.c).global_alpha() * crate::combat_fx::cold_pulse(age, 0.080, 0.53),
+        );
         let n: f64 = if self.reduced { 3.0 } else { 9.0 };
         for i in steps_from(0.0, n, 1.0, false) {
             let t: f64 = (i * 2.399) + scalar(&m, "id");
@@ -937,7 +967,7 @@ impl Overlays {
         let ty: f64 = y - ((2.4 * field) * field);
         let tx: f64 = x + (((dir * 1.31) * field) * field);
         ctx(&self.c).save();
-        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (1.0 - a));
+        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * 0.56 * (1.0 - a));
         if !previous.is_truthy() {
             if (!self.reduced) && (age < 0.23) {
                 let core: f64 = 1.0 - crate::combat_fx::clamp(age / 0.23);
@@ -1649,19 +1679,6 @@ impl Overlays {
         }
         ctx(&self.c).restore();
     }
-    fn tint(&self, color: J, alpha: f64) {
-        ctx(&self.c).save();
-        ctx(&self.c).reset_transform().unwrap_throw();
-        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * alpha);
-        ctx(&self.c).set_fill_style(&color);
-        ctx(&self.c).fill_rect(
-            0.0,
-            0.0,
-            num(&get(&js(ctx(&self.c).canvas().unwrap_throw()), "width")),
-            num(&get(&js(ctx(&self.c).canvas().unwrap_throw()), "height")),
-        );
-        ctx(&self.c).restore();
-    }
     fn back(&self, f: J) {
         let source = f.clone();
         let s = get(&source, "s");
@@ -1683,7 +1700,6 @@ impl Overlays {
             let strength: f64 = crate::combat_fx::clamp(
                 1.0 - ((scalar(&e, "tell") - fraction) / scalar(&e, "windup")),
             );
-            self.tint(js("#1d071d"), sin(PI * strength) * 0.41);
             let flight: f64 = spell_flight(scalar(&e, "move"), scalar(&e, "tell") - fraction);
             let spin: f64 = if self.reduced {
                 0.0
@@ -1702,53 +1718,31 @@ impl Overlays {
                 flight,
             );
         }
-        let left: f64 = {
-            let lhs = {
-                let lhs = scalar(&s, "fury");
-                if !truth(lhs) {
-                    scalar(&s, "frost")
-                } else {
-                    lhs
-                }
-            };
-            if !truth(lhs) {
-                scalar(&s, "storm")
-            } else {
-                lhs
-            }
+        let frost = crate::flag(&s, "frost");
+        let (duration, left) = if frost {
+            (90.0, scalar(&s, "frost"))
+        } else {
+            (120.0, scalar(&s, "storm"))
         };
         if !truth(left) {
             return;
         }
-        // Tick progress survives checkpoint restore. No separate canvas timer.
-        let duration: f64 = if crate::flag(&s, "fury") {
-            150.0
-        } else if crate::flag(&s, "frost") {
-            90.0
-        } else {
-            120.0
-        };
-        let age: f64 = ((duration - left) + fraction) / (crate::FPS as f64);
-        let clock: f64 = if self.reduced { 0.0 } else { t };
-        let alpha: f64 = crate::combat_fx::clamp((left - fraction) / 6.0);
+        let fraction = spell_fraction(&f);
+        let age = (duration - left + fraction) / crate::FPS as f64;
+        let clock = if self.reduced { 0.0 } else { t };
+        let alpha = crate::foes::smooth(age / 0.22)
+            * crate::foes::smooth((left - fraction) / (0.4 * crate::FPS as f64));
         ctx(&self.c).save();
-        ctx(&self.c).set_global_alpha(alpha);
-        if crate::flag(&s, "fury") {
-            self.blood(f.clone(), age, clock);
+        let peak = if frost {
+            crate::combat_fx::COLD_PEAK
         } else {
-            self.tint(
-                if crate::flag(&s, "frost") {
-                    js("#003774")
-                } else {
-                    js("#001247")
-                },
-                crate::combat_fx::ease(age * 5.0) * (if self.reduced { 0.07 } else { 0.15 }),
-            );
-            if crate::flag(&s, "frost") {
-                self.winter(f.clone(), age, clock);
-            } else {
-                self.sky(f.clone(), age, clock);
-            }
+            1.0
+        };
+        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * peak * alpha);
+        if frost {
+            self.winter(f, age, clock);
+        } else {
+            self.sky(f, age, clock);
         }
         ctx(&self.c).restore();
     }
@@ -1836,8 +1830,9 @@ impl Overlays {
         ctx(&self.c).set_line_join("round");
         ctx(&self.c).set_line_cap("round");
         if crate::flag(&s, "frost") {
-            let opacity: f64 = crate::combat_fx::clamp(scalar(&s, "frost") / 9.0)
-                * crate::combat_fx::clamp((90.0 - scalar(&s, "frost")) / 7.0);
+            let left = scalar(&s, "frost") - spell_fraction(&f);
+            let opacity =
+                crate::foes::smooth(left / 9.0) * crate::foes::smooth((90.0 - left) / 7.0);
             ctx(&self.c).save();
             ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (opacity * 0.36));
             for entry in items(&actors) {
@@ -1862,7 +1857,7 @@ impl Overlays {
                     js(0.57),
                 );
                 let shimmer = pow(
-                    f64::max(0.0, sin((t * 7.0) + (scalar(&e, "id") * 1.36))),
+                    f64::max(0.0, sin((t * 3.0) + (scalar(&e, "id") * 1.36))),
                     9.0,
                 );
                 if (!self.reduced) && (shimmer > 0.01) {
@@ -1908,16 +1903,7 @@ impl Overlays {
                 );
                 previous = m.clone();
             } else if scalar(&m, "kind") == (crate::fx::SHATTER as f64) {
-                if age < 0.0 {
-                    let target = scalar(&m, "x") * scalar(&f, "ratio");
-                    invoke(&self.glow, &[js(target), get(&m, "y"), js(0.37), frost()]);
-                    invoke(
-                        &self.star,
-                        &[js(target), get(&m, "y"), js(0.19), pearl(), js(0.27)],
-                    );
-                } else {
-                    self.shatter(f.clone(), m.clone(), age);
-                }
+                self.shatter(f.clone(), m.clone(), age);
             } else {
                 if (((((crate::flag(&s, "fury") && (scalar(&m, "tick") >= fury_start))
                     && (age >= 0.0))
@@ -2083,139 +2069,6 @@ pub fn overlays(c: &Context, v: J, reduced: bool) -> J {
     ctx(&instance.g).stroke_with_path(as_path(&instance.shard));
     ctx(&instance.g).set_line_width(0.015);
     ctx(&instance.g).stroke_with_path(as_path(&instance.glint));
-    // Bake the eclipse, including the broken dry-brush halo. The dark disc
-    // occludes the scenery while the open gaps between bristles let it show.
-    instance.moon = canvas();
-    put(&instance.moon, "width", {
-        put(&instance.moon, "height", 448.0);
-        scalar(&instance.moon, "height")
-    });
-    instance.lunar = context(&instance.moon);
-    ctx(&instance.lunar).translate(224.0, 224.0).unwrap_throw();
-    ctx(&instance.lunar).scale(160.0, 160.0).unwrap_throw();
-    for i in 0..38 {
-        let i = f64::from(i);
-        let start: f64 = TAU * frac(i * 0.618);
-        let radius: f64 = 1.0 + (0.2 * frac(i * 0.391));
-        ctx(&instance.lunar).begin_path();
-        ctx(&instance.lunar)
-            .arc(
-                0.035 * cos(i),
-                0.047 * sin(i),
-                radius,
-                start,
-                (start + 0.18) + (1.83 * frac(i * 0.73)),
-            )
-            .unwrap_throw();
-        ctx(&instance.lunar).set_stroke_style(
-            &(if truth(i % 5.0) {
-                js("#1c0c20da")
-            } else {
-                js("#710920ba")
-            }),
-        );
-        ctx(&instance.lunar).set_line_width(if truth(i % 4.0) {
-            0.012 + (0.024 * frac(i * 0.31))
-        } else {
-            0.12
-        });
-        ctx(&instance.lunar).stroke();
-        let r: f64 = radius + (0.16 * frac(i * 0.83));
-        let drop: f64 = 0.011 + (0.019 * frac(i * 0.291));
-        ctx(&instance.lunar).begin_path();
-        ctx(&instance.lunar)
-            .ellipse(
-                r * cos(start),
-                r * sin(start),
-                drop,
-                drop * 1.73,
-                start,
-                0.0,
-                TAU,
-            )
-            .unwrap_throw();
-        ctx(&instance.lunar).set_fill_style(
-            &(if truth(i % 3.0) {
-                js("#200d20bd")
-            } else {
-                js("#bc0b33")
-            }),
-        );
-        ctx(&instance.lunar).fill();
-    }
-    instance.halo = js(ctx(&instance.lunar)
-        .create_radial_gradient(0.0, 0.0, 0.94, 0.0, 0.0, 1.4)
-        .unwrap_throw());
-    gradient(&instance.halo)
-        .add_color_stop(0.0_f32, "#ff1535ee")
-        .unwrap_throw();
-    gradient(&instance.halo)
-        .add_color_stop(0.33_f32, "#ef002c4a")
-        .unwrap_throw();
-    gradient(&instance.halo)
-        .add_color_stop(1.0_f32, "#ef002c00")
-        .unwrap_throw();
-    ctx(&instance.lunar).set_fill_style(&instance.halo);
-    ctx(&instance.lunar).fill_rect(-1.4, -1.4, 2.8, 2.8);
-    instance.disc = js(Path2d::new().unwrap_throw());
-    as_path(&instance.disc)
-        .arc(0.0, 0.0, 1.0, 0.0, TAU)
-        .unwrap_throw();
-    ctx(&instance.lunar).clip_with_path_2d(as_path(&instance.disc));
-    instance.umbra = js(ctx(&instance.lunar)
-        .create_radial_gradient(0.26, -0.21, 0.0, 0.26, -0.21, 1.34)
-        .unwrap_throw());
-    gradient(&instance.umbra)
-        .add_color_stop(0.0_f32, "#160f20")
-        .unwrap_throw();
-    gradient(&instance.umbra)
-        .add_color_stop(0.57_f32, "#370e25")
-        .unwrap_throw();
-    gradient(&instance.umbra)
-        .add_color_stop(0.72_f32, "#7c0d29")
-        .unwrap_throw();
-    gradient(&instance.umbra)
-        .add_color_stop(0.743_f32, "#a50c2a")
-        .unwrap_throw();
-    gradient(&instance.umbra)
-        .add_color_stop(0.75_f32, "#ff3d32")
-        .unwrap_throw();
-    gradient(&instance.umbra)
-        .add_color_stop(0.83_f32, "#ef0929")
-        .unwrap_throw();
-    gradient(&instance.umbra)
-        .add_color_stop(1.0_f32, "#ff8752")
-        .unwrap_throw();
-    ctx(&instance.lunar).set_fill_style(&instance.umbra);
-    ctx(&instance.lunar).fill_rect(-1.0, -1.0, 2.0, 2.0);
-    for i in 0..24 {
-        let i = f64::from(i);
-        let x = sin(i * 34.31) - 0.52;
-        let y: f64 = (1.74 * frac(i * 0.347)) - 0.79;
-        let w: f64 = 0.35 + (0.91 * frac(i * 0.61));
-        ctx(&instance.lunar).set_fill_style(
-            &(if truth(i % 3.0) {
-                js("#ec425333")
-            } else {
-                js("#18092165")
-            }),
-        );
-        ctx(&instance.lunar).begin_path();
-        ctx(&instance.lunar).move_to(x, y);
-        ctx(&instance.lunar).bezier_curve_to(
-            x + (w * 0.6),
-            y - 0.26,
-            x + (w * 0.34),
-            y + 0.12,
-            x + w,
-            y - 0.19,
-        );
-        ctx(&instance.lunar).quadratic_curve_to(x + (w * 0.58), y + 0.06, x, y);
-        ctx(&instance.lunar).fill();
-    }
-    ctx(&instance.lunar).set_stroke_style_str("#ff5a48");
-    ctx(&instance.lunar).set_line_width(0.047);
-    ctx(&instance.lunar).stroke_with_path(as_path(&instance.disc));
     instance.blade =
         js(Path2d::new_with_path_string("M0 -1 Q1.18 0 -.25 1 Q.68 .05 0 -1").unwrap_throw());
     instance.arrow =
@@ -2399,6 +2252,93 @@ pub fn overlays(c: &Context, v: J, reduced: bool) -> J {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moon_stays_in_the_sky_through_repeated_dash_and_return_cycles() {
+        use crate::hero_motion::{dash_pose, Cast};
+        let dash = Cast {
+            end: 3.7,
+            crest: 1.7,
+            lift: 0.6,
+        };
+        for (w, h) in [(1920., 1080.), (844., 390.), (390., 844.)] {
+            let anchor = moon_frame(w, h, 150.);
+            let mut travel = 0.0_f64;
+            for ms in 0..=5000 {
+                let age = ms as f64 / 1000.;
+                let hero = dash_pose(dash, (ms % 500) as f64 / 1000., false);
+                travel = travel.max(hero.x.hypot(hero.y));
+                let frame = moon_frame(w, h, 150. - age * crate::FPS as f64);
+                assert_eq!((frame.x, frame.y), (anchor.x, anchor.y));
+                assert!(frame.y - 1.4 * frame.radius > 0.);
+                assert!(frame.y + 1.4 * frame.radius < h / 2.);
+                if (0.2..=4.74).contains(&age) {
+                    assert!((frame.alpha - MOON_PEAK).abs() < 1e-12);
+                    assert_eq!(frame.radius, moon_frame(w, h, 75.).radius);
+                }
+            }
+            assert!(travel > 0.5, "dash must actually move the hero");
+        }
+    }
+
+    #[test]
+    fn moon_fades_once_in_200_ms_and_out_in_260_ms() {
+        let alpha = |age: f64| moon_frame(1280., 720., (5. - age) * 30.).alpha;
+        assert!(MOON_PEAK > 0. && MOON_PEAK <= 0.52);
+        assert_eq!(alpha(-0.1), 0.);
+        assert_eq!(alpha(0.), 0.);
+        assert_eq!(alpha(5.), 0.);
+        assert_eq!(alpha(5.1), 0.);
+        for (age, expected) in [
+            (0.05, 0.15625),
+            (0.1, 0.5),
+            (0.2, 1.0),
+            (4.74, 1.0),
+            (4.87, 0.5),
+            (4.935, 0.15625),
+        ] {
+            assert!((alpha(age) - MOON_PEAK * expected).abs() < 1e-12);
+        }
+        let mut last = 0.;
+        for ms in 0..=5000 {
+            let value = alpha(ms as f64 / 1000.);
+            assert!((0.0..=MOON_PEAK).contains(&value));
+            if ms <= 200 {
+                assert!(value >= last);
+            } else {
+                assert!(value <= last);
+            }
+            last = value;
+        }
+    }
+
+    #[test]
+    fn moon_soft_light_bounds_linear_luminance_on_every_srgb_sky() {
+        let linear = |v: f64| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        // Soft-light is monotone in the source channel. Check both extremes
+        // at full coverage, including output quantization. Relative luminance
+        // is a weighted average of the three linear channels.
+        let mut worst = 0.0_f64;
+        for channel in 0..=255 {
+            let b = channel as f64 / 255.;
+            let light = if b <= 0.25 {
+                ((16. * b - 12.) * b + 4.) * b
+            } else {
+                b.sqrt()
+            };
+            for blend in [b * b, light] {
+                let result = ((b + MOON_PEAK * (blend - b)) * 255.).round() / 255.;
+                worst = worst.max((linear(result) - linear(b)).abs());
+            }
+        }
+        assert!(worst < 0.12, "peak channel change {worst}");
+    }
+
     #[test]
     fn moon_opens_from_zero_at_every_pulse_phase() {
         for i in 0..1000 {

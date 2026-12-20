@@ -1,37 +1,32 @@
 use super::*;
 
 const HEAVY_RELEASE: f64 = 3.0 / 60.0;
-const ONI_SEAT: f64 = 4.0 / 60.0;
-const ONI_RELEASE: f64 = ONI_SEAT + 3.0 / 60.0;
+const ONI_SEAT: f64 = 0.102;
+const ONI_RELEASE: f64 = 0.145;
+
 fn oni_compression(t: f64) -> f64 {
-    let f = clamp(t / ONI_SEAT);
-    // Peak a third of the way into the catch, then brake into the hold.
-    1.0 - f64::powi(1.0 - f, 3) * (1.0 + 3.0 * f)
+    smooth(t / ONI_SEAT)
 }
 
 fn slam_recovery(t: f64, oni: bool) -> f64 {
     if oni {
-        // Seat in four presentation frames, hold the crushed silhouette
-        // for three more. The free hand and beads can still carry through.
+        // Carry the contact velocity into the knee bend. The shaft
+        // continues to move while the haunches change direction.
         if t < ONI_SEAT {
-            return mix(0.56, 0.64, oni_compression(t));
+            return clip_arc(t, 0., ONI_SEAT, 0.56, 0.64, 0.62, 0.78);
         }
-        if t < ONI_RELEASE {
-            return 0.64;
-        }
-        // First pull stalls. Move the hips back while the iron is still down.
         if t < 0.24 {
-            return clip_arc(t, ONI_RELEASE, 0.24, 0.64, 0.79, 0.0, 0.44);
+            return clip_arc(t, ONI_SEAT, 0.24, 0.64, 0.79, 0.78, 0.83);
         }
         // Keep tension in the arms until the legs have straightened. Once
         // the head clears the stone, carry its momentum past the shoulder.
         if t < 0.32 {
-            return clip_arc(t, 0.24, 0.32, 0.79, 0.86, 0.44, 1.14);
+            return clip_arc(t, 0.24, 0.32, 0.79, 0.86, 0.83, 1.14);
         }
         return clip_arc(t, 0.32, 0.45, 0.86, 1.0, 1.14, 0.0);
     }
     if t < 0.067 {
-        return clip_arc(t, 2.0 / 60.0, 0.067, 0.56, 0.64, 0.0, 2.1);
+        return clip_arc(t, 0., 0.067, 0.56, 0.64, 0.6, 2.1);
     }
     if t < 0.15 {
         return clip_arc(t, 0.067, 0.15, 0.64, 0.79, 2.1, 0.93);
@@ -110,7 +105,7 @@ fn ground_slam(p: &mut Stance, m: MonsterFrame) {
     // At 60 Hz show the shaft passing over the fist on the penultimate
     // drawing. Save the fastest part of the arc for the strike itself.
     let swing = if oni {
-        smooth(release)
+        clip_arc(release, 0., 1., 0., 1., 0., 0.62 * HEAVY_RELEASE / 0.12)
     } else {
         release_curve(release, 0.0)
     };
@@ -147,13 +142,13 @@ fn ground_slam(p: &mut Stance, m: MonsterFrame) {
         // loaded shoulder down and across the planted feet.
         let shock =
             pulse(t, -0.026, 0.0, 0.046, 0.088) - 0.43 * pulse(t, 0.074, 0.103, 0.116, 0.155);
-        // The belt rebounds while the iron stays pinned.
-        let crush = oni_compression(t) * (1.0 - smooth((t - ONI_RELEASE) / 0.13));
-        let yield_knee = pulse(t, ONI_SEAT, 0.101, 0.109, 0.158);
-        let torque = pulse(t, 0.014, ONI_SEAT, 0.08, 0.158);
-        let recoil = pulse(t, ONI_RELEASE, 0.165, 0.177, 0.232);
-        let stall = pulse(t, 0.15, 0.232, 0.253, 0.352);
-        let heave = pulse(t, 0.262, 0.346, 0.361, 0.439);
+        // Sole impact, delayed knee absorption, then a chest-led pull.
+        // The iron stays down while the pelvis starts to rise.
+        let crush = oni_compression(t) * (1.0 - smooth((t - ONI_SEAT) / 0.21));
+        let torque = pulse(t, 0.014, ONI_SEAT, 0.11, 0.214);
+        let recoil = pulse(t, ONI_SEAT, 0.187, 0.19, 0.292);
+        let stall = pulse(t, 0.188, 0.257, 0.264, 0.363);
+        let heave = pulse(t, 0.251, 0.338, 0.349, 0.445);
         let drive = pulse(t, -0.085, -0.033, -0.021, 0.0);
         // Keep the falling belt between the ankles through the last turn.
         // Reaching with either leg here makes the hips bob before impact.
@@ -165,7 +160,7 @@ fn ground_slam(p: &mut Stance, m: MonsterFrame) {
         let strain = if m.reduced {
             0.0
         } else {
-            0.038 * stall * f64::sin(TAU * 13.0 * t)
+            0.018 * stall * f64::sin(TAU * 5.0 * t)
         };
         // Fail the first pull on the weapon side. Throw the free shoulder
         // back over the rear knee before the head of the club can leave.
@@ -186,31 +181,32 @@ fn ground_slam(p: &mut Stance, m: MonsterFrame) {
         let seat = pulse(t, -0.052, 0.0, 0.285, 0.39);
         if active(seat) {
             p.meta.action.seat = Seat {
-                depth: 0.19 + 0.18 * crush - 0.021 * yield_knee - 0.069 * recoil + 0.122 * stall
-                    - 0.035 * heave,
+                depth: 0.143 + 0.121 * crush - 0.032 * recoil + 0.035 * stall - 0.023 * heave,
                 weight: seat,
                 present: true,
             };
         }
         // The bead collar rides on the ribs. Keep it moving past the
         // arrested belt and let the mane take the same impulse later.
-        let overrun = pulse(t, 0.025, ONI_SEAT, 0.091, 0.176);
+        let overrun = pulse(t, 0.025, 0.118, 0.122, 0.227);
         p.meta.action.lean += 0.17 * overrun - 0.23 * recoil + 0.26 * stall;
         // The collar keeps falling after the belt bottoms out. Delay its
         // return until the first pull against the pinned rim.
-        let fall = pulse(t, 0.032, 0.081, ONI_RELEASE, 0.19);
+        let fall = pulse(t, 0.032, 0.137, ONI_RELEASE, 0.269);
         // Unfold from the knees up. At the apex the belt has already
         // started down while the ribs and iron are still arcing overhead.
         let spring = pulse(phase, 0.157, 0.25, 0.32, 0.404);
         let apex = pulse(phase, 0.23, 0.376, 0.41, 0.48);
         let drop = smooth((t + 0.112) / 0.091);
         let fold = smooth((t + 0.061) / 0.061);
-        let hammer = smooth((t + 0.043) / 0.048);
+        let hammer = smooth((t + 0.081) / 0.105);
         p.meta.action.spine = Spine {
-            belt: 0.43 * squat - 0.29 * spring + 0.66 * drop + 0.38 * crush,
-            lumbar: 0.68 * squat - 0.52 * apex + 0.94 * fold + 0.49 * overrun,
-            chest: 0.94 * squat - 0.89 * apex + 1.29 * hammer + 0.65 * fall,
-            weight: pulse(phase, 0.043, 0.126, 0.64, 0.739),
+            belt: 0.43 * squat - 0.29 * spring + 0.46 * drop + 0.21 * crush - 0.12 * recoil,
+            lumbar: 0.68 * squat - 0.52 * apex + 0.72 * fold + 0.26 * overrun - 0.13 * recoil,
+            chest: 0.94 * squat - 0.89 * apex + 0.94 * hammer + 0.34 * fall - 0.16 * recoil
+                + 0.09 * stall
+                - 0.21 * heave,
+            weight: pulse(phase, 0.043, 0.126, 0.67, 0.88),
             present: true,
         };
         p.meta.action.sink -= 0.083 * spring;
@@ -237,7 +233,7 @@ fn ground_slam(p: &mut Stance, m: MonsterFrame) {
             0.46 * drag - 0.13 * arch + 0.36 * shock - 0.23 * recoil - 0.26 * heave;
         // Follow the loading shoulder to keep the spine below a half turn.
         p.meta.action.pelvis += -0.31 * belt - 0.79 * drag + 0.21 * arch - 0.27 * land;
-        p.brake = 1.31 * shock + 0.56 * overrun - 0.37 * yield_knee - 0.86 * recoil + 0.43 * heave;
+        p.brake = 1.31 * shock + 0.56 * overrun - 0.37 * crush - 0.86 * recoil + 0.43 * heave;
     }
     if ogre {
         // Let the cleaver hang through the first pull. The wrist snaps
@@ -412,7 +408,7 @@ fn ground_slam(p: &mut Stance, m: MonsterFrame) {
         1.0 - smooth((t - ONI_RELEASE) / 0.061)
     } else {
         if oni {
-            pulse(t, -0.026, 0.0, 0.294, 0.364)
+            pulse(t, -0.026, 0.0, 0.215, 0.367)
         } else {
             pulse(t, -0.043, 0.0, 0.15, 0.3)
         }
@@ -588,9 +584,7 @@ pub(super) fn execution(p: &mut Stance, m: MonsterFrame, t: f64) {
     let e = m.e;
     let rush = (fallback(m.landed, e.attack)) == attack::RUSH as f64;
     let horizontal = (fallback(m.landed, e.attack)) == attack::FEINT as f64;
-    // The stage checks the planted stance on a hit. Retain the shorter
-    // check for an evade or a projectile cast.
-    let check = if active(m.landed) { 0.0 } else { 1.0 / FPS };
+    let check = if active(m.landed) { 0. } else { LIGHT_STOP };
     let wave = e.attack == attack::WAVE as f64 && wave_step(e, m.fraction) > 0.0;
     let prep = (e.windup
         - (if wave {
@@ -633,7 +627,7 @@ pub(super) fn execution(p: &mut Stance, m: MonsterFrame, t: f64) {
             0.31 + 0.11 * release_curve(1.0 + t / HEAVY_RELEASE, 0.0)
         } else {
             if t < 0.105 {
-                clip_arc(t, check, 0.105, 0.42, 0.53, 0.0, 0.85)
+                clip_arc(t, 0., 0.105, 0.42, 0.53, 0.0, 0.85)
             } else {
                 if t < 0.25 {
                     clip_arc(t, 0.105, 0.25, 0.53, 0.613, 0.85, 0.38)
@@ -1400,10 +1394,7 @@ const RECOIL_DURATION: f64 = 0.432;
 const LORD_SETTLE_DURATION: f64 = 0.298;
 fn breaks_guard(mark: Mark) -> bool {
     mark.present
-        && (mark.kind == fx::TIDE as f64
-            || mark.kind == fx::PARRY as f64
-            || mark.kind == fx::RIPOSTE as f64
-            || signature_impact(mark))
+        && (mark.breaks_seal || mark.kind == fx::BREAK as f64 || mark.kind == fx::PARRY as f64)
 }
 
 // Lean into the approaching cut, then yield onto the back boot. The
@@ -1423,22 +1414,11 @@ fn brace_lord(p: &mut Stance, m: MonsterFrame) {
         } else {
             1.0 - smooth(wound / 0.067)
         });
-    let catch_weight = if contact {
-        strength
-            * (if hit.kind == fx::CUT as f64 && hit.damage >= 0.0 {
-                0.36
-            } else {
-                1.0
-            })
-            * pulse(wound, 0.0, 0.056, 0.088, 0.196)
-    } else {
-        0.0
-    };
-
-    let shift = 0.069 * meet - 0.127 * catch_weight;
-    let sink = 0.105 * meet + 0.087 * catch_weight;
-    let pitch = 0.46 * meet - 0.69 * catch_weight;
-    let turn = 0.44 * meet - 0.51 * catch_weight;
+    // Yield to the directional recoil without a second symmetric dip.
+    let shift = 0.022 * meet;
+    let sink = 0.026 * meet;
+    let pitch = 0.12 * meet;
+    let turn = 0.089 * meet;
     p.shift += shift;
     p.crouch += sink;
     p.lean += pitch;
@@ -1469,8 +1449,7 @@ fn settle_lord(p: &mut Stance, t: f64) {
 }
 
 fn lord_counter(p: &mut Stance, t: f64, strength: f64) {
-    // reactionTime holds the first 60 Hz drawing. Get the chest and
-    // guard apart on that drawing, then rejoin the authored boot skid.
+    // Lead the recoil with the chest.
     let weight = strength * pulse(t, 0.0, 1.0 / 60.0, 0.363, RECOIL_DURATION);
     if !active(weight) {
         return;
@@ -1783,117 +1762,103 @@ fn stagger(p: &mut Stance, m: MonsterFrame, strength: f64) -> bool {
             p.off += 0.72 * body;
             return true;
         }
-        6 => {
-            {
-                // The shoulder reacts on the first held drawing. A rising cut
-                // opens the guard upwards, a cleave drives the ribs into the hip.
-                // Leave the boulder catch and committed odachi arcs on their clips.
-                let slash = m.hit.kind == fx::CUT as f64 || m.hit.kind == fx::FINISH as f64;
-                let check_edge = if slash && !active(e.tell) && m.incoming >= 0.52 {
-                    beat(-0.012, 1.0 / 60.0, 0.054, 0.156)
-                } else {
-                    0.0
-                };
-                let direction = if m.rising_cut { -1.0 } else { 1.0 };
-                // Cancel the generic stage recoil at the boots while the keeper
-                // is braced. Give ground with a step only after the initial catch.
-                if (m.boss_id == 0.0 || m.boss_id == 2.0)
-                    && !active(e.tell)
-                    && !active(e.retreat)
-                    && m.incoming >= 0.52
-                {
-                    let recoil = ease(t / 0.059) * (1.0 - ease((t - 0.063) / 0.21));
-                    // A held target stays at its pre-hit mark until the blade
-                    // arrives. Cancel only the recoil actually shown on the road.
-                    let held = if m.boss_id == 2.0 && m.hit.held.present {
-                        m.hit.before
-                    } else {
-                        Pose::default()
-                    };
-                    let travel = if held.present {
-                        f64::min(0.078 * recoil, f64::max(0.0, m.p.x - held.x))
-                    } else {
-                        if m.hit.present && !active(m.hit.damage) {
-                            0.0
-                        } else {
-                            0.078 * recoil
-                        }
-                    };
-                    p.meta.ground_travel = -travel / m.p.size;
-                }
-                if m.boss_id == 0.0 {
-                    let shoulder = beat(-0.012, 0.046, 0.073, 0.197);
-                    let sink = beat(0.022, 0.109, 0.141, 0.289);
-                    p.bank -= 0.43 * shoulder;
-                    p.twist += 0.62 * shoulder - 0.26 * sink;
-                    p.lean -= 0.65 * shoulder - 0.19 * sink;
-                    p.shift -= 0.099 * shoulder;
-                    p.crouch += 0.096 * sink;
-                    p.arm += 0.31 * sink;
-                    p.brake += shoulder - 0.54 * sink;
-                    p.lean -= 0.18 * check_edge;
-                    p.bank += direction * 0.21 * check_edge;
-                    p.crouch += direction * 0.042 * check_edge;
-                    p.off += 0.48 * check_edge;
-                    p.spread += 0.23 * check_edge;
-                    return true;
-                }
-                if m.boss_id == 2.0 {
-                    if breaks_guard(m.hit) {
-                        lord_counter(p, t, if m.reduced { 0.52 } else { 1.0 });
-                        return true;
-                    }
-                    // Turn the near pauldron in first. Catch on the rear boot,
-                    // brake the lead sole a beat later and press back behind the steel.
-                    let check = beat(-0.014, 0.021, 0.049, 0.144);
-                    let brace = beat(-0.008, 0.032, 0.116, 0.208);
-                    let skid = beat(0.014, 0.086, 0.13, 0.247);
-                    let reset = beat(0.118, 0.177, 0.194, 0.278);
-                    let lateral = m.hit.kind == fx::DASH as f64;
-                    let turn = if lateral { -1.0 } else { direction };
-                    p.twist += turn * (0.86 * check - 0.19 * reset);
-                    p.head_turn -= turn * 0.38 * skid;
-                    p.lean -= (if lateral {
-                        0.82
-                    } else {
-                        if m.rising_cut {
-                            0.48
-                        } else {
-                            0.0
-                        }
-                    }) * check;
-                    p.lean += if m.hit.kind == fx::FINISH as f64 {
-                        0.65 * skid
-                    } else {
-                        0.0
-                    };
-                    p.pelvis -= 0.34 * brace;
-                    p.bank += 0.36 * check - 0.19 * reset;
-                    p.lean += 0.29 * check - 0.17 * skid + 0.14 * reset - 0.47 * check_edge;
-                    p.bank += direction * 0.23 * check_edge;
-                    p.crouch += (direction * 0.048 - 0.034) * check_edge;
-                    p.shift += -0.103 * brace + 0.057 * reset;
-                    p.crouch += 0.075 * check + 0.117 * skid + 0.039 * reset;
-                    if !slash && m.hit.kind != fx::DASH as f64 {
-                        p.right -= 0.057 * brace;
-                        p.left -= 0.041 * skid;
-                    }
-                    p.toe += 0.026 * reset;
-                    p.blade += 1.54 * brace + 0.27 * reset;
-                    p.sweep -= 0.33 * brace;
-                    p.arm += 0.42 * brace;
-                    p.arm += 0.75 * check_edge;
-                    p.blade += 1.08 * check_edge;
-                    p.elbow -= 0.25 * brace;
-                    p.brake += check - 0.64 * reset;
-                    p.whip += turn * (0.85 * skid - 0.47 * reset);
-                    return true;
-                }
-            }
-        }
         _ => {}
     }
     false
+}
+
+// A mark can be sampled several times per frame. Advance the sequence
+// only for a new impact and retain the tails of the two preceding hits.
+#[derive(Clone, Copy, Default)]
+struct Blow {
+    start: f64,
+    side: f64,
+    force: f64,
+}
+
+#[derive(Default)]
+struct ArmourTrack {
+    actor: i32,
+    blows: [Blow; 3],
+}
+
+impl ArmourTrack {
+    fn strike(&mut self, actor: i32, start: f64, force: f64, rising: bool) {
+        let last = self.blows[0];
+        if self.actor != actor || start < last.start {
+            self.blows = [Blow::default(); 3];
+            self.actor = actor;
+        }
+        let last = self.blows[0];
+        if last.side != 0. && start == last.start {
+            return;
+        }
+        let (side, gain) = if last.side != 0. {
+            (
+                -last.side,
+                0.34 + 0.66 * smooth((start - last.start) / 0.31),
+            )
+        } else {
+            (if rising { -1. } else { 1. }, 1.)
+        };
+        self.blows.rotate_right(1);
+        self.blows[0] = Blow {
+            start,
+            side,
+            force: force * gain,
+        };
+    }
+}
+
+thread_local! {
+    static ARMOUR: std::cell::RefCell<[ArmourTrack; 9]> = Default::default();
+}
+
+fn armour_hit(p: &mut Stance, m: MonsterFrame, force: f64) {
+    let start = fallback(m.hit.start, m.time - m.wound);
+    let blows = ARMOUR.with_borrow_mut(|tracks| {
+        let mut transient = ArmourTrack::default();
+        let track = if m.locked || !m.hit.present || !start.is_finite() {
+            &mut transient
+        } else {
+            &mut tracks[m.boss_id as usize]
+        };
+        track.strike(m.e.id as i32, start, force, m.rising_cut);
+        track.blows
+    });
+    for blow in blows {
+        let t = m.wound + (start - blow.start);
+        if blow.side == 0. || !(0. ..0.29).contains(&t) {
+            continue;
+        }
+        let wave = |delay: f64, span: f64| blow.force * arc((t - delay) / span).powi(2);
+        let hip = wave(0., 0.118);
+        let ribs = blow.side * wave(0.014, 0.146);
+        let shoulder = blow.side * wave(0.033, 0.163);
+        let steel = blow.side * wave(0.061, 0.223);
+        let sink = wave(0.028, 0.216);
+        p.shift -= 0.068 * hip;
+        p.crouch += 0.058 * sink;
+        p.pelvis += 0.23 * blow.side * hip;
+        p.twist += 0.53 * ribs - 0.15 * steel;
+        p.lean += 0.13 * sink - 0.23 * hip;
+        p.bank += 0.22 * shoulder;
+        p.head_turn -= 0.25 * shoulder;
+        p.arm -= 0.32 * shoulder;
+        p.elbow += 0.23 * steel;
+        p.sweep += 0.45 * steel;
+        p.blade -= 0.52 * steel;
+        p.whip += 0.42 * steel;
+        // Committed clips replace the base rotations. Apply their smaller
+        // recoil upstream of the two-handed weapon and pinned rim solves.
+        let a = &mut p.meta.action;
+        if a.present {
+            a.pelvis += 0.23 * blow.side * hip;
+            a.twist += 0.53 * ribs;
+            a.bank += 0.22 * shoulder;
+            a.lag += 0.35 * steel;
+        }
+    }
 }
 
 pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
@@ -1904,17 +1869,19 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
     let fraction = m.fraction;
     let lord = e.kind == 6.0 && m.boss_id == 2.0;
     let oni = e.kind == 6.0 && m.boss_id == 0.0;
+    let armoured = e.kind == 6. && grounded_keeper(m.boss_id as usize);
     let mut p = ready();
     // Use phase in cycles so instance separation is independent of gait rate.
     let offset = frac(e.id * 0.38196601125);
     let phase = time + (offset * TAU) / 5.0;
     let swing = f64::sin(phase * 5.0);
-    let walk_speed = if e.kind == 6.0 { 1.37 } else { 1.62 };
+    let walk_speed = if e.kind == 6.0 { 1.31 } else { 1.48 };
     let age = lord_cut_age(m);
     let executing = !age.is_nan();
     // The road can already be retreating on a checked strike. A walk
     // cycle here would move the ankles underneath the planted weapon.
-    let walking = !active(e.tell)
+    let walking = !(armoured && wound < 0.29)
+        && !active(e.tell)
         && !active(e.retreat)
         && !active(e.open)
         && !active(e.stun)
@@ -1951,6 +1918,7 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
         } else {
             f64::sin(e.id * 2.4)
         };
+        let style = 0.69 * style + 0.31 * (e.id * 1.73).sin();
         let spring = (if howl { 15.0 } else { 10.0 }) / FPS;
         let load = t + spring + 0.079 * style;
         let gather = (0.87 - 0.24 * style) * pulse(load, -0.32, -0.083, -0.014, 0.143);
@@ -1962,7 +1930,7 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
                 0.135 + 0.039 * style,
                 0.31 + 0.084 * style,
             );
-        let flight = clamp((t + spring) / spring);
+        let flight = wolf_phase(e.id, 1. + t / spring);
         let leap = f64::powi(arc(flight), 2);
         let pitch = (0.22 + 0.116 * style)
             * f64::sin(TAU * flight)
@@ -1976,7 +1944,7 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
             style,
             present: true,
         };
-        p.look = (0.28 + 0.21 * style) * gather - 0.21 * land;
+        p.look = (0.28 + 0.21 * style) * gather - 0.21 * land + 0.19 * (e.id * 2.13).sin() * leap;
         p.open = pulse(t, -spring, -0.09, -0.036, 0.028);
         p.head_turn = -0.24 * gather + 0.21 * land;
     } else if walking && oni {
@@ -2300,11 +2268,7 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
                     }
                 }
             } else {
-                mix(
-                    contact,
-                    1.0,
-                    smooth((m.incoming - 2.0 / 60.0) / (0.31 - 2.0 / 60.0)),
-                )
+                mix(contact, 1.0, smooth(m.incoming / 0.31))
             };
             play(
                 &mut p,
@@ -2389,7 +2353,7 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
             }
         }
     }
-    if active(e.retreat) && !executing {
+    if active(e.retreat) && !executing && !armoured {
         let lift = arc((e.retreat - fraction) / (if e.kind == 6.0 { 14.0 } else { 11.0 }));
         {
             let amount = lift;
@@ -2468,7 +2432,22 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
     if lord && !m.locked {
         brace_lord(&mut p, m);
     }
-    if wound < (if counter { RECOIL_DURATION } else { 0.29 }) {
+    if armoured && wound < (if counter { RECOIL_DURATION } else { 0.29 }) {
+        let committed = !active(e.stun) && (active(e.tell) || m.incoming < 0.18);
+        let strength = if m.hit.damage < 0. || signature_impact(m.hit) {
+            1.
+        } else if m.hit.kind == fx::CUT as f64 {
+            0.72
+        } else {
+            0.88
+        };
+        let force =
+            strength * (if m.reduced { 0.52 } else { 1. }) * (if committed { 0.26 } else { 1. });
+        if counter {
+            lord_counter(&mut p, wound, if m.reduced { 0.52 } else { 1. });
+        }
+        armour_hit(&mut p, m, force);
+    } else if wound < 0.29 {
         // Signed damage is the simulation's critical flag. A light hit snaps
         // the shoulders, a heavy hit buckles the knees, a crit rebounds across
         // the body. Protect committed swings from interruptions.
@@ -2509,7 +2488,7 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
                 0.46
             }
         }) * (if m.reduced { 0.52 } else { 1.0 });
-        let committed = !counter && !active(e.stun) && (active(e.tell) || m.incoming < 0.18);
+        let committed = !active(e.stun) && (active(e.tell) || m.incoming < 0.18);
         let scale = if committed {
             if e.kind == 6.0 {
                 0.19
@@ -2520,25 +2499,13 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
             1.0
         };
 
-        if p.meta.action.present && !counter && !active(e.stun) && (oni || lord || e.kind == 4.0) {
-            // During a committed attack the retargeted clip owns the ribs.
-            // Absorb the shock there without releasing the planted weapon.
-            let check = strength
-                * scale
-                * pulse(
-                    wound,
-                    -0.012,
-                    if lord { 0.022 } else { 0.058 },
-                    0.071,
-                    if lord { 0.122 } else { 0.203 },
-                );
-            p.meta.action.bank -= (if lord { 0.28 } else { 0.44 }) * check;
-            p.meta.action.twist += (if lord { -0.36 } else { 0.42 }) * check;
+        if p.meta.action.present && !active(e.stun) && e.kind == 4.0 {
+            let check = strength * scale * pulse(wound, -0.012, 0.058, 0.071, 0.203);
+            p.meta.action.bank -= 0.44 * check;
+            p.meta.action.twist += 0.42 * check;
         }
-        let directional = !launch
-            && (e.kind != 6.0 || oni)
-            && !cause.is_nan()
-            && (directional_hit(cause) || critical);
+        let directional =
+            !launch && e.kind != 6.0 && !cause.is_nan() && (directional_hit(cause) || critical);
         // Keep each species' flinch (wings, paws, free arm) underneath the
         // hit direction. A full backward flinch would cancel a downward cut.
         let flinch = if launch || !heavy {
@@ -2596,36 +2563,15 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
             }
         }
         if launch {
-            // Lift the whole pose, including the paws and both soles. The Lord
-            // keeps his two-handed guard recoil, with a shorter flight in armour.
+            // Only lightly built or flying enemies take the launch.
             let force = (if m.reduced { 0.32 } else { 1.0 })
                 * scale
-                * (if lord {
-                    0.45
-                } else {
-                    if oni {
-                        0.62
-                    } else {
-                        if e.kind == 4.0 {
-                            0.77
-                        } else {
-                            1.0
-                        }
-                    }
-                });
+                * (if e.kind == 4.0 { 0.77 } else { 1.0 });
             let flight = force * arc((wound - 0.014) / 0.196);
             let arch = force * pulse(wound, 0.0, 0.056, 0.102, 0.21);
             let land = force * pulse(wound, 0.153, 0.211, 0.228, 0.29);
             p.lift += 0.59 * flight;
-            p.knockback += 0.34
-                * force
-                * pulse(
-                    wound,
-                    0.0,
-                    0.134,
-                    0.169,
-                    if lord || oni { 0.21 } else { 0.289 },
-                );
+            p.knockback += 0.34 * force * pulse(wound, 0.0, 0.134, 0.169, 0.289);
             p.lean += -0.81 * arch + 0.47 * land;
             p.roll += 0.42 * flight;
             p.look += 0.49 * arch - 0.23 * land;
@@ -2634,13 +2580,6 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
             p.toe += 0.107 * flight;
             p.crouch += 0.147 * land;
             p.brake += arch - land;
-            if oni || lord {
-                // Armour shortens the arc, but the limbs still fold fully.
-                let tuck = (if m.reduced { 0.32 } else { 1.0 })
-                    * scale
-                    * pulse(wound, 0.014, 0.088, 0.125, 0.21);
-                air_recoil(&mut p, tuck, smooth((wound - 0.049) / 0.119), false);
-            }
         } else if !heavy {
             let side = if m.rising_cut { 1.0 } else { -1.0 };
             let snap = strength * scale * pulse(wound, -0.008, 0.017, 0.035, 0.118);
@@ -2650,11 +2589,11 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
             p.head_turn += side * 0.86 * lag;
             p.look += side * 0.48 * lag;
             p.arm += 0.49 * snap;
-        } else if cause != fx::BOLT as f64 && !counter {
+        } else if cause != fx::BOLT as f64 {
             stagger_weight(&mut p, e.kind, wound, strength * scale);
         }
         if directional && heavy {
-            let force = strength * (if committed && oni { 0.52 } else { scale });
+            let force = strength * scale;
             road_impact(&mut p, e.kind, cause, m.rising_cut, wound, force, critical);
             // A committed clip overrides stance rotations. Carry the impulse
             // into the sampled ribs too, leaving a planted club on its mark.
@@ -2680,8 +2619,25 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
         settle_lord(&mut p, reset);
     }
 
+    // Keep the same ankle constraints before and after a hit. A committed
+    // slam, running cut or leap retains its authored foot contacts.
+    if armoured
+        && !walking
+        && !active(e.tell)
+        && !p.meta.strike.present
+        && !p.meta.action.present
+        && !p.meta.kneel.present
+    {
+        p.heel = 0.;
+        p.toe = 0.;
+        p.right_pitch = 0.;
+        p.left_pitch = 0.;
+        p.lift = 0.;
+        p.roll = 0.;
+        p.meta.planted_armour = true;
+    }
     if p.meta.action.present
-        && !counter
+        && !armoured
         && (active(e.stun) || (!active(e.tell) && wound < 0.22 && !slam && !executing))
     {
         p.meta.action.weight *= smooth(wound / 0.22);

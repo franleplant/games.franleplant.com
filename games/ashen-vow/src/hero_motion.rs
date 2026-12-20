@@ -87,7 +87,6 @@ impl Enemy {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Pose {
-    pub(crate) present: bool,
     pub(crate) sprite: f64,
     pub(crate) x: f64,
     pub(crate) y: f64,
@@ -97,7 +96,6 @@ pub(crate) struct Pose {
 impl Default for Pose {
     fn default() -> Self {
         Self {
-            present: false,
             sprite: f64::NAN,
             x: f64::NAN,
             y: f64::NAN,
@@ -112,7 +110,6 @@ impl Pose {
             return Self::default();
         }
         Self {
-            present: true,
             sprite: optional(v, "sprite"),
             x: optional(v, "x"),
             y: optional(v, "y"),
@@ -134,8 +131,6 @@ pub(crate) struct Mark {
     pub(crate) keeper: f64,
     pub(crate) start: f64,
     pub(crate) pose: Pose,
-    pub(crate) before: Pose,
-    pub(crate) held: Enemy,
     pub(crate) breaks_seal: bool,
     pub(crate) parried: bool,
 }
@@ -152,8 +147,6 @@ impl Default for Mark {
             keeper: f64::NAN,
             start: f64::NAN,
             pose: Pose::default(),
-            before: Pose::default(),
-            held: Enemy::default(),
             breaks_seal: false,
             parried: false,
         }
@@ -175,8 +168,6 @@ impl Mark {
             keeper: optional(v, "keeper"),
             start: optional(v, "start"),
             pose: Pose::read(&field(v, "pose").unwrap_or_default()),
-            before: Pose::read(&field(v, "before").unwrap_or_default()),
-            held: Enemy::read(&field(v, "held").unwrap_or_default()),
             breaks_seal: flag(v, "breaksSeal"),
             parried: flag(v, "parried"),
         }
@@ -388,21 +379,19 @@ pub fn sprint_foot_js(cycle: f64, stride: f64, yaw: f64) -> Vec<f64> {
 }
 pub(crate) fn sprint_foot(cycle: f64, stride: f64, yaw: f64) -> SprintFoot {
     let t = cycle - f64::floor(cycle);
-    let support = 0.32;
-    let catch_toe = 1.0 - smooth(t / 0.081) + smooth((t - 0.88) / 0.12);
-    let peel = smooth((t - 0.21) / (support - 0.21));
-    let fold = smooth((t - support) / 0.213) * (1.0 - smooth((t - 0.533) / 0.33));
-    let roll = 0.16 * catch_toe + 0.59 * peel * (1.0 - smooth((t - 0.5) / 0.34));
-    let pitch = roll + 0.57 * fold;
+    let support = 0.51;
+    let catch_toe = 1.0 - smooth(t / 0.105) + smooth((t - 0.88) / 0.12);
+    let peel = smooth((t - 0.29) / (support - 0.29));
+    let fold = smooth((t - support) / 0.157) * (1.0 - smooth((t - 0.667) / 0.24));
+    let roll = 0.12 * catch_toe + 0.52 * peel * (1.0 - smooth((t - support) / 0.31));
+    let pitch = roll + 0.35 * fold;
     // The heel leads the knee. Keep it behind the belt at maximum flexion,
     // then open the shin and sweep back into the next contact.
     let swing = clamp((t - support) / (1.0 - support));
-    let travel = stride * (0.15 - t + smooth(swing));
-    let lift = 0.174 * fold
-        + 0.052 * f64::powi(f64::sin(PI * swing), 2)
-        + 0.027 * f64::powi(f64::sin(PI * clamp((t - 0.73) / 0.27)), 2);
+    let travel = stride * (0.225 - t + smooth(swing));
+    let lift = 0.093 * fold + 0.036 * (PI * swing).sin().powi(2);
     SprintFoot {
-        x: travel * f64::cos(yaw) + sandal_roll(roll).x - 0.073 * fold,
+        x: travel * f64::cos(yaw) + sandal_roll(roll).x - 0.028 * fold,
         z: travel * f64::sin(yaw),
         y: sandal_roll(pitch).y + lift,
         pitch: -pitch,
@@ -520,16 +509,11 @@ pub(crate) fn parry_phase(age: f64) -> ParryPhase {
     let shock = smooth((age + 0.008) * 60.0) * (1.0 - smooth((age - 0.048) / 0.041));
     let load = smooth(age / 0.082) * (1.0 - smooth((age - 0.09) / 0.055));
     let answer = smooth((age - 0.108) / 0.038) * (1.0 - smooth((age - 0.16) / 0.061));
-    // Meet the blow on the first displayed frame. Let the gauntlets
-    // stay vertical for two frames before yielding to the impact.
-    let phase = if age < 1.0 / 60.0 {
-        mix(0.075, 0.14, smooth(age * 60.0))
+    // Bring the gauntlets up and yield with a continuous velocity.
+    let phase = if age < 0.05 {
+        clip_arc(age, 0., 0.05, 0., 0.29, 0., 4.4)
     } else {
-        if age < 3.0 / 60.0 {
-            mix(0.14, 0.29, (age * 60.0 - 1.0) / 2.0)
-        } else {
-            mix(0.29, 1.0, clamp((age - 0.05) / 0.171))
-        }
+        clip_arc(age, 0.05, 0.221, 0.29, 1., 4.4, 0.)
     };
     ParryPhase {
         phase,
@@ -570,14 +554,15 @@ pub(crate) fn hit_phase(age: f64) -> HitPhase {
     }
 }
 
-// Keep the crossing locked to cutTime. Match its velocity with short
-// acceleration and braking ramps whose travel is capped on wide arenas.
+// The scene owns a 500 ms cast. Reserve the last 20 ms for landing.
+// Limit the physical pass even on wide arenas with distant targets.
 pub(crate) const LANDING: f64 = LAUNCH + TRAVERSE;
-pub(crate) const BRAKE_TIME: f64 = 0.06;
-pub(crate) const BRAKE_DISTANCE: f64 = 0.125;
-#[allow(clippy::approx_constant)] // Authored 318 ms return key.
-pub(crate) const RETURN_START: f64 = 0.318;
-pub(crate) const RETURN_END: f64 = 0.465;
+const MAX_PASS: f64 = 1.94;
+// With the pass capped, 20 ms of linear braking costs at most
+// 0.103 heights. The remaining 24 ms belong to the planted knee.
+const BRAKE_TIME: f64 = 0.020;
+pub(crate) const RETURN_START: f64 = LANDING + BRAKE_TIME + 0.024;
+pub(crate) const RETURN_END: f64 = 0.48;
 pub(crate) const SNAP: f64 = 2.0 / 60.0;
 // First catch the road on the ball, then yield through the ankle and
 // knee. Give the ribs another half frame to follow the belt down.
@@ -621,27 +606,31 @@ pub(crate) fn dash_phase(t: f64) -> DashPhase {
     let roll = values.roll;
     let land = values.land;
     let fold = values.fold;
-    // Leave the road steeply. Stretch the legs into the descent, carrying
-    // a little downward speed through contact into the knee bend.
-    let vault = if hop < 0.5 {
-        1.0 - f64::powf(1.0 - 2.0 * hop, 2.85)
+    // Integrate a trapezoidal speed profile. Short acceleration ramps
+    // avoid the high mid-pass velocity of a full-length smoothstep.
+    let ramp = 0.14;
+    let travel = if hop < ramp {
+        0.5 * hop * hop / ramp
+    } else if hop > 1. - ramp {
+        1. - ramp - 0.5 * (1. - hop).powi(2) / ramp
     } else {
-        clip_arc(hop, 0.5, 1.0, 1.0, 0.0, 0.0, -0.36)
+        hop - 0.5 * ramp
     };
+    let recoil = (PI * hop).sin().powi(2);
     DashPhase {
-        vault, // Sit back for two drawings. Free the hip before the point extends.
-        coil: smooth(t / 0.016) * (1.0 - smooth((t - 0.03) / (LAUNCH - 0.03))),
+        // WebGL multiplies this by the opponent's excess height.
+        vault: 0.08 * recoil,
+        coil: smooth(t / 0.028) * (1.0 - smooth((t - 0.028) / (LAUNCH - 0.028))),
         drive: smooth((t - LAUNCH + SNAP) / SNAP),
         flight: smooth((t - LAUNCH) / 0.036) * (1.0 - smooth((t - LANDING + 0.058) / 0.058)),
         brake: smooth((t - LANDING + 0.047) / 0.047),
-        skid_roll: contact_roll(t - LANDING), // Seat the leading foot on the crossing's final tick. The hips catch
-        // the remaining skid before the reverse spring begins.
+        skid_roll: contact_roll(t - LANDING),
         plant: smooth((t - LANDING + 0.033) / 0.033)
-            * (1.0 - smooth((t - LANDING - 0.044) / 0.028)), // The trailing silk overtakes the body after the sole has stopped.
+            * (1.0 - smooth((t - LANDING - 0.025) / 0.019)),
         whip: smooth((t - LANDING) / 0.032) * (1.0 - smooth((t - RETURN_START) / 0.055))
             + 0.46 * f64::powi(f64::sin(PI * clamp((t - RETURN_END + 0.034) / 0.069)), 2),
-        hop: smooth(hop),
-        recoil: f64::powi(f64::sin(PI * hop), 2),
+        hop: travel / (1. - ramp),
+        recoil,
         roll,
         settle: land,
         fold,
@@ -658,46 +647,31 @@ pub fn dash_foot_travel(t: f64, x: f64) -> f64 {
     if t < LANDING {
         return 0.0;
     }
-    // Release the sole into the tuck without jumping a full skid length.
-    if t > RETURN_START {
-        return BRAKE_DISTANCE * (1.0 - smooth((t - RETURN_START) / 0.041));
+    // Invert x = speed * (traverse + braking time integral). Recover
+    // the peak first when the returning boot has already pushed off.
+    let release = 1. - smooth((t - RETURN_START) / 0.041);
+    if release == 0. {
+        return 0.;
     }
-    // Invert the same capped, constant-deceleration curve used by dashPose.
-    let dt = t - LANDING;
-    let f = 1.0 - f64::powi(f64::max(0.0, 1.0 - dt / BRAKE_TIME), 2);
-    let speed = x / (TRAVERSE + 0.5 * BRAKE_TIME * f);
-    if speed * BRAKE_TIME <= 2.0 * BRAKE_DISTANCE {
-        return speed * 0.5 * BRAKE_TIME * f;
-    }
-    if dt * (x - BRAKE_DISTANCE) >= 2.0 * BRAKE_DISTANCE * TRAVERSE {
-        return BRAKE_DISTANCE;
-    }
-    // While braking over a fixed distance, x = span*v - (dt*v)^2/(4*d).
-    let span = TRAVERSE + dt;
-    let velocity = (2.0 * x)
-        / (span + f64::sqrt(f64::powi(span, 2) - (f64::powi(dt, 2) * x) / BRAKE_DISTANCE));
-    x - velocity * TRAVERSE
+    let peak = if t > RETURN_START {
+        x / (1. - dash_phase(t).hop)
+    } else {
+        x
+    };
+    let brake = brake_travel(t);
+    release * peak * brake / (TRAVERSE + brake)
 }
 
-// A close-range dodge needs enough room beyond the Lord to turn over
-// without clipping his mane on takeoff. Carry the end of the pass after
-// the blade crosses. Hold the extra travel through the planted skid.
+fn brake_travel(age: f64) -> f64 {
+    let u = clamp((age - LANDING) / BRAKE_TIME);
+    BRAKE_TIME * u * (1. - 0.5 * u)
+}
+
+// The duel and the road now share one trajectory. Keep the stage and
+// lighting callers on the same pass without a late clearance extension.
 #[wasm_bindgen(js_name=duelDashOffset)]
-pub fn duel_dash_offset(t: f64, x: f64, ratio: f64) -> f64 {
-    // Rush and feint recover to x=260. Allow for the recoil and backward
-    // tuck on wide stages, keeping the lead boot inside the phone frame.
-    let span = f64::max(2.65, 260.0 * ratio + 1.38);
-    if t <= LAUNCH {
-        return 0.0;
-    }
-    if t < LANDING {
-        let f = (t - LAUNCH) / TRAVERSE;
-        return f64::max(0.0, span - x / f) * smooth((f - 0.68) / 0.32);
-    }
-    if t < RETURN_START {
-        return f64::max(0.0, span - x + dash_foot_travel(t, x));
-    }
-    f64::max(0.0, (span + BRAKE_DISTANCE) * (1.0 - dash_phase(t).hop) - x)
+pub fn duel_dash_offset(_t: f64, _x: f64, _ratio: f64) -> f64 {
+    0.
 }
 
 #[wasm_bindgen(js_name=dashPose)]
@@ -706,12 +680,11 @@ pub fn dash_pose_js(cast: &JsValue, age: f64, reduced: bool) -> Vec<f64> {
     vec![v.x, v.y, v.frame, v.turn]
 }
 pub(crate) fn dash_pose(cast: Cast, age: f64, reduced: bool) -> Step {
-    let end = cast.end;
-    let crest = cast.crest;
-    let lift = cast.lift;
+    let end = cast.end.clamp(0., MAX_PASS);
+    let crest = fallback(cast.crest, 1.);
+    let lift = fallback(cast.lift, 0.).clamp(0., 0.11);
     let speed = end / TRAVERSE;
     let gather = f64::min(0.024, 0.16 / speed);
-    let skid = f64::min(BRAKE_TIME, (2.0 * BRAKE_DISTANCE) / speed);
     if age < LAUNCH {
         let load = smooth(age / (LAUNCH - gather));
         let push = clamp(1.0 - (LAUNCH - age) / gather);
@@ -725,7 +698,7 @@ pub(crate) fn dash_pose(cast: Cast, age: f64, reduced: bool) -> Step {
     if age < LANDING {
         let f = clamp((age - LAUNCH) / TRAVERSE);
         let x = end * f;
-        let peak = f64::max(0.22, f64::min(0.74, (crest - 0.42) / end));
+        let peak = ((crest - 0.42) / end.max(0.01)).clamp(0.37, 0.63);
         let arc = if f < peak {
             f / peak
         } else {
@@ -734,7 +707,7 @@ pub(crate) fn dash_pose(cast: Cast, age: f64, reduced: bool) -> Step {
         let rise = smooth(arc);
         return Step {
             x,
-            y: -0.17 * f64::sin(f * PI) - lift * rise,
+            y: -(if reduced { 0.055 } else { 0.105 + lift }) * rise,
             frame: (if f < 0.17 {
                 1.0
             } else {
@@ -755,13 +728,11 @@ pub(crate) fn dash_pose(cast: Cast, age: f64, reduced: bool) -> Step {
     let hop = values.hop;
     let recoil = values.recoil;
     let settle = values.settle;
-    let vault = values.vault;
-    let distance = 0.5 * speed * skid;
+    let distance = speed * brake_travel(age);
     if age < RETURN_START {
-        let decel = 1.0 - clamp((age - LANDING) / skid);
         return Step {
             frame: 5.0,
-            x: end + distance * (1.0 - f64::powi(decel, 2)),
+            x: end + distance,
             y: 0.0,
             turn: (if reduced {
                 0.0
@@ -773,15 +744,11 @@ pub(crate) fn dash_pose(cast: Cast, age: f64, reduced: bool) -> Step {
     Step {
         frame: (if age < RETURN_END { 3.0 } else { 0.0 }),
         x: mix(end + distance, 0.0, hop),
-        y: (if reduced {
-            -0.27 * recoil
-        } else {
-            -1.31 * vault
-        }),
+        y: -(if reduced { 0.06 } else { 0.13 }) * recoil,
         turn: (if reduced {
             0.0
         } else {
-            -0.73 * recoil + 0.07 * settle
+            -0.14 * recoil + 0.035 * settle
         }),
     }
 }
@@ -803,18 +770,10 @@ pub fn spell_duration(kind: f64) -> f64 {
     0.0
 }
 
-// The palm stops for two display frames. Compress only the recovery so
-// projectile launch and the return to guard stay on the simulation clock.
+// Ease through launch and recover on the projectile clock.
 #[wasm_bindgen(js_name=castTime)]
 pub fn cast_time(age: f64, hit: f64, duration: f64) -> f64 {
-    if age <= hit {
-        return age;
-    }
-    mix(
-        hit,
-        duration,
-        clamp((age - hit - SNAP) / (duration - hit - SNAP)),
-    )
+    checked_time(age, hit, duration, SNAP).min(duration)
 }
 
 #[wasm_bindgen(js_name=spellPose)]
@@ -885,10 +844,10 @@ pub fn spell_pose(kind: f64, age: f64) -> f64 {
 pub(crate) const CONTACT: f64 = 0.036;
 // Seconds on the presentation clock. Keep the release speed independent
 // of the time spent on the contact drawing.
-pub(crate) const LIGHT_STOP: f64 = 0.04;
-pub(crate) const FINISHER_STOP: f64 = 0.08;
-pub(crate) const COUNTER_STOP: f64 = 0.1;
-pub(crate) const SIGNATURE_STOP: f64 = 0.135;
+pub(crate) const LIGHT_STOP: f64 = 1. / 60.;
+pub(crate) const FINISHER_STOP: f64 = 2. / 60.;
+pub(crate) const COUNTER_STOP: f64 = 2. / 60.;
+pub(crate) const SIGNATURE_STOP: f64 = 3. / 60.;
 pub(crate) const RELEASE_HOLD: f64 = CONTACT + LIGHT_STOP;
 pub(crate) const HEAVY_HOLD: f64 = CONTACT + FINISHER_STOP;
 // The clip already checks at contact. Add only the tick rounding and
@@ -905,46 +864,15 @@ pub fn finisher_time(age: f64, impact: f64, heavy: bool, hold: f64) -> f64 {
     )
 }
 
-// The return hit can arrive on the pass, in the skid, or upside down.
+// The return hit can arrive on the pass, in the skid, or in the vault.
 // Keep the two road contacts on their original clock.
 #[wasm_bindgen(js_name=dashCounterTime)]
 pub fn dash_counter_time(age: f64, at: f64, hold: f64) -> f64 {
     if at > 0.381 || !active(hold) {
         return age;
     }
-    let vault = at >= RETURN_START + 0.014;
-    let skid = !vault && at >= LANDING;
-    let key = if vault {
-        (RETURN_START + RETURN_END) / 2.0
-    } else {
-        if skid {
-            LANDING + 0.02
-        } else {
-            0.16
-        }
-    };
-    let enter = if vault {
-        f64::max(RETURN_START, at - 0.052)
-    } else {
-        f64::min(key, at - 0.046)
-    };
-    let resume = if skid || vault {
-        RETURN_END
-    } else {
-        f64::max(LANDING, at + hold + 0.068)
-    };
-    if age <= enter || age >= resume {
-        return age;
-    }
-    if age < at {
-        return mix(enter, key, smooth((age - enter) / (at - enter)));
-    }
-    let stop = f64::min(hold, resume - at - 0.034);
-    mix(
-        key,
-        resume,
-        smooth((age - at - stop) / (resume - at - stop)),
-    )
+    let resume = if at < LANDING { LANDING } else { RETURN_END };
+    checked_time(age, at, resume, hold)
 }
 
 // The light cut gathers the lead sandal under the hip. The finisher
@@ -1050,8 +978,7 @@ pub fn reaction_time(age: f64, hold: f64, end: f64) -> f64 {
     if !active(hold) || age < 0.0 || age >= end {
         return age;
     }
-    let check = 1.0 / 60.0;
-    checked_time(f64::max(check, age), check, end, hold - check)
+    checked_time(age, 0., end, hold)
 }
 
 // A damped 23 Hz impulse at the struck belt. Keep the soles in IK.
@@ -1093,11 +1020,10 @@ pub fn release_curve(fraction: f64, slope: f64) -> f64 {
 #[wasm_bindgen(js_name=bladeSnap)]
 pub fn blade_snap(phase: f64, start: f64) -> f64 {
     let f = clamp((phase - start) / (0.42 - start));
-    f * f * (1.8 - 0.8 * f)
+    f * f * (2.64 - 1.64 * f)
 }
 
-// Sample on the checked clip clock, so the body holds the contact drawing
-// with the weapon. The knees bottom out before the shoulders overtake them.
+// Keep the body on the weapon clock. The knees bottom out first.
 #[wasm_bindgen(js_name=followThrough)]
 pub fn follow_through_js(phase: f64, hit: f64, end: f64) -> Vec<f64> {
     let v = follow_through(phase, hit, end);
@@ -1120,11 +1046,13 @@ pub fn checked_time(age: f64, hit: f64, resume: f64, duration: f64) -> f64 {
     if age <= hit || age >= resume {
         return age;
     }
-    let hold = hit + duration;
-    if age <= hold {
-        return hit;
-    }
-    age - duration * (1.0 - smooth((age - hold) / (resume - hold)))
+    // Borrow a little time at impact and give it back without freezing.
+    // The derivative of sin²(pi*u) is bounded by pi. Reserve headroom
+    // for a second check (flight + finisher) on the same presentation clock.
+    let span = resume - hit;
+    let u = (age - hit) / span;
+    let depth = (duration / span).clamp(0., 0.04);
+    age - span * depth * (PI * u).sin().powi(2) / PI
 }
 
 // Keep the root and tucked legs on the same drawing. Allow the heavy
@@ -1138,67 +1066,42 @@ pub fn cut_flight_time(age: f64, heavy: bool) -> f64 {
     }
 }
 
-// The damage socket is fixed at 36 ms. Start the hip turn before the
-// two-frame wrist release, leaving time for a planted hold and a slow catch.
-#[wasm_bindgen(js_name=swordPhase)]
-pub fn sword_phase(age: f64, fury: bool, spin: bool, counter: bool) -> f64 {
-    let hold = if spin || counter {
-        HEAVY_HOLD
-    } else {
-        RELEASE_HOLD
-    };
-    // Fury shortens the full recovery on the same clock for all three cuts.
-    // Spend the remaining time after each weapon's own contact hold.
-    let end = 0.319;
-    let fury_end = RELEASE_HOLD + (end - RELEASE_HOLD) / 1.43;
-    let t = if fury && age > hold {
-        hold + ((age - hold) * (end - hold)) / (fury_end - hold)
-    } else {
-        age
-    };
-    let release = CONTACT - SNAP;
-    let coil = if spin { 0.15 } else { 0.21 };
-    let load = if spin { -0.091 } else { -0.066 };
-    // Spend the last part of the tell on the belt and ribs. Keep the
-    // two-frame steel release independent of this earlier weight transfer.
-    let unwind = if spin { -0.071 } else { -0.058 };
-    let lead = if spin { 0.316 } else { 0.292 };
-    if t < load {
-        let start = if spin { -0.115 } else { -0.125 };
-        return coil * smooth((t - start) / (load - start));
+// Ramp into haste over 60 ms. Reserve headroom for two simultaneous
+// impact checks (1.10 * 1.04² < 1.20). The contact key never moves.
+fn recovery_time(age: f64, fury: bool) -> f64 {
+    if !fury || age <= CONTACT {
+        return age;
     }
-    if t < release {
-        // A small pause at maximum compression makes the reversal legible.
-        let f = clamp((t - unwind) / (release - unwind));
-        return mix(coil, lead, f * f * (2.0 - f));
-    }
-    if t < CONTACT {
-        let f = (t - release) / SNAP;
-        let speed = (lead - coil) / (release - unwind);
-        return mix(lead, 0.42, release_curve(f, (speed * SNAP) / (0.42 - lead)));
-    }
-    // The edge runs ahead of the weight. Brake first at the elbow, then
-    // let the hips settle over the front foot before rising into guard.
-    // All three lines share the initial check.
-    if t < hold {
-        return 0.42;
-    }
-    // Fit the carry directly to the remaining time. A second speed ramp
-    // over the short finisher recovery would bunch the shoulder turn.
-    let carry = hold + 0.031;
-    let speed = if spin || counter { 4.9 } else { 4.1 };
-    if t < carry {
-        return clip_arc(t, hold, carry, 0.42, 0.532, 0.0, speed);
-    }
-    if t < 0.19 {
-        return clip_arc(t, carry, 0.19, 0.532, 0.67, speed, 0.48);
-    }
-    clip_arc(t, 0.19, end, 0.67, 1.0, 0.48, 0.0)
+    let elapsed = age - CONTACT;
+    let ramp = elapsed.min(0.06);
+    age + 0.10 * (elapsed - ramp + 0.5 * ramp * ramp / 0.06)
 }
 
-// The next tell spans four ticks. Spend its first tick braking the old
-// cut, even when haste shortens the time between contacts. Hold the low
-// or high finish until then, and let an unanswered cut unwind on its own.
+// Spend the full tell on the draw and release. Pass through the 36 ms
+// damage socket at speed, then brake through the first follow-through key.
+#[wasm_bindgen(js_name=swordPhase)]
+pub fn sword_phase(age: f64, fury: bool, spin: bool, counter: bool) -> f64 {
+    let heavy = spin || counter;
+    let load = if spin { -0.085 } else { -0.066 };
+    let coil = if spin { 0.15 } else { 0.21 };
+    if age < load {
+        return coil * smooth((age + 0.125) / (load + 0.125));
+    }
+    if age < CONTACT {
+        return clip_arc(age, load, CONTACT, coil, 0.42, 0., 1.65);
+    }
+    let t = recovery_time(age, fury);
+    let carry = if heavy { 0.125 } else { 0.108 };
+    if t < carry {
+        return clip_arc(t, CONTACT, carry, 0.42, 0.532, 1.65, 1.35);
+    }
+    if t < 0.19 {
+        return clip_arc(t, carry, 0.19, 0.532, 0.67, 1.35, 1.82);
+    }
+    clip_arc(t, 0.19, 0.319, 0.67, 1.0, 1.82, 0.)
+}
+
+// Blend into the next load while the outgoing forearm is still braking.
 #[wasm_bindgen(js_name=cutLink)]
 pub fn cut_link_js(age: f64, windup: f64) -> Vec<f64> {
     let v = cut_link(age, windup);
@@ -1213,8 +1116,8 @@ pub(crate) fn cut_link(age: f64, windup: f64) -> CutLink {
             } else {
                 1.0 - smooth((age - 0.34) / 0.145)
             }),
-        release: finish * smooth(windup / 0.25),
-        load: clamp((windup - 0.25) / 0.75),
+        release: finish * smooth(windup / 0.19),
+        load: clamp((windup - 0.10) / 0.90),
     }
 }
 
@@ -1222,30 +1125,16 @@ pub(crate) fn cut_link(age: f64, windup: f64) -> CutLink {
 // recovers during the return hop. Travel and hit times stay in dashPose.
 #[wasm_bindgen(js_name=dashClipPhase)]
 pub fn dash_clip_phase(t: f64) -> f64 {
-    if t < LAUNCH - SNAP {
-        return 0.14 * smooth(t / (LAUNCH - SNAP));
-    }
     if t < LAUNCH {
-        let f = 1.0 - (LAUNCH - t) / SNAP;
-        return 0.14 + 0.15 * release_curve(f, 0.0);
+        return clip_arc(t, 0., LAUNCH, 0., 0.29, 0., 1.6);
     }
     if t < LANDING {
-        // Stay long through the crossing. Fold the sword in the last 47 ms.
-        let brake = smooth((t - LANDING + 0.047) / 0.047);
-        return 0.29 + 0.17 * clamp((t - LAUNCH - SNAP) / (TRAVERSE - SNAP)) + 0.12 * brake;
-    }
-    // Keep the blade checked but let the pelvis bottom out under it.
-    if t < LANDING + SNAP {
-        return mix(0.58, 0.64, (t - LANDING) / SNAP);
+        return clip_arc(t, LAUNCH, LANDING, 0.29, 0.58, 1.6, 1.48);
     }
     if t < RETURN_START {
-        return mix(
-            0.64,
-            0.68,
-            smooth((t - LANDING - SNAP) / (RETURN_START - LANDING - SNAP)),
-        );
+        return clip_arc(t, LANDING, RETURN_START, 0.58, 0.68, 1.48, 1.55);
     }
-    mix(0.68, 1.0, clamp((t - RETURN_START) / (0.5 - RETURN_START)))
+    clip_arc(t, RETURN_START, 0.5, 0.68, 1., 1.55, 0.)
 }
 
 #[cfg(test)]
@@ -1253,16 +1142,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn checked_cut_holds_through_impact_even_with_haste() {
+    fn cut_passes_through_impact_even_with_haste() {
         for spin in [false, true] {
             let hold = if spin { HEAVY_HOLD } else { RELEASE_HOLD };
             for fury in [false, true] {
                 let phase = |t| sword_phase(t, fury, spin, false);
                 assert!(phase(CONTACT - 0.001) < 0.42);
                 assert_eq!(phase(CONTACT), 0.42);
-                assert_eq!(phase(hold - 0.001), 0.42);
+                assert!(phase(hold - 0.001) > 0.42 && phase(hold) < 0.51);
                 assert!(phase(hold + 0.01) > 0.42);
                 assert_eq!(phase(0.32), 1.);
+            }
+        }
+    }
+
+    #[test]
+    fn stacked_impact_and_haste_clocks_stay_in_band() {
+        for heavy in [false, true] {
+            let sample = |age| {
+                let hit = finisher_time(age, 0.062, heavy, SIGNATURE_STOP);
+                [
+                    reaction_time(age, SIGNATURE_STOP, 0.135),
+                    cast_time(age, 0.13, 0.55),
+                    recovery_time(riposte_time(hit, 0.103, COUNTER_STOP), true),
+                    cut_flight_time(hit, heavy),
+                    dash_counter_time(age, 0.16, FINISHER_STOP),
+                    dash_counter_time(age, 0.38, COUNTER_STOP),
+                ]
+            };
+            for frame in 0..500 {
+                let age = frame as f64 * 0.001;
+                for (a, b) in sample(age).into_iter().zip(sample(age + 0.001)) {
+                    assert!((0.85..=1.20).contains(&((b - a) * 1000.)));
+                }
             }
         }
     }
@@ -1271,14 +1183,46 @@ mod tests {
     fn sprint_toe_roll_preserves_road_speed() {
         let stride = 1.05;
         let yaw = -0.19;
-        for i in 0..=32 {
+        for i in 0..=51 {
             let cycle = i as f64 / 100.;
             let foot = sprint_foot(cycle, stride, yaw);
             let roll = sandal_roll(-foot.pitch);
-            let travel = stride * (0.15 - cycle);
+            let travel = stride * (0.225 - cycle);
             assert!((foot.x - roll.x - travel * yaw.cos()).abs() < 1e-12);
             assert!((foot.y - roll.y).abs() < 1e-12);
             assert!((foot.z - travel * yaw.sin()).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn dash_and_return_riposte_bound_root_travel_at_every_frame_offset() {
+        for end in [0.5, 1.64, 2.04, 3.7, 12.] {
+            for reduced in [false, true] {
+                let cast = Cast {
+                    end,
+                    crest: end * 0.8,
+                    lift: 0.87,
+                };
+                let sample = |t| {
+                    let p = dash_pose(cast, t, reduced);
+                    let extra = if reduced {
+                        0.
+                    } else {
+                        dash_phase(t).vault * (2. - 1.07)
+                    };
+                    (p.x + duel_dash_offset(t, p.x, 0.01), p.y - extra)
+                };
+                for ms in 0..=500 {
+                    let t = ms as f64 * 0.001;
+                    let (x, y) = sample(t);
+                    assert!((-0.35..=0.).contains(&y));
+                    for dt in [0.001, 1. / 60., 0.04] {
+                        let (u, v) = sample(t + dt);
+                        assert!((x - u).hypot(y - v) <= 13.5 * dt + 1e-9, "{t} {x} {u}");
+                    }
+                }
+                assert_eq!(sample(0.5).0, 0.);
+            }
         }
     }
 
@@ -1290,10 +1234,10 @@ mod tests {
             lift: 0.6,
         };
         assert_eq!(cut_time(cast.end + 0.41, cast.end), LANDING);
-        for i in 0..=60 {
+        for i in 0..=40 {
             let t = LANDING + i as f64 / 1000.;
             let pose = dash_pose(cast, t, false);
-            assert!((pose.x - dash_foot_travel(t, pose.x) - cast.end).abs() < 1e-9);
+            assert!((pose.x - dash_foot_travel(t, pose.x) - cast.end.min(MAX_PASS)).abs() < 1e-9);
         }
         assert_eq!(dash_pose(cast, RETURN_END, false).x, 0.);
     }

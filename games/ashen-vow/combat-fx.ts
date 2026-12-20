@@ -137,7 +137,10 @@ type Impact = {
   style: InkStyle;
 };
 export type InkFrame = Impact & {
-  paper: boolean;
+  paper?: boolean;
+  progress?: number;
+  contactAlpha?: number;
+  tintAlpha?: number;
   accent: string;
 };
 export function impactTrack(reduced: boolean): {

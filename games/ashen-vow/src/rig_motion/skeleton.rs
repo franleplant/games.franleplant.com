@@ -440,6 +440,8 @@ fn wolf_gait(
 ) {
     let mut paw_goals = [V::default(); 4];
     let mut paw_pitch = [0.; 4];
+    // Keep distance per cycle intact while separating same-slot runners.
+    let phase = phase + frac(id * 0.2360679775);
     let beat = TAU * phase;
     let stride = wolf_stride_for(id);
     let spring = 1.0 + 0.29 * f64::sin(id * 1.73);
@@ -454,7 +456,7 @@ fn wolf_gait(
     let style = p.meta.pounce.style;
     // Time-warp the paw throw within the leap. Both endpoints still
     // coincide with the damage clock and grounded paw constraints.
-    launch += style * 0.79 * launch * (1.0 - launch);
+    launch = wolf_phase(id, launch);
     // Open the back from the haunches before throwing the front paws.
     let bound = smooth(launch / 0.69);
     // Keep the paws folded under the shoulders through takeoff, then
@@ -462,6 +464,7 @@ fn wolf_gait(
     let reach_out = smooth((launch - 0.24) / 0.47);
     // Round the back in the collected flight, flatten it as the legs open.
     let stretch = run * f64::tanh(1.8 * f64::cos(beat + 0.68));
+    let arch = 0.25 * (id * 1.73).sin() * leap;
     let extend = stretch + bound - 1.27 * gather;
     let flex = f64::max(0.0, -stretch);
     let bob = run * spring * f64::cos(2.0 * beat + 1.19);
@@ -477,8 +480,8 @@ fn wolf_gait(
         - 0.173 * gather
         - 0.113 * land;
     let rock = -0.15 * run * f64::sin(beat + 0.63);
-    let pitch = rock - 0.14 * extend + 0.24 * flex + 0.148 * bound + 0.13 * land + flight;
-    let chest = rock + 0.14 * extend
+    let pitch = rock + arch - 0.14 * extend + 0.24 * flex + 0.148 * bound + 0.13 * land + flight;
+    let chest = rock - arch + 0.14 * extend
         - 0.24 * flex
         - 0.24 * bound
         - 0.27 * land
@@ -594,7 +597,7 @@ fn wolf_gait(
     hips = f64::min(highest, f64::max(lowest, hips));
     r.b[HIPS].position = V::new(
         -0.102 * hop + p.shift + tremor,
-        hips + 0.112 * hop + p.lift + (0.105 + 0.201 * style) * leap,
+        hips + 0.112 * hop + p.lift + (0.105 + 0.09 * style) * leap,
         0.115 * hop,
     );
     for i in 0..4 {
@@ -661,7 +664,7 @@ fn road_gait(r: &mut Rig, p: Stance, phase: f64) {
             if ogre {
                 0.57
             } else {
-                0.352
+                0.51
             }
         };
         let mut foot = foot_path(cycle, stride, support);
@@ -841,7 +844,7 @@ fn feet(r: &mut Rig, p: Stance, advance: f64, drop: f64, pivot: f64) {
     } else {
         0.0
     };
-    let span = reach * f64::cos(0.24 * brace * (1.0 - lunge) + 0.205 * running);
+    let span = reach * f64::cos((0.24 * brace * (1.0 - lunge) + 0.12 * running).max(0.075));
     let kneel = p.meta.kneel;
     let thigh = r.b[KNEE].position.length();
     let keeper = r.keeper;
@@ -1026,19 +1029,21 @@ fn feet(r: &mut Rig, p: Stance, advance: f64, drop: f64, pivot: f64) {
 
 // Carry the fist around the spine on a shortening radius. An unwrapped
 // angle keeps the point on the outside of the turn even across ±PI.
-fn spinning_edge(r: &mut Rig, a: Action, yaw: f64) {
+fn spinning_edge(r: &mut Rig, a: Action, yaw: f64, grounded: bool) {
     let t = a.phase;
     let load = smooth(t / 0.15);
     let turn = smooth((t - 0.15) / 0.27);
-    let open = smooth((t - 0.296) / 0.116);
-    let snap = blade_snap(t, 0.342);
+    let open = smooth((t - 0.245) / 0.157);
+    let snap = blade_snap(t, 0.286);
     let cross = smooth((t - 0.42) / 0.19);
     let weight = a.weight * pulse(t, 0.0, 0.09, 0.79, 0.95);
     if !active(weight) {
         return;
     }
     let return_guard = smooth((t - 0.665) / 0.26);
-    let angle = -2.49 * load + (TAU + 2.49) * turn + 0.83 * (cross - return_guard);
+    let angle = -2.49 * load
+        + (if grounded { 2.49 } else { TAU + 2.49 }) * turn
+        + 0.83 * (cross - return_guard);
     // The hand clears the crown before the point drops. Delaying the
     // blade a fraction beyond the elbow gives the cleave a visible crest.
     let crown = pulse(t, 0.223, 0.314, 0.351, 0.42);
@@ -1085,23 +1090,22 @@ fn katana_line(r: &mut Rig, a: Action, p: Stance) {
     let yaw = p.yaw;
     let t = a.phase;
     if a.clip == motion::SPIN {
-        return spinning_edge(r, a, yaw);
+        return spinning_edge(r, a, yaw, p.meta.paving.is_some());
     }
     if a.clip == motion::DASH {
         // One long rising line from trailing sandal to tip. Keep the point
         // in the facing plane as the ribs roll into the crouched skid.
         let fly = pulse(t, 0.23, 0.29, 0.46, 0.59);
         let skid = pulse(t, 0.46, 0.58, 0.66, 0.76);
-        let inverted = pulse(t, 0.76, 0.805, 0.814, 0.879);
-        let w = a.weight * (fly + skid) + inverted;
+        let tuck = pulse(t, 0.71, 0.79, 0.82, 0.91);
+        let w = a.weight * (fly + skid + tuck);
         if !active(w) {
             return;
         }
         let mut view = to_chest_space(r).multiply(Q::axis(Y, -yaw));
-        // Carry the line through the return rotation instead of flipping
-        // between opposite wrist targets as the mask passes under the hips.
-        if active(inverted) {
-            view = view.multiply(Q::axis(Z, p.roll + 0.26));
+        // Carry the line with the shoulders through the return tuck.
+        if active(tuck) {
+            view = view.multiply(Q::axis(Z, (p.roll + 0.26) * tuck));
         }
         let draw = a.draw;
         let wrist = V::new(
@@ -1126,9 +1130,9 @@ fn katana_line(r: &mut Rig, a: Action, p: Stance) {
     if !active(weight) {
         return;
     }
-    let reach = smooth((t - (if up { 0.286 } else { 0.274 })) / (if up { 0.114 } else { 0.126 }));
-    // The elbow opens first. Keep the edge behind it until the last two frames.
-    let snap = blade_snap(t, 0.332);
+    let reach = smooth((t - 0.241) / 0.157);
+    // Start the turn with the elbow so the wrist has time to follow.
+    let snap = blade_snap(t, 0.272);
     let lift = a.high * reach;
     let basis = to_chest_space(r).multiply(Q::axis(Y, -yaw));
     let low = if a.intercept.present && !a.intercept.impact.is_nan() {
@@ -1140,12 +1144,12 @@ fn katana_line(r: &mut Rig, a: Action, p: Stance) {
     let length = r.b[ELBOW].position.length() + r.b[HAND].position.length() - 0.004;
     let wrist = V::new(
         mix(
-            mix(0.2, if up { -0.258 } else { -0.155 }, load),
+            mix(0.2, if up { -0.112 } else { -0.155 }, load),
             length * f64::cos(angle) - (if up { 0.063 } else { 0.123 }) * low,
             reach,
         ),
         mix(
-            mix(-0.16, if up { -0.114 } else { 0.279 }, load),
+            mix(-0.16, if up { -0.064 } else { 0.279 }, load),
             length * f64::sin(angle),
             reach,
         ) + (if up { -0.126 } else { 0.15 }) * arc(reach),
@@ -1162,16 +1166,16 @@ fn katana_line(r: &mut Rig, a: Action, p: Stance) {
     .add(r.b[ARM].position);
     // Bow the edge around the wrist's path. The arc vanishes at both
     // endpoints so the same contact socket serves a cut and a riposte.
-    let carry = smooth((t - 0.42) / 0.081);
+    let carry = clip_arc(t, 0.42, 0.538, 0., 1., 7., 0.);
     let pitch = if up {
-        -0.14 - 0.6 * arc(snap) + 0.61 * snap + 0.31 * carry
+        -0.03 - 0.39 * arc(snap) + 0.5 * snap + 0.31 * carry
     } else {
-        mix(0.5, -0.15, snap) + 0.52 * arc(snap) - 0.28 * carry
+        mix(0.5, -0.29, snap) + 0.52 * arc(snap) - 0.28 * carry
     };
     let target = basis
         .multiply(Q::axis(
             Y,
-            (if up { -PI } else { PI }) * load * (1.0 - snap),
+            (if up { -1.28 } else { 2.36 }) * load * (1.0 - snap),
         ))
         .multiply(Q::axis(
             Z,
@@ -1209,7 +1213,7 @@ fn swing_kanabo(r: &mut Rig, a: Action, p: Stance) {
     let load = smooth(t / 0.165);
     let lift = smooth((t - 0.219) / 0.133);
     let cast = smooth((t - 0.438) / 0.103);
-    let haul = smooth((t - 0.854) / 0.118);
+    let haul = smooth((t - 0.817) / 0.165);
     let strain = pulse(t, 0.786, 0.828, 0.839, 0.905);
     // The fist pulls back outside the knee before takeoff. The iron head
     // stays out of plane until the shoulder has started the downstroke.
@@ -1224,7 +1228,8 @@ fn swing_kanabo(r: &mut Rig, a: Action, p: Stance) {
         - 0.34 * smooth((t - 0.418) / 0.065)
         - 2.17 * smooth((t - 0.476) / 0.084)
         - 0.41 * smooth((t - 0.56) / 0.08)
-        + 2.64 * smooth((t - 0.85) / 0.15);
+        + 0.19 * pulse(t, 0.667, 0.776, 0.789, 0.884)
+        + 2.64 * smooth((t - 0.836) / 0.164);
     let basis = to_chest_space(r).multiply(Q::axis(Y, -p.yaw));
     let near = r.b[ARM].position;
     let reach = 0.249 + 0.056 * load - 0.033 * drag - 0.065 * haul + 0.047 * lag;
@@ -1384,10 +1389,9 @@ fn middle_guard(r: &mut Rig, p: Stance) {
     );
 }
 
-fn seat_pommel(r: &mut Rig, weight: f64, sculpt: bool, cut: Action) {
+fn seat_pommel(r: &mut Rig, weight: f64, delta: V, palm: V, cut: Action) {
     let mut local_q: Q;
     let mut tip_q: Q;
-    let delta: V;
     let mut frame = r.b[ARM].q.multiply(r.b[ELBOW].q);
     let mut wrist = r.b[ELBOW]
         .position
@@ -1395,24 +1399,9 @@ fn seat_pommel(r: &mut Rig, weight: f64, sculpt: bool, cut: Action) {
         .add(r.b[ARM].position)
         .add(r.b[HAND].position.apply_quaternion(frame));
     frame = frame.multiply(r.b[HAND].q);
-    // The Blender hilt runs through the fist below the wrist joint. The
-    // procedural sword has a curved tip and its handle sits on the joint.
-    let socket = r.b[SUPPORT];
-    if sculpt && socket.present {
-        delta = socket.position;
-    } else if sculpt {
-        delta = V::new(-0.094, -0.024, 0.036);
-    } else {
-        delta = V::new(-0.078, 0.0, 0.0);
-    }
     let mut spacing = delta.apply_quaternion(frame);
     let mut blade = frame;
     frame = frame.multiply(Q::axis(X, -0.32 - 0.27 * weight));
-    let palm = if sculpt {
-        V::new(0.0, -0.037, -0.023)
-    } else {
-        V::new(0.0, -0.036, 0.015)
-    };
     spacing = spacing.sub(palm.apply_quaternion(frame));
     let far = r.b[OFF_ARM].position;
     if cut.present {
@@ -1677,16 +1666,7 @@ fn support_odachi(
             deflect,
         );
     }
-    let primary = r.b[PRIMARY];
-    let support = r.b[SUPPORT];
-    let span = f64::abs(
-        (primary.position.x)
-            - (if support.present {
-                support.position.x
-            } else {
-                -0.148
-            }),
-    );
+    let span = odachi_span(r);
     let mut spacing = V::new(span, 0.0, 0.0).apply_quaternion(frame);
 
     let reach = r.b[ELBOW].position.length() + r.b[HAND].position.length() - 0.004;
@@ -2051,12 +2031,17 @@ fn apply_stance(r: &mut Rig, p: Stance, time: f64, tremor: f64) {
             weight,
         )
     };
+    if hero && p.meta.paving.is_some() {
+        // A deep authored hip key and its additive compression used to
+        // stack, leaving both knees folded even at full extension.
+        drop = drop.clamp(0.018, 0.159);
+    }
     r.b[HIPS].position = V::new(
         transfer - advance + back * f64::cos(p.yaw),
         0.0,
         (back - travel) * f64::sin(p.yaw) + p.sway,
     );
-    // Only the return somersault rotates the whole leg frame. At launch
+    // Only the return tuck rotates the whole leg frame. At launch
     // even a subpixel toe lift must leave the rear pivot in road space.
     let roll = if action.vault { 0.0 } else { p.roll };
     r.b[HIPS].q = Q::euler(0.0, p.pelvis, roll, "ZYX");
@@ -2070,7 +2055,7 @@ fn apply_stance(r: &mut Rig, p: Stance, time: f64, tremor: f64) {
     if r.b[LUMBAR].present && active(p.stream) && !action.present {
         // Carry the forward pitch through the belt and lumbar joints.
         // The knees are solved below against the tilted hip sockets.
-        let pitch = 0.93 * p.lean * p.stream;
+        let pitch = 0.4 * p.lean * p.stream;
         let axis = V::new(-f64::sin(p.yaw), 0.0, f64::cos(p.yaw));
         r.b[HIPS].q = r.b[HIPS].q.premultiply(Q::axis(axis, -pitch));
         r.b[TORSO].q = Q::euler(p.bank, p.twist, -p.lean + pitch, "ZYX");
@@ -2329,13 +2314,64 @@ fn apply_stance(r: &mut Rig, p: Stance, time: f64, tremor: f64) {
         }
         r.b[TORSO].q = r.b[LUMBAR].q.invert().multiply(local_q);
     }
+    if hero && p.meta.paving.is_some() && cut.present && cut.clip != motion::DASH {
+        // On stone the back toe pivots, but the embedded spinning clip
+        // makes a full revolution in the air. Drive the planted variant
+        // from the belt and pass the turn up the spine in sequence.
+        let f = cut.phase;
+        let side = if cut.clip == motion::RISING { -1. } else { 1. };
+        // Step into the draw, then turn through the planted front foot.
+        // Use absolute yaw goals so the upper back still turns after the
+        // underlying clip is replaced by the grounded variant.
+        let turn = |delay: f64| {
+            let wind = smooth((f - 0.018) / (0.115 + delay));
+            let drive = smooth((f - 0.137 - delay) / 0.194);
+            let brake = smooth((f - 0.365 - delay) / 0.41);
+            side * (-0.48 * wind + 1.02 * drive - 0.69 * brake)
+        };
+        let belt = cut.spine.belt.clamp(-0.12, 0.46);
+        let lean = cut.spine.chest.clamp(-0.32, 0.86) - belt;
+        let twist = 1.42 * turn(0.058) - turn(0.);
+        let bank = cut.bank.clamp(-0.26, 0.26);
+        let goal = [
+            Q::euler(0., turn(0.), -belt, "ZYX"),
+            Q::euler(0.38 * bank, 0.4 * twist, -0.4 * lean, "ZYX"),
+            Q::euler(0.62 * bank, 0.6 * twist, -0.6 * lean, "ZYX"),
+        ];
+        for (joint, q) in r.b[..=TORSO].iter_mut().zip(goal) {
+            joint.q = joint.q.slerp(q, weight);
+        }
+        let gaze = Q::euler(
+            -0.75 * bank,
+            -0.78 * (turn(0.) + twist),
+            0.62 * (belt + lean),
+            "XYZ",
+        );
+        r.b[NECK].q = r.b[NECK].q.slerp(ID, weight);
+        r.b[HEAD].q = r.b[HEAD].q.slerp(gaze, weight);
+    }
     if hero {
         let reach = if cut.present {
             cut.extend * weight
         } else {
             0.0
         };
-        turn_shoulders(r, p.shoulder * (1.0 - weight) + 0.18 * reach);
+        let shoulder = if cut.present && cut.clip != motion::DASH {
+            let side = if cut.clip == motion::RISING { -1. } else { 1. };
+            side * weight
+                * (0.19 * pulse(cut.phase, 0.219, 0.387, 0.401, 0.625)
+                    - 0.085 * pulse(cut.phase, 0.47, 0.64, 0.65, 0.9))
+        } else {
+            0.18 * reach
+        };
+        turn_shoulders(r, p.shoulder * (1.0 - weight) + shoulder);
+    }
+    // Share the gaze correction between the neck and skull. Keep the
+    // original world aim while the shoulders lead the turn.
+    if r.b[NECK].present {
+        let gaze = r.b[NECK].q.multiply(r.b[HEAD].q).normalize();
+        r.b[NECK].q = ID.slerp(gaze, 0.55);
+        r.b[HEAD].q = r.b[NECK].q.invert().multiply(gaze);
     }
     r.b[HIPS].position.x += tremor;
     feet(
@@ -2353,6 +2389,9 @@ fn apply_stance(r: &mut Rig, p: Stance, time: f64, tremor: f64) {
             recoil.weight,
         ),
     );
+    if let Some(road) = p.meta.paving {
+        r.b[HIPS].position.y += road / r.scale.y;
+    }
     if action.vault {
         r.b[HIPS].q = r.b[HIPS].q.premultiply(Q::axis(Z, p.roll));
     }
@@ -2488,17 +2527,15 @@ fn apply_stance(r: &mut Rig, p: Stance, time: f64, tremor: f64) {
         r.share_twist(ELBOW);
     }
     if hero {
-        let grip = if action.clip == motion::GUARD || cut.present {
-            mix(p.guard, 1.0, weight) * (1.0 - (action.palm.reach))
-        } else {
-            p.guard * (1.0 - weight)
-        };
-        let sculpt = articulate_hands(r, p, grip, action);
-        if active(grip) {
+        let support = support_pin(r, p);
+        let grip = support.map_or(0., |(_, _, weight)| weight);
+        articulate_hands(r, p, grip, action);
+        if let Some((pin, palm, _)) = support {
             seat_pommel(
                 r,
                 grip,
-                sculpt,
+                pin,
+                palm,
                 if action.intercept.present {
                     action
                 } else {
@@ -2580,7 +2617,7 @@ fn dive_wings(r: &mut Rig, p: Stance) {
     }
 }
 
-fn articulate_hands(r: &mut Rig, p: Stance, grip: f64, a: Action) -> bool {
+fn articulate_hands(r: &mut Rig, p: Stance, grip: f64, a: Action) {
     let open = clamp(p.open);
     let tension = if a.clip == motion::GUARD {
         1.
@@ -2614,7 +2651,433 @@ fn articulate_hands(r: &mut Rig, p: Stance, grip: f64, a: Action) -> bool {
     );
     r.fingers[25] = V::new(-0.52 * grip, -0.14 * curl, -0.39 * curl);
     r.fingers[26].z = -0.21 * curl;
-    r.sculpt
+}
+
+// Joint coordinates are a swing vector in the XZ plane followed by twist
+// about the bone's longitudinal Y axis. This keeps pronation separate from
+// elbow flexion and makes the knee a true hinge even after clip blending.
+fn rotation_vector(q: Q) -> V {
+    let axis = q.xyz();
+    let angle = 2. * axis.length().atan2(q.w.abs());
+    axis.set_length(if q.w < 0. { -angle } else { angle })
+}
+
+fn rotation(v: V) -> Q {
+    Q::axis(v.normalize(), v.length())
+}
+
+fn coordinates(q: Q) -> V {
+    let twist = Q::new(Y.mul(q.y), q.w).normalize();
+    let swing = rotation_vector(q.multiply(twist.invert()));
+    V::new(swing.x, rotation_vector(twist).y, swing.z)
+}
+
+fn compose(v: V) -> Q {
+    rotation(V::new(v.x, 0., v.z)).multiply(Q::axis(Y, v.y))
+}
+
+const OFF_FOOT: usize = OFF_KNEE + 1;
+
+fn bounds(i: usize, v: V, wolf: bool) -> V {
+    let (side, twist, min, max) = match i {
+        LUMBAR => (0.30, 0.43, -0.58, 0.38),
+        TORSO if wolf => (0.48, 0.65, -0.83, 0.83),
+        TORSO => (0.43, 0.66, -0.72, 0.46),
+        NECK => (0.29, 0.63, -0.48, 0.48),
+        HEAD => (0.33, 0.62, -0.49, 0.49),
+        THIGH | OFF_THIGH if wolf => (0.88, 0.86, -1.57, 1.78),
+        THIGH | OFF_THIGH => (0.75, 0.78, -0.55, 2.18),
+        KNEE | OFF_KNEE => (0., 0., -2.49, -0.10),
+        FOOT | OFF_FOOT if wolf => (0.68, 0.7, -1.18, 1.43),
+        FOOT | OFF_FOOT => (0.41, 0.42, -0.86, 0.59),
+        ARM | OFF_ARM if wolf => (0.91, 0.94, -1.84, 1.65),
+        ARM | OFF_ARM => (1.79, 1.44, -1.02, 2.89),
+        ELBOW | OFF_ELBOW => (0., if wolf { 0. } else { 1.44 }, 0.08, 2.53),
+        HAND | OFF_HAND if wolf => (0.66, 0.71, -1.48, 1.04),
+        HAND | OFF_HAND => (0.57, 0.48, -1.16, 1.08),
+        _ => return v,
+    };
+    let mut v = V::new(
+        v.x.clamp(-side, side),
+        v.y.clamp(-twist, twist),
+        v.z.clamp(min, max),
+    );
+    if matches!(i, ARM | OFF_ARM) {
+        let scale = (2.89 / v.x.hypot(v.z)).min(1.);
+        v.x *= scale;
+        v.z *= scale;
+    }
+    v
+}
+
+fn angular_speed(i: usize) -> f64 {
+    match i {
+        HIPS => 22.,
+        LUMBAR | TORSO | HEAD | NECK => 12.,
+        ARM | OFF_ARM => 28.,
+        ELBOW | OFF_ELBOW => 24.,
+        HAND | OFF_HAND => 20.,
+        _ => 21.,
+    }
+}
+
+// Exact critically damped response. A stationary target is 95% settled
+// in 91 ms at any display rate, including the stage's trail subsamples.
+fn spring(error: V, velocity: &mut V, dt: f64) -> V {
+    let omega = 52.;
+    let decay = (-omega * dt).exp();
+    let impulse = velocity.add(error.mul(omega)).mul(dt);
+    *velocity = velocity.sub(impulse.mul(omega)).mul(decay);
+    error.add(impulse).mul(decay)
+}
+
+#[derive(Clone, Copy, Default)]
+struct Sample {
+    time: f64,
+    pose: [Q; WEAPON],
+    velocity: [V; WEAPON],
+    belt: V,
+    travel: V,
+    linear: V,
+}
+
+impl Sample {
+    fn read(r: &Rig, time: f64) -> Self {
+        Self {
+            time,
+            pose: std::array::from_fn(|i| r.b[i].q.normalize()),
+            belt: r.b[HIPS].position,
+            ..Default::default()
+        }
+    }
+
+    fn restore(&self, r: &mut Rig) {
+        for (joint, q) in r.b.iter_mut().zip(self.pose) {
+            joint.q = q;
+        }
+        r.b[HIPS].position = self.belt;
+    }
+}
+
+// Interpolate inside the joint's admissible region. The sum of swing
+// and twist distances bounds the actual quaternion travel, including a
+// correction made by the two-hand grip solver.
+fn limited(i: usize, v: V, previous: Option<&Sample>, dt: f64, wolf: bool) -> Q {
+    let goal = bounds(i, v, wolf);
+    let Some(last) = previous else {
+        return compose(goal);
+    };
+    let from = coordinates(last.pose[i]);
+    let d = goal.sub(from);
+    let distance = d.x.hypot(d.z) + d.y.abs();
+    compose(from.lerp(goal, (angular_speed(i) * dt / distance).min(1.)))
+}
+
+// Lowest point of the actual pitched sole, measured in actor space.
+// The front pin matches sandal_roll, the back pin supports heel strikes.
+fn sole(r: &Rig, i: usize) -> V {
+    let toe = r.local(i, V::new(0.091, -sole_height(r), 0.));
+    let heel = r.local(i, V::new(-0.035, -sole_height(r), 0.));
+    if toe.y < heel.y {
+        toe
+    } else {
+        heel
+    }
+}
+
+fn odachi_span(r: &Rig) -> f64 {
+    let rear = if r.b[SUPPORT].present {
+        r.b[SUPPORT].position.x
+    } else {
+        -0.148
+    };
+    (rear - r.b[PRIMARY].position.x).abs()
+}
+
+// Use the same two hand sockets for authored IK and the final refit.
+// The sculpted hilt sits below the wrist, the procedural one on it.
+fn support_pin(r: &Rig, p: Stance) -> Option<(V, V, f64)> {
+    if r.keeper == 2. {
+        return Some((X.mul(-odachi_span(r)), V::default(), 1.));
+    }
+    if !r.enemy.is_nan() || !r.keeper.is_nan() {
+        return None;
+    }
+    let a = p.meta.action;
+    let weight = if a.clip == motion::GUARD || sword_action(a).present {
+        mix(p.guard, 1., a.weight) * (1. - a.palm.reach)
+    } else {
+        p.guard * (1. - a.weight)
+    };
+    if weight <= 0. {
+        return None;
+    }
+    let pin = if r.sculpt && r.b[SUPPORT].present {
+        r.b[SUPPORT].position
+    } else if r.sculpt {
+        V::new(-0.094, -0.024, 0.036)
+    } else {
+        X.mul(-0.078)
+    };
+    let palm = if r.sculpt {
+        V::new(0., -0.037, -0.023)
+    } else {
+        V::new(0., -0.036, 0.015)
+    };
+    Some((pin, palm, weight))
+}
+
+// Track the tip with the whole chain. Solve distal to proximal so the
+// forearm and shoulder absorb turns outside the wrist's range.
+fn align_edge(r: &mut Rig, tip: V, last: Option<&Sample>, dt: f64) {
+    let mut tip = tip;
+    // Respect authored airborne clearance and the odachi's road pin.
+    let floor = tip.y.min(0.018);
+    let below = (floor - r.local(TIP, V::default()).y).max(0.);
+    tip.y += 1.6 * below;
+    let mut target = tip
+        .sub(r.local(TORSO, V::default()))
+        .apply_quaternion(to_chest_space(r));
+    let mut local = [V::default(); 3];
+    for i in ARM..=HAND {
+        target = target.sub(r.b[i].position);
+        local[i - ARM] = target.normalize();
+        target = target.apply_quaternion(r.b[i].q.invert());
+    }
+    let mut edge = r.b[TIP].position;
+    for i in (ARM..=HAND).rev() {
+        if i == ELBOW {
+            // The forearm can roll around its own axis without moving
+            // the wrist. Spend that freedom before changing the hinge.
+            let mut flex = coordinates(r.b[i].q);
+            let aim = local[i - ARM].apply_axis_angle(Z, -flex.z);
+            flex.y = (aim.x.atan2(aim.z) - edge.x.atan2(edge.z) + PI).rem_euclid(TAU) - PI;
+            let next = limited(i, flex, last, dt, false);
+            if edge.apply_quaternion(next).dot(local[i - ARM])
+                > edge.apply_quaternion(r.b[i].q).dot(local[i - ARM])
+            {
+                r.b[i].q = next;
+            }
+        }
+        let q = r.b[i].q;
+        let turn = Q::arc(edge.normalize().apply_quaternion(q), local[i - ARM]);
+        let desired = turn.multiply(q);
+        let next = limited(i, coordinates(desired), last, dt, false);
+        let score = |q: Q| edge.apply_quaternion(q).dot(local[i - ARM]);
+        if score(next) > score(q) {
+            r.b[i].q = next;
+        }
+        edge = r.b[i].position.add(edge.apply_quaternion(r.b[i].q));
+    }
+}
+
+// Refit the support palm after limiting both arms. Work in chest space,
+// moving the main fist only when the support arm cannot close the gap.
+fn grip_solve(r: &mut Rig, p: Stance, last: Option<&Sample>, dt: f64, tip: V) {
+    if r.keeper == 2. || (r.enemy.is_nan() && r.keeper.is_nan()) {
+        align_edge(r, tip, last, dt);
+    }
+    let Some((pin, palm, weight)) = support_pin(r, p) else {
+        return;
+    };
+    let point = |r: &Rig, arm: usize, offset: V| {
+        let wrist = r.b[arm + 2]
+            .position
+            .add(offset.apply_quaternion(r.b[arm + 2].q));
+        let elbow = r.b[arm + 1]
+            .position
+            .add(wrist.apply_quaternion(r.b[arm + 1].q));
+        r.b[arm].position.add(elbow.apply_quaternion(r.b[arm].q))
+    };
+    let gap = |r: &Rig| point(r, ARM, pin).sub(point(r, OFF_ARM, palm));
+    let rest = gap(r).mul(1. - weight);
+    for iteration in 0..20 {
+        if iteration < 5 {
+            align_edge(r, tip, last, dt);
+        }
+        if gap(r).sub(rest).length_sq() < 1e-6 {
+            break;
+        }
+        for (arm, offset, gain) in [(OFF_ARM, palm, 1.), (ARM, pin, -0.45)] {
+            let delta = gap(r).sub(rest).mul(gain);
+            let end = point(r, arm, offset).sub(r.b[arm].position);
+            let target = end.add(delta);
+            let q = r.b[arm]
+                .q
+                .premultiply(Q::arc(end.normalize(), target.normalize()));
+            r.b[arm].q = limited(arm, coordinates(q), last, dt, false);
+            let elbow = arm + 1;
+            let axis = Z.apply_quaternion(r.b[arm].q);
+            let pivot = r.b[arm]
+                .position
+                .add(r.b[elbow].position.apply_quaternion(r.b[arm].q));
+            let tangent = axis.cross(point(r, arm, offset).sub(pivot));
+            let mut v = coordinates(r.b[elbow].q);
+            v.z += gain * tangent.dot(gap(r).sub(rest)) / (0.002 + tangent.length_sq());
+            r.b[elbow].q = limited(elbow, v, last, dt, false);
+        }
+    }
+}
+
+fn constrain(r: &mut Rig, p: Stance, time: f64, previous: Option<&Sample>) -> Sample {
+    let wolf = r.enemy == 2.;
+    let hero = r.enemy.is_nan() && r.keeper.is_nan();
+    let dt = previous.map_or(0., |last| time - last.time);
+    let mut tip = r.local(TIP, V::default());
+    // Lift the rising draw clear of the back knee while the front foot
+    // is still loading. Release the guide before the damage key.
+    if hero && p.meta.action.clip == motion::RISING {
+        tip.y = tip
+            .y
+            .max(0.54 * (1. - smooth((p.meta.action.phase - 0.19) / 0.14)));
+    }
+    let mut result = Sample::read(r, time);
+    if hero {
+        // Smooth the body relative to its planted sole. Smoothing the
+        // stage compensation too would replay a fast approach on release.
+        let travel = p.meta.ground_travel / (r.scale.y * r.height);
+        result.travel = V::new(p.yaw.cos() * travel, 0., p.yaw.sin() * travel);
+    }
+    if let Some(last) = previous {
+        let error = rotation_vector(last.pose[HIPS].multiply(result.pose[HIPS].invert()));
+        let mut velocity = last.velocity[HIPS];
+        let step = spring(error, &mut velocity, dt)
+            .sub(error)
+            .clamp_length(0., angular_speed(HIPS) * dt);
+        result.velocity[HIPS] = velocity.clamp_length(0., angular_speed(HIPS));
+        r.b[HIPS].q = rotation(step).multiply(last.pose[HIPS]);
+        result.linear = last.linear;
+        let error = last
+            .belt
+            .add(last.travel)
+            .sub(result.belt.add(result.travel));
+        let residual = spring(error, &mut result.linear, dt);
+        r.b[HIPS].position = result.belt.add(residual);
+    }
+    for i in LUMBAR..WEAPON {
+        if !r.b[i].present {
+            continue;
+        }
+        let mut goal = bounds(i, coordinates(result.pose[i]), wolf);
+        if let Some(last) = previous {
+            let mut velocity = last.velocity[i];
+            goal = goal.add(spring(
+                coordinates(last.pose[i]).sub(goal),
+                &mut velocity,
+                dt,
+            ));
+            result.velocity[i] = velocity.clamp_length(0., angular_speed(i));
+        }
+        r.b[i].q = limited(i, goal, previous, dt, wolf);
+    }
+    if p.meta.planted_armour {
+        // Spring filtering the belt and knee independently lets a boot
+        // float. Re-solve both chains against their original ankle marks.
+        for (i, x, z) in [(THIGH, p.right, p.right_z), (OFF_THIGH, p.left, p.left_z)] {
+            let socket = r.b[i].position;
+            let hip = r.local(i, V::default());
+            let mut ankle = V::new(socket.x + x, sole_height(r), socket.z + z);
+            let pole = hip.add(X);
+            for _ in 0..4 {
+                r.limb(i, r.b[HIPS].q, hip, ankle, pole.array(), ID, 1.);
+                for j in i..=i + 2 {
+                    r.b[j].q = limited(j, coordinates(r.b[j].q), previous, dt, false);
+                }
+                // With a deeply flexed knee the ankle reaches its limit
+                // before the boot lies flat. Pivot on the actual sole.
+                let error = sole(r, i + 2).y;
+                if error.abs() < 0.0002 {
+                    break;
+                }
+                ankle.y -= error;
+            }
+        }
+    }
+    if let Some(road) = p.meta.paving {
+        let low = sole(r, FOOT).y.min(sole(r, OFF_FOOT).y);
+        r.b[HIPS].position.y += road / r.scale.y - low;
+    }
+    grip_solve(r, p, previous, dt, tip);
+    result.pose = std::array::from_fn(|i| r.b[i].q);
+    result.belt = r.b[HIPS].position;
+    result
+}
+
+// MotionPose is rebuilt on every sample. The packed skeleton carries the
+// previous joint transforms but has no velocity fields. Keep a bounded set
+// of actor histories and validate the incoming rig on reuse or rewind.
+// Road and wolf gait replace the first solve at the same instant.
+#[derive(Default)]
+struct Track {
+    key: (i32, i32),
+    prior: Option<Sample>,
+    raw: Sample,
+    displayed: Sample,
+}
+thread_local! {
+    static TRACKS: std::cell::RefCell<Vec<Track>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn present(r: &mut Rig, p: Stance, actor: i32, time: Option<f64>, solve: impl FnOnce(&mut Rig)) {
+    // Wing joints have their own local axes and an independent flight solve.
+    if r.enemy == 3. || r.enemy == 9. || r.keeper == 6. {
+        solve(r);
+        return;
+    }
+    let model = if r.keeper.is_nan() {
+        r.enemy as i32
+    } else {
+        100 + r.keeper as i32
+    };
+    let key = (actor, model);
+    TRACKS.with_borrow_mut(|tracks| {
+        let index = tracks.iter().position(|t| t.key == key);
+        let slot = index.unwrap_or_else(|| {
+            if tracks.len() >= 48 {
+                // Evict stale actors first, including samples from a prior run.
+                let now = time.unwrap_or_default();
+                let stale = tracks
+                    .iter()
+                    .enumerate()
+                    .max_by(|(_, a), (_, b)| {
+                        (a.displayed.time - now)
+                            .abs()
+                            .total_cmp(&(b.displayed.time - now).abs())
+                    })
+                    .unwrap()
+                    .0;
+                tracks.swap_remove(stale);
+            }
+            tracks.push(Track {
+                key,
+                ..Default::default()
+            });
+            tracks.len() - 1
+        });
+        let track = &mut tracks[slot];
+        let last = track.displayed;
+        let matches = index.is_some()
+            && last.belt.distance_to(r.b[HIPS].position) < 1e-5
+            && last.pose[ARM].angle_to(r.b[ARM].q.normalize()) < 1e-4;
+        if let Some(t) = time {
+            // Positive duplicate timestamps are paused render samples.
+            // Time zero is also used to inspect independent static poses.
+            if matches && t == last.time && t > 0. {
+                solve(r);
+                last.restore(r);
+                return;
+            }
+            track.prior = (matches && t > last.time && t - last.time < 0.2).then_some(last);
+        } else if matches {
+            track.raw.restore(r);
+        } else {
+            track.prior = None;
+        }
+        let t = time.unwrap_or(last.time);
+        solve(r);
+        track.raw = Sample::read(r, t);
+        track.displayed = constrain(r, p, t, track.prior.as_ref());
+    });
 }
 
 #[wasm_bindgen]
@@ -2625,7 +3088,10 @@ impl MotionPose {
             return;
         }
         let mut r = Rig::read(data);
-        apply_stance(&mut r, self.damped(channels), time, tremor);
+        let p = self.damped(channels);
+        present(&mut r, p, self.actor, Some(time), |r| {
+            apply_stance(r, p, time, tremor)
+        });
         r.write(data)
     }
     #[wasm_bindgen(js_name=roadGait)]
@@ -2634,7 +3100,8 @@ impl MotionPose {
             return;
         }
         let mut r = Rig::read(data);
-        road_gait(&mut r, self.damped(channels), phase);
+        let p = self.damped(channels);
+        present(&mut r, p, self.actor, None, |r| road_gait(r, p, phase));
         r.write(data)
     }
     #[wasm_bindgen(js_name=wolfGait)]
@@ -2653,16 +3120,10 @@ impl MotionPose {
             return;
         }
         let mut r = Rig::read(data);
-        wolf_gait(
-            &mut r,
-            self.damped(channels),
-            phase,
-            run,
-            launch,
-            fall,
-            id,
-            tremor,
-        );
+        let p = self.damped(channels);
+        present(&mut r, p, id as i32, None, |r| {
+            wolf_gait(r, p, phase, run, launch, fall, id, tremor)
+        });
         r.write(data)
     }
     #[wasm_bindgen(js_name=diveWings)]
@@ -2680,6 +3141,615 @@ pub(crate) mod cloth;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn human() -> Rig {
+        let mut r = Rig {
+            enemy: f64::NAN,
+            keeper: f64::NAN,
+            height: 1.,
+            scale: V::new(1., 1., 1.),
+            ..Default::default()
+        };
+        let points = crate::rig::bind_points().map(|p| V::read(&p));
+        for (i, &parent) in PARENT.iter().enumerate() {
+            r.b[i].present = true;
+            if parent != ROOT {
+                r.b[i].position = points[i].sub(points[parent]);
+            }
+        }
+        r.b[TIP].position = V::new(0.57, 0.047, 0.);
+        r
+    }
+
+    fn hero(state: usize, t: f64) -> Stance {
+        let mut f = HeroFrame {
+            x: 0.,
+            y: 0.,
+            cut: 1.,
+            combo: 1.,
+            windup: 0.,
+            attack_y: -0.6,
+            dash: -1.,
+            spell: 0.,
+            stagger: 1.,
+            ..Default::default()
+        };
+        match state {
+            1 => {
+                f.run = true;
+                f.stride = t * 1.85;
+                f.pace = 1.12;
+            }
+            2..=4 => {
+                f.combo = (state - 1) as f64;
+                f.cut = t - 0.125;
+            }
+            5 => {
+                f.dash = t;
+                f.y = -0.1;
+            }
+            6 => {
+                f.block = true;
+                f.block_age = t;
+            }
+            7..=12 => {
+                f.spell = [
+                    fx::BOLT,
+                    fx::FURY,
+                    fx::STORM,
+                    fx::FROST,
+                    fx::BLOOM,
+                    fx::TIDE,
+                ][state - 7] as f64;
+                f.cast = t;
+            }
+            13 => {
+                let m = Mark {
+                    start: 0.,
+                    id: 1.,
+                    target: 1.,
+                    kind: fx::FINISH as f64,
+                    pose: Pose {
+                        x: 0.,
+                        y: 0.,
+                        size: 1.,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                return defeat_stance(m, ready(), t, false, false).p;
+            }
+            _ => {}
+        }
+        let mut vault = f64::NAN;
+        hero_stance(f, t, false, false, &mut vault)
+    }
+
+    #[test]
+    fn grounded_cuts_drive_the_belt_before_the_ribs_and_continue_after_contact() {
+        for state in 2..=4 {
+            let pose = |phase: f64| {
+                let mut r = human();
+                let mut p = ready();
+                p.guard = 1.;
+                p.meta.paving = Some(0.);
+                p.meta.action = start_action(cut_clip((state - 1) as f64), phase, 1., 0.);
+                apply_stance(&mut r, p, phase, 0.);
+                (
+                    coordinates(r.b[HIPS].q).y,
+                    coordinates(to_chest_space(&r).invert()).y,
+                )
+            };
+            let side = if state == 3 { -1. } else { 1. };
+            let (belt, chest) = pose(0.235);
+            assert!(side * (belt - chest) > 0.25);
+            let (belt, chest) = pose(0.42);
+            assert!(side * belt > 0.45 && side * chest > 0.65);
+            assert!(side * (chest - pose(0.61).1) > 0.18);
+        }
+        for state in 2..=3 {
+            let a = hero(state, 0.125 + 0.319);
+            let b = hero(state, 0.125 + 0.34);
+            assert!((a.twist - b.twist).abs() > 0.01);
+            assert!((a.blade - b.blade).abs() > 0.01);
+        }
+    }
+
+    #[test]
+    fn standing_riposte_absorbs_the_stage_approach_without_a_root_jump() {
+        let mut r = human();
+        let mut last = None;
+        let mut previous = V::default();
+        let mut vault = f64::NAN;
+        for i in 0..=24 {
+            let t = i as f64 / 60.;
+            let drive = smooth(t / CONTACT) * (1. - smooth((t - CONTACT - 0.08) / 0.164));
+            let x = 1.48 * drive;
+            let y = -1.12 * drive;
+            let p = hero_stance(
+                HeroFrame {
+                    dash: -1.,
+                    x,
+                    y,
+                    cut: t,
+                    combo: 1.,
+                    stagger: 1.,
+                    riposte: true,
+                    windup: 0.,
+                    spell: 0.,
+                    attack_y: -1.8,
+                    ..Default::default()
+                },
+                t,
+                false,
+                false,
+                &mut vault,
+            );
+            r.b[ROOT].q = Q::axis(Y, p.yaw);
+            r.b[ROOT].position = V::new(x, -y / crate::stage::rise(), 0.);
+            apply_stance(&mut r, p, t, 0.);
+            last = Some(constrain(&mut r, p, t, last.as_ref()));
+            let hip = r.world(HIPS, V::default());
+            assert!(hip.y < 0.53 + 0.35, "{i} {hip:?}");
+            if i > 0 {
+                assert!(hip.distance_to(previous) < 0.25, "{i} {hip:?} {previous:?}");
+            }
+            previous = hip;
+        }
+    }
+
+    #[test]
+    fn dash_counter_and_landing_keep_the_solved_root_near_the_road() {
+        let mut r = human();
+        let mut last = None;
+        let mut vault = f64::NAN;
+        let mut prev = V::default();
+        let cast = Cast {
+            end: 3.7,
+            crest: 1.5,
+            lift: 0.87,
+        };
+        for i in 0..=40 {
+            let t = i as f64 / 60.;
+            let step = dash_pose(cast, t, false);
+            let p = hero_stance(
+                HeroFrame {
+                    dash: if t < 0.5 { t } else { -1. },
+                    dash_cut: dash_counter_time(t, 0.32, COUNTER_STOP),
+                    low_pass: true,
+                    counter_age: t - 0.32,
+                    evade_at: 0.078,
+                    x: step.x,
+                    y: step.y,
+                    cut: 1.,
+                    combo: 2.,
+                    stagger: 1.,
+                    windup: 0.,
+                    spell: 0.,
+                    attack_y: -0.6,
+                    ..Default::default()
+                },
+                t,
+                false,
+                true,
+                &mut vault,
+            );
+            apply_stance(&mut r, p, t, 0.);
+            last = Some(constrain(&mut r, p, t, last.as_ref()));
+            let height = -step.y + (1.43 - 1.07) * dash_phase(t).vault;
+            let hip = r.b[HIPS].position.add(V::new(step.x, height, 0.));
+            if i > 0 {
+                assert!(hip.distance_to(prev) < 0.28, "{i} {hip:?} {prev:?}");
+            }
+            assert!(hip.y < 0.53 + 0.35, "{i} {hip:?}");
+            if t >= RETURN_END {
+                assert!(sole(&r, FOOT).y.min(sole(&r, OFF_FOOT).y).abs() < 1e-6);
+                if i == 32 {
+                    assert!(p.crouch > 0.14);
+                }
+            }
+            prev = hip;
+        }
+    }
+
+    #[test]
+    fn sprint_keeps_the_solved_chest_forward_and_mask_level() {
+        let mut r = human();
+        let mut last = None;
+        let mut yaw = [0.; 2];
+        for i in 0..=120 {
+            let t = i as f64 / 60.;
+            let p = hero(1, t);
+            apply_stance(&mut r, p, t, 0.);
+            last = Some(constrain(&mut r, p, t, last.as_ref()));
+            let chest = to_chest_space(&r).invert();
+            let pitch = forward_pitch(chest, p.yaw).to_degrees();
+            let head = chest.multiply(r.b[NECK].q).multiply(r.b[HEAD].q);
+            assert!((18. ..=24.).contains(&pitch), "{i} {pitch}");
+            assert!(forward_pitch(head, p.yaw).abs() < 0.12);
+            let turn = coordinates(chest).y;
+            if turn * coordinates(r.b[HIPS].q).y < 0. {
+                let index = usize::from(turn > 0.);
+                yaw[index] = f64::max(yaw[index], turn.abs());
+            }
+        }
+        assert!(yaw.iter().all(|v| *v > 0.12), "{yaw:?}");
+    }
+
+    #[test]
+    fn lord_alternates_and_damps_repeated_fury_hits_with_both_boots_down() {
+        let mut r = human();
+        r.keeper = 2.;
+        let mut last = None;
+        let mut peaks = [0.; 3];
+        for i in 0..=36 {
+            let index = (i / 10).min(2);
+            let start = 2. + index as f64 / 6.;
+            let time = 2. + i as f64 / 60.;
+            let p = monster_stance(MonsterFrame {
+                e: Enemy {
+                    kind: 6.,
+                    id: 47.,
+                    open: 1.,
+                    tell: 0.,
+                    retreat: 0.,
+                    stun: 0.,
+                    ..Default::default()
+                },
+                boss_id: 2.,
+                time,
+                fraction: 0.,
+                incoming: 1.,
+                wound: time - start,
+                p: Pose {
+                    x: 1.46,
+                    y: 0.,
+                    size: 1.43,
+                    ..Default::default()
+                },
+                hit: Mark {
+                    present: true,
+                    kind: fx::CUT as f64,
+                    cause: fx::FURY as f64,
+                    damage: 1.,
+                    start,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            assert!(p.meta.planted_armour);
+            assert_eq!((p.lift, p.heel, p.toe, p.knockback), (0., 0., 0., 0.));
+            if i == 10 * index + 5 {
+                peaks[index] = p.twist - lord_stance(time).twist;
+            }
+            apply_stance(&mut r, p, time, 0.);
+            last = Some(constrain(&mut r, p, time, last.as_ref()));
+            for (foot, x) in [(FOOT, p.right), (OFF_FOOT, p.left)] {
+                let ground = sole(&r, foot).y;
+                let drift = r.local(foot, V::default()).x - r.b[foot - 2].position.x - x;
+                assert!(
+                    ground.abs() < 0.01 && drift.abs() < 0.01,
+                    "{i} {foot} {ground} {drift}"
+                );
+            }
+        }
+        assert!(
+            peaks[0] > 0.3 && peaks[1] < -0.12 && peaks[2] > 0.12,
+            "{peaks:?}"
+        );
+        assert!(peaks[1].abs() < peaks[0] && peaks[2] < peaks[0]);
+    }
+
+    #[test]
+    fn wolves_separate_even_at_equal_pack_slot_and_distance() {
+        let sample = |id, running| {
+            let p = monster_stance(MonsterFrame {
+                e: Enemy {
+                    kind: 2.,
+                    id,
+                    slot: 1.,
+                    attack: attack::HOWL as f64,
+                    tell: if running { 0. } else { 10. },
+                    ..Default::default()
+                },
+                fraction: 0.,
+                incoming: 1.,
+                wound: 1.,
+                time: 2.,
+                ..Default::default()
+            });
+            let mut r = human();
+            r.enemy = 2.;
+            wolf_gait(
+                &mut r,
+                p,
+                0.3,
+                if running { 1. } else { 0. },
+                if running { 0. } else { 1. / 3. },
+                0.,
+                id,
+                0.,
+            );
+            (p.meta.pounce.leap, r.b[THIGH].q, r.b[TORSO].q, r.b[HEAD].q)
+        };
+        for running in [true, false] {
+            let a = sample(11., running);
+            let b = sample(12., running);
+            if !running {
+                assert!((a.0 - b.0).abs() > 0.1);
+            }
+            assert!(a.1.angle_to(b.1) > 0.025);
+            assert!(a.2.angle_to(b.2) > 0.025);
+            assert!(a.3.angle_to(b.3) > 0.025);
+            assert!(a.1.angle_to(sample(11., running).1) < 1e-6);
+        }
+    }
+
+    #[test]
+    fn hero_joint_limits_across_all_clips() {
+        for state in 0..=13 {
+            for frame in 0..=60 {
+                let mut r = human();
+                let t = frame as f64 / 60.;
+                let p = hero(state, t);
+                apply_stance(&mut r, p, t, 0.);
+                constrain(&mut r, p, t, None);
+                for i in LUMBAR..WEAPON {
+                    let q = r.b[i].q;
+                    let v = coordinates(q);
+                    assert!((q.xyz().length_sq() + q.w * q.w - 1.).abs() < 1e-6);
+                    assert!(
+                        v.distance_to(bounds(i, v, false)) < 1e-6,
+                        "{state} {frame} {i} {v:?}"
+                    );
+                    match i {
+                        KNEE | OFF_KNEE => {
+                            assert!(v.z < 0. && v.z >= -2.491 && v.x.abs() + v.y.abs() < 1e-6)
+                        }
+                        ELBOW | OFF_ELBOW => assert!(v.z > 0. && v.z < 2.54 && v.x.abs() < 1e-6),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sixty_hz_interruptions_limit_each_joint_and_plant_the_lowest_sole() {
+        let mut r = human();
+        let mut time = 0.;
+        for state in [0, 1, 2, 6, 3, 5, 4, 7, 8, 9, 10, 11, 12, 13] {
+            for frame in 0..36 {
+                let p = hero(state, frame as f64 / 60.);
+                let prev = r.b;
+                present(&mut r, p, 0, Some(time), |r| apply_stance(r, p, time, 0.));
+                if time > 0. {
+                    for i in HIPS..WEAPON {
+                        let speed = prev[i].q.angle_to(r.b[i].q) * 60.;
+                        assert!(
+                            speed <= angular_speed(i) + 1e-5,
+                            "{state} {frame} {i} {speed}"
+                        );
+                    }
+                }
+                if state != 5 && state != 13 {
+                    let low = sole(&r, FOOT).y.min(sole(&r, OFF_FOOT).y);
+                    assert!(low.abs() < 1e-6, "{state} {frame} {low}");
+                }
+                time += 1. / 60.;
+            }
+        }
+    }
+
+    #[test]
+    fn critical_response_settles_in_the_same_time_at_different_frame_rates() {
+        for hz in [30, 60, 120, 240] {
+            let mut error = X;
+            let mut speed = V::default();
+            for frame in 1..=hz / 5 {
+                let next = spring(error, &mut speed, 1. / hz as f64);
+                assert!(next.x >= 0. && next.x < error.x);
+                error = next;
+                if frame == hz / 10 {
+                    assert!((0.03..0.04).contains(&error.x));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interruptions_and_pauses_in_the_packed_rig() {
+        let mut data = [0.; 244];
+        data[..8].copy_from_slice(&[1., 1., 1., 1., f64::NAN, f64::NAN, 0., 0.]);
+        human().write(&mut data);
+        let mut prev = human();
+        for frame in 0..60 {
+            let state = [1, 2, 6, 3, 5, 8, 0, 4, 13][(frame / 4) % 9];
+            let pose = MotionPose::new(hero(state, 0.16));
+            let t = 1. + frame as f64 / 60.;
+            pose.apply_stance_js(&pose.channels(), &mut data, t, 0.);
+            let next = Rig::read(&data);
+            if frame > 0 {
+                for i in HIPS..WEAPON {
+                    assert!(prev.b[i].q.angle_to(next.b[i].q) <= angular_speed(i) / 60. + 1e-6);
+                }
+            }
+            pose.apply_stance_js(&pose.channels(), &mut data, t, 0.);
+            let paused = Rig::read(&data);
+            for i in HIPS..WEAPON {
+                assert!(paused.b[i].q.angle_to(next.b[i].q) < 1e-6);
+            }
+            prev = next;
+        }
+    }
+
+    #[test]
+    fn passing_cuts_cancel_stage_lift_at_different_camera_scales() {
+        for scale in [0.85, 1., 1.35] {
+            for (combo, lift) in [(1., 0.028), (2., 0.028), (3., 0.11)] {
+                let mut r = human();
+                r.scale = V::new(scale, scale, scale);
+                r.b[ROOT].position.y = lift / crate::stage::rise();
+                let f = HeroFrame {
+                    x: 0.31,
+                    y: -lift,
+                    attack_y: -0.6,
+                    combo,
+                    cut: CONTACT,
+                    dash: -1.,
+                    spell: 0.,
+                    stagger: 1.,
+                    windup: 0.,
+                    ..Default::default()
+                };
+                let mut vault = f64::NAN;
+                let p = hero_stance(f, CONTACT, false, false, &mut vault);
+                present(&mut r, p, 0, Some(0.), |r| apply_stance(r, p, CONTACT, 0.));
+                let ground =
+                    sole(&r, FOOT).y.min(sole(&r, OFF_FOOT).y) * scale + r.b[ROOT].position.y;
+                assert!(
+                    ground.abs() < 1e-6,
+                    "combo {combo}, scale {scale}, sole {ground}"
+                );
+                let high = hero_stance(
+                    HeroFrame {
+                        attack_y: -1.2,
+                        ..f
+                    },
+                    CONTACT,
+                    false,
+                    false,
+                    &mut vault,
+                );
+                assert!(high.meta.paving.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn grounded_sole_and_grip() {
+        for state in 0..=4 {
+            let mut r = human();
+            let mut gap = 0f64;
+            let mut height = 1f64;
+            for frame in 0..=60 {
+                let t = frame as f64 / 60.;
+                let p = hero(state, t);
+                present(&mut r, p, 0, Some(t), |r| apply_stance(r, p, t, 0.));
+                let low = sole(&r, FOOT).y.min(sole(&r, OFF_FOOT).y);
+                assert!(low.abs() < 1e-6);
+                height = height.min(r.b[HIPS].position.y);
+                if state >= 2 {
+                    assert!(
+                        r.local(TIP, V::default()).y >= 0.,
+                        "blade below paving {state} {frame}"
+                    );
+                }
+                if let Some((pin, palm, _)) = support_pin(&r, p) {
+                    gap = gap.max(r.local(HAND, pin).distance_to(r.local(OFF_HAND, palm)));
+                }
+            }
+            assert!(gap < 0.01, "katana support hand slipped by {gap}");
+            if state <= 1 {
+                assert!(height > 0.41);
+            }
+        }
+    }
+
+    #[test]
+    fn odachi_grip() {
+        let m = MonsterFrame {
+            boss_id: 2.,
+            e: Enemy {
+                kind: 6.,
+                attack: attack::RUSH as f64,
+                windup: 30.,
+                ..Default::default()
+            },
+            p: Pose {
+                x: 1.28,
+                size: 1.,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut r = human();
+        r.keeper = 2.;
+        let mut gap = 0f64;
+        for frame in 0..90 {
+            let t = frame as f64 / 60.;
+            let mut p = lord_stance(t);
+            monster::execution(&mut p, m, t - 1.);
+            present(&mut r, p, 1, Some(t), |r| apply_stance(r, p, t, 0.));
+            let (pin, palm, _) = support_pin(&r, p).unwrap();
+            gap = gap.max(r.local(HAND, pin).distance_to(r.local(OFF_HAND, palm)));
+        }
+        assert!(gap < 0.01, "odachi support hand slipped by {gap}");
+    }
+    #[test]
+    fn contact_lines() {
+        let [kesa, rising, spin] = [2, 3, 4].map(|state| {
+            let mut r = human();
+            let [start, hit, end] = [0., CONTACT, 0.16].map(|t| {
+                let p = hero(state, t + 0.125);
+                apply_stance(&mut r, p, t, 0.);
+                constrain(&mut r, p, t, None);
+                r.local(TIP, V::default()).y
+            });
+            if state == 3 {
+                assert!(start < hit && hit < end);
+            } else {
+                assert!(start > hit && hit > end);
+            }
+            hit
+        });
+        assert!(rising > kesa + 0.15 && kesa > spin + 0.1);
+    }
+
+    #[test]
+    fn live_cuts_reach_forward_on_the_damage_frame() {
+        let [down, up, heavy] = [2, 3, 4].map(|state| {
+            let mut r = human();
+            for frame in 0..=9 {
+                let t = 0.125 + CONTACT - (9 - frame) as f64 / 60.;
+                let p = hero(state, t);
+                present(&mut r, p, 0, Some(t), |r| apply_stance(r, p, t, 0.));
+            }
+            let tip = r.local(TIP, V::default());
+            assert!(tip.x > 0.7, "{state} {tip:?}");
+            tip.y
+        });
+        assert!(up > down && down > heavy, "{up} {down} {heavy}");
+    }
+
+    #[test]
+    fn wolf_uses_opposite_hinges_for_fore_and_hind_legs() {
+        let mut r = human();
+        r.enemy = 2.;
+        r.b[LUMBAR].present = false;
+        r.b[NECK].present = false;
+        for frame in 0..60 {
+            let p = ready();
+            let t = frame as f64 / 60.;
+            let prev = r.b;
+            present(&mut r, p, 9, Some(t), |r| apply_stance(r, p, t, 0.));
+            present(&mut r, p, 9, None, |r| {
+                wolf_gait(r, p, t * 2., 1., smooth((t - 0.5) * 3.), 0., 9., 0.)
+            });
+            for i in [KNEE, OFF_KNEE, ELBOW, OFF_ELBOW] {
+                let angle = coordinates(r.b[i].q).z;
+                if i < ARM {
+                    assert!((-2.5..0.).contains(&angle));
+                } else {
+                    assert!((0.0..2.54).contains(&angle));
+                }
+                if frame > 0 {
+                    assert!(r.b[i].q.angle_to(prev[i].q) <= angular_speed(i) / 60. + 1e-6);
+                }
+            }
+        }
+    }
+
     #[test]
     fn sole_height_locks_both_ankles_on_the_road() {
         for human in [false, true] {

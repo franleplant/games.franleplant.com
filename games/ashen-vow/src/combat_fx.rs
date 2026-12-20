@@ -1,4 +1,4 @@
-//! Contact marks, ink exposure, blade trails, persistent decals and combat art.
+//! Contact marks, ink accents, blade trails, persistent decals and combat art.
 #![allow(clippy::approx_constant, deprecated)]
 use crate::canvas::*;
 
@@ -182,11 +182,11 @@ pub fn decisive_contact(m: J) -> bool {
         || ((scalar(&m, "kind") == (crate::fx::RIPOSTE as f64)) && (scalar(&m, "target") != 0.0))
 }
 
-// Two presentation frames at 60 Hz, ending before the debris releases.
+// Compatibility query for the local contact window. No screen effect is
+// driven by this predicate.
 #[wasm_bindgen(js_name=impactFrame)]
 pub fn impact_frame(m: J, age: f64) -> bool {
-    // Subtracting two tick times can round the third frame just below 2/60.
-    (decisive_contact(m.clone()) && (age >= 0.0)) && (age < ((2.0 / 60.0) - 1e-8))
+    decisive_contact(m) && (0.0..CONTACT_DURATION).contains(&age)
 }
 
 // The keeper index is shared by every foe in the stage. Only a keeper's
@@ -508,10 +508,10 @@ enum Ink {
 impl Ink {
     fn palette(self) -> (&'static str, &'static str) {
         match self {
-            Self::Steel => ("steel", "#ff321c"),
+            Self::Steel => ("steel", "#e6a263"),
             Self::Seal => ("seal", "#ffb51b"),
             Self::Surge => ("surge", "#ae76ff"),
-            Self::Moon => ("moon", "#ff1b20"),
+            Self::Moon => ("moon", "#d77c72"),
             Self::Winter => ("winter", "#46dcff"),
             Self::Sun => ("sun", "#ffb51b"),
             Self::Boss => ("boss", "#ffb51b"),
@@ -524,16 +524,56 @@ impl Ink {
             _ => 3,
         }
     }
-    fn duration(self) -> f64 {
-        match self.tier() {
-            1 => 0.038,
-            2 => 0.062,
-            _ => 0.083,
+    fn sample(self, age: f64) -> Option<ImpactSample> {
+        let signature = self.tier() == 3;
+        let duration = if signature {
+            TINT_RISE + TINT_FALL
+        } else {
+            CONTACT_DURATION
+        };
+        if !(0.0..duration).contains(&age) {
+            return None;
         }
+        Some(ImpactSample {
+            progress: ease(age / CONTACT_DURATION),
+            contact_alpha: contact_fade(age),
+            tint_alpha: if signature {
+                MAX_TINT_ALPHA * tint_envelope(age)
+            } else {
+                0.0
+            },
+        })
     }
 }
 
-struct Exposure<T> {
+// 650 ms alone allows 1.54 accents/s. Leave a margin below 1.5 even
+// when the next strike is a higher tier.
+const ACCENT_COOLDOWN: f64 = 0.700;
+pub(crate) const CONTACT_DURATION: f64 = 0.240;
+const TINT_RISE: f64 = 0.220;
+const TINT_FALL: f64 = 0.400;
+// In sRGB source-over, linearized channel change is bounded by the
+// maximum transfer slope (2.4 / 1.055) times the encoded change.
+// Reserve a further 0.008 for the continuous scenery mist.
+pub(crate) const MAX_TINT_ALPHA: f64 = 0.032;
+pub(crate) const MIST_ALPHA: f64 = 0.008;
+
+pub(crate) fn tint_envelope(age: f64) -> f64 {
+    crate::foes::smooth(age / TINT_RISE)
+        * crate::foes::smooth((TINT_RISE + TINT_FALL - age) / TINT_FALL)
+}
+
+pub(crate) fn contact_fade(age: f64) -> f64 {
+    (1.0 - clamp(age / CONTACT_DURATION)).powi(2)
+}
+
+struct ImpactSample {
+    progress: f64,
+    contact_alpha: f64,
+    tint_alpha: f64,
+}
+
+struct Accent<T> {
     mark: T,
     start: f64,
     ink: Ink,
@@ -541,8 +581,8 @@ struct Exposure<T> {
 
 struct Track<T> {
     reduced: bool,
-    pending: std::collections::VecDeque<Exposure<T>>,
-    active: Option<Exposure<T>>,
+    pending: std::collections::VecDeque<Accent<T>>,
+    active: Option<Accent<T>>,
 }
 
 impl<T> Track<T> {
@@ -557,7 +597,7 @@ impl<T> Track<T> {
         self.pending.clear();
         self.active = None;
     }
-    fn queue(&mut self, plan: impl FnOnce() -> Option<Exposure<T>>) {
+    fn queue(&mut self, plan: impl FnOnce() -> Option<Accent<T>>) {
         if self.reduced {
             return;
         }
@@ -569,41 +609,31 @@ impl<T> Track<T> {
         }
     }
     // Consume even the suppressed contacts, including across skipped paints.
-    fn sample(&mut self, t: f64) -> Option<(&Exposure<T>, bool)> {
-        const EPS: f64 = 1e-8;
-        while self.pending.front().is_some_and(|p| p.start <= t + EPS) {
+    fn sample(&mut self, t: f64) -> Option<(&Accent<T>, ImpactSample)> {
+        while self.pending.front().is_some_and(|p| p.start <= t) {
             let next = self.pending.pop_front().unwrap();
-            if let Some(active) = &self.active {
-                let cooldown = if next.ink == Ink::Steel {
-                    0.18
-                } else {
-                    active.ink.duration()
-                };
-                if next.ink.tier() <= active.ink.tier()
-                    && next.start - active.start + EPS < cooldown
-                {
-                    continue;
-                }
+            if self
+                .active
+                .as_ref()
+                .is_some_and(|last| next.start < last.start + ACCENT_COOLDOWN)
+            {
+                continue;
             }
             self.active = Some(next);
         }
+        // Retain the start after the drawing expires for the rest of the cooldown.
         let hit = self.active.as_ref()?;
-        let age = t - hit.start + EPS;
-        if t + EPS < hit.start || age >= hit.ink.duration() {
-            return None;
-        }
-        let paper = hit.ink == Ink::Winter || hit.ink.tier() == 2 && age < 0.028;
-        Some((hit, paper))
+        Some((hit, hit.ink.sample(t - hit.start)?))
     }
 }
 
 // A signature's cast has no target. Anchor its ink to the opening wound,
 // preferring a lethal keeper hit when several attacks resolve together.
-fn plan_impact(batch: &J, outcomes: i32) -> Option<Exposure<J>> {
+fn plan_impact(batch: &J, outcomes: i32) -> Option<Accent<J>> {
     use crate::{fx, outcome};
     let kind = |m: &J| scalar(m, "kind") as i32;
     let target = |m: &J| scalar(m, "target");
-    let hit = |mark: J, ink| Exposure {
+    let hit = |mark: J, ink| Accent {
         start: scalar(&mark, "start"),
         mark,
         ink,
@@ -642,17 +672,18 @@ fn plan_impact(batch: &J, outcomes: i32) -> Option<Exposure<J>> {
         return Some(hit(mark, Ink::Surge));
     }
     if surge {
-        let mark = items(batch)
-            .find(|m| truth(target(m)) && crate::flag(m, "damage"))
-            .or_else(|| items(batch).next())?;
+        let mark = items(batch).find(|m| truth(target(m)) && crate::flag(m, "damage"))?;
         let mut pulse = hit(mark, Ink::Surge);
         pulse.start = pulse.start.max(scalar(&pulse.mark, "tick") + 0.1);
         return Some(pulse);
     }
     items(batch)
         .filter(|m| {
+            let weight = response(m);
             truth(target(m))
                 && (matches!(kind(m), fx::PARRY | fx::RIPOSTE | fx::FINISH)
+                    || weight.slam && kind(m) == fx::HIT
+                    || weight.moon
                     || scalar(m, "damage") < 0.0 && blade_strike(scalar(m, "kind")))
         })
         .min_by(|a, b| scalar(a, "start").total_cmp(&scalar(b, "start")))
@@ -684,7 +715,7 @@ pub fn impact_track(reduced: bool) -> J {
         "sample",
         Closure::wrap(Box::new(move |t: f64| {
             let mut track = state.borrow_mut();
-            let Some((hit, paper)) = track.sample(t) else {
+            let Some((hit, sample)) = track.sample(t) else {
                 return J::UNDEFINED;
             };
             let (style, accent) = hit.ink.palette();
@@ -693,7 +724,9 @@ pub fn impact_track(reduced: bool) -> J {
             put(&frame, "start", hit.start);
             put(&frame, "tier", hit.ink.tier());
             put(&frame, "style", style);
-            put(&frame, "paper", paper);
+            put(&frame, "progress", sample.progress);
+            put(&frame, "contactAlpha", sample.contact_alpha);
+            put(&frame, "tintAlpha", sample.tint_alpha);
             put(&frame, "accent", accent);
             frame
         }) as Box<dyn Fn(f64) -> J>)
@@ -1773,6 +1806,30 @@ fn blossom(c: J, reduced: bool) -> J {
     api
 }
 
+pub(crate) const COLD_PEAK: f64 = 0.45;
+
+pub(crate) fn cold_light(kind: f64) -> bool {
+    matches!(
+        kind as i32,
+        crate::fx::BOLT | crate::fx::FROST | crate::fx::SHATTER
+    )
+}
+
+// Resolve the short attack over several frames before releasing the glow.
+pub(crate) fn cold_pulse(age: f64, rise: f64, duration: f64) -> f64 {
+    COLD_PEAK
+        * crate::foes::smooth(age / rise)
+        * crate::foes::smooth((duration - age) / (duration - rise))
+}
+
+pub(crate) fn cold_contact(age: f64) -> f64 {
+    cold_pulse(age, 0.045, CONTACT_DURATION)
+}
+
+pub(crate) fn cast_light(age: f64) -> f64 {
+    cold_pulse(age, 0.080, CONTACT_DURATION)
+}
+
 fn lightning(c: J, leader: J, weight: J, hue: J) {
     let weight = if weight.is_undefined() {
         1.0
@@ -1830,7 +1887,7 @@ pub(crate) fn fracture_web() -> J {
 fn spiderweb(c: J, seed: f64, age: f64, wet: bool) {
     ctx(&c).save();
     let reach: f64 = (if wet { 0.83 } else { 0.62 }) * (0.37 + (0.63 * ease(age / 0.1)));
-    ctx(&c).set_global_alpha(ctx(&c).global_alpha() * (0.74 * clamp((0.15 - age) / 0.11)));
+    ctx(&c).set_global_alpha(ctx(&c).global_alpha() * (0.48 * contact_fade(age)));
     ctx(&c).rotate(seed * 2.37).unwrap_throw();
     ctx(&c).scale(reach, reach).unwrap_throw();
     for i in 0..4 {
@@ -1887,7 +1944,7 @@ impl CastPrints {
                 ],
             );
         }
-        if ((kind != (crate::fx::BOLT as f64)) || (age <= 0.0)) || (age >= 0.135) {
+        if kind != crate::fx::BOLT as f64 || !(0.0..CONTACT_DURATION).contains(&age) {
             return;
         }
         let p: J = {
@@ -1907,8 +1964,10 @@ impl CastPrints {
         ctx(&self.c)
             .translate(scalar(&p, "x"), scalar(&p, "y"))
             .unwrap_throw();
-        // Match the nine charging segments in overlays.back, including the
-        // vertical jitter. Keep the pen width independent of the growing span.
+        // This is the rig's only charging leader. Hold the endpoint
+        // as it fades instead of snapping it off at release.
+        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * cast_light(age));
+        let age = age.min(0.135);
         let leader = js(Path2d::new().unwrap_throw());
         as_path(&leader).move_to(0.0, 0.0);
         for i in 1..9 {
@@ -2200,7 +2259,7 @@ pub(crate) fn moon_blade() -> J {
 }
 
 fn eclipse_cuts(c: J, age: f64, reduced: bool, front: bool) {
-    let duration: f64 = if front { 0.105 } else { 0.235 };
+    let duration = CONTACT_DURATION;
     if (age < 0.0) || (age >= duration) {
         return;
     }
@@ -2573,53 +2632,25 @@ impl SkillPlates {
         }
         for entry in items(&get(&f, "casts")) {
             let cast: J = entry;
-            if (scalar(&cast, "kind") != (crate::fx::FROST as f64))
-                && (scalar(&cast, "kind") != (crate::fx::FURY as f64))
-            {
+            if scalar(&cast, "kind") != crate::fx::FROST as f64 {
                 continue;
             }
-            let u: f64 = (scalar(&f, "t") - scalar(&cast, "start")) / 0.55;
-            if (u <= 0.0) || (u >= 1.0) {
+            let age = scalar(&f, "t") - scalar(&cast, "start");
+            if !(0.0..0.55).contains(&age) {
                 continue;
             }
             ctx(&self.c).save();
+            let strength = if self.reduced { 0.52 } else { 1.0 };
             ctx(&self.c).set_global_alpha(
-                ctx(&self.c).global_alpha()
-                    * ((if self.reduced { 0.5 } else { 1.0 }) * clamp((1.0 - u) * 2.6)),
+                ctx(&self.c).global_alpha() * strength * cold_pulse(age, 0.180, 0.55),
             );
-            if scalar(&cast, "kind") == (crate::fx::FROST as f64) {
-                ctx(&self.c)
-                    .translate(
-                        scalar(&get(&f, "hero"), "x"),
-                        scalar(&get(&f, "hero"), "y") - 0.55,
-                    )
-                    .unwrap_throw();
-                self.shatter(u, 0.0);
-            } else {
-                ctx(&self.c)
-                    .translate(
-                        scalar(&get(&f, "hero"), "x") - 0.36,
-                        scalar(&get(&f, "hero"), "y") - 1.24,
-                    )
-                    .unwrap_throw();
-                let age: f64 = (scalar(&f, "t") - scalar(&cast, "start")) - 0.067;
-                let r: f64 = if self.reduced {
-                    0.64
-                } else if age < 0.0 {
-                    0.18 - (age * 5.0)
-                } else {
-                    0.18 + (0.66 * ease(age / 0.19))
-                };
-                ctx(&self.c).rotate(-0.52).unwrap_throw();
-                ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * detail);
-                corona(
-                    self.c.clone(),
-                    r,
-                    js("#b50634"),
-                    js("#ff6555"),
-                    0.078 * (1.0 - u),
-                );
-            }
+            ctx(&self.c)
+                .translate(
+                    scalar(&get(&f, "hero"), "x"),
+                    scalar(&get(&f, "hero"), "y") - 0.55,
+                )
+                .unwrap_throw();
+            self.shatter(age / 0.55, 0.0);
             ctx(&self.c).restore();
         }
         for entry in items(&get(&f, "marks")) {
@@ -2688,13 +2719,12 @@ impl SkillPlates {
             ctx(&self.c).save();
             ctx(&self.c).set_global_alpha(
                 ctx(&self.c).global_alpha()
-                    * (((if self.reduced { 0.56 } else { 1.0 }) * clamp((0.38 - age) * 5.0))
+                    * (((if self.reduced { 0.34 } else { 0.58 }) * clamp((0.38 - age) * 5.0))
                         * mix(1.0, detail, ease(age / 0.15))),
             );
             if scalar(&m, "kind") == (crate::fx::BOLT as f64) {
-                ctx(&self.c)
-                    .set_global_alpha(ctx(&self.c).global_alpha() * clamp((0.15 - age) / 0.11));
-                if (age < 0.15) && crate::flag(&m, "target") {
+                ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * cold_contact(age));
+                if (age < CONTACT_DURATION) && crate::flag(&m, "target") {
                     chain(self.c.clone(), f.clone(), m.clone(), self.reduced);
                     if !self.reduced {
                         ctx(&self.c)
@@ -2747,6 +2777,9 @@ impl SkillPlates {
                         .unwrap_throw();
                     eclipse_cuts(self.c.clone(), age, self.reduced, false);
                 } else if scalar(&m, "kind") == (crate::fx::SHATTER as f64) {
+                    ctx(&self.c).set_global_alpha(
+                        ctx(&self.c).global_alpha() * cold_pulse(age, 0.065, 0.38),
+                    );
                     self.shatter(age / 0.38, scalar(&m, "id"));
                 } else {
                     self.starfall(m.clone(), age);
@@ -2818,6 +2851,12 @@ struct TideCrest {
     finger: J,
 }
 
+pub(crate) const TIDE_DURATION: f64 = 0.446;
+
+pub(crate) fn tide_alpha(age: f64) -> f64 {
+    crate::foes::smooth(age / 0.120) * crate::foes::smooth((TIDE_DURATION - age) / 0.180)
+}
+
 impl TideCrest {
     fn phase(&self, age: f64, from: f64, to: f64) -> f64 {
         let t: f64 = clamp((age - from) / (to - from));
@@ -2843,25 +2882,25 @@ impl TideCrest {
         } else {
             num(&speed)
         };
-        if (age <= 0.0) || (age >= 0.446) {
+        let opacity = tide_alpha(age);
+        if opacity <= 0.0 {
             return J::UNDEFINED;
         }
         // Gather along the road, then lift the current into the barrel.
-        let form: f64 = self.phase(age, 0.048, 0.106);
+        let form = crate::foes::smooth(age / 0.120);
         let curl: f64 = self.phase(age, 0.066, 0.139);
         let crash: f64 = self.phase(age, 0.233, 0.319);
-        let scatter: f64 = self.phase(age, 0.3, 0.354);
+
         let height: f64 = (1.1 + f64::min(0.6, lift)) * ease(age / 0.129);
         ctx(&self.c).save();
+        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * opacity);
         ctx(&self.c)
             .translate(f64::max(0.05, x), 0.012)
             .unwrap_throw();
         if form < 1.0 {
             let pull: f64 = self.phase(age, 0.0, 0.086);
             ctx(&self.c).save();
-            ctx(&self.c).set_global_alpha(
-                ctx(&self.c).global_alpha() * (self.phase(age, 0.0, 0.022) * (1.0 - form)),
-            );
+            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (1.0 - form));
             ctx(&self.c)
                 .scale(1.15 - (0.39 * pull), 0.58 + (0.88 * pull))
                 .unwrap_throw();
@@ -2873,7 +2912,6 @@ impl TideCrest {
         ctx(&self.c).scale(height, height).unwrap_throw();
         ctx(&self.c).set_line_join("round");
         ctx(&self.c).save();
-        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (form * (1.0 - scatter)));
         // Widen the undertow as the crown collapses. Pin the lip to x=0
         // and compensate the target window for the horizontal stretch.
         let spread: f64 = (1.0 + (0.13 * curl)) + (0.24 * crash);
@@ -2897,9 +2935,7 @@ impl TideCrest {
         } else {
             0.0
         };
-        let overlap: bool = ((((radius > 0.0) && (dx < radius)) && (dx > ((-1.5) - radius)))
-            && (form > 0.0))
-            && (scatter < 1.0);
+        let overlap = radius > 0.0 && dx < radius && dx > -1.5 - radius;
         let glass = |color: J, center: J| -> J {
             if !overlap {
                 return color.clone();
@@ -3153,7 +3189,7 @@ impl TideCrest {
         }
         // Stagger the white fingers so the crest folds over itself. The
         // falling prongs separate into spray instead of recycling at the lip.
-        if (crash > 0.0) && (scatter < 1.0) {
+        if crash > 0.0 {
             for i in 0..4 {
                 let i = f64::from(i);
                 let fall: f64 = self.phase(age, 0.233 + (i * 0.009), 0.302 + (i * 0.009));
@@ -3238,7 +3274,7 @@ impl TideCrest {
             ctx(&self.c).restore();
         }
         if age > 0.3 {
-            let fade: f64 = self.phase(age, 0.3, 0.446);
+            let fade: f64 = self.phase(age, 0.3, TIDE_DURATION);
             ctx(&self.c).save();
             ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (0.27 * sin(PI * fade)));
             ctx(&self.c)
@@ -3303,10 +3339,7 @@ impl TideCrest {
             put(
                 &record,
                 "power",
-                js(
-                    ((if self.reduced { 0.54 } else { 1.0 }) * self.phase(age, 0.025, 0.091))
-                        * (1.0 - scatter),
-                ),
+                js((if self.reduced { 0.54 } else { 1.0 }) * opacity),
             );
             record
         }
@@ -3937,7 +3970,7 @@ impl Battlefield {
                     * (if self.reduced {
                         0.54
                     } else {
-                        pow(0.5 + (0.5 * sin(a + (age * 13.0))), 3.0)
+                        0.48 + 0.06 * sin(a + age * 3.0)
                     }),
             );
             ctx(&self.c).fill_with_path_2d(as_path(&self.glint));
@@ -3960,7 +3993,7 @@ impl Battlefield {
             let ripple: f64 = if self.reduced {
                 0.0
             } else {
-                (sin(((row * 2.31) + seed) - (age * 18.0)) * 0.036) * (1.0 - ease(age / 1.36))
+                (sin(((row * 2.31) + seed) - (age * 4.0)) * 0.018) * (1.0 - ease(age / 1.36))
             };
             let width: f64 = 512.0 * (1.0 - (dry * (0.29 + (0.12 * cos(row + seed)))));
             let left: f64 = (512.0 - width) * 0.5;
@@ -3982,26 +4015,17 @@ impl Battlefield {
             ctx(&self.c).restore();
         }
     }
-    // Two short re-strikes run down the actual paving joint after the arc
-    // clears. Keep the dash phase tied to scene time through hit-stop.
+    // A single fading trace follows the original paving joint.
     fn ionize(&self, path: J, age: f64, seed: f64) {
-        let t: f64 = age - 0.14;
-        if (t < 0.0) || (t > 0.28) {
-            return;
-        }
-        let pulse: f64 = f64::max(
-            f64::max(0.0, 1.0 - ((t - 0.042).abs() / 0.042)),
-            0.62 * (1.0 - ((t - 0.21).abs() / 0.053)),
-        );
-        if !truth(pulse) {
+        if !(0.0..CONTACT_DURATION).contains(&age) {
             return;
         }
         ctx(&self.c).save();
-        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * pulse);
+        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * cold_contact(age));
         ctx(&self.c)
             .set_line_dash(&array(&[js(0.095), js(0.17), js(0.038), js(0.09)]))
             .unwrap_throw();
-        ctx(&self.c).set_line_dash_offset((seed * 0.37) - (t * 2.8));
+        ctx(&self.c).set_line_dash_offset((seed * 0.37) - (age * 0.35));
         ctx(&self.c).set_line_join("bevel");
         ctx(&self.c).set_line_width(0.037);
         ctx(&self.c).set_stroke_style_str("#903bffb8");
@@ -4135,6 +4159,11 @@ impl Battlefield {
             }
             ctx(&self.c).save();
             ctx(&self.c).translate(center, y).unwrap_throw();
+            let alpha = if cold_light(kind) {
+                COLD_PEAK * alpha
+            } else {
+                alpha
+            };
             ctx(&self.c).set_global_alpha(
                 ctx(&self.c).global_alpha() * (alpha * (if self.reduced { 0.69 } else { 1.0 })),
             );
@@ -5412,7 +5441,7 @@ impl CanvasArt {
         m: J,
         t: f64,
         foes: J,
-        flashes: J,
+        _flashes: J,
         unit: f64,
         soul: J,
         cinders: J,
@@ -5544,12 +5573,7 @@ impl CanvasArt {
         } else {
             scalar(&p, "anchor")
         };
-        let piece = |flash: J| {
-            let flash = if flash.is_undefined() {
-                false
-            } else {
-                (flash).is_truthy()
-            };
+        let piece = || {
             if boss {
                 invoke(
                     &keeper,
@@ -5573,19 +5597,13 @@ impl CanvasArt {
                         js(0.0),
                         js(0.5),
                         js(1.0),
-                        js(flash),
+                        js(false),
                         js(f),
                     ],
                 );
             } else {
                 self.draw(
-                    lookup(
-                        &lookup(
-                            &(if flash { flashes.clone() } else { foes.clone() }),
-                            js(sprite),
-                        ),
-                        js(frame),
-                    ),
+                    lookup(&lookup(&foes, js(sprite)), js(frame)),
                     0.0,
                     0.5,
                     1.0,
@@ -5826,11 +5844,7 @@ impl CanvasArt {
             let a: f64 = 1.0 - shatter;
             ctx(&self.c).set_global_alpha(a);
             if (!truth(shatter)) || self.reduced {
-                piece(J::UNDEFINED);
-                ctx(&self.c).set_global_alpha(
-                    a * (0.045 + ((if boss { 0.42 } else { 0.87 }) * clamp(1.0 - (f * 13.0)))),
-                );
-                piece(js(true));
+                piece();
             } else {
                 for entry in items(&self.fragments) {
                     let shard: J = entry;
@@ -5849,7 +5863,7 @@ impl CanvasArt {
                         .unwrap_throw();
                     ctx(&self.c).scale(a, a).unwrap_throw();
                     ctx(&self.c).clip_with_path_2d(as_path(&get(&shard, "path")));
-                    piece(J::UNDEFINED);
+                    piece();
                     // Ember edges trace the moving fracture before it burns away.
                     ctx(&self.c).set_stroke_style(&color);
                     ctx(&self.c).set_line_width(0.009);
@@ -5915,7 +5929,7 @@ impl CanvasArt {
     // Pin the brightest value to contact. Two unequal pairs of fine rays
     // follow the blades, opening clear wedges between the fighters.
     fn contact_spark(&self, age: f64, second: f64) {
-        let power: f64 = 1.0 - clamp((age - debris_delay()) / 0.05);
+        let power = contact_fade(age);
         if !truth(power) {
             return;
         }
@@ -6006,7 +6020,7 @@ impl CanvasArt {
     }
     fn fracture(&self, age: f64, seal: bool) {
         // Match the outgoing seal ring's radius as it takes over the break.
-        let crack: f64 = clamp(age / (if seal { 0.047 } else { 0.122 }));
+        let crack = ease(age / CONTACT_DURATION);
         if crack < 1.0 {
             let r: f64 = 0.087 + ((if seal { 0.24 } else { 0.116 }) * ease(crack));
             let width: f64 = 0.017 * (1.0 - crack);
@@ -6091,8 +6105,8 @@ impl CanvasArt {
             );
         }
     }
-    fn spell_flash(&self, age: f64, water: bool) {
-        let flash: f64 = 1.0 - clamp(age / 0.136);
+    fn spell_stroke(&self, age: f64, water: bool) {
+        let flash = contact_fade(age);
         if flash > 0.0 {
             ctx(&self.c).save();
             ctx(&self.c)
@@ -6150,35 +6164,17 @@ impl CanvasArt {
         }
     }
     fn discharge(&self, m: J, age: f64, x: f64, y: f64) {
-        // scene.arc already inks the sky leader. Reserve the foreground for
-        // a brief exposure change centered on the struck surface.
+        // A narrow fork traces the current without a second additive bloom.
+        let fade = cold_contact(age);
+        let hue = if crate::flag(&get(&m, "held"), "soaked") {
+            aqua()
+        } else {
+            violet()
+        };
         ctx(&self.c).save();
         ctx(&self.c).translate(x, y).unwrap_throw();
-        ctx(&self.c).set_global_alpha(
-            ctx(&self.c).global_alpha()
-                * ((if self.reduced { 0.45 } else { 0.78 }) * clamp((0.11 - age) / 0.08)),
-        );
-        ctx(&self.c).save();
-        let flash: f64 = 1.0 - ease((age - 0.02) / 0.062);
-        ctx(&self.c)
-            .set_global_composite_operation("screen")
-            .unwrap_throw();
-        ctx(&self.c).set_global_alpha(
-            ctx(&self.c).global_alpha() * (if self.reduced { 0.36 } else { flash }),
-        );
-        self.glow(
-            0.0,
-            0.0,
-            0.16 + (0.23 * flash),
-            if (get(&get(&m, "held"), "soaked")).is_truthy() {
-                aqua()
-            } else {
-                violet()
-            },
-            J::UNDEFINED,
-        );
-        ctx(&self.c).restore();
-        self.star(0.0, 0.0, 0.055 + (0.076 * flash), js("#f7faff"), js(-0.36));
+        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * fade);
+        self.line(self.fork.clone(), hue, 0.018);
         ctx(&self.c).restore();
     }
     fn vapor(&self, point: J, u: f64) {
@@ -6341,7 +6337,7 @@ impl CanvasArt {
         }
         let k = scalar(&m, "kind");
         if k == (crate::fx::BOLT as f64) {
-            if age < 0.11 {
+            if age < CONTACT_DURATION {
                 self.discharge(m.clone(), age, x, y);
             }
             return;
@@ -6400,10 +6396,12 @@ impl CanvasArt {
         }
         let size: f64 = (if self.reduced { 0.67 } else { 1.0 }) * (0.84 + (0.17 * weight));
         ctx(&self.c).scale(size, size).unwrap_throw();
-        ctx(&self.c).set_global_alpha(
-            ctx(&self.c).global_alpha()
-                * ((if self.reduced { 0.62 } else { 1.0 }) * (1.0 - ease((age - 0.078) / 0.125))),
-        );
+        let alpha = if cold_light(k) || cold_light(scalar(&m, "cause")) {
+            cold_contact(age) * if self.reduced { 0.62 } else { 1.0 }
+        } else {
+            (if self.reduced { 0.42 } else { 0.68 }) * contact_fade(age)
+        };
+        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * alpha);
         ctx(&self.c).save();
         let signature: bool = (((k == (crate::fx::DASH as f64))
             || (get(&m, "cause") == js(crate::fx::FURY as f64)))
@@ -6439,7 +6437,7 @@ impl CanvasArt {
                         ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * 0.62);
                     }
                 }
-                self.spell_flash(age, water);
+                self.spell_stroke(age, water);
             } else {
                 {
                     let color: J = if r#type.clone() == js("guard") {
@@ -6480,12 +6478,12 @@ impl CanvasArt {
                     scalar(&get(&m, "contact"), "crossing") - axis
                 },
             );
-        } else if (age < 0.09)
+        } else if (age < CONTACT_DURATION)
             && ((((r#type.clone() == js("ink")) || (r#type.clone() == js("magic")))
                 || (r#type.clone() == js("guard")))
                 || (k == (crate::fx::REFLECT as f64)))
         {
-            let r: f64 = 0.074 * (1.0 - ease((age - debris_delay()) / 0.05));
+            let r: f64 = 0.074 * contact_fade(age);
             let tint: J = if r#type.clone() == js("ink") {
                 orange()
             } else if r#type.clone() == js("magic") {
@@ -6962,7 +6960,7 @@ impl CanvasArt {
         if wave {
             let x: f64 = fire_wave_edge(scalar(&p, "x"), a);
             let rise: f64 = ease((1.0 - a) * 4.0);
-            let size: f64 = (0.41 + (0.47 * rise)) + (0.044 * sin(t * 22.0));
+            let size: f64 = (0.41 + (0.47 * rise)) + (0.014 * sin(t * 4.0));
             // Keep the leading edge on the hit clock. Thin the trailing plume
             // where the wave overlaps either fighter at launch and contact.
             let clear: f64 = ease(f64::min(a, 1.0 - a) / 0.31);
@@ -7000,7 +6998,7 @@ impl CanvasArt {
         let flick: f64 = if self.reduced {
             0.0
         } else {
-            0.062 * sin(13.0 * t)
+            0.032 * sin(4.0 * t)
         };
         self.brush(0.34, flick, 0.08, 0.42, 0.143, color.clone());
         self.brush(0.44, (-flick) - 0.073, -0.19, 0.29, 0.048, color.clone());
@@ -7334,9 +7332,47 @@ pub fn canvas_art(c: &Context, reduced: bool) -> J {
 mod tests {
     use super::*;
 
+    #[test]
+    fn tide_and_cold_effects_open_and_dissipate_smoothly() {
+        for (age, expected) in [
+            (0., 0.),
+            (0.06, 0.5),
+            (0.12, 1.),
+            (0.266, 1.),
+            (0.356, 0.5),
+            (0.446, 0.),
+        ] {
+            assert!((tide_alpha(age) - expected).abs() < 1e-12);
+        }
+        for (rise, end) in [
+            (45, 240),
+            (80, 240),
+            (180, 550),
+            (65, 380),
+            (80, 530),
+            (100, 230),
+        ] {
+            let mut previous = 0.;
+            for ms in 0..=end {
+                let age = ms as f64 / 1000.;
+                let value = cold_pulse(age, rise as f64 / 1000., end as f64 / 1000.);
+                assert!((0.0..=0.45).contains(&value));
+                if ms == 0 || ms == end {
+                    assert_eq!(value, 0.);
+                }
+                if ms <= rise {
+                    assert!(value >= previous);
+                } else {
+                    assert!(value <= previous);
+                }
+                previous = value;
+            }
+        }
+    }
+
     fn queue(track: &mut Track<()>, ink: Ink, start: f64) {
         track.queue(|| {
-            Some(Exposure {
+            Some(Accent {
                 mark: (),
                 ink,
                 start,
@@ -7345,36 +7381,91 @@ mod tests {
     }
 
     #[test]
-    fn exposure_windows_are_half_open() {
-        for (ink, duration) in [
-            (Ink::Steel, 0.038),
-            (Ink::Seal, 0.062),
-            (Ink::Winter, 0.083),
+    fn all_tiers_stay_within_screen_alpha_and_luminance_budget() {
+        for ink in [
+            Ink::Steel,
+            Ink::Seal,
+            Ink::Surge,
+            Ink::Moon,
+            Ink::Winter,
+            Ink::Sun,
+            Ink::Boss,
         ] {
-            let mut track = Track::new(false);
-            queue(&mut track, ink, 2.0);
-            assert!(track.sample(1.999).is_none());
-            assert_eq!(track.sample(2.0).unwrap().1, ink != Ink::Steel);
-            assert_eq!(track.sample(2.028).unwrap().1, ink == Ink::Winter);
-            assert!(track.sample(2.0 + duration - 0.00001).is_some());
-            assert!(track.sample(2.0 + duration).is_none());
+            let mut previous = 0.0;
+            for ms in 0..=700 {
+                let age = ms as f64 / 1000.0;
+                let alpha = ink.sample(age).map_or(0.0, |s| s.tint_alpha);
+                assert!((0.0..=0.14).contains(&alpha));
+                assert!((alpha + MIST_ALPHA) * 2.4 / 1.055 < 0.10);
+                if ink.tier() < 3 || ms == 0 || ms >= 620 {
+                    assert_eq!(alpha, 0.0);
+                } else if ms == 220 {
+                    assert_eq!(alpha, MAX_TINT_ALPHA);
+                }
+                assert!(if ms <= 220 {
+                    alpha >= previous
+                } else {
+                    alpha <= previous
+                });
+                previous = alpha;
+            }
         }
     }
 
     #[test]
-    fn steel_cooldown_consumes_skipped_hits_and_accepts_180_ms_boundary() {
+    fn consecutive_hits_cannot_preempt_or_replay_after_cooldown() {
         let mut track = Track::new(false);
-        for start in [5.18, 5.0, 5.179] {
-            queue(&mut track, Ink::Steel, start)
+        for (start, ink) in [
+            (5.7, Ink::Boss),
+            (5.0, Ink::Steel),
+            (5.01, Ink::Seal),
+            (5.025, Ink::Winter),
+            (5.649, Ink::Sun),
+            (5.68, Ink::Steel),
+        ] {
+            queue(&mut track, ink, start);
         }
-        assert!(track.sample(5.179).is_none());
-        assert_eq!(track.sample(5.18).unwrap().0.start, 5.18);
-        queue(&mut track, Ink::Surge, 5.19);
-        queue(&mut track, Ink::Boss, 5.2);
-        assert_eq!(track.sample(5.195).unwrap().0.ink, Ink::Surge);
-        assert_eq!(track.sample(5.2).unwrap().0.ink, Ink::Boss);
+        assert!(track.sample(4.99).is_none());
+        assert_eq!(track.sample(5.04).unwrap().0.ink, Ink::Steel);
+        assert!(track.sample(5.69).is_none());
+        assert_eq!(track.sample(5.7).unwrap().0.ink, Ink::Boss);
+        for ms in 1..=699 {
+            queue(&mut track, Ink::Moon, 5.7 + ms as f64 / 1000.0);
+        }
+        assert!(track.sample(6.399).is_none());
         track.reset();
-        assert!(track.sample(5.21).is_none());
+        assert!(track.sample(6.4).is_none());
+    }
+
+    #[test]
+    fn no_inversion_or_paper_phase_in_impact_renderer() {
+        // Guard both the exported frame and the canvas operations consuming it.
+        let fx = include_str!("combat_fx.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        for source in [
+            fx,
+            include_str!("stage_light.rs"),
+            include_str!("scene.rs"),
+            include_str!("overlays.rs"),
+        ] {
+            for op in [
+                "\"paper\"",
+                "invert(",
+                "set_filter(",
+                "\"difference\"",
+                "\"exclusion\"",
+                "impact_vignette(",
+            ] {
+                assert!(!source.contains(op), "unexpected impact operation {op}");
+            }
+        }
+        for ms in 0..620 {
+            let s = Ink::Winter.sample(ms as f64 / 1000.0).unwrap();
+            assert!((0.0..=1.0).contains(&s.progress));
+            assert_eq!(s.contact_alpha > 0.0, ms < 240);
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 #![allow(clippy::approx_constant)]
 use crate::{
     attack, field, flag,
-    foes::{clamp, ease, mix},
+    foes::{clamp, grounded_keeper, mix, wolf_phase},
     fx,
     hero_motion::*,
 };
@@ -93,8 +93,8 @@ fn enemy_hem(k: f64) -> f64 {
 
 #[wasm_bindgen(js_name=batBeat)]
 pub fn bat_beat(time: f64, id: f64) -> f64 {
-    let t = (time + (id % 13.) * 0.087) * 23.;
-    t + 0.33 * t.sin()
+    let t = (time + (id % 13.) * 0.087) * 19.;
+    t + 0.14 * t.sin()
 }
 
 fn dive_weight(age: f64) -> f64 {
@@ -439,6 +439,8 @@ struct Recoil {
 
 #[derive(Clone, Copy)]
 struct Meta {
+    paving: Option<f64>,
+    planted_armour: bool,
     action: Action,
     airborne: Spine,
     ground_travel: f64,
@@ -455,6 +457,8 @@ struct Meta {
 impl Default for Meta {
     fn default() -> Self {
         Self {
+            paving: None,
+            planted_armour: false,
             action: Action::default(),
             airborne: Spine::default(),
             ground_travel: 0.0,
@@ -548,10 +552,10 @@ struct Stance {
 #[wasm_bindgen(js_name=roadStride)]
 pub fn road_stride(kind: f64) -> f64 {
     if kind == 1.0 {
-        0.81
+        0.91
     } else {
         if kind == 4.0 {
-            1.04
+            1.1
         } else {
             0.92
         }
@@ -686,8 +690,8 @@ fn lord_stance(time: f64) -> Stance {
 }
 
 fn walk(p: &mut Stance, phase: f64, stride: f64, speed: f64) {
-    let near = foot_path(phase, stride, 0.352);
-    let far = foot_path(phase + 0.5, stride, 0.352);
+    let near = foot_path(phase, stride, 0.53);
+    let far = foot_path(phase + 0.5, stride, 0.53);
     let swing = f64::cos(TAU * (phase - 0.155));
     let spring = f64::powi(f64::sin(TAU * (phase - 0.16)), 2);
     {
@@ -975,6 +979,7 @@ pub struct MotionPose {
     stance: Stance,
     fall: [f64; 4],
     vault_start: f64,
+    actor: i32,
 }
 impl MotionPose {
     fn new(stance: Stance) -> Self {
@@ -982,6 +987,7 @@ impl MotionPose {
             stance,
             fall: [0.; 4],
             vault_start: f64::NAN,
+            actor: 0,
         }
     }
     fn damped(&self, data: &[f64]) -> Stance {
@@ -1114,7 +1120,10 @@ pub fn hero_stance_js(
 
 #[wasm_bindgen(js_name=monsterStance)]
 pub fn monster_stance_js(frame: &JsValue) -> MotionPose {
-    MotionPose::new(monster_stance(MonsterFrame::read(frame)))
+    let frame = MonsterFrame::read(frame);
+    let mut pose = MotionPose::new(monster_stance(frame));
+    pose.actor = frame.e.id as i32;
+    pose
 }
 
 #[wasm_bindgen(js_name=lordStance)]
@@ -1143,6 +1152,7 @@ pub fn defeat_stance_js(
     }
     let d = defeat_stance(m, base.damped(channels), time, rising, reduced);
     let mut result = MotionPose::new(d.p);
+    result.actor = m.id as i32;
     result.fall = [d.x, d.y, d.flash, d.dissolve];
     Some(result)
 }
@@ -1175,10 +1185,17 @@ mod tests {
             };
             let mut vault = f64::NAN;
             let p = hero_stance(frame, 0., false, false, &mut vault);
-            assert!((0.419..=0.448).contains(&p.lean));
+            assert!((18.0..=24.0).contains(&p.lean.to_degrees()));
             assert_eq!(p.stream, 1.);
-            assert!(p.look < 0.);
-            assert!((p.pelvis + p.twist).abs() <= 0.191);
+            assert!((p.look - 0.31 * p.lean).abs() < 0.05);
+            let ribs = p.pelvis + p.twist;
+            assert!(ribs.abs() <= 0.175);
+            if p.pelvis.abs() > 0.13 {
+                assert!(p.pelvis * ribs < 0.);
+            }
+            if i % 60 == 0 {
+                assert!(ribs.abs() > 0.17 && p.pelvis.abs() > 0.16);
+            }
         }
     }
     #[test]
@@ -1219,6 +1236,53 @@ mod tests {
         assert_eq!(bowed.dissolve, 0.);
         assert_eq!(sample(0.95).dissolve, 1.);
     }
+    #[test]
+    fn oni_plants_before_compressing_and_pulls_the_club_after_the_chest() {
+        let sample = |t| {
+            monster_stance(MonsterFrame {
+                e: Enemy {
+                    id: 4.,
+                    kind: 6.,
+                    x: 263.,
+                    attack: attack::SLAM as f64,
+                    tell: 0.,
+                    windup: 28.,
+                    open: 1.,
+                    ..Default::default()
+                },
+                boss_id: 0.,
+                time: t,
+                fraction: 0.,
+                incoming: t,
+                wound: 1.,
+                p: Pose {
+                    x: 1.07,
+                    y: 0.,
+                    size: 1.48,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        };
+        let plant = sample(0.);
+        let seat = sample(0.102);
+        let breath = sample(0.19);
+        let lift = sample(0.31);
+        assert_eq!(
+            (plant.heel, plant.toe, plant.meta.strike.plant),
+            (0., 0., 1.)
+        );
+        assert!(seat.meta.action.seat.depth > plant.meta.action.seat.depth + 0.10);
+        assert!(breath.meta.action.seat.depth < seat.meta.action.seat.depth);
+        assert!(breath.meta.action.spine.chest < seat.meta.action.spine.chest);
+        assert_eq!(breath.meta.strike.plant, 1.);
+        assert!(lift.meta.strike.plant < 0.5);
+        for i in 0..40 {
+            let t = i as f64 * 0.01;
+            assert!(sample(t + 0.01).meta.action.phase > sample(t).meta.action.phase);
+        }
+    }
+
     #[test]
     fn oni_blends_once_on_the_last_approach_step() {
         // Hold the gait phase fixed while crossing the 76-unit transition.

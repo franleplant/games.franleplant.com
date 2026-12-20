@@ -11,6 +11,7 @@ import {
 import { fps, fx, move, type Enemy } from "./sim.ts";
 import {
   readyGuard,
+  sandalRoll,
   sprintFoot,
   guardCoil,
   guardBeat,
@@ -283,8 +284,10 @@ function walk(p: Stance, phase: number, stride: number, speed: number) {
   );
 }
 
-// Each heel strike starts a short compression. Unload before toe-off,
-// then let the next foot catch the descending belt.
+// The displayed scale is only known at the leg solve.
+const sprintOrigin = new WeakMap<Stance, number>();
+
+// Load the knee under the belt, spring off the ball and crest in flight.
 function sprint(p: Stance, phase: number, stride: number) {
   p.yaw = -0.19;
   const near = sprintFoot(phase, stride, p.yaw);
@@ -298,26 +301,28 @@ function sprint(p: Stance, phase: number, stride: number) {
   p.rightPitch = near.pitch;
   p.leftPitch = far.pitch;
   const step = frac(2 * phase);
-  const load = pulse(step, 0, 0.23, 0.26, 0.76);
+  const load = pulse(step, 0, 0.22, 0.24, 0.78);
   const drive = sin(tau * (step - 0.14));
   const support = cos(tau * (phase - 0.1));
-  p.shift = 0.036 + 0.018 * drive;
+  p.shift = 0.048 + 0.016 * drive;
   p.sway = 0.017 * support;
-  p.crouch = 0.031 + 0.059 * load + 0.014 * cos(tau * step);
-  p.lean = 0.346 + 0.016 * drive;
+  p.crouch = 0.045 + 0.032 * load + 0.053 * cos(tau * (step - 0.23));
+  p.lean = 0.433 + 0.014 * drive;
   p.pelvis = 0.21 * cos(tau * (phase + 0.069));
   const ribs = cos(tau * (phase + 0.014));
   p.twist = -p.pelvis - 0.19 * ribs;
-  p.bank = 0.097 * support;
-  p.look = -0.014 - 0.018 * load;
+  p.bank = 0.061 * support;
+  p.look = -0.068 - 0.023 * load;
   p.headTurn = -p.pelvis - 0.28 * p.twist;
-  // The shoulder follows the ribs. Fold the forearm late on the
-  // forward stroke and let the hand trail the reversing elbow.
-  const swing = cos(tau * (phase - 0.033));
+  // Lead the short forward punch with the shoulder. Keep the elbow
+  // closed past reversal, then open it through the longer pull back.
+  const pump = frac(phase - 0.616);
+  const reach = pulse(pump, 0, 0.385, 0.39, 1);
+  const bend = pulse(frac(phase - 0.665), 0, 0.42, 0.46, 1);
   const wrist = cos(tau * (phase - 0.088));
-  p.shoulder = -0.12 * swing;
-  p.off = -0.31 + 0.84 * swing;
-  p.bend = 1.24 + 0.49 * wrist + 0.09 * load;
+  p.shoulder = 0.115 - 0.31 * reach;
+  p.off = -1.17 + 1.78 * pulse(frac(pump - 0.042), 0, 0.39, 0.401, 1);
+  p.bend = 0.89 + 0.96 * bend + 0.08 * load;
   p.arm = -0.51 - 0.26 * ribs;
   p.elbow = 0.97 - 0.18 * wrist;
   p.blade = -0.405 + 0.049 * wrist;
@@ -747,9 +752,18 @@ function heroCut(
 
 // Roll around the ball. The IK pass adds the clip's lateral pivot.
 function rollHeel(p: Stance, roll: number) {
+  const ankle = sandalRoll(roll);
   p.rightPitch -= roll;
-  p.heel += 0.091 * sin(roll) + 0.04 * (cos(roll) - 1);
-  p.right += 0.091 * (1 - cos(roll)) + 0.04 * sin(roll);
+  p.heel += ankle.y;
+  p.right += ankle.x;
+}
+function catchLanding(p: Stance, roll: number) {
+  if (!roll) return;
+  rollHeel(p, roll);
+  const ankle = sandalRoll(roll);
+  p.leftPitch -= roll;
+  p.toe += ankle.y;
+  p.left += ankle.x;
 }
 
 function strike(p: Stance, f: HeroFrame, sampler: CutPitch, release = 0) {
@@ -781,10 +795,8 @@ function strike(p: Stance, f: HeroFrame, sampler: CutPitch, release = 0) {
     p.pelvis += 0.28 * brace;
     p.twist -= 0.47 * brace;
   }
-  const { gather, spring, land, fold, wide, settle } = recoveryPhase(
-    f.cut,
-    phase,
-  );
+  const { gather, spring, land, fold, wide, settle, roll, load } =
+    recoveryPhase(f.cut, phase);
   const split = pulse(phase, 0.36, 0.42, 0.435, 0.52);
   const side = f.combo === 2 ? -1 : 1;
   // In a passing thrust or full turn the shoulder has already overtaken
@@ -836,7 +848,7 @@ function strike(p: Stance, f: HeroFrame, sampler: CutPitch, release = 0) {
   );
   if (f.block || f.dash >= 0 || f.spell || f.stagger < 0.135) return;
   // The returning sandal takes the load before the shoulder levels out.
-  const catchWeight = settle * (1 - release);
+  const catchWeight = leap ? 0 : settle * (1 - release);
   p.bank -= side * 0.21 * catchWeight;
   p.crouch += (heavy ? 0.096 : 0.057) * catchWeight;
   p.shift -= 0.047 * catchWeight;
@@ -976,11 +988,19 @@ function strike(p: Stance, f: HeroFrame, sampler: CutPitch, release = 0) {
     p.left += (heavy ? 0.234 : 0.164) * mix(wide, smooth(plant), support);
     p.toe += 0.048 * arc(plant) ** 2 * support;
     p.toe += 0.048 * arc((f.cut - 0.29) / 0.054) ** 2;
-    // Landing runs on scene time even when fury speeds up the cut.
-    a.sink += (heavy ? 0.15 : 0.105) * land;
-    // The arm clip can finish before impact under haste. Carry the
-    // same weight into the underlying stance as the clip fades.
-    p.crouch += max(0, (heavy ? 0.302 : 0.269) - p.crouch) * land;
+    catchLanding(p, roll);
+    // A hurried clip can already be in guard at contact. Give the clip
+    // and the underlying stance one seat height throughout the descent.
+    const seat = pulse(f.cut, 0.155, 0.224, 0.315, 0.35);
+    const depth = mix(0.139, 0.256, load);
+    a.seat = { depth, weight: seat };
+    p.crouch = mix(p.crouch, depth, seat);
+    // Move over the split stance before the leg reaches full extension.
+    // Otherwise the IK reach limit seats the hips on the contact frame.
+    const center = pulse(f.cut, 0.207, 0.247, 0.263, 0.3);
+    const transfer = heavy ? 0.133 : 0.094;
+    a.shift = mix(a.shift, transfer - positions[0], center);
+    p.shift = mix(p.shift, transfer, center);
     const bend = heavy ? 0.58 : f.combo === 2 ? 0.54 : 0.24;
     p.lean += bend * fold;
     p.look -= 0.072 * fold;
@@ -1167,9 +1187,28 @@ function spellPose(p: Stance, k: number, t: number) {
       0.82 * settle - 0.29 * arc((t - hit - 0.074) / (duration - hit - 0.074));
   }
 }
+// The scene retires the dash at 500 ms, only 35 ms after contact. Keep
+// the remaining weight transfer on this stage's hero sampler.
+const vaultStarts = new WeakMap<CutPitch, number>();
+function landVault(p: Stance, step: ReturnType<typeof dashPhase>) {
+  catchLanding(p, step.roll);
+  if (step.settle && sprintOrigin.has(p)) {
+    // Shorten the first recovery swing under the descending belt.
+    // Preserve the toe pivot and full horizontal road travel.
+    const gather = 0.64 * step.settle;
+    p.heel = mix(p.heel, sandalRoll(-p.rightPitch).y, gather);
+    p.toe = mix(p.toe, sandalRoll(-p.leftPitch).y, gather);
+  }
+  p.crouch = mix(p.crouch, 0.276, step.settle);
+  p.lean = mix(p.lean, 0.68, step.fold);
+  p.look -= 0.061 * step.fold;
+  p.shift += 0.072 * step.settle;
+  p.impact += step.settle;
+  p.brake += 1.16 * step.settle;
+}
 function dash(p: Stance, t: number, travel: number) {
   const pose = dashPhase(t);
-  const { drive, brake, hop, recoil, settle, plant, flight, whip } = pose;
+  const { drive, brake, hop, recoil, plant, flight, whip } = pose;
   const fly = drive * (1 - brake);
   // Aerial checks freeze the tucked limbs and the rotation together.
   // Ground crossings still use the travel clock for both planted soles.
@@ -1203,17 +1242,13 @@ function dash(p: Stance, t: number, travel: number) {
       roll: 0.04 * fly - 0.26 * recoil,
       look: 0.18 * fly,
     },
-    pulse(t, 0, 0.029, 0.456, 0.5),
+    pulse(t, 0, 0.029, 0.432, 0.465),
   );
   p.roll += hop * tau;
-  p.brake = 1.14 * plant - 0.68 * recoil + 1.16 * settle;
-  p.impact = step.plant + step.settle;
-  // Fold over the lead shin on return. The vault finishes on scene
-  // time, even when the counter has checked the sword in mid-pass.
-  p.crouch += 0.182 * step.settle;
-  p.lean += 0.54 * step.fold;
-  p.look -= 0.061 * step.fold;
-  p.shift += 0.072 * step.settle;
+  p.brake = 1.14 * plant - 0.68 * recoil;
+  p.impact = step.plant;
+  catchLanding(p, step.skidRoll);
+  landVault(p, step);
   p.stream = flight;
   p.whip = whip - 0.72 * recoil;
   return pose;
@@ -1269,6 +1304,7 @@ export function heroStance(
   }
   if (f.run) {
     sprint(p, f.stride, f.pace * 0.94);
+    sprintOrigin.set(p, f.x);
   } else if (f.dash < 0 && Math.abs(f.y) < 1e-8) {
     // The jump ends at sin(PI), just shy of zero. Lock the soles
     // while the last horizontal follow-through finishes.
@@ -1353,7 +1389,7 @@ export function heroStance(
     p.bank += 0.23 * catchStep;
     p.lean += 0.19 * catchStep;
     p.twist -= 0.26 * catchStep;
-    p.crouch += 0.117 * pulse(f.cut, 0.303, 0.35, 0.39, 0.48);
+    p.crouch += 0.117 * pulse(f.cut, 0.315, 0.35, 0.39, 0.48);
     p.whip -= 0.43 * pulse(f.cut, 0.316, 0.376, 0.403, 0.48);
   }
   if (f.stagger >= 0.135 && f.windup && !actions.has(p)) {
@@ -1397,6 +1433,7 @@ export function heroStance(
     a.lunge = pulse(phase, 0.54, 0.65, 0.66, 0.75);
   }
   if (f.dash >= 0) {
+    if (cutPitch && f.dash >= 0.318) vaultStarts.set(cutPitch, time - f.dash);
     const cut = f.dashCut ?? f.dash;
     const { hop, coil, recoil } = dash(p, cut, f.dash);
     const vault = hop > 0 && hop < 1;
@@ -1437,11 +1474,11 @@ export function heroStance(
     const skid = pulse(a.phase, 0.46, 0.58, 0.635, 0.68);
     // The blade may be checked mid-pass. Seat the hips on the actual
     // road clock, then push off into the return vault.
-    const loadKnee = pulse(f.dash, 0.243, 0.273, 0.287, 0.332);
-    a.center = 0.45 * pulse(f.dash, 0.214, 0.246, 0.291, 0.327);
+    const loadKnee = pulse(f.dash, 0.246, 0.298, 0.3, 0.336);
+    a.center = pulse(f.dash, 0.204, 0.241, 0.291, 0.327);
     a.seat = {
-      depth: 0.218 + 0.094 * loadKnee,
-      weight: pulse(f.dash, 0.243, 0.273, 0.318, 0.351),
+      depth: 0.166 + 0.134 * loadKnee,
+      weight: pulse(f.dash, 0.201, 0.242, 0.318, 0.351),
     };
     const { compression, overshoot, recovery } = followThrough(
       a.phase,
@@ -1521,6 +1558,20 @@ export function heroStance(
       }
     }
     groundTravel.set(p, dashFootTravel(f.dash, f.x));
+  } else if (cutPitch) {
+    const start = vaultStarts.get(cutPitch);
+    if (start !== undefined) {
+      const age = time - start;
+      if (
+        age < 0.5 - 1e-7 ||
+        age >= 0.63 ||
+        actions.has(p) ||
+        f.stagger < 0.27 ||
+        f.spell
+      )
+        vaultStarts.delete(cutPitch);
+      else landVault(p, dashPhase(age));
+    }
   }
   if (f.victory !== undefined && f.dash < 0) {
     // Recover into a high guard, clear the edge and turn the blade down
@@ -4387,6 +4438,9 @@ function feet(
     action?.clip === motion.odachi
       ? pulse(action.phase, 0.42, 0.49, 0.55, 0.61) * action.weight
       : 0;
+  // A folded recovery leg must not prop up the hips while the opposite
+  // knee takes weight. Keep the lower bound on the supporting leg.
+  const origin = sprintOrigin.get(p);
   const minimum = 0.344 - 0.052 * fold - 0.109 * squat;
   // Project hip travel into the overlap of the two reach intervals
   // before solving height. A high tuck must not invert the other shin.
@@ -4398,6 +4452,15 @@ function feet(
     foot.x += i ? p.left : p.right;
     foot.y = i ? p.toe : p.heel;
     foot.z += (i ? p.leftZ : p.rightZ) - p.sway;
+    if (origin !== undefined && (origin || r.root.scale.y !== 1)) {
+      // The paving scrolls in stage units even as the duel camera scales
+      // the actor. Undo scale and root travel at the toe, before leg IK.
+      const pitch = i ? p.leftPitch : p.rightPitch;
+      const toe = foot.x + 0.091 * cos(pitch) + soleHeight(r) * sin(pitch);
+      const scale = 1 / r.root.scale.y;
+      foot.x += toe * (scale - 1) - origin * scale * cos(p.yaw);
+      foot.z += (foot.z + p.sway) * (scale - 1) - origin * scale * sin(p.yaw);
+    }
     if (!i && pivot) {
       // Invert yaw about the already pitched toe. Keep its horizontal
       // contact point fixed as the ankle arcs around it in depth.
@@ -4429,7 +4492,12 @@ function feet(
           cut.weight *
           pulse(cut.phase, 0.17, 0.32, 0.7, 0.92)
         : 0;
-    const flex = i ? 0 : 0.116 * yieldHeel;
+    const flex =
+      origin === undefined
+        ? i
+          ? 0
+          : 0.116 * yieldHeel
+        : 0.151 * smooth(foot.y / 0.19);
     floor = max(floor, foot.y - hip.y + (minimum + bend - flex) * reach);
   }
   let shift = advance;
@@ -5732,7 +5800,7 @@ export function applyStance(
   if (r.lumbar && p.stream && !action) {
     // Carry the forward pitch through the belt and lumbar joints.
     // The knees are solved below against the tilted hip sockets.
-    const pitch = 0.81 * p.lean * p.stream;
+    const pitch = 0.93 * p.lean * p.stream;
     const axis = delta.set(-sin(p.yaw), 0, cos(p.yaw));
     r.hips.quaternion.premultiply(localQ.setFromAxisAngle(axis, -pitch));
     r.torso.rotation.z += pitch;

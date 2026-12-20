@@ -51,35 +51,35 @@ function smooth(x: number) {
   return f * f * (3 - 2 * f);
 }
 
-// Match road velocity on both sides of contact. Peel the heel up around
-// the ball of the sandal before the shin folds into the recovery swing.
+// Ankle displacement about the same contact point used by the sole shadow.
+export function sandalRoll(angle: number) {
+  const c = Math.cos(angle),
+    s = sin(angle);
+  return { x: 0.091 * (1 - c) + 0.04 * s, y: 0.091 * s + 0.04 * (c - 1) };
+}
+
+// Touch the ball down already moving at road speed. Lower the heel, then
+// peel it up about that same point before folding the shin under the hip.
 export function sprintFoot(cycle: number, stride: number, yaw = 0) {
   const t = cycle - Math.floor(cycle);
-  const support = 0.35;
-  const front = 0.16 * stride;
-  const peel = smooth((t - 0.245) / (support - 0.245));
+  const support = 0.32;
+  const catchToe = 1 - smooth(t / 0.081) + smooth((t - 0.88) / 0.12);
+  const peel = smooth((t - 0.21) / (support - 0.21));
+  const fold = smooth((t - support) / 0.213) * (1 - smooth((t - 0.533) / 0.33));
+  const roll = 0.16 * catchToe + 0.59 * peel * (1 - smooth((t - 0.5) / 0.34));
+  const pitch = roll + 0.57 * fold;
+  // The heel leads the knee. Keep it behind the belt at maximum flexion,
+  // then open the shin and sweep back into the next contact.
   const swing = clamp((t - support) / (1 - support));
-  const roll = 0.45 * peel * (1 - smooth((swing - 0.24) / 0.58));
-  const lift = sin(PI * swing) ** 2;
-  const x =
-    t <= support
-      ? front - stride * t
-      : clipArc(
-          t,
-          support,
-          1,
-          front - stride * support,
-          front,
-          -stride,
-          -stride,
-        );
-  const pitch = roll + 0.29 * lift;
+  const travel = stride * (0.15 - t + smooth(swing));
+  const lift =
+    0.174 * fold +
+    0.052 * sin(PI * swing) ** 2 +
+    0.027 * sin(PI * clamp((t - 0.73) / 0.27)) ** 2;
   return {
-    // Road travel is world-aligned. The heel rotates in the sandal's
-    // own plane, so only the travel needs the inverse actor yaw.
-    x: x * Math.cos(yaw) + 0.091 * (1 - Math.cos(roll)) + 0.04 * sin(roll),
-    z: x * sin(yaw),
-    y: 0.091 * sin(pitch) + 0.04 * (Math.cos(pitch) - 1) + 0.057 * lift,
+    x: travel * Math.cos(yaw) + sandalRoll(roll).x - 0.073 * fold,
+    z: travel * sin(yaw),
+    y: sandalRoll(pitch).y + lift,
     pitch: -pitch,
   };
 }
@@ -183,11 +183,33 @@ const brakeTime = 0.06,
 const returnStart = 0.318,
   returnEnd = 0.465;
 const snap = 2 / 60;
+// First catch the road on the ball, then yield through the ankle and
+// knee. Give the ribs another half frame to follow the belt down.
+function contactRoll(age: number) {
+  return 0.31 * smooth((age + 0.033) / 0.033) * (1 - smooth(age / 0.035));
+}
+function touchdown(age: number, peak: number, release: number) {
+  const load = smooth(age / peak);
+  const chest = peak + 0.008;
+  return {
+    roll: contactRoll(age),
+    load,
+    land: load * (1 - smooth((age - peak) / (release - peak))),
+    fold:
+      smooth((age - 0.008) / peak) *
+      (1 - smooth((age - chest) / (release - chest))),
+  };
+}
 export function dashPhase(t: number) {
   const hop = clamp((t - returnStart) / (returnEnd - returnStart));
-  // Leave the road steeply, then turn over the crest. The mask is the
-  // lowest point of the somersault through the middle of the crossing.
-  const vault = 1 - Math.abs(2 * hop - 1) ** 2.85;
+  // Guard damping resumes at 500 ms. Allow for the extra frame of lag.
+  const { roll, land, fold } = touchdown(t - returnEnd, 0.052, 0.165);
+  // Leave the road steeply. Stretch the legs into the descent, carrying
+  // a little downward speed through contact into the knee bend.
+  const vault =
+    hop < 0.5
+      ? 1 - (1 - 2 * hop) ** 2.85
+      : clipArc(hop, 0.5, 1, 1, 0, 0, -0.36);
   return {
     vault,
     // Sit back for two drawings. Free the hip before the point extends.
@@ -197,6 +219,7 @@ export function dashPhase(t: number) {
       smooth((t - launch) / 0.036) *
       (1 - smooth((t - landing + 0.058) / 0.058)),
     brake: smooth((t - landing + 0.047) / 0.047),
+    skidRoll: contactRoll(t - landing),
     // Seat the leading foot on the crossing's final tick. The hips catch
     // the remaining skid before the reverse spring begins.
     plant:
@@ -208,14 +231,9 @@ export function dashPhase(t: number) {
       0.46 * sin(PI * clamp((t - returnEnd + 0.034) / 0.069)) ** 2,
     hop: smooth(hop),
     recoil: sin(PI * hop) ** 2,
-    // Load the knees as the sandals meet the road. The shoulders
-    // continue down for another half frame before rising into guard.
-    settle:
-      smooth((t - returnEnd + 0.018) / 0.021) *
-      (1 - smooth((t - returnEnd - 0.008) / 0.027)),
-    fold:
-      smooth((t - returnEnd + 0.009) / 0.021) *
-      (1 - smooth((t - returnEnd - 0.013) / 0.022)),
+    roll,
+    settle: land,
+    fold,
   };
 }
 
@@ -385,10 +403,7 @@ export function recoveryPhase(age: number, phase: number) {
   return {
     gather,
     spring: sin(PI * gather),
-    // Reach down to touchdown at .255, then take the weight through
-    // the knee first. The chest folds later and unwinds last.
-    land: smooth((age - 0.237) / 0.047) * (1 - smooth((age - 0.294) / 0.056)),
-    fold: smooth((age - 0.248) / 0.05) * (1 - smooth((age - 0.306) / 0.044)),
+    ...touchdown(age - 0.255, 0.06, 0.095),
     wide: smooth((age - 0.193) / 0.062) * (1 - smooth((age - 0.29) / 0.054)),
     // Keep a bend after the returning foot touches down, even with haste.
     settle: smooth((age - 0.27) / 0.044) * (1 - smooth((age - 0.319) / 0.031)),

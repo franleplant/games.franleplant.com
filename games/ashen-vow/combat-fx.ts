@@ -103,12 +103,14 @@ export type Pose = {
   size: number;
   angle: number;
 };
+type AshTail = { start: number; end: number; draw: (t: number) => void };
 export type Mark = Effect & {
   keeper?: number;
   start: number;
   y: number;
   scroll: number;
   pose?: Pose;
+  ashTail?: AshTail;
   attack?: number;
   slam?: { x: number; y: number };
   contact?: {
@@ -1184,6 +1186,10 @@ function eclipseCuts(c: Gfx, age: number, reduced: boolean, front: boolean) {
 // Keep the smaller cutting edge, sparks and petals in the foreground.
 export function skillPlates(c: Gfx, reduced: boolean) {
   const bloom = blossom(c, reduced);
+  // The scene retires marks at one second. Keep only the last airborne
+  // flecks on the same simulation clock behind the rigs.
+  const tails = new Set<AshTail>();
+  let lastTime = 0;
   const crystal = new Path2D("M0 0 L-.17 -.31 .04 -1 .16 -.41Z");
   const facet = new Path2D("M0 0 L.04 -1 .16 -.41Z");
   const glint = new Path2D("M-.17 -.31 L.04 -1 -.04 -.34 0 0Z");
@@ -1347,6 +1353,12 @@ export function skillPlates(c: Gfx, reduced: boolean) {
     corona(c, r * 0.69, "#ffe134", "#fff", 0.042);
   }
   return (f: OverlayFrame, detail = 1) => {
+    if (f.t < lastTime) tails.clear();
+    lastTime = f.t;
+    for (const tail of tails) {
+      if (f.t >= tail.end) tails.delete(tail);
+      else if (f.t >= tail.start) tail.draw(f.t);
+    }
     if (f.s.shield) bloom.ward(f.hero, f.t, clamp(f.s.shield / 5));
     for (const cast of f.casts) {
       if (cast.kind !== fx.frost && cast.kind !== fx.fury) continue;
@@ -1372,6 +1384,7 @@ export function skillPlates(c: Gfx, reduced: boolean) {
       c.restore();
     }
     for (const m of f.marks) {
+      if (m.ashTail && !reduced) tails.add(m.ashTail);
       const age = f.t - m.start;
       if (f.t < m.tick || (age < 0 && m.kind !== fx.star)) continue;
       if (m.kind === fx.tide) {
@@ -2886,15 +2899,20 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     "M0 0 C-.8 -.17 .64 -.41 .12 -.64 Q-.31 -.85 .38 -1 " +
       "Q.03 -.84 .46 -.64 C1 -.36 -.24 -.23 0 0",
   );
-  function risingAsh(m: Mark, age: number, x: number, y: number, size: number) {
+  const ashDrift = 0.36;
+  function risingAsh(
+    m: Mark,
+    seconds: number,
+    start: number,
+    fade: number,
+    driftTime: number,
+    x: number,
+    y: number,
+    size: number,
+  ) {
     const kind = -m.target;
     const boss = kind === 6;
     const lord = boss && m.keeper === 2;
-    // Match defeatStance's normalized fall clock. Birth time and position
-    // are independent so every wave sheds ash from the entire pose.
-    const start = lord ? 0.66 : boss ? 0.59 : kind === 4 ? 0.52 : 0.46;
-    if (age <= start) return;
-    const end = boss ? 0.92 : 0.78;
     const count = boss ? 100 : kind === 4 ? 75 : 40;
     const spread = kind === 2 ? 0.55 : boss || kind === 4 ? 0.21 : 0.17;
     const crown = lord ? 0.87 : boss ? 0.76 : kind === 2 ? 0.32 : 0.59;
@@ -2902,10 +2920,18 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.translate(x, y);
     c.scale(size, size);
     for (let i = 0; i < count; i++) {
+      // Release the last wave early enough to clear the torso. Only one
+      // dark flake and two coals per fifteen particles ride the long draft.
+      const linger = i % 15 === 1 || i % 15 === 8 || i % 15 === 13;
+      if (!linger && seconds >= fade + 0.095) continue;
       const seed = m.id * 3.71 + i * 2.4;
       const phase = 0.03 + (0.92 * (i + 0.35 * sin(seed))) / count;
-      const birth = mix(start, end, phase);
-      const life = (age - birth) / min(1 - birth, 0.25 + 0.055 * cos(seed));
+      const birth = mix(start, fade - 0.065, phase);
+      const end = linger
+        ? fade + mix(0.28, driftTime, 0.5 - 0.5 * cos(seed))
+        : min(fade + (i % 5 ? 0.095 : 0.035), birth + 0.2 + 0.055 * cos(seed));
+      const elapsed = seconds - birth;
+      const life = elapsed / (end - birth);
       if (life <= 0 || life >= 1) continue;
       const band = (i * 0.414214 + m.id * 0.13) % 1;
       let dx = spread * sin(seed);
@@ -2919,15 +2945,20 @@ export function canvasArt(c: Gfx, reduced: boolean) {
           height = (lord ? 0.48 : 0.35) - (dx < 0 ? 0.65 : 0.31) * reach;
         } else if (lord && band > 0.65) dx = 0.09 + dx * 0.7;
       }
-      const curl = sin(seed + 5 * life) - sin(seed);
-      const drift = 0.048 * curl + life * (0.14 + 0.09 * sin(seed));
-      const lift = life * (0.34 + 0.16 * cos(seed * 3));
+      // Give the long-lived flecks the same initial gust as the wisps.
+      // As the gust dies, a slower eddy carries the survivors up and right.
+      const gust = ease(elapsed / (0.23 + 0.04 * cos(seed)));
+      const curl = sin(seed * 1.7 + 3.2 * gust + 4 * elapsed) - sin(seed * 1.7);
+      const drift =
+        gust * (0.23 + 0.16 * sin(seed * 4.7)) + 0.34 * elapsed + 0.075 * curl;
+      const lift = gust * (0.24 + 0.17 * cos(seed * 3)) + 0.38 * elapsed;
       const r = (0.009 + 0.003 * sin(seed * 7)) * (1 - 0.46 * life);
       c.save();
       c.translate(dx + drift, -height - lift);
-      c.globalAlpha *= clamp(life * 8) * (1 - life ** 2);
+      c.globalAlpha *= clamp(elapsed / 0.025) * (1 - life ** (linger ? 3 : 2));
       if (i % 5 === 0) {
-        c.rotate(0.24 + 0.18 * curl);
+        c.globalAlpha *= clamp((fade + 0.035 - seconds) / 0.11);
+        c.rotate(0.48 + 0.32 * curl);
         c.scale((i % 2 ? -1 : 1) * (0.048 + 0.12 * life), 0.09 + 0.64 * lift);
         c.fillStyle = "#1a152843";
         c.fill(ashWisp);
@@ -2941,7 +2972,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         c.fill(ashFlake);
       } else {
         const hot = i % 2 === 0;
-        glow(0, 0, r * 3.5, hot ? orange : "#e91c26");
+        glow(0, 0, r * (linger ? 4.5 : 3.5), hot ? gold : "#dc143c");
         ellipse(
           0,
           0,
@@ -2983,8 +3014,10 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       c.restore();
       return;
     }
-    const age = (t - m.start) / (boss ? 0.948 : 0.81 + 0.052 * (m.id % 3));
-    if (age >= 1) return;
+    const duration = boss ? 0.948 : 0.81 + 0.052 * (m.id % 3);
+    const seconds = t - m.start;
+    const age = seconds / duration;
+    if (age >= 1 && reduced) return;
     const f = clamp(age),
       impact = clamp((f - 0.047) * 4);
     const cause = m.cause ?? m.kind;
@@ -3011,9 +3044,9 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const swept = !boss && cause === fx.tide;
     const crumple = !boss && cause === fx.bolt;
     const skid = !boss && cause === fx.dash && p.y > -0.2;
-    const shatter = clamp(
-      (f - (boss ? 0.46 : swept ? 0.41 : 0.357)) * (boss ? 2.77 : 2.46),
-    );
+    const shatterStart = boss ? 0.46 : swept ? 0.41 : 0.357;
+    const shatterRate = boss ? 2.77 : 2.46;
+    const shatter = clamp((f - shatterStart) * shatterRate);
     const recoil = ease(impact);
     const spacing = clamp(m.order * 0.3) * (crumple ? 0.12 : 0.48);
     const x =
@@ -3052,14 +3085,35 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       c.restore();
     }
     if (!reduced) {
-      if (skeletal) {
-        // Kneeling torsos fold back over the contact point. The wolf
-        // and bat slide forward before settling onto the road.
+      // Match defeatStance's dissolve. Sprite shards lose both area and
+      // opacity, leaving under 1% of the silhouette at 80% shatter.
+      const lord = boss && m.keeper === 2;
+      const fade =
+        duration *
+        (skeletal ? (boss ? 0.92 : 0.78) : shatterStart + 0.8 / shatterRate);
+      const start = min(
+        fade - 0.18,
+        duration * (lord ? 0.66 : boss ? 0.59 : m.target === -4 ? 0.52 : 0.46),
+      );
+      const drift = skeletal ? ashDrift : min(ashDrift, 1 - fade);
+      if (seconds > start && seconds < fade + drift) {
+        // The wolf and bat slide forward before settling onto the road.
         const slide = m.target === -2 ? 0.36 : m.target === -3 ? 0.22 : 0;
         const scale = boss ? ((m.keeper ?? 0) === 0 ? 1.24 : 1.12) : 1;
-        risingAsh(m, f, p.x + p.size * slide, p.depth ?? 0, p.size * scale);
-      } else risingAsh(m, f, x, y + size * squash * 0.5, size);
+        const ax = skeletal ? p.x + p.size * slide : x;
+        const ay = skeletal ? (p.depth ?? 0) : y + size * squash * 0.5;
+        const radius = skeletal ? p.size * scale : size;
+        risingAsh(m, seconds, start, fade, drift, ax, ay, radius);
+        if (fade + drift > 1)
+          m.ashTail ??= {
+            start: m.start + 1,
+            end: m.start + fade + drift,
+            draw: (time) =>
+              risingAsh(m, time - m.start, start, fade, drift, ax, ay, radius),
+          };
+      }
     }
+    if (age >= 1) return;
     if (!skeletal && shatter < 1) {
       c.save();
       c.translate(x, y);

@@ -1,0 +1,36 @@
+[package]
+name = "ashen-vow"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "ashen_vow"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "=0.2.122"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement",
+    "HtmlButtonElement", "CanvasRenderingContext2d", "CanvasGradient", "ImageData",
+    "WebGl2RenderingContext", "WebGlBuffer", "WebGlFramebuffer", "WebGlProgram",
+    "WebGlRenderbuffer", "WebGlShader", "WebGlTexture", "WebGlUniformLocation",
+    "WebGlVertexArrayObject", "AudioContext", "AudioContextState",
+    "AudioDestinationNode", "AudioBuffer", "AudioBufferSourceNode",
+    "BiquadFilterNode", "BiquadFilterType", "ConvolverNode",
+    "DynamicsCompressorNode", "GainNode", "OscillatorNode", "OscillatorType",
+    "StereoPannerNode", "WaveShaperNode", "OverSampleType", "AudioScheduledSourceNode", "AudioParam", "AudioNode",
+    "BaseAudioContext", "Performance", "VisualViewport", "Screen",
+    "ScreenOrientation", "OrientationLockType", "MediaQueryList", "EventTarget",
+    "Event", "KeyboardEvent", "PointerEvent", "MouseEvent", "DomRect",
+    "CssStyleDeclaration", "DomTokenList", "NodeList", "HtmlCollection",
+    "Response", "RequestInit", "Headers", "Location", "Storage", "console",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

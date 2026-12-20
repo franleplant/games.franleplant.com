@@ -1,0 +1,574 @@
+//! Combat hints read the active frame before the next fixed step.
+use super::*;
+use crate::FPS;
+
+#[wasm_bindgen(getter_with_clone)]
+#[derive(Default, Debug, PartialEq)]
+pub struct Cue {
+    pub message: String,
+    pub action: Option<String>,
+    pub slot: Option<usize>,
+    pub wait: Option<bool>,
+}
+
+fn message(text: &str) -> Cue {
+    Cue {
+        message: text.into(),
+        ..Cue::default()
+    }
+}
+fn cast(slot: usize, text: &str, action: &str) -> Cue {
+    Cue {
+        slot: Some(slot),
+        action: Some(action.into()),
+        ..message(text)
+    }
+}
+
+#[wasm_bindgen(js_name = moveName)]
+pub fn move_name(id: usize) -> Option<String> {
+    [
+        "",
+        "Slash",
+        "Pounce",
+        "Slam",
+        "Spirit orb",
+        "Fire wave",
+        "Rush",
+        "Volley",
+        "Skyfall",
+        "Feint",
+        "Pack leap",
+        "Shield wall",
+        "Lantern barrage",
+        "Snipe",
+        "Brace",
+        "Hex",
+        "Briar snare",
+        "Blink strike",
+        "Death knell",
+        "Blizzard",
+        "Mirror dance",
+        "Eclipse",
+        "Crossfire",
+        "Dark ritual",
+    ]
+    .get(id)
+    .map(|s| s.to_string())
+}
+
+#[wasm_bindgen]
+pub fn reaction(key: &str) -> Option<String> {
+    Some(
+        match key {
+            "resonance" => "Resonance Surge!",
+            "blink" => "Blink Reset!",
+            "overload" => "Overload!",
+            "blossom" => "Counter Blossom!",
+            "seal" => "Seal Shattered!",
+            _ => return None,
+        }
+        .into(),
+    )
+}
+
+fn stopped(chain: i32, e: &Spark, dash: i32) -> bool {
+    e.target.abs() == LORD
+        && match (chain, e.kind) {
+            (2, Effect::Parry) | (4, Effect::Reflect) | (1, Effect::Evade) => true,
+            (1, Effect::Riposte) => dash > 0,
+            _ => false,
+        }
+}
+
+#[wasm_bindgen(js_name = chainStopped)]
+pub fn chain_stopped(chain: i32) -> bool {
+    GAME.with_borrow(|s| s.effects().iter().any(|e| stopped(chain, e, s.dash)))
+}
+
+fn encounter(s: &Run) -> Option<&Foe> {
+    s.enemies()
+        .find(|e| e.kind == LORD || (e.leader == e.id && e.tell > 0))
+}
+
+#[wasm_bindgen(js_name = encounterId)]
+pub fn encounter_id() -> Option<i32> {
+    GAME.with_borrow(|s| encounter(s).map(|e| e.id))
+}
+
+fn counter(s: &Run, e: &Foe, slot: usize, text: &str, action: &str) -> Option<Cue> {
+    let window = if slot == 0 { 15 } else { i32::MAX };
+    timed_counter(s, e, slot, text, action, window)
+}
+
+fn timed_counter(
+    s: &Run,
+    e: &Foe,
+    slot: usize,
+    text: &str,
+    action: &str,
+    window: i32,
+) -> Option<Cue> {
+    if matches!(slot, 1 | 2) && !Run::targetable(e, slot) {
+        return None;
+    }
+    let delay = s.cooldown[slot].max(e.tell - window);
+    if delay > 0 {
+        if delay + 5 > e.tell {
+            return None;
+        }
+        let name = ["Dash", "Tide", "Bolt", "Bloom"][slot];
+        let tenths = (delay * 10 + FPS - 1) / FPS;
+        return Some(Cue {
+            wait: Some(true),
+            ..message(&format!("{name} in {}.{}s", tenths / 10, tenths % 10))
+        });
+    }
+    s.can_cast(slot).then(|| cast(slot, text, action))
+}
+
+fn formation(s: &Run, e: &Foe) -> Cue {
+    let impact = e.tell + (s.frost - 1).max(0);
+    let blocks = s.shield > impact;
+    let dodges = s.dash > impact;
+    let suggest = |slot, text, action| counter(s, e, slot, text, action);
+    let best = match e.attack {
+        HOWL if dodges => return message("Dodging"),
+        HOWL => suggest(0, "Dash now", "Dodge"),
+        WALL => suggest(1, "Tide to break", "Break"),
+        CROSSFIRE => timed_counter(s, e, 2, "Bolt now", "Scatter", 24),
+        RITUAL => {
+            let combo = if e.soaked > 1 {
+                timed_counter(s, e, 0, "Dash now", "Scatter", i32::MAX)
+            } else if impact >= 2 && s.cooldown[0] <= (impact - 5).max(1) {
+                suggest(1, "Tide then Dash", "Soak")
+            } else {
+                None
+            };
+            if combo.as_ref().is_none_or(|c| c.wait.is_some()) && s.can_cast(4) {
+                return cast(
+                    if s.hp * 4 < s.max_hp * 3 { 4 } else { 6 },
+                    "Any signature",
+                    "Scatter",
+                );
+            }
+            combo
+        }
+        BARRAGE if blocks => return message("Reflecting"),
+        BARRAGE => {
+            let bolt = || suggest(2, "Bolt to overload", "Combo");
+            let bloom = || suggest(3, "Bloom to reflect", "Reflect");
+            if e.soaked > 1 && s.can_cast(2) && Run::targetable(e, 2) {
+                bolt()
+            } else if s.can_cast(3) {
+                bloom()
+            } else if e.soaked > 1 {
+                bolt().or_else(bloom)
+            } else if e.tell >= 2 && s.cooldown[2] <= (e.tell - 5).max(1) && Run::targetable(e, 2) {
+                suggest(1, "Tide then Bolt", "Soak").or_else(bloom)
+            } else {
+                bloom()
+            }
+        }
+        _ => None,
+    };
+    if s.frost > 1
+        && best
+            .as_ref()
+            .is_none_or(|c| c.wait.is_some() || (c.slot == Some(3) && impact > 60))
+    {
+        return message("Time locked");
+    }
+    if let Some(c) = best {
+        return c;
+    }
+    if blocks || dodges {
+        return message(if blocks { "Shielded" } else { "Dodging" });
+    }
+    suggest(3, "Bloom to guard", "Block")
+        .or_else(|| suggest(0, "Dash now", "Dodge"))
+        .unwrap_or_else(|| message("No counter ready"))
+}
+
+fn windup(s: &Run, e: &Foe) -> Cue {
+    let blocks = s.shield > e.tell;
+    let dodges = s.dash > e.tell;
+    let shot = matches!(
+        e.attack,
+        WAVE | ORB | VOLLEY | RAIN | ROOTS | TOLL | BLIZZARD | MIRROR | ECLIPSE
+    );
+    let suggest = |slot, text, action| counter(s, e, slot, text, action);
+    let best = match e.chain {
+        2 => suggest(1, "Tide for both", "Parry ×2"),
+        4 if !dodges && blocks => return message("Reflecting both"),
+        4 if !dodges => suggest(3, "Bloom for both", "Reflect ×2"),
+        1 if dodges => return message("Dodging both"),
+        1 => suggest(0, "Dash for both", "Dodge ×2"),
+        _ => None,
+    };
+    if let Some(c) = best {
+        return c;
+    }
+    let chain = e.chain != 0;
+    if s.can_cast(5) && (chain || !(blocks || dodges)) {
+        return cast(5, "Winter Seal", "Freeze");
+    }
+    if blocks || dodges {
+        return message(if chain {
+            "First hit blocked"
+        } else if dodges {
+            "Dodging"
+        } else {
+            "Shielded"
+        });
+    }
+    let tide = suggest(
+        1,
+        if chain {
+            "Tide for first hit"
+        } else {
+            "Tide to interrupt"
+        },
+        "Parry",
+    );
+    let dash = suggest(0, "Dash now", "Dodge");
+    let bloom = suggest(
+        3,
+        if chain {
+            "Bloom for first hit"
+        } else if shot {
+            "Bloom to reflect"
+        } else {
+            "Bloom to guard"
+        },
+        if shot { "Reflect" } else { "Block" },
+    );
+    if !chain && matches!(e.attack, FEINT | BLINK) {
+        if let Some(c) = dash {
+            return c;
+        }
+    }
+    if !chain && matches!(e.attack, RAIN | TOLL | ECLIPSE) {
+        if let Some(c) = bloom {
+            return c;
+        }
+    }
+    let options = if shot {
+        [tide, bloom, dash]
+    } else {
+        [tide, dash, bloom]
+    };
+    options
+        .into_iter()
+        .flatten()
+        .min_by_key(|c| c.wait.is_some())
+        .unwrap_or_else(|| message("No counter ready"))
+}
+
+// Round down at each stage of the strongest possible automatic sword hit.
+fn imminent_break(s: &Run, b: &Foe) -> bool {
+    let ticks = 1.max(s.swing).max(s.dash);
+    if ticks > 8 || ticks >= b.open + (s.frost - 1).max(0) {
+        return false;
+    }
+    let base = (29 + 3 * (s.level - 1)) * (100 + 28 * s.ranks[EDGE]) / 100;
+    let cut = if s.combo == 2 {
+        base * (155 + 37 * s.ranks[ECHO]) / 100
+    } else {
+        base
+    };
+    let damage = cut * 5 / 4 * 105 / 100 * 2;
+    damage > (b.hp - 1) % (b.max_hp / 3)
+}
+
+fn prompt(s: &Run, boss: Option<&Foe>) -> Cue {
+    if s.hp == 0 {
+        return Cue::default();
+    }
+    if let Some(b) = boss {
+        if b.tell > 0 {
+            return if b.leader != 0 {
+                formation(s, b)
+            } else {
+                windup(s, b)
+            };
+        }
+        if b.open > 0 {
+            if b.open + (s.frost - 1).max(0) < 6 || imminent_break(s, b) {
+                return message("Riposte");
+            }
+            if s.frost > 1 && s.can_cast(1) && Run::targetable(b, 1) {
+                return cast(1, "Tide to shatter", "Shatter");
+            }
+            let wet = b.soaked > 1;
+            let primary = || {
+                s.enemies()
+                    .filter(|e| Run::targetable(e, 2))
+                    .max_by_key(|e| e.hp)
+                    .is_some_and(|e| e.id == b.id)
+            };
+            if s.can_cast(2) && Run::targetable(b, 2) && (wet || primary()) {
+                return if wet {
+                    cast(2, "Bolt to overload", "Combo")
+                } else {
+                    cast(2, "Strike with Bolt", "Strike")
+                };
+            }
+            if s.can_cast(0) && Run::targetable(b, 0) {
+                return cast(0, "Dash to strike", "Strike");
+            }
+            return message("Riposte");
+        }
+    }
+    let seals = boss.map_or(0, |b| (3 * b.hp + b.max_hp - 1) / b.max_hp);
+    let text = format!("{seals} seal{} left", if seals == 1 { "" } else { "s" });
+    if s.hp * 100 < s.max_hp * 42 && s.can_cast(3) {
+        return cast(3, &text, "Heal");
+    }
+    if boss.is_none() {
+        if s.can_cast(2) && s.enemies().any(|e| e.soaked > 1 && Run::targetable(e, 2)) {
+            return cast(2, &text, "Combo");
+        }
+        if s.can_cast(4) {
+            let pack = s
+                .enemies()
+                .filter(|e| e.leader == 0 && e.kind != LORD && Run::targetable(e, 2));
+            let n = pack.clone().count();
+            if n >= 2 && s.hp * 4 < s.max_hp * 3 {
+                return cast(4, "Blood Moon", "Drain");
+            }
+            if n >= 4 || pack.filter(|e| e.soaked > 1).count() >= 2 {
+                return cast(6, "Starfall", "Storm");
+            }
+        }
+    }
+    message(&text)
+}
+
+#[wasm_bindgen(js_name = promptFor)]
+pub fn prompt_for() -> Cue {
+    GAME.with_borrow(|s| prompt(s, encounter(s)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn combat(attack: i32, chain: i32, tell: i32) -> Run {
+        let mut s = Run::new(1, 0);
+        s.foes.fill(Foe::default());
+        s.swing = 12;
+        let formation = matches!(attack, HOWL | WALL | CROSSFIRE | RITUAL | BARRAGE);
+        s.foes[0] = Foe {
+            id: 1,
+            kind: if formation { WOLF } else { LORD },
+            hp: 90,
+            max_hp: 90,
+            x: 420,
+            attack,
+            chain,
+            tell,
+            windup: 36,
+            leader: formation as i32,
+            ..Foe::default()
+        };
+        s
+    }
+    fn cue(s: &Run) -> Cue {
+        prompt(s, encounter(s))
+    }
+
+    #[test]
+    fn doubles_and_escort_ripostes() {
+        for (chain, kind) in [(1, Effect::Evade), (2, Effect::Parry), (4, Effect::Reflect)] {
+            let mut s = combat(MIRROR, chain, 12);
+            let c = cue(&s);
+            assert_eq!(c.slot, Some(chain as usize - 1));
+            assert!(c.action.unwrap().ends_with("×2"));
+            for target in [-6, 6, 3] {
+                assert_eq!(
+                    stopped(
+                        chain,
+                        &Spark {
+                            kind,
+                            target,
+                            ..Spark::default()
+                        },
+                        0
+                    ),
+                    target != 3
+                );
+            }
+            s.cooldown.fill(60);
+            s.charge = 100;
+            assert_eq!(cue(&s).slot, Some(5));
+        }
+        let riposte = Spark {
+            kind: Effect::Riposte,
+            target: 6,
+            ..Spark::default()
+        };
+        assert!(stopped(1, &riposte, 1));
+        assert!(!stopped(1, &riposte, 0));
+        assert!(!stopped(2, &riposte, 8));
+    }
+
+    #[test]
+    fn wait_windows_and_first_hit_fallback() {
+        let mut s = combat(RUSH, 1, 16);
+        assert_eq!(cue(&s).wait, Some(true));
+        s.foes[0].tell = 15;
+        assert_eq!(cue(&s).slot, Some(0));
+        s.cooldown[0] = 30;
+        assert_eq!(cue(&s).message, "Tide for first hit");
+        s.cooldown.fill(40);
+        assert_eq!(cue(&s).message, "No counter ready");
+        s.foes[0].chain = 2;
+        s.cooldown[1] = 5;
+        assert_eq!(cue(&s).message, "Tide in 0.2s");
+        s.foes[0].x = 666;
+        assert_eq!(cue(&s).wait, None);
+    }
+
+    #[test]
+    fn guard_must_outlast_impact_and_move_overrides() {
+        let mut s = combat(RAIN, 0, 30);
+        assert_eq!(cue(&s).slot, Some(3));
+        s.foes[0].attack = FEINT;
+        assert_eq!(cue(&s).wait, Some(true));
+        s.foes[0].attack = SLAM;
+        s.shield = 30;
+        assert_eq!(cue(&s).slot, Some(1));
+        s.shield += 1;
+        assert_eq!(cue(&s).message, "Shielded");
+        s.dash = 31;
+        assert_eq!(cue(&s).message, "Dodging");
+    }
+
+    #[test]
+    fn openings_follow_last_highest_hp_and_soak() {
+        let mut s = combat(SLAM, 0, 0);
+        s.foes[0].open = 20;
+        s.foes[1] = Foe {
+            kind: IMP,
+            id: 2,
+            ..s.foes[0]
+        };
+        assert_eq!(cue(&s).slot, Some(0));
+        s.foes[0].soaked = 2;
+        assert_eq!(cue(&s).action.as_deref(), Some("Combo"));
+        s.foes[0].soaked = 1;
+        assert_eq!(cue(&s).slot, Some(0));
+        s.foes.swap(0, 1);
+        assert_eq!(cue(&s).slot, Some(2));
+        s.foes[1].open = 5;
+        assert_eq!(cue(&s).message, "Riposte");
+        s.frost = 2;
+        assert_eq!(cue(&s).slot, Some(1));
+    }
+
+    #[test]
+    fn imminent_critical_accounts_for_rounding_and_delay() {
+        let mut s = combat(SLAM, 0, 0);
+        s.foes[0].max_hp = 600;
+        s.foes[0].hp = 398;
+        s.foes[0].open = 30;
+        s.swing = 8;
+        s.level = 2;
+        s.ranks[EDGE] = 1;
+        s.ranks[ECHO] = 1;
+        assert_eq!(cue(&s).slot, Some(2));
+        s.combo = 2;
+        assert_eq!(cue(&s).message, "Riposte");
+        s.foes[0].hp += 1;
+        assert_eq!(cue(&s).slot, Some(2));
+        s.foes[0].hp -= 1;
+        s.dash = 9;
+        assert_eq!(cue(&s).slot, Some(2));
+    }
+
+    #[test]
+    fn formation_windows_and_chains() {
+        let mut s = combat(HOWL, 0, 43);
+        assert_eq!(cue(&s).message, "Dash in 1.0s");
+        s.foes[0].attack = CROSSFIRE;
+        s.foes[0].tell = 25;
+        assert_eq!(cue(&s).wait, Some(true));
+        s.foes[0].tell = 24;
+        assert_eq!(cue(&s).slot, Some(2));
+        s.foes[0].attack = RITUAL;
+        assert_eq!(cue(&s).slot, Some(1));
+        s.foes[0].soaked = 60;
+        assert_eq!(cue(&s).slot, Some(0));
+        s.cooldown[0] = 60;
+        s.charge = 100;
+        assert_eq!(cue(&s).message, "Any signature");
+        s.frost = 3;
+        assert_eq!(cue(&s).message, "Time locked");
+        s.foes[0].tell = 0;
+        assert!(encounter(&s).is_none());
+    }
+
+    #[test]
+    fn barrage_prefers_overload_or_reflection() {
+        let mut s = combat(BARRAGE, 0, 25);
+        assert_eq!(cue(&s).slot, Some(3));
+        s.shield = 26;
+        assert_eq!(cue(&s).message, "Reflecting");
+        s.shield = 0;
+        s.cooldown[3] = 90;
+        assert_eq!(cue(&s).slot, Some(1));
+        s.foes[0].soaked = 60;
+        s.cooldown[3] = 0;
+        assert_eq!(cue(&s).slot, Some(2));
+    }
+
+    #[test]
+    fn pack_signatures_yield_to_heals_and_combos() {
+        let mut s = combat(SLAM, 0, 0);
+        for i in 0..4 {
+            s.foes[i] = Foe {
+                kind: IMP,
+                id: i as i32 + 1,
+                ..s.foes[0]
+            };
+        }
+        s.charge = 100;
+        assert_eq!(cue(&s).slot, Some(6));
+        s.foes[0].soaked = 90;
+        assert_eq!(cue(&s).slot, Some(2));
+        s.hp = 50;
+        assert_eq!(cue(&s).slot, Some(3));
+        s.cooldown.fill(90);
+        assert_eq!(cue(&s).slot, Some(4));
+        s.hp = 0;
+        assert_eq!(cue(&s), Cue::default());
+    }
+
+    #[test]
+    fn legal_cues_rout_three_formations() {
+        let mut s = Run::new(23, 0);
+        let mut captains = std::collections::HashSet::new();
+        for _ in 0..1250 {
+            let slot = cue(&s).slot;
+            if let Some(skill) = slot {
+                assert!(s.can_cast(skill));
+            }
+            let formation = encounter(&s).is_some_and(|e| e.leader != 0);
+            s.step(if formation {
+                slot.unwrap_or(usize::MAX)
+            } else {
+                usize::MAX
+            });
+            for e in s.effects() {
+                if matches!(e.kind, Effect::Rout) && e.target > 0 {
+                    captains.insert(e.id);
+                }
+            }
+            if captains.len() == 3 {
+                break;
+            }
+        }
+        assert_eq!(captains.len(), 3);
+    }
+}

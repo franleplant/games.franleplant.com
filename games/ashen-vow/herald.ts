@@ -1,9 +1,9 @@
-// The approach begins after the last enemy has left the road. The clock is
-// driven by combat ticks so pausing also holds the introduction in place.
-import { gate, type State } from "./sim.ts";
+import type { State } from "./sim.ts";
+import * as wasm from "./wasm.ts";
 
 export function portrait(id: number) {
-  return (id % 3) * 50 + "% " + Math.floor(id / 3) * 50 + "%";
+  wasm.ensureWasm();
+  return wasm.portrait(id);
 }
 
 type Road = Pick<State, "stage" | "tick" | "travel" | "bossId">;
@@ -20,21 +20,27 @@ export function herald(
   atRest: boolean,
   defeated: boolean,
 ): Entrance | undefined {
-  if (!atRest) return;
-  if (previous && previous.end > s.tick && (previous.victory || !defeated))
+  // Callers retain the previous snapshot and use identity to detect a change.
+  if (
+    atRest &&
+    previous &&
+    previous.end > s.tick &&
+    (previous.victory || !defeated)
+  )
     return previous;
-  if (defeated)
-    return {
-      stage: s.stage,
-      keeper: s.bossId,
-      victory: true,
-      end: s.tick + 55,
-    };
-  if (s.travel >= gate - 328 && s.travel < gate)
-    return {
-      stage: s.stage,
-      keeper: s.bossId,
-      victory: false,
-      end: s.tick + 51,
-    };
+  wasm.ensureWasm();
+  const herald = new wasm.Herald();
+  const next = herald.update(
+    s.stage,
+    s.tick,
+    s.travel,
+    s.bossId,
+    atRest,
+    defeated,
+  );
+  herald.free();
+  if (!next) return;
+  const { stage, keeper, victory, end } = next;
+  next.free();
+  return { stage, keeper, victory, end };
 }

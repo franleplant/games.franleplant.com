@@ -154,6 +154,19 @@ function stageUniforms(enemy?: number, keeper?: number) {
   };
 }
 
+// Both hull and paint sample the same view-space pool. Z holds inverse
+// radius squared for the lamps, but power for the traveling Tide front.
+const combatLights = `
+  uniform vec3 lampA, lampB, lightA, lightB, tide;
+  uniform float bloodRim;
+  const vec3 tideHue = vec3(.022,.87,1.);
+  const vec3 bloodHue = vec3(1.18,.009,.028);
+  float poolGain(vec2 delta, float invRadius2) {
+    float gain = max(0.,1.-dot(delta,delta)*invRadius2);
+    return gain*gain;
+  }
+`;
+
 const vertexShader = `
   #include <common>
   #include <uv_pars_vertex>
@@ -181,7 +194,14 @@ const vertexShader = `
     #endif
   #endif
   #ifdef HULL
+    ${combatLights}
     varying float vKey, vMane, vHead;
+    varying vec3 vSpill;
+    vec3 edgeLight(vec3 pos, vec3 tint, vec2 eye, vec2 outward) {
+      vec2 d = pos.xy-eye;
+      float facing = dot(outward,d)*inversesqrt(dot(d,d)+.0324);
+      return tint*poolGain(d,pos.z)*smoothstep(-.18,.74,facing);
+    }
   #else
     uniform vec3 bladeAxis, hairAxis;
     varying vec3 vRegion;
@@ -264,27 +284,36 @@ const vertexShader = `
       float radius = smoothNormal.w * length(modelViewMatrix[1].xyz) / unit;
       float detail = smoothstep(.55,3.6,radius);
       float weight = clamp(region.w * (.65+.35*detail),0.,1.);
-      float facing = dot(dir,normalize(keyDir.xy));
+      float facing = dot(dir,keyDir.xy)/max(length(keyDir.xy),.001);
       vKey = smoothstep(.2,.85,facing);
       vMane = step(.5,region.x);
       vHead = step(region.x,-.5);
+      // Evaluate before extrusion so the rim and ink share a boundary.
+      vSpill = bloodHue*bloodRim;
+      if (any(greaterThan(lightA,vec3(0.)))) vSpill += edgeLight(lampA,lightA,eye.xy,dir);
+      if (any(greaterThan(lightB,vec3(0.)))) vSpill += edgeLight(lampB,lightB,eye.xy,dir);
+      if (tide.z > 0.) vSpill += edgeLight(vec3(tide.xy,.64),tideHue*tide.z,eye.xy,dir);
+      float bright = smoothstep(.015,1.,max(vSpill.r,max(vSpill.g,vSpill.b)));
       // Budget line weight in displayed pixels. The stage's inkScale
       // already tracks the lens, so saturate the model-space term here.
       float stroke = min(outline*size/unit,1.5);
       // At distance, thin the interior ink before it closes the gaps
       // between trim and plate. Keep the outer line at least a pixel.
       float readable = smoothstep(85.,205.,size/max(unit,px));
-      float contour = mix(.46,.92,weight)*(1.-.28*vKey);
-      float silhouette = (1.04+.43*weight+.20*stroke-.23*vKey)*inkScale;
+      float contour = mix(.46,.92,weight);
+      float silhouette = (1.04+.43*weight+.20*stroke)*inkScale;
       // Let only broad, sun-facing profiles catch the key. The smoothed
       // normal moves with the skin, including through a mirrored lunge.
       float rake = smoothstep(.49,.89,facing)*(1.-smoothstep(.44,.94,abs(outward.z)));
-      float rimWidth = rake*(.48+.75*detail+.36*vHead)*(1.-.38*vMane);
+      float rimWidth = max(rake,.83*bright)*(.48+.75*detail+.36*vHead)*(1.-.38*vMane);
       #ifdef PORCELAIN
         silhouette = mix(silhouette,1.64*inkScale,vHead);
         rimWidth *= 1.-vHead;
       #endif
-      // Give subpixel lines a little more coverage on a capped layer.
+      // Keep the lee side bold. Limit thinning where sun and spell coincide
+      // and preserve a legible silhouette on the capped gameplay layer.
+      float pressureDrop = min(.52,.24*vKey+.44*bright);
+      silhouette *= 1.-pressureDrop;
       silhouette = clamp(silhouette*(.82+.18*readable),
         max(1.-readable,min(.72*px/unit,1.05)),1.78);
       rimWidth *= (.64+.14*detail)*inkScale*(.65+.35*readable);
@@ -301,7 +330,7 @@ const vertexShader = `
         #endif
         pressure *= .48+.52*readable;
         if (region.z > 1.5) pressure = 1.;
-        eye.xy += dir * unit * max(.6,contour) * pressure * inkScale;
+        eye.xy += dir * unit * max(.6,contour) * (1.-pressureDrop) * pressure * inkScale;
         eye.z -= max(1.5*unit,size*(.018+.04*(1.-weight)));
       #else
         // Both outer passes sit behind all painted surfaces. Only their
@@ -356,6 +385,7 @@ const fragmentShader = `
   varying vec3 vViewPosition, vRest;
   #ifdef HULL
     varying float vKey, vMane, vHead;
+    varying vec3 vSpill;
   #else
     varying vec3 vRegion;
     varying vec3 vSeam;
@@ -363,14 +393,15 @@ const fragmentShader = `
     varying vec4 vForm;
   #endif
   uniform vec3 diffuse, emissive, keyDir, sky, sun, paving, skinRim, embers;
-  uniform vec3 lampA, lampB, lightA, lightB, bounceTint, tide;
+  ${combatLights}
+  uniform vec3 bounceTint;
   uniform float roughness, metalness, opacity, organic, oni, lord, counter;
   #ifdef ODACHI
     uniform vec3 odachiStart, odachiSpan;
     uniform float odachiHeat;
     // Closest point on the burning length, in the same view frame as
     // the posed plate. Scale the falloff with the sword, even in close-up.
-    vec3 fireSpill(vec3 n, float gold, float steel) {
+    vec4 odachiLight() {
       vec3 toGuard = (viewMatrix * vec4(odachiStart,1.)).xyz + vViewPosition;
       vec3 span = mat3(viewMatrix)*odachiSpan;
       float invLength2 = 1./max(dot(span,span),.0001);
@@ -378,12 +409,7 @@ const fragmentShader = `
       vec3 ray = toGuard + along*span;
       float dist2 = dot(ray,ray)*invLength2;
       float falloff = 1.-smoothstep(.015,.68,dist2);
-      float facing = dot(n,ray)*inversesqrt(dot(ray,ray)+.0001);
-      float wrap = smoothstep(-.54,.62,facing);
-      // Keep the reflected flame narrow so the plate still has a black core.
-      vec3 ember = vec3(.22,.034,.004)*wrap*wrap;
-      vec3 hot = vec3(.76,.28,.038)*smoothstep(.59,.91,facing);
-      return odachiHeat*falloff*(ember+hot*(.73+.42*gold+.18*steel));
+      return vec4(ray*inversesqrt(dot(ray,ray)+.0001),odachiHeat*falloff);
     }
   #endif
   #ifdef FLAME
@@ -403,7 +429,7 @@ const fragmentShader = `
       return mix(fire,vec3(1.,.98,.78),smoothstep(.72,1.05,heat));
     }
   #endif
-  uniform float flash, frost, bloodRim, fracture, split, dissolve;
+  uniform float flash, frost, fracture, split, dissolve;
   float band(float v, float edge) {
     float w = clamp(.52*fwidth(v), .002, .095);
     return smoothstep(edge-w, edge+w, v);
@@ -448,7 +474,7 @@ const fragmentShader = `
     float chest = 1.-step(.5,abs(seam.y-1.));
     float arm = 1.-step(.5,abs(seam.y-2.));
     float leg = 1.-step(.5,abs(seam.y-3.));
-    float collar = stripe(y-.842,.016);
+    float collar = max(stripe(y-.842,.016),.66*stripe(y-.826,.021));
     float obi = max(stripe(y-.525,.012),stripe(y-.594,.009));
     float joint = arm*(1.-smoothstep(.005,.032,abs(y-.60)))
       +leg*(1.-smoothstep(.006,.037,abs(y-.28)));
@@ -457,30 +483,53 @@ const fragmentShader = `
     float d = chest*min(abs(y-.675),abs(y-.74))
       +arm*abs(y-.693)+leg*abs(y-.363);
     float plate = (chest+arm+leg)*(.64*stripe(d,.008)+.36*stripe(d,.019));
-    float occlusion = max(chest*max(collar,obi),max(joint,hard*plate));
+    float shoulder = arm*max(stripe(y-.767,.009),.56*stripe(y-.756,.019));
+    float occlusion = max(chest*max(collar,obi),max(joint,hard*max(plate,shoulder)));
     // Leave the exposed tops of knees and elbows clear of the shadow.
-    return 1.-occlusion*(.16+.42*(1.-up)+.18*hard*(1.-up))*(.61+.39*hard);
+    return 1.-occlusion*(.18+.46*(1.-up)+.21*hard*(1.-up))*(.67+.33*hard);
   }
-  // Stage lamps carry power in the tint and inverse squared radius in Z.
-  // Keep the lit silhouette on the source side, even on a grazing plane.
-  vec3 lamp(vec3 pos, vec3 tint, vec3 n, vec3 reflected, float gloss,
-            float fresnel, float cuttingEdge) {
+  #ifndef HULL
+  // Resolve the finish once per fragment. Each source gets its own
+  // reflection angle, strand half-vector and source-facing edge.
+  struct Finish {
+    vec3 normal, view, reflected, strand;
+    float fresnel, gold, lacquer, steel, skyLine, edge, hair, matte;
+  };
+  vec3 response(Finish f, vec3 dir) {
+    float facing = dot(f.normal,dir);
+    float wrap = smoothstep(-.54,.76,facing);
+    float rim = f.fresnel*wrap;
+    float mirror = dot(f.reflected,dir);
+    float glint = band(mirror,.974);
+    float coat = band(mirror,.911);
+    // The plated metal keeps a warm shoulder around a white-hot pin.
+    vec3 gilt = vec3(1.,.79,.48)*(.11*wrap+1.56*rim+.54*band(facing,.82));
+    gilt += vec3(2.24*glint);
+    float gloss = .085*wrap+.46*rim+.94*coat+.55*stripe(mirror-.921,.012);
+    float steel = .08*wrap+1.36*glint+.92*rim+
+      (.14+.86*wrap)*(1.04*f.skyLine+1.73*f.edge);
+    // Broad tangent lobe on the swept locks, with light transmitted
+    // through the tips on the far side of the source.
+    vec3 halfRay = dir+f.view;
+    float tilt = dot(f.strand,halfRay)*inversesqrt(dot(halfRay,halfRay)+.0001);
+    float sheen = 1.-smoothstep(.09,.56,abs(tilt-.12));
+    float scatter = smoothstep(.02,.82,-facing)*(.19+.81*sqrt(f.fresnel));
+    float mane = .19*wrap+.61*scatter+.49*sheen*(.25+.75*wrap);
+    float diffuseWrap = .38*wrap+.105*rim;
+    return f.gold*gilt+vec3(f.lacquer*gloss+f.steel*steel+
+      f.hair*mane+f.matte*diffuseWrap);
+  }
+  vec3 lamp(vec3 pos, vec3 tint, Finish f, inout vec3 pool) {
     vec2 d = pos.xy + vViewPosition.xy;
-    float gain = max(0., 1. - dot(d,d)*pos.z);
-    vec3 dir = normalize(vec3(d,.18));
-    float facing = dot(n,dir);
-    float wrap = smoothstep(-.34,.72,facing);
-    float bevel = smoothstep(.44,.87,facing);
-    float spec = band(dot(reflected,dir),.925);
-    float pool = .019+.49*wrap+.28*bevel;
-    pool += gloss*(.29*bevel+.83*spec);
-    pool += (.38+.62*wrap)*wrap*(1.26*fresnel+.94*cuttingEdge);
+    float gain = poolGain(d,pos.z);
+    pool += tint*gain;
     // The stage supplies swatches as RGB fractions. Restore saturation
     // before the final sRGB conversion without squaring light intensity.
     float peak = max(max(tint.r,tint.g),max(tint.b,.0001));
     tint *= mix(vec3(1.),tint/peak,.68);
-    return tint * gain * gain * pool;
+    return tint*gain*response(f,normalize(vec3(d,.18)));
   }
+  #endif
   void main() {
     vec4 diffuseColor = vec4(diffuse, opacity);
     #include <map_fragment>
@@ -496,7 +545,8 @@ const fragmentShader = `
       ink = mix(ink,vec3(.014,.022,.064),vMane);
       #if defined(RIM) || defined(CONTOUR)
         vec3 rimColor = mix(vec3(1.,.96,.83),sun,.57);
-        rimColor = mix(rimColor,vec3(1.,.045,.04),bloodRim);
+        float power = max(vSpill.r,max(vSpill.g,vSpill.b));
+        rimColor = mix(rimColor,vSpill/max(.001,power),smoothstep(.01,.59,power));
         #ifdef RIM
           ink = rimColor*(.48+.22*vKey+.26*vHead-.12*vMane);
         #else
@@ -577,8 +627,8 @@ const fragmentShader = `
       float rim = 1.-band(nv,.25);
       float fresnel = pow(clamp(1.-nv,0.,1.),3.);
       float up = smoothstep(-.35,.68,n.y);
-      float low = 1.-smoothstep(.07,.58,-vViewPosition.y);
-      float road = low * (.19+.81*smoothstep(-.26,.67,-n.y));
+      float low = 1.-smoothstep(.07,.58,vSeam.z);
+      float down = max(0.,-n.y);
       vec3 cool = mix(vec3(.32,.44,1.04),sky,.52);
       vec3 warm = mix(vec3(1.23,1.06,.95),sun,.37);
       vec3 fill = (.014+.018*up)*cool+.30*bounceTint;
@@ -704,10 +754,9 @@ const fragmentShader = `
       // The clearcoat reflects across several plates while the pigment
       // underneath stays dark and picks up warm light from the terrace.
       float bevel = (1.-band(nv,.16))*band(nl,.27);
-      vec3 returnLight = vec3(.041,.015,.008)*(.61+.39*paving)*(1.-up);
       float coat = max(.83*reflection,max(glint,bevel)*exposed)*polish;
-      vec3 plate = celRamp(base*vec3(.079,.072,.14)+.19*fill+.62*returnLight,
-        base*vec3(.34,.31,.46)+.53*fill+returnLight,base*warm*.84+.81*fill,
+      vec3 plate = celRamp(base*vec3(.079,.072,.14)+.19*fill,
+        base*vec3(.34,.31,.46)+.53*fill,base*warm*.84+.81*fill,
         mix(.68*cool+.12,.64*sun+.25,max(glint,bevel)),
         vec3(middle,lit,coat));
       ink = mix(ink,plate,lacquer);
@@ -760,39 +809,50 @@ const fragmentShader = `
       #endif
       ink = mix(ink,bladePaint,sword);
 
-      // Ground the soles in the paving color, keeping a contact core
-      // under the greaves and in the baked creases between layers.
-      vec3 bounce = mix(paving,vec3(dot(paving,vec3(.213,.715,.072))),.46);
-      ink += road*bounce*(.003+.105*base+.003*cotton+.005*lacquer)*(1.-blade)*(1.-head);
+      // The cape has little baked cavity. Measure inward normal turns
+      // per unit of bind-space surface so the folds survive a camera push.
+      float footprint = max(.0001,length(dFdx(vRest))+length(dFdy(vRest)));
+      float inward = -(dFdx(n.x)+dFdy(n.y))/footprint;
+      float crease = cloth*smoothstep(3.,24.,inward)*(1.-.65*lit);
+      float contactLight = mix(contactAO(vSeam.xy,hard,up),1.,max(matte,muscle));
+      float ao = contactLight*(1.-.32*crease)*(1.-recess*(.23*hard+.11*cloth));
+      float visibility = (.15+.85*exposed)*(1.-.91*gold*bronze);
+
+      float metalEdge = max(sword,steel*blade)*honed;
+      float matteGain = (.58*cotton+.72*silk+.78*skin)*(1.-sword);
+      Finish finish = Finish(n,view,reflected,strand/max(length(strand),.12),
+        fresnel,gold*polish,lacquer*polish+.54*mask*ivory,max(steel*polish,sword),
+        skyLine,metalEdge,hair*(1.-.74*wedge)*(.78+.22*taper),matteGain);
+      vec3 pool = vec3(0.);
+      vec3 spill = vec3(0.);
+      if (any(greaterThan(lightA,vec3(0.)))) spill += lamp(lampA,lightA,finish,pool);
+      if (any(greaterThan(lightB,vec3(0.)))) spill += lamp(lampB,lightB,finish,pool);
+      if (tide.z > 0.) spill += lamp(vec3(tide.xy,.64),tideHue*tide.z,finish,pool);
+      #ifdef ODACHI
+        vec4 fire = odachiLight();
+        spill += response(finish,fire.xyz)*vec3(.84,.18,.025)*fire.w*(1.-.19*body)*(.91-.23*armor);
+      #endif
+      float rimPower = max(rim,1.24*fresnel);
+      float eclipse = rimPower*(1.16*gold+.64*lacquer+max(steel,sword)+.46*mask*ivory)
+        +.87*metalEdge+hair*(.72*sqrt(fresnel)+.27*sheen)+.28*matteGain*fresnel;
+      spill += bloodHue*bloodRim*eclipse;
+      // Dyed cloth and skin absorb part of the complementary hue.
+      spill *= mix(vec3(1.),.31+.69*sqrt(clamp(base,0.,1.)),soft*(1.-sword));
+
+      // Paving already carries the stage's reflected spell hue. Add a
+      // small local return even when the lamp faces away from the plane.
+      vec3 bounce = paving+.26*pool;
+      vec3 reflectance = .014+.073*base+.021*hard+.012*skin;
+      ink += bounce*reflectance*(down*(.71+.54*low)+.12*low)*visibility;
       ink += bounceTint*(1.-lit)*(.21*skin+.15*hair+.11*mask*ivory);
       ink *= 1.-lord*(body*.14*cotton+armor*.11*greave*hard);
-      ink *= mix(contactAO(vSeam.xy,hard,up),1.,max(matte,muscle));
 
-      // Both point lights and the burning sword reach soft surfaces.
-      // Protect the eyes, mask ink and recessed armor from a full wash.
-      float spillGain = hard*polish*(1.-.23*lacquer)+.43*silk+.31*cotton
-        +.49*hair+.54*mask*ivory+.61*skin;
-      float visibility = (.15+.85*exposed)*(1.-.91*gold*bronze);
-      spillGain = mix(spillGain,.58+.29*honed,sword)*visibility;
-      float gloss = max(hard,sword);
-      float cuttingEdge = max(sword,steel*blade)*honed;
-      vec3 spill = lamp(lampA,lightA,n,reflected,gloss,fresnel,cuttingEdge)
-                 + lamp(lampB,lightB,n,reflected,gloss,fresnel,cuttingEdge);
-      // Tide has its own moving center and power, outside the two lobes.
-      if (tide.z > 0.) {
-        spill += lamp(vec3(tide.xy,.64),vec3(.022,.87,1.)*tide.z,
-                      n,reflected,gloss,fresnel,cuttingEdge);
-      }
       // Leave room for the hue on bright ivory and polished edges.
       // Roll off overlapping lamps together to keep their color ratios.
-      spill *= spillGain;
+      spill *= visibility;
       float peak = max(spill.r,max(spill.g,spill.b));
       spill /= 1.+.36*peak;
-      ink = ink*(1.-min(.59,.49*peak))+spill;
-      #ifdef ODACHI
-        ink += fireSpill(n,gold,steel)*spillGain*(1.-.19*body)*(.91-.23*armor);
-      #endif
-      ink += max(rim,1.24*fresnel)*bloodRim*vec3(1.18,.009,.028);
+      ink = (ink*(1.-min(.59,.49*peak))+spill)*ao;
       #ifdef ODACHI
         float visor = head*(1.-smoothstep(.012,.024,abs(-vRegion.x-.905)));
         ink *= 1.-visor*(1.-.8*gold)*(.79+.16*small);

@@ -318,35 +318,98 @@ function grounded(p: Pose | undefined): p is Pose {
   );
 }
 
+// Spin freely in flight, then rock onto the nearest face. Measure
+// the rotated support point so even the last hop meets its own shadow.
+function rubble(c: Gfx, corners: number[][]) {
+  const stone = new Path2D();
+  for (const [x, y] of corners) stone.lineTo(x, y);
+  stone.closePath();
+  return (
+    height: number,
+    w: number,
+    h: number,
+    angle: number,
+    settle: number,
+    color: string,
+  ) => {
+    let flat = angle,
+      error = PI;
+    if (settle > 0) {
+      for (let i = 0; i < corners.length; i++) {
+        const [x, y] = corners[i],
+          [u, v] = corners[(i + 1) % corners.length];
+        const normal = Math.atan2((v - y) * h, (x - u) * w);
+        const delta = Math.atan2(sin(normal - angle), cos(normal - angle));
+        if (Math.abs(delta) < error) {
+          error = Math.abs(delta);
+          flat = angle + delta;
+        }
+      }
+    }
+    angle = mix(angle, flat, settle);
+    const s = sin(angle),
+      co = cos(angle);
+    let bottom = 0,
+      contact = 0;
+    for (const [x, y] of corners) {
+      const offset = x * w * s + y * h * co;
+      if (offset > bottom) {
+        bottom = offset;
+        contact = x * w * co - y * h * s;
+      }
+    }
+    const load = w / (w + height * 2);
+    c.save();
+    c.globalAlpha *= 0.12 + 0.8 * load;
+    c.translate(contact * load * 0.32, 0);
+    c.scale(w * (1.26 - 0.31 * load), w * (0.5 - 0.19 * load));
+    c.fillStyle = "#100918";
+    c.fill(stone);
+    c.restore();
+    c.translate(0, -height - mix(h, bottom, load));
+    c.rotate(angle);
+    c.scale(w, h);
+    printCel(c, stone, color, "#24142ace", 0.13);
+    return angle;
+  };
+}
+
 function stoneChips(c: Gfx) {
-  const chip = new Path2D("M-1 -.36L-.28 -1L.82 -.58L1 .24L.21 .86L-.78 .55Z");
+  const chip = rubble(c, [
+    [-1, -0.36],
+    [-0.28, -1],
+    [0.82, -0.58],
+    [1, 0.24],
+    [0.21, 0.86],
+    [-0.78, 0.55],
+  ]);
   const chipFace = new Path2D("M-1 -.36L-.28 -1L.82 -.58L.32 .12Z");
   return (f: number, count: number, side: number, seed: number) => {
     for (let i = 0; i < count; i++) {
       const j = i + seed;
-      const u = f / (0.76 + 0.23 * cos(j * 5.17));
-      if (u >= 1) continue;
+      const u = f / (0.49 + 0.12 * cos(j * 5.17));
       const dir = side ? (i % 5 ? side : -side) : i % 2 ? -1 : 1;
-      // Shallow fragments skip along the paving. Chips thrown back
-      // against a horizontal blow carry less of its forward momentum.
       const skip = i % 3 === 1;
       const speed = side && side !== dir ? 0.42 : skip ? 1.15 : 0.84;
-      const dx = dir * (0.045 + speed * u * (1 + 0.44 * sin(j * 13.8)));
-      const arc = skip ? (u < 0.6 ? u / 0.6 : (u - 0.6) / 0.4) : u;
-      const height = skip ? (u < 0.6 ? 0.45 : 0.15) : 1.25;
-      const dy =
-        0.046 * sin(j * 9) -
-        arc * (1 - arc) * height * (1 + 0.69 * cos(j * 8.74));
-      const r = (0.029 + 0.014 * sin(j * 8)) * clamp(6 * (1 - u));
+      const flight = min(1, u),
+        rebound = min(0.35, max(0, u - 1));
+      const travel = flight + 0.43 * rebound;
+      const dx = dir * (0.045 + speed * travel * (1 + 0.44 * sin(j * 13.8)));
+      const arc = flight * (1 - flight) + rebound * (0.35 - rebound);
+      const height = arc * (skip ? 0.46 : 1.25) * (1 + 0.55 * cos(j * 8.74));
+      const r = 0.029 + 0.014 * sin(j * 8);
+      const spin = j + dir * travel * (4.7 + 2 * sin(3 * j));
       c.save();
-      c.translate(dx, dy);
-      c.rotate(j + dir * u * 7);
-      c.scale(r, r * (0.71 + 0.22 * cos(j)));
-      c.fillStyle = i % 3 ? "#483749" : "#806869";
-      c.fill(chip);
-      c.strokeStyle = "#2d202a";
-      c.lineWidth = 0.24;
-      c.stroke(chip);
+      c.globalAlpha *= clamp((1 - f) * 6);
+      c.translate(dx, 0.046 * sin(j * 9));
+      chip(
+        height,
+        r,
+        r * (0.71 + 0.22 * cos(j)),
+        spin,
+        ease((u - 1.35) / 0.12),
+        i % 3 ? "#483749" : "#806869",
+      );
       c.fillStyle = i % 2 ? "#ffdda6" : "#ceaea0";
       c.fill(chipFace);
       c.restore();
@@ -712,8 +775,8 @@ function corona(
       radius * sin(start),
     );
     c.closePath();
-    c.lineWidth = 0.023;
-    c.strokeStyle = ink;
+    c.lineWidth = min(0.013, w * 0.33);
+    c.strokeStyle = "#180e2d98";
     c.stroke();
     c.fillStyle = dye;
     c.fill();
@@ -747,7 +810,7 @@ function blossom(c: Gfx, reduced: boolean) {
   );
   function leaf(size: number, pale: boolean, gilded = false) {
     c.scale(size * 0.61, size);
-    printCel(c, petal, gilded ? "#ffb620" : "#00685e", "#0b2034", 0.102);
+    printCel(c, petal, gilded ? "#ffb620" : "#00685e", "#0b2034be", 0.071);
     c.fillStyle = pale ? "#ffed8c" : "#39ffb1";
     c.fill(fold);
     c.fillStyle = "#fffeda";
@@ -825,16 +888,16 @@ function blossom(c: Gfx, reduced: boolean) {
       if (u < 0 || u >= 1) return;
       c.save();
       c.translate(x, y);
-      c.globalAlpha *= clamp((1 - u) * 2);
+      c.globalAlpha *= 0.74 * clamp((1 - u) * 2);
       const fan = reduced ? 0.55 : ease(u * 1.42);
       c.rotate(0.21 + fan * 0.29);
-      corona(c, 0.26 + 0.53 * fan, "#00e99c", "#fff5a1", 0.082 * (1 - u));
+      corona(c, 0.26 + 0.53 * fan, "#00e99c", "#fff5a1", 0.052 * (1 - u));
       for (let i = 0; i < 5; i++) {
         c.save();
         c.rotate((i * tau) / 5);
         c.translate(0, -0.024 - 0.32 * fan * fan);
-        c.scale(1.37, 1);
-        const height = (0.22 + 0.32 * fan) * (1 - u * u);
+        c.scale(1.04, 1);
+        const height = (0.19 + 0.27 * fan) * (1 - u * u);
         c.save();
         leaf(height, false, true);
         c.restore();
@@ -844,7 +907,7 @@ function blossom(c: Gfx, reduced: boolean) {
       }
       c.fillStyle = "#fff8ac";
       c.beginPath();
-      c.arc(0, 0, 0.105 * (1 - u), 0, tau);
+      c.arc(0, 0, 0.045 * (1 - u), 0, tau);
       c.fill();
       c.restore();
     },
@@ -853,14 +916,14 @@ function blossom(c: Gfx, reduced: boolean) {
 
 function lightning(c: Gfx, leader: Path2D, weight = 1, hue = "#9045fc") {
   c.lineJoin = "bevel";
-  c.strokeStyle = "#21113e";
-  c.lineWidth = 0.095 * weight;
+  c.strokeStyle = "#21113e9c";
+  c.lineWidth = 0.069 * weight;
   c.stroke(leader);
   c.strokeStyle = hue;
-  c.lineWidth = 0.065 * weight;
+  c.lineWidth = 0.053 * weight;
   c.stroke(leader);
   c.strokeStyle = "#fcffff";
-  c.lineWidth = 0.029 * weight;
+  c.lineWidth = 0.017 * weight;
   c.stroke(leader);
 }
 
@@ -1042,7 +1105,13 @@ const edge = plate(
 function slashArc(c: Gfx, size: number, width: number, blood: boolean) {
   c.save();
   c.scale(size, width);
-  printCel(c, slash(), blood ? "#bd0033" : "#ff2616", "#230821", 0.056);
+  printCel(
+    c,
+    slash(),
+    blood ? "#bd0033" : "#ff2616",
+    blood ? "#230821" : "#23082199",
+    blood ? 0.056 : 0.031,
+  );
   printCel(c, edge(), "#fffdeb", blood ? "#ff4556" : "#ff9a1e", 0.024);
   c.restore();
 }
@@ -1503,7 +1572,8 @@ export function battlefield(
   dashPass: (f: OverlayFrame, cast: OverlayFrame["casts"][number]) => number,
   bounce: (kind: number, x: number, power: number, radius: number) => void,
 ) {
-  const prints = new Map<number, Sprite>();
+  type Print = ReturnType<typeof terracePrint>;
+  const prints = new Map<number, Print>();
   const slots = Array.from({ length: 16 }, () => ({
     kind: 0,
     start: 0,
@@ -1512,6 +1582,7 @@ export function battlefield(
     y: 0,
     radius: 0,
     seed: 0,
+    print: undefined as Print | undefined,
   }));
   const dust = dustBank();
   const rock = new Path2D();
@@ -1523,9 +1594,14 @@ export function battlefield(
     [0.58, 0.53],
     [-0.36, 0.68],
   ];
+  const block = rubble(c, corners);
   for (const [x, y] of corners) rock.lineTo(x, y);
   rock.closePath();
   const facet = new Path2D("M-1 .24L-.73 -.62L.38 -.83L.18 -.15Z");
+  const cleft = new Path2D("M.18 -.15L.38 -.83 1 -.14 .58 .53Z");
+  const rim = new Path2D(
+    "M-.73 -.62L.38 -.83 .12 -.69 -.44 -.56 -.62 -.51 -1 .24Z",
+  );
   const spark = new Path2D("M-1 0L-.12 -.13 0 0 -.18 .12Z");
   const prism = new Path2D("M-.027 0L-.021 -.061L0 -.11L.024 -.035L.017 0Z");
   const glint = new Path2D(
@@ -1555,6 +1631,7 @@ export function battlefield(
       }
       if (s.end < slot.end) slot = s;
     }
+    slot.print = undefined;
     slot.kind = kind;
     slot.x = scroll + x;
     slot.y = y;
@@ -1676,37 +1753,27 @@ export function battlefield(
           0.48 * min(0.5, max(0, u - 1)) +
           0.21 * min(0.25, max(0, u - 1.5));
         const r = (0.14 + 0.69 * travel) * (1 + 0.26 * sin(a * 7));
-        const size = 0.023 + 0.069 * (0.5 + 0.5 * sin(a * 5)) ** 2;
+        const size = 0.021 + 0.06 * (0.5 + 0.5 * sin(a * 5)) ** 2;
         const depth = size * (0.51 + 0.48 * cos(a * 11) ** 2);
         const spin = (i % 2 ? -1 : 1) * (3.8 + 2.5 * sin(9 * a));
-        const angle = a + spin * min(1.75, u);
-        // Support the lowest rotated corner through each bounce.
-        const s = sin(angle),
-          co = cos(angle);
-        let bottom = 0,
-          contact = 0;
-        for (const [x, y] of corners) {
-          const offset = x * size * s + y * depth * co;
-          if (offset > bottom) {
-            bottom = offset;
-            contact = x * size * co - y * depth * s;
-          }
-        }
-        const load = size / (size + h * 2);
+        const angle = a + spin * travel;
         c.translate(dx * r, dy * r);
-        c.save();
-        c.globalAlpha *= 0.14 + 0.78 * load;
-        c.translate(contact * load * 0.47, 0);
-        c.scale(size * (1.27 - 0.31 * load), size * (0.48 - 0.21 * load));
-        c.fillStyle = "#0d0815";
-        c.fill(rock);
-        c.restore();
-        c.translate(0, -h - bottom);
-        c.rotate(angle);
-        c.scale(size, depth);
-        printCel(c, rock, i % 3 ? "#665263" : "#45384a", "#24142a", 0.18);
+        const rotation = block(
+          h,
+          size,
+          depth,
+          angle,
+          ease((u - 1.75) / 0.19),
+          i % 3 ? "#665263" : "#45384a",
+        );
+        // The split face catches firelight when it rolls upward.
+        c.fillStyle = "#20112491";
+        c.fill(cleft);
+        c.globalAlpha *= 0.55 + 0.4 * cos(rotation - 0.48);
         c.fillStyle = i % 2 ? "#d4a07f" : "#b7938c";
         c.fill(facet);
+        c.fillStyle = "#ffe1af";
+        c.fill(rim);
       } else {
         const rise = u * 0.5;
         c.globalAlpha *= clamp(3 * (1 - rise));
@@ -1785,7 +1852,10 @@ export function battlefield(
   return (f: OverlayFrame | undefined, road: number) => {
     if (!f && !stage) return;
     if (!f || f.s.stage !== stage || f.t < time) {
-      for (const slot of slots) slot.end = 0;
+      for (const slot of slots) {
+        slot.end = 0;
+        slot.print = undefined;
+      }
       // Across gates the previous road's events can still be in the scene.
       if (!f || f.t < time) seen = new WeakSet();
       sealEnd = 0;
@@ -1795,16 +1865,24 @@ export function battlefield(
     time = f.t;
     scroll = road;
     collect(f);
-    for (const { kind, start, end, x, y, radius, seed } of slots) {
-      if (time >= end || time < start) continue;
+    // Recover scene's hero origin in the landscape's body units.
+    const origin = (f.ratio * 685) / 0.782 - f.edge;
+    for (const slot of slots) {
+      const { kind, start, end, x, y, radius, seed } = slot;
+      if (time >= end || time < start) {
+        slot.print = undefined;
+        continue;
+      }
       const age = time - start;
       const alpha = ease(age / 0.086) * ease((end - time) / 0.52);
       const center = x - scroll;
       if (center - radius > f.edge || center + radius < -2) continue;
-      let tile = prints.get(kind);
-      if (!tile) {
-        tile = terracePrint(kind);
-        prints.set(kind, tile);
+      const local = kind === fx.hit || kind === fx.bolt || kind === fx.tide;
+      let print = local ? slot.print : prints.get(kind);
+      if (!print) {
+        print = terracePrint(kind, origin + x, y, radius, seed);
+        if (local) slot.print = print;
+        else prints.set(kind, print);
       }
       if (kind === fx.tide || kind === fx.bloom || kind === fx.fury)
         bounce(kind, center, alpha * (kind === fx.fury ? 0.62 : 0.38), radius);
@@ -1814,8 +1892,14 @@ export function battlefield(
       const spread =
         !reduced && kind === fx.frost ? 0.21 + 0.79 * ease(age / 0.49) : 1;
       c.scale(radius * spread, kind === fx.dash ? 1 : radius * spread);
-      if (kind === fx.bolt) c.scale(seed % 2 ? -1 : 1, seed % 4 < 2 ? 1 : -1);
-      c.drawImage(tile, -256 / 224, -72 / 224, 512 / 224, 144 / 224);
+      c.drawImage(print.tile, -256 / 224, -72 / 224, 512 / 224, 144 / 224);
+      if (print.heat && age < 0.73) {
+        c.save();
+        c.globalAlpha *= (1 - age / 0.73) ** 1.55;
+        c.globalCompositeOperation = "screen";
+        c.drawImage(print.heat, -256 / 224, -72 / 224, 512 / 224, 144 / 224);
+        c.restore();
+      }
       if (kind === fx.frost || kind === fx.tide) shimmer(kind, age, seed);
       if (!reduced) {
         if (kind === fx.hit || kind === fx.star)
@@ -1884,34 +1968,36 @@ export function rearImpact(c: Gfx) {
     stones(u, 8, side, side);
     c.restore();
   }
-  const shard = new Path2D("M-1 .28L-.53 -.49L.34 -.38L1 .07L.43 .46Z");
+  const shard = rubble(c, [
+    [-1, 0.28],
+    [-0.53, -0.49],
+    [0.34, -0.38],
+    [1, 0.07],
+    [0.43, 0.46],
+  ]);
   const facet = new Path2D("M-1 .28L-.53 -.49L.34 -.38L.06 -.04Z");
   function kanabo(f: number, seed: number) {
     // The club sweeps left toward the hero. A few short splinters recoil
     // toward the Oni while the long ones skip down the attack lane.
     for (let i = 0; i < 9; i++) {
       const j = seed + i;
-      const u = f / (0.81 + 0.18 * cos(j * 4));
-      if (u >= 1) continue;
+      const u = f / (0.58 + 0.12 * cos(j * 4));
       const back = i % 4 === 3;
       const dx = (back ? 0.56 : -1.25) * (1 + 0.39 * sin(j * 13));
       const arc = (back ? 0.72 : 1.35) + 0.55 * cos(j * 8);
-      const size = (0.052 + 0.021 * sin(j * 5)) * clamp(5 * (1 - u));
+      const size = 0.052 + 0.021 * sin(j * 5);
+      const flight = min(1, u);
+      const skid = ease((u - 1) / 0.23);
       c.save();
-      c.translate(
-        dx * (0.055 + u * (1.72 - 0.72 * u)),
-        0.047 * sin(j) - arc * u * (1 - u),
+      c.translate(dx * (0.055 + 0.91 * flight + 0.09 * skid), 0.047 * sin(j));
+      shard(
+        arc * flight * (1 - flight),
+        size,
+        size * (back ? 0.56 : 0.83),
+        j + flight * (i % 2 ? 5 : -3),
+        skid,
+        i % 2 ? "#504052" : "#79606a",
       );
-      c.rotate(
-        Math.atan2(arc * (2 * u - 1), dx * (1.72 - 1.44 * u)) +
-          u * (i % 2 ? 5 : -3),
-      );
-      c.scale(size, size * (back ? 0.56 : 0.83));
-      c.strokeStyle = "#231729";
-      c.lineWidth = 0.16;
-      c.stroke(shard);
-      c.fillStyle = i % 2 ? "#504052" : "#79606a";
-      c.fill(shard);
       c.fillStyle = i % 3 ? "#fcca88" : "#ffeece";
       c.fill(facet);
       c.restore();
@@ -2177,8 +2263,15 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.translate(x, y);
     c.scale(size, size);
     c.globalAlpha *= clamp((1 - contact) * 2.1);
-    line(fault, "#271722e3", 0.032);
-    line(fault, "#ffca83", 0.01);
+    // The slam leaves a registered ground print behind the actors.
+    // Keep the foreground clear of a second, radial fracture.
+    if (!slam) {
+      line(fault, "#271722b5", 0.023);
+      line(fault, "#ffca83", 0.01);
+    } else if (contact < 0.28) {
+      glow(0, 0, 0.093, orange);
+      star(0, 0, 0.086 * (1 - contact / 0.28), "#fffde5");
+    }
     const duration = slam ? 0.29 : 0.27;
     const f = aftermath(contact * duration, duration);
     if (f < 0) {
@@ -2502,19 +2595,27 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     if (!power) return;
     c.save();
     c.globalAlpha *= power;
-    const reach = reduced ? 0.12 : 0.25;
+    const reach = reduced ? 0.1 : 0.19;
     for (const angle of [0, second]) {
       const dx = cos(angle) * reach,
         dy = sin(angle) * reach;
       for (const side of [1, -0.69]) {
-        filament(0, 0, side * dx, side * dy, 0, 0.017 * power, gold);
-        filament(0, 0, side * dx, side * dy, 0, 0.007 * power, "#ffffed");
+        filament(0, 0, side * dx, side * dy, 0, 0.013 * power, gold);
+        filament(
+          0,
+          0,
+          side * dx * 0.55,
+          side * dy * 0.55,
+          0,
+          0.006 * power,
+          "#fff6c1",
+        );
       }
     }
-    glow(0, 0, 0.069, gold);
-    c.fillStyle = "#fffef5";
+    glow(0, 0, 0.057, gold);
+    c.fillStyle = "#ffffff";
     c.beginPath();
-    c.arc(0, 0, 0.026 * power, 0, tau);
+    c.arc(0, 0, 0.019 * power, 0, tau);
     c.fill();
     c.restore();
   }
@@ -2524,7 +2625,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       const t = age / 0.13;
       const r = 0.067 + 0.103 * ease(t);
       const w = 0.014 * (1 - t * t);
-      ring(0, 0, r, "#34132b", w * 1.55);
+      ring(0, 0, r, "#34132b92", w * 1.29);
       ring(0, 0, r, gold, w);
       ring(0, 0, r - w * 0.22, "#fff9ce", w * 0.36);
     }
@@ -2565,7 +2666,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       for (let i = 0; i < 5; i++) {
         const a = (tau * i) / 5 + 0.22 * crack;
         const arc = 1.15 - 0.73 * crack;
-        ring(0, 0, r, "#3b192c", width * 1.44, a, arc);
+        ring(0, 0, r, "#3b192c91", width * 1.22, a, arc);
         ring(0, 0, r, gold, width, a, arc);
         ring(0, 0, r + width * 0.29, "#fffad5", width * 0.32, a, arc);
       }
@@ -2580,7 +2681,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       c.translate(d * cos(angle), d * sin(angle) + 0.21 * f * f);
       c.rotate(angle + (i % 2 ? -2 : 3) * f);
       c.scale(size, size);
-      line(splinter, "#421633", 0.01);
+      line(splinter, "#421633a3", 0.006);
       c.fillStyle = "#ffa51e";
       c.fill(splinter);
       c.fillStyle = "#fff6b0";
@@ -2594,7 +2695,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     if (fade > 0) {
       c.save();
       c.scale(0.76 + 0.39 * ease(age / 0.072), fade);
-      line(slash, "#240e28", 0.014);
+      line(slash, "#240e2899", 0.008);
       c.fillStyle = "#bd052f";
       c.fill(slash);
       filament(-0.19, 0.012, 0.25, -0.048, -0.016, 0.026, "#ff3547");
@@ -2626,7 +2727,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         filament(-0.17, 0, 0.22, 0, 0.041, 0.065, "#eaffff");
         filament(-0.14, -0.014, 0.14, -0.11, 0.05, 0.032, aqua);
       } else {
-        line(fork, "#0955c7", 0.039);
+        line(fork, "#0955c7b3", 0.029);
         line(fork, aqua, 0.02);
         c.fillStyle = "#f3ffff";
         c.fill(fork);
@@ -2688,7 +2789,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     }
     c.save();
     c.translate(x, y);
-    c.globalAlpha *= (reduced ? 0.65 : 1) * clamp(1.33 - age * 5.6);
+    c.globalAlpha *= (reduced ? 0.55 : 0.78) * clamp(1.33 - age * 5.6);
     const start = 0.56 * sin(m.id * 41.3);
     leader.moveTo(start, -3.7);
     trace(start, -3.7, 0, 0, 0.237, 5, 1);
@@ -2696,11 +2797,11 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const front = reduced ? 0.55 : ease(age / 0.22);
     c.save();
     c.globalAlpha *= 0.52;
-    glow(0, 0, 0.31, violet);
+    glow(0, 0, 0.2, violet);
     c.restore();
     c.rotate(m.id + front);
     corona(c, 0.136 + 0.19 * front, "#8e42ff", "#edffff", 0.067);
-    star(0, 0, 0.24 - 0.13 * front, "#fff");
+    star(0, 0, 0.135 - 0.085 * front, "#e1c7ff");
     c.restore();
   }
 
@@ -2793,7 +2894,10 @@ export function canvasArt(c: Gfx, reduced: boolean) {
   }
   function dashBurst(age: number) {
     const u = reduced ? 0.5 : ease(age / 0.18);
+    c.save();
+    c.globalAlpha *= 0.69;
     slashArc(c, 0.65 + 0.34 * u, 1.04 - 0.61 * u, false);
+    c.restore();
     if (!reduced)
       for (let i = 0; i < 9; i++) {
         const a = (i - 4) * 0.145 + 0.059 * sin(i * 13);
@@ -2807,10 +2911,10 @@ export function canvasArt(c: Gfx, reduced: boolean) {
           i % 2 ? gold : "#ff1234",
         );
       }
-    const size = 0.36 - 0.19 * u;
-    star(0, 0, size, "#630c30", 1.19);
+    const size = 0.26 - 0.14 * u;
+    star(0, 0, size, "#630c3096", 1.19);
     star(0, 0, size * 0.84, gold, 1.19);
-    star(0, 0, size * 0.64, "#fffed3", 0.36);
+    star(0, 0, size * 0.45, "#ffefad", 0.36);
   }
   function burst(m: Mark, t: number, x: number, y: number) {
     const age = t - m.start;
@@ -2818,6 +2922,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       vapor(m.steam, age / steamDuration);
     if (m.kind === fx.reflect || (m.kind === fx.hit && !m.damage))
       bloom.reflect(age, m.contact?.x ?? x, m.contact?.y ?? y);
+    if (m.contact) ({ x, y } = m.contact);
     if (m.kind === fx.bolt && age >= 0) {
       if (m.held?.soaked && age < 0.34) overload(age, x, y);
       if (age < 0.24) discharge(m, age, x, y);
@@ -2826,7 +2931,6 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       return;
     const k = m.kind;
     const type = contactType(m);
-    if (m.contact) ({ x, y } = m.contact);
     const { weight, sweep, slam } = impactWeight(m);
     const water =
       (m.cause ?? k) === fx.tide ||
@@ -2853,7 +2957,13 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     c.scale(size, size);
     c.globalAlpha *= (reduced ? 0.62 : 1) * (1 - ease((age - 0.078) / 0.125));
     c.save();
-    c.globalAlpha *= 1 - (slam ? 0.47 : 0.27) * weight;
+    const signature =
+      k === fx.dash ||
+      m.cause === fx.fury ||
+      m.cause === fx.storm ||
+      m.cause === fx.frost;
+    c.globalAlpha *=
+      (signature ? 0.69 : 1) * (1 - (slam ? 0.47 : 0.27) * weight);
     if (k === fx.dash && age < 0.18) {
       c.save();
       // Carry sparks with the moving body even if the blade rolls back.
@@ -2895,10 +3005,18 @@ export function canvasArt(c: Gfx, reduced: boolean) {
         age,
         m.contact?.crossing === undefined ? 1.22 : m.contact.crossing - axis,
       );
-    } else if (age < 0.09 && (type === "ink" || type === "magic")) {
+    } else if (
+      age < 0.09 &&
+      (type === "ink" ||
+        type === "magic" ||
+        type === "guard" ||
+        k === fx.reflect)
+    ) {
       const r = 0.074 * (1 - ease((age - debrisDelay) / 0.05));
-      star(0, 0, r, type === "ink" ? red : aqua);
-      star(0, 0, r * 0.62, "#fff9ed");
+      const tint = type === "ink" ? orange : type === "magic" ? aqua : jade;
+      star(0, 0, r, type === "ink" ? red : tint);
+      glow(0, 0, r * 0.83, tint);
+      ellipse(0, 0, r * 0.24, r * 0.19, "#fffef9");
     }
     c.restore();
   }

@@ -86,15 +86,52 @@ export function roadDebris(c: CanvasRenderingContext2D) {
   };
 }
 
-// One reusable print per material. Work in the plane of the flagstones,
-// then foreshorten the whole drawing at the same angle as the road.
-export function terracePrint(kind: number) {
-  const tile = document.createElement("canvas");
-  tile.width = 512;
-  tile.height = 144;
-  const g = tile.getContext("2d")!;
-  g.translate(256, 72);
-  g.scale(224, 224 * pitch);
+// Source pixels in terrain.paving's 1624px repeat, after the 40px crop.
+// Each row records its back edge and the ends of the sloping joints.
+const courses = [
+  [160, [88, 229, 403, 619, 688, 864, 1040, 1195, 1350, 1552]],
+  [178, [83, 215, 389, 564, 723, 861, 990, 1114, 1256, 1440]],
+  [200, [47, 172, 263, 430, 645, 754, 923, 1066, 1175, 1327, 1561]],
+  [226, [28, 211, 365, 522, 719, 867, 1121, 1271, 1489]],
+  [259, [70, 292, 611, 912, 1081, 1420, 1610]],
+  [301, [103, 389, 552, 715, 889, 954, 1223, 1433]],
+  [348, [21, 251, 511, 843, 1098, 1344, 1568]],
+] as const;
+
+function pavingRows(x: number, y: number, radius: number) {
+  const pixel = 5.84 / 1624;
+  const center = (((x % 5.84) + 5.84) % 5.84) / pixel;
+  const depth = (v: number) => (v * pixel - 0.89 - y) / (pitch * radius);
+  return courses.map(([v, joints], i) => {
+    const top = depth(v);
+    const bottom = depth(courses[i + 1]?.[0] ?? 400);
+    const seams = [];
+    for (const repeat of [-1624, 0, 1624]) {
+      for (const u of joints) {
+        const start = ((repeat + u - center) * pixel) / radius;
+        if (Math.abs(start) > 2.6) continue;
+        const end = start + ((u - 812) / 1050) * (bottom - top) * pitch;
+        seams.push({ start, end });
+      }
+    }
+    return { top, bottom, seams };
+  });
+}
+
+// Bake ordinary prints once per material. Wet and broken stone instead
+// get a print per impact, registered to the road under that specific hit.
+export function terracePrint(kind: number, x = 0, y = 0, radius = 1, seed = 0) {
+  function layer() {
+    const tile = document.createElement("canvas");
+    tile.width = 512;
+    tile.height = 144;
+    const g = tile.getContext("2d")!;
+    g.translate(256, 72);
+    g.scale(224, 224 * pitch);
+    return g;
+  }
+  const g = layer();
+  let heat: HTMLCanvasElement | undefined;
   const { sin, cos, PI } = Math;
   const tau = 2 * PI;
   function stain(inner: string, rim: string) {
@@ -177,60 +214,129 @@ export function terracePrint(kind: number) {
       g.fillStyle = i % 4 ? "#920627" : "#ff6d52";
       g.fillRect(0.88 * sin(13 * i), 0.57 * cos(i), 0.04 * sin(i), 0.04);
     }
-  } else if (kind === fx.bolt) {
-    // The main split follows a slab joint. Shorter fractures step off
-    // its corners, with a pale broken lip on the near side only.
-    stain("#160e21ef", "#25152d63");
-    const fissure = new Path2D(
-      "M-1.07 .39L-.79 .18 -.73 .24 -.46 -.08 -.33 .01 -.16 -.23 " +
-        "L-.22 -.56 -.06 -.36 .04 -.14 .24 -.29 .31 -.22 .52 -.45 " +
-        "L.62 -.41 .95 -.76 .65 -.32 .56 -.34 .32 -.08 .22 -.13 " +
-        "L.1 .03 .37 .2 .49 .12 .58 .34 .76 .51 .56 .42 .48 .25 " +
-        "L.33 .34 .16 .21 .07 .44 -.02 .47 -.15 .92 -.13 .41 " +
-        "L-.03 .31 -.13 .04 -.32 .17 -.45 .06 -.76 .32 -.8 .25Z",
-    );
-    const splinters = new Path2D(
-      "M-.45 .01L-.58 -.17 -.55 -.36 -.74 -.67 -.69 -.8 M-.57 -.2L-.84 -.15 -.9 -.29 " +
-        "M-.16 -.38L-.11 -.72 .09 -.95 M.56 -.38L.49 -.52 " +
-        "M.35 .27L.32 .51 .54 .78 .51 .94 .79 .99 M-.09 .44L-.23 .54 " +
-        "M-.73 .28L-.69 .53 -.82 .67 M.75 -.53L.94 -.42 1.11 -.56",
-    );
+  } else if (kind === fx.bolt || kind === fx.hit) {
+    const bolt = kind === fx.bolt;
+    const rows = pavingRows(x, y, radius);
+    const row = rows.find((r) => r.top <= 0 && r.bottom > 0) ?? rows[3];
+    const split = new Path2D();
+    const branches = new Path2D();
+    const hot = new Path2D();
+    const tips = new Path2D();
+    stain("#180e1dea", bolt ? "#32153045" : "#4a211843");
+    // Break out to opposite bed joints. Catch the nearest corner on
+    // each side, run down its bevel, then split across the next stone.
+    for (const side of [-1, 1]) {
+      const back = side === (seed % 2 === 0 ? 1 : -1);
+      const near = back ? row.top : row.bottom;
+      const far = back ? row.bottom : row.top;
+      const joint = row.seams.reduce((best, seam) =>
+        Math.abs(seam.start - side * 0.53) < Math.abs(best.start - side * 0.53)
+          ? seam
+          : best,
+      );
+      const a = back ? joint.start : joint.end;
+      const b = back ? joint.end : joint.start;
+      const bend = side * (0.12 + 0.047 * sin(seed * 7 + side));
+      split.moveTo(0, 0);
+      split.lineTo(bend, near * 0.31);
+      split.lineTo(bend * 0.77, near * 0.55);
+      split.lineTo(bend * 1.55, near);
+      const step = back ? 0.61 : 0.37;
+      const u = a + (b - a) * step,
+        v = near + (far - near) * step;
+      const mid = (bend * 1.55 + a) * 0.5;
+      split.lineTo(mid, near + side * 0.024);
+      split.lineTo(mid + 0.046 * side, near - side * 0.037);
+      split.lineTo(a, near);
+      split.lineTo(u, v);
+      split.lineTo(u + side * 0.072, v + (far - v) * 0.38);
+      split.lineTo(u + side * 0.058, v + (far - v) * 0.54);
+      const end = b + side * 0.058;
+      split.lineTo(end, far);
+      tips.moveTo(end - side * 0.012, far + 0.057);
+      tips.lineTo(end + side * 0.12, far + side * 0.023);
+      tips.lineTo(end + side * 0.27, far - side * 0.115);
+      tips.lineTo(end + side * 0.11, far - 0.012);
+      tips.lineTo(end - side * 0.012, far - 0.057);
+      tips.closePath();
+      branches.moveTo(u, v);
+      branches.lineTo(b, far);
+      branches.lineTo(b - side * 0.1, far);
+      branches.moveTo(a, near);
+      branches.lineTo(a + 0.09 * side, near);
+      branches.lineTo(a + 0.15 * side, near - 0.12 * side);
+      branches.lineTo(side * 1.03, near - 0.04 * side);
+      branches.moveTo(bend, near * 0.31);
+      branches.lineTo(side * 0.24, far * 0.36);
+      branches.lineTo(side * 0.31, far * 0.29);
+      branches.lineTo(side * 0.4, far * 0.77);
+      hot.moveTo(mid + 0.046 * side, near - side * 0.037);
+      hot.lineTo(a, near);
+      hot.lineTo(u, v);
+    }
+    if (!bolt) {
+      g.fillStyle = "#190f19df";
+      g.fill(pool(0.23, 0.063, 26));
+      for (let i = 0; i < 7; i++) {
+        const a = i * 2.4 + seed;
+        branches.moveTo(0, 0);
+        branches.lineTo(0.35 * cos(a), 0.35 * sin(a));
+        branches.lineTo(0.45 * cos(a + 0.21), 0.45 * sin(a + 0.21));
+        branches.lineTo(0.72 * cos(a), 0.72 * sin(a));
+      }
+    }
+    // Project the centerlines before stroking. A joint running toward
+    // the camera should not become four times as thick as a bed joint.
+    const project = (path: Path2D) => {
+      const projected = new Path2D();
+      projected.addPath(path, new DOMMatrix().scale(1, pitch));
+      return projected;
+    };
+    const vein = project(split),
+      hairlines = project(branches);
+    g.save();
+    g.scale(1, 1 / pitch);
     g.lineJoin = "bevel";
-    g.translate(0, 0.032);
-    edge(splinters, "#e4b6ae75", 0.031);
-    edge(fissure, "#c799af96", 0.043);
-    g.translate(0, -0.032);
-    edge(splinters, "#19101fe6", 0.032);
-    // Small chips collect beside the torn lip, away from the hot vein.
-    for (let i = 1; i <= 39; i++) {
-      const x = 0.82 * sin(7 * i);
-      const y = -0.61 * x + 0.23 * sin(i * 17) + 0.08 * cos(i * 6);
-      const r = 0.012 + 0.022 * cos(i * 3) ** 2;
+    edge(vein, "#57211a44", 0.089);
+    edge(vein, "#2a0e1c80", 0.048);
+    g.translate(0, 0.007);
+    edge(hairlines, "#edc9b56a", 0.008);
+    edge(vein, "#ffcea49a", 0.018);
+    g.translate(0, -0.007);
+    edge(hairlines, "#190e1dc9", 0.009);
+    edge(vein, "#110c18", bolt ? 0.021 : 0.025);
+    g.restore();
+    g.fillStyle = "#110c18";
+    g.fill(tips);
+    for (let i = 1; i <= 47; i++) {
+      const a = 2.4 * i + seed;
+      const d = 0.15 + 0.61 * sin(i * 13) ** 2;
+      const r = 0.012 + 0.024 * cos(i * 3) ** 2;
+      const u = d * cos(a),
+        v = d * sin(a);
       g.fillStyle = i % 5 ? "#110e1bbd" : "#ceaab49c";
       g.beginPath();
-      g.moveTo(x, y);
-      g.lineTo(x + r, y - 1.7 * r);
-      g.lineTo(x + 1.6 * r, y + r);
+      g.moveTo(u, v);
+      g.lineTo(u + r, v - 1.7 * r);
+      g.lineTo(u + 1.6 * r, v + r);
       g.fill();
     }
-    edge(fissure, "#342137", 0.046);
-    g.fillStyle = "#0b0814";
-    g.fill(fissure);
-    g.clip(fissure);
-    const veins = new Path2D(
-      "M-.69 .23L-.46 -.015 -.36 .063 M-.27 .022L-.112 -.137 -.14 -.31 " +
-        "M.018 -.04L.207 -.199 .29 -.156 .39 -.24 M.46 -.308L.54 -.39 " +
-        "M-.064 .37L-.09 .55 M.14 .123L.34 .266 .4 .216",
-    );
-    edge(veins, "#7822ff85", 0.116);
-    edge(veins, "#a33cff", 0.049);
-    edge(
-      new Path2D(
-        "M-.57 .095L-.46 -.015 M-.196 -.054L-.112 -.137 M.083 -.092L.207 -.199 M.21 .173L.34 .266",
-      ),
-      "#f3caff",
-      0.023,
-    );
+    // Cool the exposed interior sooner than the scorched lip.
+    const lava = layer();
+    heat = lava.canvas;
+    lava.scale(1, 1 / pitch);
+    lava.lineJoin = "bevel";
+    lava.strokeStyle = bolt ? "#922bff52" : "#ff491348";
+    lava.lineWidth = 0.059;
+    lava.stroke(vein);
+    lava.strokeStyle = bolt ? "#b568ff" : "#ff6929";
+    lava.lineWidth = 0.012;
+    lava.setLineDash([0.097, 0.017, 0.14, 0.031]);
+    lava.stroke(vein);
+    lava.strokeStyle = bolt ? "#f5dcff" : "#ffdc86";
+    lava.lineWidth = 0.007;
+    lava.setLineDash([]);
+    lava.stroke(project(hot));
   } else if (kind === fx.tide) {
     const wet = new Path2D();
     const patch = pool(1, 0.115, 64);
@@ -247,29 +353,60 @@ export function terracePrint(kind: number) {
       wet.addPath(patch, matrix);
       g.save();
       g.transform(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f);
-      stain("#071727a8", "#09192784");
+      // Let pigment wick beyond the standing water into the porous rim.
+      g.scale(1.12, 1.12);
+      stain("#05203489", "#0820365c");
       g.restore();
     }
     g.clip(wet);
-    const water = g.createLinearGradient(0, -0.66, 0.15, 0.71);
-    water.addColorStop(0, "#06192b7d");
-    water.addColorStop(0.45, "#28738b72");
-    water.addColorStop(1, "#0615278c");
-    g.fillStyle = water;
+    // Leave the real stone grain visible through the glaze. The bevels
+    // interrupt the reflection and the recessed mortar stays dark.
+    g.fillStyle = "#0618293a";
     g.fillRect(-1.1, -1, 2.2, 2);
-    // Reflections stretch down the road in short, soft bands.
-    for (let i = 0; i < 32; i++) {
-      const warm = i % 3 === 0;
-      g.save();
-      g.translate(
-        (warm ? 0.41 : -0.32) + 0.14 * cos(17 * i),
-        0.63 * sin(i * 4),
-      );
-      g.scale((warm ? 0.14 : 0.27) + 0.09 * sin(i), 0.027 + 0.015 * cos(i));
-      stain(warm ? "#ffd993ca" : "#bef3ffba", warm ? "#ffb55663" : "#79dafa61");
-      g.restore();
+    for (const { top, bottom, seams } of pavingRows(x, y, radius)) {
+      if (bottom < -1 || top > 1) continue;
+      for (let i = 1; i < seams.length; i++) {
+        const left = seams[i - 1],
+          right = seams[i];
+        if (right.start < -1.1 || left.start > 1.1) continue;
+        const tilt = sin(19 * left.start + 7 * top);
+        g.save();
+        g.beginPath();
+        g.moveTo(left.start + 0.012, top + 0.027);
+        g.lineTo(right.start - 0.012, top + 0.027);
+        g.lineTo(right.end - 0.012, bottom - 0.035);
+        g.lineTo(left.end + 0.012, bottom - 0.035);
+        g.clip();
+        const wash = g.createLinearGradient(0, top, 0, bottom);
+        wash.addColorStop(0, "#26638c26");
+        wash.addColorStop(0.47 + 0.24 * tilt, "#308ca75a");
+        wash.addColorStop(1, "#16456621");
+        g.fillStyle = wash;
+        g.globalAlpha = 0.76 + 0.23 * tilt;
+        g.fillRect(-1.1, top, 2.2, bottom - top);
+        for (const light of [-0.32, 0.41]) {
+          const warm = light > 0;
+          const v = top + (bottom - top) * (0.53 + 0.26 * tilt);
+          g.save();
+          g.translate(light + 0.074 * tilt, v);
+          g.scale(warm ? 0.28 : 0.38, 0.15);
+          stain(
+            warm ? "#ffd79688" : "#b9faff96",
+            warm ? "#ffac6423" : "#69e7ff39",
+          );
+          g.scale(0.26, 0.18);
+          for (let j = -2; j <= 2; j++) {
+            g.save();
+            g.translate(j * 0.97, 1.81 * sin(11 * j + 13 * tilt));
+            stain(warm ? "#ffe6be9a" : "#daffffa9", "#b6fcff42");
+            g.restore();
+          }
+          g.restore();
+        }
+        g.restore();
+      }
     }
-    g.fillStyle = "#b8f3fca6";
+    g.fillStyle = "#b8f3fc65";
     g.fill(
       new Path2D(
         "M-.87 .24Q-.77 .42 -.57 .4Q-.78 .49 -.87 .24 M-.54 .41L-.37 .48 -.47 .47Z " +
@@ -298,9 +435,8 @@ export function terracePrint(kind: number) {
     const frost = kind === fx.frost,
       star = kind === fx.star;
     if (frost) stain("#a1feffbb", "#549fff82");
-    else if (star) stain("#ffba22ec", "#ff41048c");
-    else stain("#120e21ed", "#24112581");
-    const rim = pool(frost ? 0.72 : star ? 0.48 : 0.33, 0.09, frost ? 12 : 32);
+    else stain("#ffba22ec", "#ff41048c");
+    const rim = pool(frost ? 0.72 : 0.48, 0.09, frost ? 12 : 32);
     g.fillStyle = frost ? "#65caff8f" : "#1e112bdd";
     g.fill(rim);
     if (frost) edge(rim, "#c8ffff", 0.04);
@@ -309,7 +445,7 @@ export function terracePrint(kind: number) {
       "M0 0L.23 -.09 .35 -.03 .55 -.15 .51 -.09 .99 -.19 " +
         "M.35 -.03L.44 .09 .61 .12 .77 .24 M.55 -.15L.48 -.26 .55 -.42",
     );
-    const spokes = frost ? 6 : star ? 9 : 11;
+    const spokes = frost ? 6 : 9;
     for (let i = 0; i < spokes; i++) {
       g.save();
       g.rotate((i * tau) / spokes + (frost ? 0 : 0.13 * sin(i * 5)));
@@ -318,14 +454,9 @@ export function terracePrint(kind: number) {
       if (frost) {
         edge(fault, "#407ec7", 0.058);
         edge(fault, "#edffff", 0.033);
-      } else if (star) {
+      } else {
         edge(fault, "#8b1e08", 0.058);
         edge(fault, "#ff9f13", 0.031);
-      } else {
-        g.translate(0, 0.024);
-        edge(fault, "#ffc78da3", 0.056);
-        g.translate(0, -0.024);
-        edge(fault, "#170f20", 0.062);
       }
       g.restore();
     }
@@ -341,7 +472,7 @@ export function terracePrint(kind: number) {
       edge(rim, "#ffffba", 0.026);
     }
   }
-  return tile;
+  return { tile: g.canvas, heat };
 }
 
 // Bake a long, diffuse wake and broken reflections of the white lip.

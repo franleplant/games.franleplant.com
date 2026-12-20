@@ -650,7 +650,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           m.y,
           element ? impactHue(strike, element) : gold,
           1.12 * (1 - ease(age / 0.145)),
-          element ? 1.03 : 0.64,
+          element ? 0.77 : 0.49,
           element,
         );
         contactLamps.set(m, lamp);
@@ -676,7 +676,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
           m.slam.y,
           fire,
           power * 0.66,
-          1.04,
+          0.74,
           oni ? fx.ember : undefined,
         );
       // The shield uses a fixed arc. Keep spent light at the last
@@ -690,7 +690,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         guard ? -0.5 : (m.contact?.y ?? y),
         flame ? fire : impactHue(strike, element),
         gain * (power + pulse),
-        ending ? 2.18 : element ? 1.24 : 0.91,
+        ending ? 2.18 : element ? 0.94 : 0.65,
         flame ? fx.ember : element,
       );
       if (m.kind !== fx.evade && m.target > 0) contactLamps.set(m, lamp);
@@ -924,8 +924,15 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       const power = u[side < 0 ? "lightA" : "lightB"].value;
       if (total > 0) {
         center.multiplyScalar(1 / total);
-        pos.lerp(center, power.lengthSq() < 0.001 ? 1 : blend);
+        // Snap the lit region to a fresh strike on its peak frame.
+        // Only trail the center as illumination recedes.
         tint.multiplyScalar((reduced ? 0.68 : 1.15) / (1 + 0.36 * total));
+        pos.lerp(
+          center,
+          tint.lengthSq() > power.lengthSq() || power.lengthSq() < 0.001
+            ? 1
+            : blend,
+        );
       }
       // A flash should register on the contact frame even at high FPS.
       power.lerp(tint, tint.lengthSq() > power.lengthSq() ? 1 : blend);
@@ -1164,6 +1171,53 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     }
     c.restore();
   }
+  // A planted heavy can strike without leaving the floor. Share that
+  // compression beat with the body shadow, but only load grounded soles.
+  function compression(e: OverlayFrame["actors"][number]["e"]) {
+    if (!frame || (e.kind !== 6 && e.kind !== 4)) return 0;
+    const hit = frame.marks.findLast(
+      (m) =>
+        m.id === e.id &&
+        time >= m.start &&
+        time - m.start < 0.18 &&
+        impactWeight(m).slam,
+    );
+    return hit ? (1 - (time - hit.start) / 0.18) ** 2 : 0;
+  }
+
+  const steps = new WeakMap<
+    Rig["foot"],
+    {
+      t: number;
+      clearance: number;
+      speed: number;
+      landed: number;
+      force: number;
+    }
+  >();
+  function touchdown(ankle: Rig["foot"], clearance: number) {
+    const last = steps.get(ankle);
+    if (!last || time < last.t || time - last.t > 0.12) {
+      steps.set(ankle, { t: time, clearance, speed: 0, landed: -1, force: 0 });
+      return 0;
+    }
+    if (time > last.t) {
+      const dt = time - last.t;
+      const down = (last.clearance - clearance) / dt;
+      // Retain the approach speed through the last few millimetres of IK
+      // easing. A stationary crouch cannot retrigger the landing pulse.
+      last.speed = max(down, last.speed * Math.exp(-dt * 24));
+      if (last.clearance > 0.006 && clearance <= 0.006) {
+        last.force = clamp((last.speed - 0.45) / 1.65);
+        last.landed = time;
+        last.speed = 0;
+      }
+      last.t = time;
+      last.clearance = clearance;
+    }
+    return last.force * clamp(1 - (time - last.landed) / 0.135) ** 2;
+  }
+
   function plant(shader: ShaderMaterial) {
     const rig = posedRig(shader)!;
     const { root, foot, offFoot } = rig;
@@ -1189,31 +1243,38 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     );
     if (!enemy || root.userData.keeper === 2 || root.userData.enemy === 1)
       bladeContact(rig, floor, lift, opacity);
-    if (lift > size * 0.17) return;
+    const strike = actor ? compression(actor.e) : 0;
     const wolf = root.userData.enemy === 2;
     const soles = wolf
       ? [foot, offFoot, rig.hand, rig.offHand]
       : [foot, offFoot];
     const sole = soleHeight(rig);
-    function pressure(y: number) {
-      const height = lift + (y - root.position.y) * rise;
-      const f = clamp(1 - height / (size * 0.062));
-      return f * f * (3 - 2 * f);
+    function clearance(y: number) {
+      return max(0, (lift + (y - root.position.y) * rise) / size);
+    }
+    function pressure(height: number) {
+      return clamp(1 - height / 0.034) ** 1.6;
     }
     for (const ankle of soles) {
       ankle.updateWorldMatrix(true, false);
       heel.set(-0.037, -sole, 0).applyMatrix4(ankle.matrixWorld);
       point.set(wolf ? 0.123 : 0.091, -sole, 0).applyMatrix4(ankle.matrixWorld);
-      const rear = pressure(heel.y),
-        front = pressure(point.y);
+      const heelLift = clearance(heel.y),
+        toeLift = clearance(point.y);
+      const compression = max(strike, touchdown(ankle, min(heelLift, toeLift)));
+      const rear = pressure(heelLift),
+        front = pressure(toeLift);
       const load = max(rear, front);
       if (!load) continue;
       const dx = point.x - heel.x,
         dy = (point.z - heel.z) * pitch;
       const center = front / (rear + front);
+      const footprint = (0.48 + 0.52 * load) * (1 + 0.095 * compression);
       const w =
-        size * 0.034 + (0.5 * Math.hypot(dx, dy) * min(front, rear)) / load;
-      const h = max(1.2 * screenPixel, size * 0.014) * (0.75 + 0.25 * load);
+        footprint *
+        (size * 0.022 + (0.48 * Math.hypot(dx, dy) * min(front, rear)) / load);
+      const h =
+        max(screenPixel, size * 0.011) * footprint * (1 + 0.31 * compression);
       c.save();
       c.translate(
         heel.x + dx * center,
@@ -1222,10 +1283,12 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       c.rotate(Math.atan2(dy, dx));
       // Soft occlusion extends a few pixels beyond the loaded half of
       // the foot. Keep the near-black core directly against the sole.
-      c.globalAlpha *= load * opacity;
-      c.drawImage(contact, -w * 1.29, -h * 2.1, w * 2.58, h * 4.2);
+      const alpha = c.globalAlpha * load * opacity;
+      c.globalAlpha = alpha * (0.57 + 0.43 * compression);
+      c.drawImage(contact, -w * 1.32, -h * 2, w * 2.64, h * 4);
+      c.globalAlpha = alpha * (0.85 + 0.15 * compression);
       c.scale(w, h);
-      c.fillStyle = "#060411f7";
+      c.fillStyle = "#060411";
       c.fill(soleCore);
       c.restore();
     }
@@ -1275,22 +1338,12 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       anchor(hero.x, hero.y, 0, 1, 0.46);
       for (const { p, e } of actors) {
         const heavy = e.kind === 6 || e.kind === 4;
-        const landing =
-          heavy &&
-          marks.findLast(
-            (m) =>
-              m.id === e.id &&
-              t >= m.start &&
-              t - m.start < 0.18 &&
-              impactWeight(m).slam,
-          );
-        const compression = landing ? (1 - (t - landing.start) / 0.18) ** 2 : 0;
         anchor(
           p.x,
           p.y,
           p.depth ?? groundLane(e),
           p.size,
-          heavy ? 0.57 + 0.24 * compression : 0.32,
+          heavy ? 0.57 + 0.24 * compression(e) : 0.32,
         );
       }
       c.globalAlpha = 1;
@@ -1380,7 +1433,12 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     reflect,
     reset(shader: ShaderMaterial) {
       previous.delete(shader);
-      const actor = posedRig(shader)?.root.userData;
+      const rig = posedRig(shader);
+      if (rig) {
+        for (const ankle of [rig.foot, rig.offFoot, rig.hand, rig.offHand])
+          steps.delete(ankle);
+      }
+      const actor = rig?.root.userData;
       if (actor?.keeper !== undefined) keeperStroke.reset();
       else if (actor && !actor.enemy) katanaStroke.reset();
     },

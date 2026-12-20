@@ -429,6 +429,20 @@ export function releaseCurve(fraction: number) {
   return f * (0.32 + 0.68 * f);
 }
 
+// Sample on the checked clip clock, so the body holds the contact drawing
+// with the weapon. The knees bottom out before the shoulders overtake them.
+export function followThrough(phase: number, hit: number, end: number) {
+  const u = clamp((phase - hit) / (end - hit));
+  const compress = smooth(u / 0.19);
+  const pass = smooth((u - 0.14) / 0.32);
+  const catchUp = smooth((u - 0.45) / 0.32);
+  return {
+    compression: compress * (1 - pass),
+    overshoot: pass * (1 - catchUp),
+    recovery: catchUp * (1 - smooth((u - 0.77) / 0.23)),
+  };
+}
+
 export function checkedTime(
   age: number,
   hit: number,

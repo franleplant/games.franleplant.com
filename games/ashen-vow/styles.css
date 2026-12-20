@@ -1329,6 +1329,22 @@ h2 {
     ),
     var(--grain), var(--brushwork), var(--metal);
   --glint: #fffef1 0.7px, #ffe5a8 18%, #ffa53766 47%, transparent;
+  --trim: polygon(
+    0 50%,
+    0.31em 10%,
+    0.58em 10%,
+    0.73em 0,
+    calc(100% - 0.73em) 0,
+    calc(100% - 0.58em) 10%,
+    calc(100% - 0.31em) 10%,
+    100% 50%,
+    calc(100% - 0.31em) 90%,
+    calc(100% - 0.58em) 90%,
+    calc(100% - 0.73em) 100%,
+    0.73em 100%,
+    0.58em 90%,
+    0.31em 90%
+  );
   --digits: 0 1px 0 #11070a, 0 0 2px #0a0308, 0 1px 4px #0a0308;
   --avatar: clamp(50px, 8vh, 72px);
   --type: clamp(13px, 1.95vh, 17px);
@@ -1365,7 +1381,7 @@ h2 {
   --orb: clamp(88px, min(10vw, 11vh), 104px);
   --cell: clamp(68px, min(8.6vw, 9.6vh), 88px);
   --size: calc(var(--cell) * 0.8);
-  --legend: clamp(12px, calc(var(--cell) * 0.175), 15px);
+  --legend: clamp(12px, calc(var(--cell) * 0.185), 16px);
   --hint: clamp(10px, calc(var(--cell) * 0.17), 14px);
   --pill: clamp(18px, 2.6vh, 24px);
   --space: 6px;
@@ -1382,7 +1398,7 @@ h2 {
   column-gap: calc(var(--orb) * 0.22);
   row-gap: 6px;
   width: max-content;
-  padding: 12px 0 4px;
+  padding: 12px 0 8px;
   filter: drop-shadow(0 5px 5px #080306df);
 }
 #dock::before,
@@ -1416,18 +1432,20 @@ h2 {
   inset-block: 3px;
   z-index: -1;
   background:
+    linear-gradient(90deg, #0a1212cc, transparent 23% 80%, #121410bc),
     linear-gradient(
-      #facc8126,
-      transparent 11%,
-      #09070b66 76%,
-      #040305 78%,
-      #302020
+      #080909,
+      #36251b 4%,
+      transparent 12%,
+      #09070b94 65%,
+      #040506 77%,
+      #181212
     ),
     var(--waves), var(--iron);
   box-shadow:
     inset 0 2px 1px #070609,
-    inset 0 3px #a57645,
-    inset 0 6px 5px #07050b,
+    inset 0 3px #80542f,
+    inset 0 7px 5px #050909,
     inset 0 -2px #100c0c,
     inset 0 -3px #795033;
 }
@@ -1455,6 +1473,7 @@ h2 {
   color: var(--fire);
   border-radius: 50%;
   background:
+    radial-gradient(closest-side, #0b100f 90%, #211811 93%, transparent 96%),
     var(--grain), var(--brushwork),
     conic-gradient(
       from -70deg,
@@ -1541,8 +1560,9 @@ h2 {
   height: var(--hp-pct, var(--sig-pct));
   transition: height 160ms ease-out;
   overflow: hidden;
-  border-radius: 50% 50% 0 0 / 2px 2px 0 0;
+  border-radius: 37% 63% 0 0 / 3px 2px 0 0;
   background:
+    linear-gradient(165deg, #04031980, transparent 39% 78%, #15041791),
     radial-gradient(ellipse 33% 12% at 67% 84%, var(--light), transparent),
     radial-gradient(ellipse 14% 46% at 18% 52%, var(--fire) -20%, transparent),
     radial-gradient(
@@ -1559,27 +1579,32 @@ h2 {
 .glass i::before {
   content: "";
   position: absolute;
-  inset: calc(var(--orb) * -0.055) -2% auto;
-  height: calc(var(--orb) * 0.11);
-  border-radius: 50%;
+  inset: calc(var(--orb) * -0.085) -3% auto;
+  height: calc(var(--orb) * 0.15);
+  border-radius: 50% 50% 36% 64% / 40% 43% 57% 60%;
   background:
-    radial-gradient(ellipse 26% 18% at 29% 90%, #fffef0 10%, transparent),
-    linear-gradient(178deg, var(--deep) 48%, var(--fire) 70%, var(--light));
+    radial-gradient(ellipse 18% 13% at 29% 84%, #fffef0 9%, transparent),
+    radial-gradient(ellipse 9% 8% at 74% 96%, white 12%, transparent),
+    radial-gradient(ellipse 53% 38% at 58% 63%, var(--fire), transparent),
+    linear-gradient(176deg, var(--deep) 58%, var(--fire) 83%, var(--light));
   box-shadow:
-    inset 0 -1px #fffde9,
+    inset 0 -1px #fffde9b0,
     inset 0 -2px 2px var(--light),
-    0 1px 1px var(--light),
-    0 2px 5px var(--fire),
-    0 4px 3px var(--deep);
+    0 1px 3px var(--fire),
+    0 4px 4px var(--deep);
   animation: ripple 1.65s ease-in-out infinite alternate;
 }
 @keyframes ripple {
   from {
-    transform: rotate(-2deg) translateY(0.5px);
+    transform: rotate(-2.5deg) skewX(26deg) scaleY(0.9);
   }
   to {
-    transform: rotate(2deg) translateY(-0.5px);
+    transform: rotate(2deg) skewX(-24deg) scaleY(1.08);
   }
+}
+#energy::before {
+  animation-delay: -1.1s;
+  animation-duration: 2.1s;
 }
 .glass i::after {
   content: "";
@@ -1615,26 +1640,41 @@ h2 {
   animation-duration: 3.7s;
   animation-delay: -1s;
 }
+/* The rotated masks keep both reflections fixed while the fluid moves. */
 .glass::before {
   content: "";
   position: absolute;
-  inset: 6%;
+  inset: 5% 4% 6% 5%;
   z-index: -1;
-  transform: rotate(-39deg);
+  transform: rotate(-43deg);
   border-radius: 50%;
   background:
-    radial-gradient(ellipse 8% 3% at 43% 8%, white 39%, transparent),
-    radial-gradient(ellipse 3% 2% at 56% 7%, #fffe, transparent),
+    radial-gradient(ellipse 7% 2% at 55% 94%, #fffee7 29%, transparent),
     radial-gradient(
-      ellipse 54% 46% at 49% 56%,
-      transparent 79%,
-      #fff3e838 81%,
-      #fff9 99%
+      ellipse 43% 31% at 46% 65%,
+      transparent 92%,
+      #fffee9ed 96%,
+      var(--light) 100%,
+      transparent 109%
+    ),
+    radial-gradient(ellipse 7% 3% at 39% 6%, white 44%, transparent),
+    radial-gradient(ellipse 2% 2% at 50% 9%, #fffe, transparent),
+    radial-gradient(
+      ellipse 47% 36% at 59% 48%,
+      transparent 94%,
+      #fffcf15c 97%,
+      #fffde4bc 119%,
+      transparent 132%
     );
   box-shadow:
     inset 0 2px 0.5px #fffde4,
-    inset 0 5px 5px #ffeed94a;
-  mask: radial-gradient(ellipse 53% 38% at 49% 0%, black 32%, transparent 95%);
+    inset 0 6px 6px #ffeed94a;
+  mask:
+    radial-gradient(ellipse 37% 25% at 56% 4%, black 42%, transparent),
+    radial-gradient(ellipse 37% 13% at 50% 93%, black 34%, transparent);
+}
+#charge .glass::before {
+  transform: rotate(-55deg) scaleY(0.96);
 }
 .glass::after {
   content: "";
@@ -1645,15 +1685,7 @@ h2 {
   background:
     radial-gradient(ellipse 6% 2.5% at 62% 11%, #fffe, transparent),
     radial-gradient(ellipse 2% 13% at 93% 48%, #fff7, transparent),
-    radial-gradient(ellipse 6% 2% at 70% 88%, #fff, transparent),
-    radial-gradient(
-        circle calc(var(--orb) * 0.4) at 0 0,
-        transparent 96%,
-        var(--light) 99%,
-        transparent 103%
-      )
-      bottom right / 50% 50% no-repeat,
-    radial-gradient(ellipse 24% 12% at 69% 86%, var(--light) -28%, transparent),
+    radial-gradient(ellipse 22% 13% at 73% 83%, var(--light) -18%, transparent),
     radial-gradient(
       circle closest-side,
       transparent 49%,
@@ -1704,8 +1736,10 @@ h2 {
   grid-area: lip;
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: clamp(12px, calc(var(--cell) * 0.16), 14px);
+  gap: 10px;
+  font-size: clamp(12px, calc(var(--cell) * 0.175), 15px);
+  letter-spacing: 0.025em;
+  text-shadow: var(--digits);
 }
 .rankLabel,
 .counters {
@@ -1713,8 +1747,8 @@ h2 {
   padding: 2px 9px;
   border: 1px solid;
   border-color: #96693e #3d2a21 #63412b #765135;
-  background: linear-gradient(#271c19, #100c10);
-  color: #e1c698;
+  background: linear-gradient(#130f0f, #211916 38%, #0c090c);
+  color: #f8dba5;
   border-radius: 2px 2px 10px 10px;
   box-shadow: 0 1px 3px #000;
   font-weight: 900;
@@ -1724,9 +1758,9 @@ h2 {
   flex: 1;
   display: flex;
   align-items: center;
-  gap: 5px;
-  color: var(--gold);
-  font-size: 0.86em;
+  gap: 0.48em;
+  color: #ffdfa0;
+  font-size: 0.94em;
   font-weight: 900;
 }
 .small {
@@ -1795,9 +1829,6 @@ h2 {
   gap: 7px;
   align-items: center;
   line-height: 1;
-  text-shadow:
-    0 1px 3px #000,
-    0 0 5px #000;
 }
 .counters svg {
   width: 1em;
@@ -1805,12 +1836,14 @@ h2 {
   color: var(--gold);
 }
 #meters {
-  font-weight: 600;
+  font-weight: 900;
   border-left: 1px solid var(--hairline);
   padding-left: 0.74em;
   margin-left: 0.22em;
 }
+#level,
 #kills {
+  color: #fff5d9;
   font-weight: 900;
 }
 #journey {
@@ -1827,54 +1860,61 @@ h2 {
 .route {
   --face: calc(var(--avatar) * 0.79);
   position: relative;
+  isolation: isolate;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   align-content: center;
   width: 100%;
   min-height: calc(var(--face) + 10px);
   gap: 6px;
-  padding: 6px 24px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    #130f16eb 9% 91%,
-    transparent
-  );
-  text-shadow: 0 1px 4px #000;
+  padding: 8px 24px 10px;
 }
-.route::before,
-.route::after {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    var(--brass) 22%,
-    #ffe3ae,
-    var(--brass) 78%,
-    transparent
+/* The road plate has enough depth for two pairs of inset studs. */
+:where(#journey:not(.boss)) .route::after {
+  --stud: radial-gradient(
+    circle at 42% 36%,
+    #fff7c5 6%,
+    #d89c56 18%,
+    #583723 39%,
+    #09080b 53%,
+    transparent 64%
   );
-}
-.route::after {
-  inset: auto 0 0;
-  opacity: 0.6;
+  inset: 3px 4px;
+  background:
+    var(--stud) left 9px top 19% / 8px 8px no-repeat,
+    var(--stud) right 9px top 19% / 8px 8px no-repeat,
+    var(--stud) left 9px bottom 19% / 8px 8px no-repeat,
+    var(--stud) right 9px bottom 19% / 8px 8px no-repeat,
+    linear-gradient(105deg, #ffdb9421, transparent 32% 79%, #b5692d14),
+    var(--waves),
+    var(--iron);
+  box-shadow:
+    inset 0 0 0 1px #130c0a,
+    inset 0 -2px #a56b3d,
+    inset 0 4px 4px #040307,
+    inset 0 -5px 7px #0a0509;
 }
 #area {
   --name-size: clamp(16px, min(5.2vw, 2.65vh), 24px);
   font: bold var(--name-size) / 1 var(--display);
-  color: var(--paper);
+  color: #ffedc3;
+  letter-spacing: 0.035em;
+  text-shadow:
+    0 -1px #613a20,
+    0 1px #200c07,
+    0 2px 3px #000;
   text-align: center;
 }
 .torment {
-  padding: 2px 1.25em 3px;
+  padding: 2px 0.45em 3px;
   font:
-    900 clamp(10px, 1.5vh, 14px) / 1 Barlow,
+    900 clamp(10px, min(1.5vh, var(--plate) / 27), 14px) / 1 Barlow,
     sans-serif;
   text-transform: uppercase;
-  letter-spacing: 0.12em;
-  white-space: nowrap;
+  letter-spacing: 0.085em;
+  text-align: center;
+  text-wrap: balance;
   color: #ffe6a3;
   background: linear-gradient(90deg, transparent, #49130d 16% 84%, transparent);
   text-shadow:
@@ -1889,9 +1929,15 @@ h2 {
   color: #ff9748;
 }
 .route > .track {
-  width: calc(100% - 16px);
+  width: calc(100% - 28px);
+  margin-right: 22px;
   height: 9px;
   overflow: visible;
+  border-color: #513420 #8a5937 #c38c52;
+  background: #0e0b10;
+  box-shadow:
+    0 0 0 1px #070508,
+    inset 0 2px 2px #000;
 }
 .route .track svg {
   position: absolute;
@@ -1905,7 +1951,6 @@ h2 {
 .boss .route {
   padding: 8px calc(var(--face) * 0.6) 10px;
   background: var(--forged);
-  isolation: isolate;
   border: 1px solid;
   border-color: #ffdf99 #61391f #b87238 #d4995c;
   box-shadow:
@@ -1914,8 +1959,9 @@ h2 {
     0 4px 12px #13060488;
 }
 .boss .route::before {
+  content: "";
+  position: absolute;
   inset: 2px;
-  height: auto;
   z-index: -1;
   background: var(--waves), var(--iron);
   box-shadow:
@@ -1939,10 +1985,11 @@ h2 {
     0 2px 4px #000;
 }
 .boss .route::after {
+  content: "";
+  position: absolute;
   inset: auto -10px calc(50% - 10px) auto;
   height: 20px;
   width: 20px;
-  opacity: 1;
   background: var(--forged);
   transform: rotate(45deg);
   border: 2px solid #221412;
@@ -2050,28 +2097,16 @@ h2 {
 #rules,
 #duel,
 #cue {
+  --ember: #a95f2a3d;
   position: relative;
   isolation: isolate;
   font-size: var(--type);
   text-align: center;
   text-wrap: balance;
-  padding: 3px 14px;
+  padding: 5px 1.3em;
   color: var(--gold);
-  text-shadow: 0 1px 3px black;
-}
-#rules::before,
-#duel::before,
-#cue::before {
-  content: "";
-  position: absolute;
-  inset: 0 -6px;
-  z-index: -1;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    #110d14f2 10% 90%,
-    transparent
-  );
+  text-shadow: var(--digits);
+  letter-spacing: 0.02em;
 }
 #duel,
 #cue {
@@ -2085,7 +2120,7 @@ h2 {
   color: var(--paper);
   font-size: calc(var(--type) + 1px);
   line-height: 1.15;
-  padding: 6px 16px 8px;
+  padding-block: 7px 9px;
 }
 #duel {
   width: 100%;
@@ -2099,13 +2134,16 @@ h2 {
 }
 #duel:has(#tip:not(:empty)) #phase {
   padding-right: 0.65em;
-  border-right: 1px solid var(--hairline);
+  border-right: 1px solid #c28c54;
+  box-shadow: 1px 0 #090509;
 }
 #duel kbd {
   position: static;
   font-size: 0.88em;
   color: var(--gold);
-  text-shadow: none;
+  background: linear-gradient(#472e21, #130d12 55%);
+  border-color: #ffdea1 #805333 #ab7040;
+  box-shadow: 0 1px 2px #000;
   flex: none;
 }
 #tip {
@@ -2118,6 +2156,7 @@ h2 {
 }
 #duel.warning {
   --signal: #ffad7b;
+  --ember: #df451c61;
 }
 #duel.chain {
   --signal: #ffcb75;
@@ -2128,14 +2167,16 @@ h2 {
 #duel.opening,
 #duel.go {
   --signal: #87f4db;
+  --ember: #129e9254;
 }
 #clock {
   position: absolute;
-  inset: auto 7% 0;
+  inset: auto max(7%, 1.4em) 2px;
   height: 4px;
   background: var(--signal);
   box-shadow:
-    0 1px 2px #0008,
+    0 0 0 1px #090708,
+    0 0 5px var(--ember),
     inset 0 1px #fff7;
   transform-origin: left;
   border-radius: 2px;
@@ -2188,7 +2229,9 @@ h2 {
     46% 38%,
     39% 12%
   );
-  background: var(--metal);
+  background:
+    linear-gradient(90deg, #0a1213, transparent 47%, #110c0bc9 63%, #442e1e),
+    var(--metal);
 }
 .spell {
   position: relative;
@@ -2206,10 +2249,13 @@ h2 {
 }
 .spellLabel {
   grid-row: 2;
-  text-shadow: 0 1px 3px black;
+  color: #fff6df;
+  letter-spacing: 0.025em;
+  text-shadow: var(--digits);
 }
 #signatures .spellLabel {
-  font-size: 0.93em;
+  font-size: 0.94em;
+  letter-spacing: 0;
 }
 .spell em,
 .spell.refused:not(.prompt, .active, .fox)::after {
@@ -2273,15 +2319,15 @@ h2 {
     radial-gradient(ellipse 6px 3px at 9% 1px, var(--glint)), var(--forged);
   border-color: #e2b579 #483022 #2a1815 #be874e;
   box-shadow:
-    0 0 0 2px #0b090c,
-    0 1px 0 3px #6d4a30,
+    0 0 0 2px #080909,
+    0 1px 0 3px #493224,
     0 4px 7px #000c,
     0 6px 9px -3px #ff69214d;
 }
 .spell .icon::before {
   box-shadow:
     0 0 0 1px #170e0e,
-    inset 1px 2px 4px #05020ac9,
+    inset 1px 3px 5px #060908ef,
     inset 0 -1px #ffde9c70;
 }
 .spell:active .icon {
@@ -2312,8 +2358,9 @@ h2 {
   contain: layout size;
 }
 .cool .icon b {
-  font-size: clamp(14px, calc(var(--size) * 0.35), 26px);
-  padding-top: 0.1em;
+  font-size: clamp(14px, calc(var(--size) * 0.39), 28px);
+  padding-top: 0.12em;
+  letter-spacing: 0.015em;
   text-shadow: var(--digits);
 }
 kbd {
@@ -2360,11 +2407,11 @@ kbd {
 }
 .dormant .spellLabel,
 .cool .spellLabel {
-  color: #d2c7ba;
+  color: #e2d8c9;
 }
 .cool .icon::after {
   background:
-    radial-gradient(ellipse 68% 42%, #070613d9 20%, transparent),
+    radial-gradient(ellipse 68% 44%, #060510ef 28%, transparent),
     conic-gradient(
       #090810b8 var(--sweep),
       #ffdfa8 var(--sweep),
@@ -2448,44 +2495,36 @@ kbd {
 }
 #streak strong,
 .reaction {
-  --trim: polygon(
-    0 50%,
-    0.31em 10%,
-    0.58em 10%,
-    0.73em 0,
-    calc(100% - 0.73em) 0,
-    calc(100% - 0.58em) 10%,
-    calc(100% - 0.31em) 10%,
-    100% 50%,
-    calc(100% - 0.31em) 90%,
-    calc(100% - 0.58em) 90%,
-    calc(100% - 0.73em) 100%,
-    0.73em 100%,
-    0.58em 90%,
-    0.31em 90%
-  );
   --ember: #e9501770;
   position: relative;
-  filter: drop-shadow(0 1px 0 #080609) drop-shadow(0 3px 3px #080410be);
   transform-origin: left;
 }
-#streak strong::before,
-.reaction::before,
-#streak strong::after,
-.reaction::after {
-  content: "";
-  position: absolute;
-  clip-path: var(--trim);
-  z-index: -2;
-  inset: 0;
-  background:
-    radial-gradient(ellipse 0.54em 2px at 15% 1px, var(--glint)), var(--forged);
-  box-shadow:
-    inset 0 1px #fff5c380,
-    inset 0 -1px #a36938;
+/* Shared stepped bronze lip and recessed iron face. */
+:where(
+  #streak strong,
+  .reaction,
+  #journey:not(.boss) .route,
+  #rules,
+  #duel,
+  #cue
+) {
+  filter: drop-shadow(0 1px 0 #080609) drop-shadow(0 3px 3px #080410be);
+  &::before,
+  &::after {
+    content: "";
+    position: absolute;
+    clip-path: var(--trim);
+    z-index: -2;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 0.54em 2px at 15% 1px, var(--glint)),
+      var(--forged);
+    box-shadow:
+      inset 0 1px #fff5c380,
+      inset 0 -1px #a36938;
+  }
 }
-#streak strong::after,
-.reaction::after {
+:where(#streak strong, .reaction, #rules, #duel, #cue)::after {
   inset: 2px 3px;
   z-index: -1;
   background:
@@ -2645,14 +2684,18 @@ kbd {
     gap: 3px;
   }
   .route {
-    padding-block: 4px;
+    padding-block: 5px 8px;
+  }
+  .route .track svg {
+    width: 15px;
+    height: 15px;
   }
   #area {
     --name-size: 15px;
   }
   #duel,
   #cue {
-    padding: 5px 7px 7px;
+    padding: 5px 1.2em 7px;
   }
   #upgrade {
     top: calc(var(--top) + 50px);
@@ -2709,6 +2752,7 @@ kbd {
   }
   #signatures .spellLabel {
     font-size: min(1em, calc(var(--cell) * 0.176));
+    letter-spacing: -0.025em;
   }
 }
 @media (max-width: 700px) and (orientation: portrait), (max-width: 520px) {

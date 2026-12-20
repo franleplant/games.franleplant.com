@@ -1,3 +1,5 @@
+import { sovereign } from "./sovereigns.ts";
+import type { Sovereign } from "./throne.ts";
 import { bindPlumage, featherCape, hairRig } from "./plumage.ts";
 import { firebird } from "./ronin.ts";
 import { Tailor, bindWeave } from "./weave.ts";
@@ -488,10 +490,11 @@ function warrior(kind: Role, style: number) {
 }
 
 const prefabs = new Map<string, T.Group>();
-export function model(kind: Role, style = 0) {
+export function model(kind: Role, style = 0, sovereignId?: Sovereign) {
   const key = kind + style;
-  if (!prefabs.has(key)) prefabs.set(key, warrior(kind, style));
-  const root = prefabs.get(key)!.clone();
+  const boss = kind === "duelist" && sovereignId ? sovereign(sovereignId) : undefined;
+  if (!boss && !prefabs.has(key)) prefabs.set(key, warrior(kind, style));
+  const root = boss?.root ?? prefabs.get(key)!.clone();
   const bone = (name: string) => root.getObjectByName(name) as T.Group;
   const legs = sides.map((s) => ({
     s,
@@ -517,11 +520,12 @@ export function model(kind: Role, style = 0) {
   );
   return {
     root,
+    boss,
     weave: bindWeave(root),
     plumage: kind === "hero" ? bindPlumage(root) : undefined,
     kind,
     tails:
-      kind === "duelist" || style === 6
+      (kind === "duelist" && !boss) || style === 6
         ? [-1, 0, 1].map((i) => bone("lock" + i)).filter(Boolean)
         : [],
     legs,

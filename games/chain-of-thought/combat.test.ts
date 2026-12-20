@@ -379,10 +379,11 @@ test("a missed beam damages on schedule through an offensive vault, with a safe 
     assert.equal(w.exposed, 0);
   }
 });
-test("the five trials are beatable on a narrow and wide roof with chains, parries and evasion", () => {
+test("all ten trials are beatable on a narrow and wide roof with chains, parries and evasion", () => {
   for (const bounds of [roof, { x: 3.9, z: 8 }]) {
     let j = start(false, false, 1);
     for (let stage = 0; stage < chapters.length; stage++) {
+      assert.ok(valid(j), "checkpoint " + stage);
       const f = new Fight(j, bounds);
       let reaction = 0,
         lock = 0,
@@ -391,11 +392,19 @@ test("the five trials are beatable on a narrow and wide roof with chains, parrie
         if (f.canParry) {
           if (++cue === 14) f.parry();
         } else cue = 0;
+        if (f.danger && (f.throne || f.fox))
+          f.evade({ x: f.hero.x + (f.hero.x > 0 ? -4 : 4), z: f.hero.z });
         if (!f.dash && !f.buffered && !f.focus && f.units.length && ++reaction >= 15) {
           if (f.rival?.stun) f.quick(f.rival.id);
-          else if (f.run.charge >= f.cost && (!f.storm || f.storm.charge > 0)) f.burst();
+          else if (
+            f.run.charge >= f.cost &&
+            (!f.storm || f.storm.charge > 0) &&
+            !f.throne &&
+            !f.fox
+          )
+            f.burst();
           else if (f.storm?.exposed) f.quick(f.storm.head.id);
-          else {
+          else if (!f.fox && !f.throne) {
             f.begin();
             f.auto(idle);
             lock = 0;
@@ -421,8 +430,9 @@ test("the five trials are beatable on a narrow and wide roof with chains, parrie
       assert.equal(f.result, "clear", "trial " + stage);
       if (stage === 0) assert.ok(f.parries >= 1);
       if (stage === 1) assert.equal(f.storm?.head.hp, 0);
-      if (stage === 4) assert.ok(f.secondPhase);
-      j = advance(f.run, [0, 3, 5, 6][stage]);
+      if (stage === 4 || stage === 6 || stage >= 8) assert.ok(f.secondPhase);
+      if (stage === 6 || stage === 9) assert.equal(f.sovereign, stage === 6 ? "moth" : "warden");
+      j = advance(f.run, [0, 3, 5, 6, 8, 10, 12, 14, 16][stage]);
     }
   }
 });

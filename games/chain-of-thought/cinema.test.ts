@@ -105,6 +105,34 @@ test("the Architect's opening formation leaves room for the six blades", () => {
   }
 });
 
+test("a close pass in a portrait duel changes shoulders before the next wind-up", () => {
+  for (const stage of [6, 9]) {
+    const f = new Fight({ ...start(), stage, duel: true }, { x: 3.9, z: 7.4 });
+    const lens = new DuelCamera();
+    const camera = new PerspectiveCamera(49, 390 / 844);
+    const aim = new Vector3();
+    const step = () => lens.frame(camera, aim, f, 1 / 60, 0, 0);
+    const r = f.rival!;
+    r.x = r.z = 0;
+    f.hero.x = -1.7;
+    f.hero.z = 2;
+    step();
+    f.begin();
+    const held = camera.position.clone();
+    f.hero.x = 0.8;
+    f.hero.z = 1.04;
+    step();
+    assert.deepEqual(camera.position, held);
+    f.cancelInput();
+    for (let i = 0; i < 48; i++) step();
+    camera.lookAt(aim);
+    camera.updateMatrixWorld();
+    const hero = new Vector3(f.hero.x, 2, f.hero.z).project(camera);
+    const mask = new Vector3(r.x, 2.12, r.z).project(camera);
+    assert.ok(hero.x - mask.x > 0.38, "hat hides the mask");
+  }
+});
+
 test("the portrait camera separates an aligned duel and holds still for marking", () => {
   const f = new Fight({ ...start(), stage: 4, duel: true }, { x: 3.9, z: 7.4 });
   const boss = f.boss!;

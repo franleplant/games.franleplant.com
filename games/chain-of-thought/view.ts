@@ -37,14 +37,17 @@ const scale = (u: Unit) =>
       : u.kind === "guard"
         ? 1.22
         : 1;
-function actor(kind: Model["kind"], style = 0) {
-  const rig = model(kind, style);
+function actor(kind: Model["kind"], style = 0, sovereign?: Unit["sovereign"]) {
+  const rig = model(kind, style, sovereign);
   const group = new T.Group();
   const surface = lightArmor(rig.root);
-  const spirit = kind === "duelist" ? new SpiritFan() : undefined;
+  const spirit = kind === "duelist" && !sovereign ? new SpiritFan() : undefined;
   if (spirit) group.add(spirit.root);
   const trail = kind === "duelist" ? new SwordTrail() : undefined;
-  if (trail) trail.color.setHex(0xbc3aff);
+  if (trail)
+    trail.color.setHex(
+      sovereign === "moth" ? 0x66ffe9 : sovereign === "warden" ? 0xff5426 : 0xbc3aff,
+    );
   const blades = kind === "god" && !reduce ? rig.arms.map(() => new SwordTrail()) : [];
   const light = glow(
     kind === "hero" ? armor[style].trim : kind === "guard" ? 0xff8a13 : 0x00bfff,
@@ -474,7 +477,7 @@ export class View {
   private placeCut(f: Fight) {
     if (f.lastCut === this.seenCut) return;
     this.seenCut = f.lastCut;
-    const mark = f.trail.at(-1);
+    const mark = f.dash?.sky ? f.units.find((u) => u.id === f.dash?.id) : f.trail.at(-1);
     const blade = this.trail.history[0];
     if (!mark || !blade || f.storm || !this.cuts.length) return;
     const point = cutPoint(blade, mark);
@@ -520,12 +523,15 @@ export class View {
   }
   draw(f: Fight, real: number, pointer?: Point, finish = 0) {
     const h = f.hero;
+    const sky = f.dash?.sky;
     const clash = f.clash;
     const contact = clash ? Math.min(1, clash.time / 0.052, (0.235 - clash.time) / 0.12) : 0;
     const dt = real * (f.hitstop > 0 ? 0.2 : f.focus ? 0.22 : 1);
     this.shadows.start();
     if (f.time === 0) this.startCount = f.serial;
     if (f.fox && f.secondPhase) this.roof.eclipse(real, reduce);
+    this.roof.material.uniforms.toll.value =
+      !reduce && f.throne?.move === "quake" ? f.throne.progress ** 3 : 0;
     if (this.spark && (!clash || clash.time >= 0.046)) {
       this.emit(this.spark);
       this.spark = undefined;
@@ -576,9 +582,15 @@ export class View {
       this.aim.y + distance * Math.sin(angle) + (Math.random() - 0.5) * this.shake,
       this.aim.z + distance * Math.cos(angle) * Math.sqrt(1 - offset ** 2),
     );
-    if (!reduce && f.run.duel && !f.fox)
+    if (!reduce && f.run.duel && !f.fox && !f.throne)
       this.bosses.frame(this.camera, this.aim, f, real, contact, this.impact);
-    if (f.fox && !reduce) this.duel.frame(this.camera, this.aim, f, real, contact, this.impact);
+    if ((f.fox || f.throne) && !reduce)
+      this.duel.frame(this.camera, this.aim, f, real, contact, this.impact);
+    if (sky && !reduce) {
+      const up = sky.height * (sky.lifted ? 1 : 0.82);
+      this.aim.y += up * 0.76;
+      this.camera.position.y += up * 0.49;
+    }
     if (finish) {
       const t = 1 - Math.pow(1 - clamp(finish / 0.73, 0, 1), 4);
       const orbit = -0.38 + Math.min(1.7, finish) * 0.235;
@@ -600,7 +612,7 @@ export class View {
     // Match the opposing angles without letting a sword or shoulder pass
     // through the lens at the edit.
     this.hero.group.visible = this.opening < 0.49 || this.opening > 0.71;
-    this.hero.group.position.set(h.x, 0, h.z);
+    this.hero.group.position.set(h.x, sky ? sky.height * (sky.lifted ? 1.66 : 1.35) : 0, h.z);
     const interpolate =
       f.result === "fight" && !clash && f.hitstop <= 0 && !(f.dash && !f.dash.time);
     if (interpolate) this.clock.interpolate(this.hero.group.position, 0);
@@ -657,7 +669,7 @@ export class View {
     } else this.pass.set(0, 0, 0);
     if (active && stroke > 0.4) this.ink.block = 0;
     this.wind += ((f.focus ? 0.93 : 0) - this.wind) * (1 - Math.exp(-real * 24));
-    if (active && !f.crosscut && f.run.duel && !f.fox && !clash && stroke < 0.83)
+    if (active && !f.crosscut && f.run.duel && !f.fox && !f.throne && !clash && stroke < 0.83)
       this.hero.group.rotation.y = turn(
         previousYaw,
         h.face,
@@ -671,8 +683,12 @@ export class View {
       this.trail.history = [];
       this.previousCut = f.lastCut;
     }
-    if (active) this.armed = f.crosscut || (f.combo === 2 && !f.strikes && f.marks.length === 1);
+    if (active)
+      this.armed = sky
+        ? sky.diving && !sky.falling
+        : f.crosscut || (f.combo === 2 && !f.strikes && f.marks.length === 1);
     pose(this.hero.rig, {
+      sky,
       step: h.step,
       elapsed: real,
       combo: f.combo,
@@ -705,7 +721,15 @@ export class View {
         active && boss && boss.id === f.dash?.id
           ? (this.actors.get(boss.id)?.rig.hips.position.y ?? 1.32) * scale(boss)
           : undefined,
-      attack: active ? stroke : 0,
+      attack: active
+        ? sky
+          ? sky.diving
+            ? Math.max(0.001, sky.dive)
+            : sky.sweep
+              ? sky.sweep
+              : sky.lift
+          : stroke
+        : 0,
       recovery: active ? 0 : h.cut / 0.24,
       direction:
         (f.lastCut + Number(active || (f.focus && !hold && h.cut <= 0))) % 2 === 0 ? -1 : 1,
@@ -740,7 +764,9 @@ export class View {
       }
     let shown = 0;
     for (const e of f.echoes) {
-      if (reduce || e.delay - e.time > 0.5 || finish) continue;
+      // A bell is cast by the Warden's visible hand. A second Ronin on
+      // the same line obscures the cleaver during the reverse window.
+      if (reduce || e.bell || e.delay - e.time > 0.5 || finish) continue;
       if (!this.ghosts[shown]) this.newGhost();
       this.ghosts[shown++].show(e);
     }
@@ -762,8 +788,10 @@ export class View {
       if (u.kind === "coil" || u.kind === "node") continue;
       let a = this.actors.get(u.id);
       if (!a) {
-        const idx = this.pool.findIndex((item) => item.rig.kind === u.kind);
-        a = idx < 0 ? actor(u.kind) : this.pool.splice(idx, 1)[0];
+        const idx = this.pool.findIndex(
+          (item) => item.rig.kind === u.kind && item.rig.boss?.id === u.sovereign,
+        );
+        a = idx < 0 ? actor(u.kind, 0, u.sovereign) : this.pool.splice(idx, 1)[0];
         this.actors.set(u.id, a);
         this.roof.scene.add(a.group);
         if (a.trail) this.roof.scene.add(a.trail.mesh);
@@ -773,7 +801,12 @@ export class View {
       group.visible =
         this.opening > 0.695 || (this.opening >= 0.49 && (u === f.boss || u === f.rival));
       const bound = clash?.id === u.id;
-      group.position.set(u.x, f.fox?.height ?? 0, u.z);
+      const lifted = f.dash?.id === u.id ? (sky?.enemyHeight ?? 0) : 0;
+      const phrase = u.sovereign ? f.throne : undefined;
+      const toll = phrase?.move === "quake" ? phrase.progress : 0;
+      const dive = phrase?.move === "leap" ? phrase.progress : 0;
+      const flight = (phrase?.air ?? 0) * (dive ? 2.35 : 1.65);
+      group.position.set(u.x, lifted + (f.fox?.height ?? flight), u.z);
       if (interpolate) this.clock.interpolate(group.position, u.id);
       if (bound && clash.time < 0.052) {
         const weight =
@@ -782,7 +815,7 @@ export class View {
         group.position.z += (clash.from.z - u.z) * weight;
       }
       group.rotation.y =
-        (f.fox || u.kind === "god") && (!bound || u.kind === "god") && real && u.age > 0
+        (f.fox || phrase || u.kind === "god") && (!bound || u.kind === "god") && real && u.age > 0
           ? pivot(group.rotation.y, u.face, u.kind === "god" ? real * 0.46 : real)
           : u.face;
       group.scale.setScalar(scale(u));
@@ -799,44 +832,60 @@ export class View {
         ((u.wind || u.swing || u.stun || u.step === a.step ? 0 : 0.91) - a.walk) *
         Math.min(1, dt * 21);
       a.step = u.step;
-      pose(rig, {
-        step: u.step,
-        age: u.age,
-        elapsed: real,
-        clash: bound ? contact : 0,
-        leap: f.fox?.leap?.progress,
-        retreat: f.fox?.retreat?.progress,
-        time: clock,
-        run: a.walk,
-        stunned: f.fox?.reading ? 0 : Math.min(1, u.stun * 5),
-        reduced: reduce,
-        judgement: u.kind === "god" ? f.judgement?.progress : undefined,
-        direction:
-          u.kind === "god"
-            ? f.judgement?.direction
-            : u.kind === "duelist" && (u.flurry + Number(u.wind > 0)) % 2
-              ? -1
-              : 1,
-        blocking: f.fox?.reading
-          ? 1
-          : u.kind === "duelist" && !u.stun && !u.wind && !u.swing
-            ? 0.67
-            : 0,
-        wind: u.breach !== undefined ? clamp(1 - u.breach, 0, 1) : u.wind ? 1 - u.wind * 0.87 : 0,
-        attack: u.swing > 0.147 ? Math.max(0.001, 1 - (u.swing - 0.147) / 0.163) : 0,
-        recovery: clamp(u.swing / 0.147, 0, 1),
-        hit: u.hit / 0.32,
-        incoming: f.lastCut % 2 ? 1 : -1,
-        powerful: f.combo === 3,
-        broken: u.hp === 1,
-        charged: f.secondPhase,
-      });
+      pose(
+        rig,
+        {
+          step: u.step,
+          age: u.age,
+          lifted,
+          opponentGap: phrase ? Math.hypot(h.x - u.x, h.z - u.z) : undefined,
+          elapsed: real,
+          clash: bound ? contact : 0,
+          leap: f.fox?.leap?.progress ?? dive,
+          retreat: f.fox?.retreat?.progress,
+          time: clock,
+          run: a.walk,
+          stunned: f.fox?.reading ? 0 : Math.min(1, u.stun * 5),
+          reduced: reduce,
+          judgement: u.kind === "god" ? f.judgement?.progress : undefined,
+          direction:
+            u.kind === "god"
+              ? f.judgement?.direction
+              : u.kind === "duelist" && (u.flurry + Number(u.wind > 0)) % 2
+                ? -1
+                : 1,
+          blocking: f.fox?.reading
+            ? 1
+            : u.kind === "duelist" && !u.stun && !u.wind && !u.swing && !toll && !dive
+              ? 0.67
+              : 0,
+          wind:
+            u.breach !== undefined
+              ? clamp(1 - u.breach, 0, 1)
+              : u.wind
+                ? 1 - u.wind * 0.87
+                : toll
+                  ? Math.sin(toll * PI)
+                  : 0,
+          attack: u.swing > 0.147 ? Math.max(0.001, 1 - (u.swing - 0.147) / 0.163) : 0,
+          recovery: clamp(u.swing / 0.147, 0, 1),
+          hit: u.hit / 0.32,
+          incoming: f.lastCut % 2 ? 1 : -1,
+          powerful: f.combo === 3,
+          broken: u.hp === 1,
+          charged: f.secondPhase,
+        },
+        phrase,
+      );
       a.spirit?.update(f, u, real, reduce, rig.hips.position);
       if (a.trail && rig.hilt && rig.tip)
         a.trail.update(
           rig,
           dt,
-          (u.swing > 0.091 || (f.fox?.leap?.progress ?? 0) > 0.42 || (bound && contact < 0.95)) &&
+          (u.swing > 0.091 ||
+            (toll > 0.691 && toll < 0.941) ||
+            (f.fox?.leap?.progress ?? dive) > 0.42 ||
+            (bound && contact < 0.95)) &&
             !u.stun,
         );
       if (a.blades.length && !reduce) {

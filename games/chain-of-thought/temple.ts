@@ -1,4 +1,5 @@
 import * as T from "three";
+import { procession, shrines } from "./shrines.ts";
 
 const { sin, cos, PI, abs, pow } = Math;
 const tau = PI * 2;
@@ -22,7 +23,7 @@ const unlit = new T.MeshBasicMaterial({
 
 // Emit indexed strips directly. A row can be a turned profile, a bent ridge
 // or a row of tiles. All objects of one material share the same draw call.
-class Carving {
+export class Carving {
   xyz: number[] = [];
   rgb: number[] = [];
   tris: number[] = [];
@@ -280,8 +281,8 @@ export class Temple extends T.Group {
   reflecting(active: boolean) {
     if (this.underRoof) this.underRoof.visible = !active;
   }
-  build(x: number, z: number, stage: number) {
-    const key = [x, z, stage].join("/");
+  build(x: number, z: number, stage: number, trial = -1) {
+    const key = [x, z, stage, trial].join("/");
     if (this.previous === key) return;
     this.previous = key;
     for (const child of this.children) if (child instanceof T.Mesh) child.geometry.dispose();
@@ -291,9 +292,12 @@ export class Temple extends T.Group {
       roof = new Carving(),
       paper = new Carving(),
       leaves = new Carving();
-    const red = [0x943627, 0x263c53, 0x4f285a, 0x651d13, 0x9f6725, 0x9b3125][stage];
-    const accent = [0xff5417, 0xff881d, 0xff57b4, 0xff5214, 0xffc33c, 0xff8626][stage];
-    const snow = stage === 1;
+    const shrine = shrines[trial];
+    const red =
+      shrine?.paint ?? [0x943627, 0x263c53, 0x4f285a, 0x651d13, 0x9f6725, 0x9b3125][stage];
+    const accent =
+      shrine?.silk ?? [0xff5417, 0xff881d, 0xff57b4, 0xff5214, 0xffc33c, 0xff8626][stage];
+    const snow = stage === 1 && !shrine;
     let seed = 13587;
     const random = () => ((seed = Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
     const sources: Point[] = [],
@@ -394,7 +398,8 @@ export class Temple extends T.Group {
           const t = u * 2 - 1,
             curve = Math.sqrt(1 - t * t * 0.66);
           const r = (0.308 - (i % 2 ? 0 : 0.012)) * s * curve;
-          const warm = stage === 2 ? 0xffaaa5 : 0xffce64;
+          const warm =
+            trial === 1 ? 0xbaffef : trial === 2 ? 0xf3ddff : stage === 2 ? 0xffaaa5 : 0xffce64;
           paper.vertex(
             [a + r * cos(tau * v), h + 0.31 * s * t, c + r * sin(tau * v)],
             abs(t) > 0.6 ? accent : warm,
@@ -560,7 +565,8 @@ export class Temple extends T.Group {
       for (const t of [0.14, 0.57]) lantern(sign * t * x, 0.51, -z - 0.22, t > 0.2 ? 1.06 : 0.78);
       for (const t of [-0.76, -0.26, 0.33, 0.8]) lantern(sign * (x + 0.21), 0.38, z * t, 0.87);
     }
-    if (stage === 0 || stage === 2 || stage === 5) maple(frame, leaves, x, z, stage, random);
+    if (shrine) procession(trial, x, z, frame, paper, leaves, lantern, random);
+    else if (stage === 0 || stage === 2 || stage === 5) maple(frame, leaves, x, z, stage, random);
     const add = (mesh?: T.Mesh) => {
       if (mesh) this.add(mesh);
     };

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#111014" />
+    <meta
+      name="description"
+      content="Watch Chain of Thought in motion. Face Veil Moth and the Bell Warden in Act II, learn the Meteor combo and see the boss models in the round."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23131821' stroke='%23f63215' stroke-width='3'/%3E%3Cpath d='M0 26L32 4 17 18Z' fill='%23fff'/%3E%3C/svg%3E"
+    />
+    <title>Films · Chain of Thought</title>
+    <!--style-->
+  </head>
+  <body>
+    <header>
+      <h1>
+        <svg viewBox="0 0 36 36" aria-hidden="true">
+          <circle cx="18" cy="18" r="14" stroke-width="2" />
+          <circle cx="18" cy="18" r="10" />
+          <path fill="currentColor" d="M0 32 36 2 21 19 14 21ZM3 35l18-14-8 10Z" />
+        </svg>
+        Chain of Thought <span>Films</span>
+      </h1>
+      <a href="../" class="play">
+        Play game
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h19m-7-7 7 7-7 7" /></svg>
+      </a>
+    </header>
+    <main>
+      <section aria-label="Movie player">
+        <div class="stage">
+          <video
+            id="film"
+            controls
+            playsinline
+            loop
+            preload="none"
+            poster="act-ii.jpg"
+            src="act-ii.mp4"
+            aria-labelledby="title"
+          ></video>
+          <button id="start" hidden aria-label="Watch Act II">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M16 8 41 24 16 40Z" /></svg>
+          </button>
+        </div>
+        <div id="failure" role="status" hidden>
+          Playback stopped. <a id="direct" href="act-ii.mp4">Open the MP4</a>
+        </div>
+        <div class="caption">
+          <div aria-live="polite">
+            <p id="format">Gameplay</p>
+            <h2 id="title">Act II</h2>
+          </div>
+          <a href="act-ii.mp4" id="save" download>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5" />
+            </svg>
+            Download MP4
+          </a>
+        </div>
+        <p id="description">
+          Fight through Lantern Court, dodge Veil Moth’s dive and turn the Bell Warden’s own echo
+          against him.
+        </p>
+      </section>
+      <nav aria-label="Choose a film">
+        <h2>Film selection</h2>
+        <a
+          data-film="act-ii"
+          href="act-ii.mp4"
+          aria-current="true"
+          data-summary="Fight through Lantern Court, dodge Veil Moth’s dive and turn the Bell Warden’s own echo against him."
+        >
+          <img src="act-ii.jpg" alt="" width="160" height="90" />
+          <span
+            ><small>Gameplay</small><strong>Act II</strong
+            ><time datetime="PT27S">0:27</time></span
+          >
+        </a>
+        <a
+          data-film="meteor"
+          href="meteor.mp4"
+          data-summary="Break the Fox’s guard and land two cuts. Press Shift at a standstill, then hold Space. On touch, tap Rise and hold Cut. Release on the high chime."
+        >
+          <img src="meteor.jpg" alt="" width="160" height="90" />
+          <span
+            ><small>Combo</small><strong>Meteor</strong><time datetime="PT8S">0:08</time></span
+          >
+        </a>
+        <a
+          data-film="sovereigns"
+          href="sovereigns.mp4"
+          data-summary="A silent turntable study of the two new bosses. Watch how Veil Moth’s twin sickles and the Warden’s bell armor change their silhouettes as they turn."
+        >
+          <img src="sovereigns.jpg" alt="" width="160" height="90" />
+          <span
+            ><small>Blender · Silent</small><strong>Sovereigns</strong
+            ><time datetime="PT11S">0:11</time></span
+          >
+        </a>
+      </nav>
+    </main>
+    <!--script-->
+  </body>
+</html>

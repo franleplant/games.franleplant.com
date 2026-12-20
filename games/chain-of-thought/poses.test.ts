@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Group, Quaternion, Ray, Vector3 } from "three";
-import type { Model } from "./models.ts";
+import { Group, Quaternion, Ray, Raycaster, Vector3 } from "three";
+import { model, type Model } from "./models.ts";
 import { motionFlow, type Motion } from "./flow.ts";
 import { pose } from "./poses.ts";
 import { cutPoint } from "./swordplay.ts";
@@ -72,6 +72,39 @@ test("a cut through the hovering waist flashes on the finite blade", () => {
   assert.equal(cutPoint({ a, b }, { x: 0.3, z: 4 }), undefined);
   assert.equal(cutPoint({ a, b }, { x: 2, z: 1 }), undefined);
 });
+
+for (const id of ["moth", "warden"] as const) {
+  test(id + " binds on the forged edge beyond the guard", () => {
+    const hero = actor("hero"),
+      enemy = model("duelist", 0, id);
+    const stance = new Group();
+    stance.add(enemy.root);
+    stance.position.z = id === "warden" ? 2.45 : 2.05;
+    stance.rotation.y = Math.PI;
+    stance.scale.setScalar(1.17);
+    for (let i = 0; i <= 6; i++) {
+      const frame = { ...idle, time: i / 60, clash: Math.min(1, i / 3.12) };
+      pose(hero, frame);
+      pose(enemy, { ...frame, wind: 1 - frame.clash });
+    }
+    stance.updateMatrixWorld(true);
+    const start = point(hero.hilt);
+    const blade = point(hero.tip).sub(start);
+    const ray = new Raycaster(start, blade.clone().normalize(), 0, blade.length());
+    const sculpt = enemy.root.getObjectByName(id + "-sculpt")!;
+    const palm = enemy.arms[0].hand;
+    const intersections = ray.intersectObject(sculpt);
+    assert.ok(
+      intersections.some(({ point }) => {
+        const local = palm.worldToLocal(point.clone());
+        return (
+          local.z > 0.5 && local.z < 1.7 && Math.abs(local.x) < 0.09 && Math.abs(local.y) < 0.16
+        );
+      }),
+      "the parrying edge missed the sculpted blade",
+    );
+  });
+}
 
 test("starting focus after the return keeps the two-handed guard on the same side", () => {
   const rig = actor("hero");

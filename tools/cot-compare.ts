@@ -1,6 +1,8 @@
 /**
  * Run from the arcade root against a trusted pre-migration checkout.
  * Node 24, no browser required. An optional second argument limits seeds.
+ * Add "full" after the seed count for two ten-trial versions. Without it the
+ * original five-trial matrix can still compare against an Act I checkout.
  */
 import * as live from "../games/chain-of-thought/combat.ts";
 import { resolve } from "node:path";
@@ -12,6 +14,11 @@ const old: typeof live = await import(
     .href
 );
 const count = Number(process.argv[3] ?? 128);
+const full = process.argv[4] === "full";
+if (full && old.chapters.length !== live.chapters.length)
+  throw Error(
+    "Full comparison requires two releases with the same campaign length",
+  );
 if (!Number.isInteger(count) || count < 1)
   throw Error("Use a positive seed count");
 const idle = { x: 0, z: 0 };
@@ -139,7 +146,15 @@ let fail = 0,
   tests = 0;
 for (const type of ["memory", "duel", "campaign", "endless"]) {
   const stages =
-    type === "memory" ? [0] : type === "duel" ? [0, 1, 4] : [0, 1, 2, 3, 4];
+    type === "memory"
+      ? [0]
+      : type === "duel"
+        ? full
+          ? [0, 1, 4, 6, 9]
+          : [0, 1, 4]
+        : full && type === "campaign"
+          ? live.chapters.map((_, i) => i)
+          : [0, 1, 2, 3, 4];
   for (const stage of stages)
     for (let n = 0; n < count; n++) {
       let err = run(n, type, stage);

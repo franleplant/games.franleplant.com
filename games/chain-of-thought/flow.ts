@@ -2,6 +2,7 @@ import * as T from "three";
 import { Swordplay } from "./swordplay.ts";
 import { Footwork } from "./footwork.ts";
 import type { Model } from "./models.ts";
+import type { Sky } from "./sky.ts";
 
 export type Motion = {
   step: number;
@@ -26,12 +27,15 @@ export type Motion = {
   traverse?: number;
   drawLoad?: number;
   targetHeight?: number;
+  opponentGap?: number;
   clash?: number;
   leap?: number;
   retreat?: number;
   age?: number;
   defeat?: number;
   vault?: boolean;
+  sky?: Sky;
+  lifted?: number;
   flyingCut?: number;
   combo?: number;
   queued?: boolean;

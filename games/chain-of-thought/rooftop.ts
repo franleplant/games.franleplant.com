@@ -4,6 +4,7 @@ import realms from "./realms.jpg";
 import skyline from "./skyline.jpg";
 import shadow from "./eclipse.jpg";
 import { Temple } from "./temple.ts";
+import { seal, shrines } from "./shrines.ts";
 import type { Bounds } from "./combat.ts";
 
 // Decode the painting and the four trial skies while the title is up. There
@@ -29,6 +30,8 @@ function evening() {
         shift: { value: original.offset },
         crop: { value: original.repeat },
         amount: { value: 0 },
+        court: { value: -1 },
+        time: { value: 0 },
       },
       vertexShader: `
     varying vec2 screen;
@@ -37,10 +40,30 @@ function evening() {
       fragmentShader: `
     varying vec2 screen;
     uniform vec2 shift,crop;
-    uniform float amount;
+    uniform float amount, court, time;
     uniform sampler2D day, night;
     void main(){
       vec2 p=screen*crop+shift;
+      if(court>=0. && court!=3.){
+        // The moon behind the Veil, violet choir and furnace each have
+        // their own shadow, fog and highlight pigments. Wind through the
+        // ridges modulates a subtle luminous curtain in the upper sky.
+        vec3 sky=texture2D(day,p).rgb;
+        float luma=sqrt(dot(sky,vec3(.22,.64,.14)));
+        vec3 fog = court==0. ? vec3(.66,.174,.051) :
+                   court==1. ? vec3(.02,.48,.39) :
+                   court==2. ? vec3(.16,.077,.54) : vec3(.77,.064,.014);
+        vec3 light = court==0. ? vec3(1.,.85,.48) :
+                     court==1. ? vec3(.74,1.,.9) :
+                     court==2. ? vec3(.98,.8,1.) : vec3(1.,.67,.18);
+        float ray=p.x*78.+sin(p.y*8.+time*.4)+sin(p.x*22.+time*.2)*4.;
+        float haze=.034+.02*sin(ray)+.012*sin(ray*3.1);
+        vec3 tint=vec3(.009,.004,.024)+fog*(haze+smoothstep(.04,.61,luma)*.53);
+        tint=mix(tint,light,smoothstep(.48,.99,luma));
+        gl_FragColor=vec4(mix(tint,sky,.21),1.);
+        #include <colorspace_fragment>
+        return;
+      }
       vec2 d=(p-vec2(.5,.868))*vec2(1.778,1.);
       float r=length(d);
       float a=atan(d.y,d.x+.00001);
@@ -63,12 +86,18 @@ function evening() {
 
 // Build the temple's inlaid crest once. Mipmaps keep the brushwork clean at
 // a grazing angle, without any overdraw on the fighting surface.
-function crest() {
+function crest(trial = -1) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 512;
   const c = canvas.getContext("2d")!;
   c.translate(256, 256);
   c.fillStyle = c.strokeStyle = "white";
+  if (trial >= 0) {
+    seal(c, trial);
+    const tex = new T.CanvasTexture(canvas);
+    tex.anisotropy = 2;
+    return tex;
+  }
   const tau = Math.PI * 2;
   function arc(radius: number, line: number, alpha: number, begin = 0, end = tau) {
     c.globalAlpha = alpha;
@@ -117,6 +146,7 @@ function crest() {
 const fragmentShader = `
 uniform sampler2D mirror, sky, goldLeaf;
 uniform float time;
+uniform float court, toll;
 uniform vec3 tint;
 uniform vec4 tileUV;
 uniform vec2 extents;
@@ -160,7 +190,15 @@ void main(){
   base*=.65+.53*grain+.36*surface;
   base+=env*(.009+.088*wet)*vec3(.78,.93,1.22);
   base+=tint*.17*exp(-abs(p.x+.24*ripple.x)*1.21)*(.14+.52*wet)*(.57+.46*ripple.y);
-  base+=vec3(.167,.095,.043)*leaf*scar;
+  if(court>=0.){
+    // A low sheen of colored lacquer picks out the engraved trial seal.
+    float d=length(p);
+    float sheen=pow(.5+.5*cos(d*3.-time*1.65),5.);
+    base*=.66;
+    base+=tint*wet*(.013+.043*rough);
+    base+=(tint*(.095+.061*sheen+.21*toll)+vec3(.068,.053,.034))*leaf*scar;
+    base+=tint*.029*wet*exp(-abs(d-3.38)*4.);
+  }else base+=vec3(.167,.095,.043)*leaf*scar;
   base*=1.-band(seam,.004)*.49;
   base+=vec3(.036,.028,.024)*band(seam-.023,.002)*scar;
   float inset=band(rim-.425,.012)+band(rim-.51,.003);
@@ -179,13 +217,10 @@ export class Roof {
   private magenta = new T.Color(0xff216a);
   private moonlight = new T.Color(0x9abfff);
   eclipse(dt: number, reduce: boolean) {
-    if (!this.dusk) {
-      this.dusk = evening();
-      this.scene.add(this.dusk);
-    }
-    const u = this.dusk.material.uniforms;
+    this.prepareSky();
+    const u = this.dusk!.material.uniforms;
     if (!u.night.value.image) return;
-    this.dusk.visible = true;
+    this.dusk!.visible = true;
     const t = (u.amount.value = reduce ? 1 : Math.min(1, u.amount.value + dt * 1.35));
     this.rim.color.setHex(0xff8847).lerp(this.magenta, t);
     this.rim.intensity = 3.7 + t * 1.65;
@@ -196,21 +231,44 @@ export class Roof {
   grove?: T.Texture;
   sky = original;
   stage = 0;
+  private trial = -1;
+  private prepareSky() {
+    if (!this.dusk) {
+      this.dusk = evening();
+      this.scene.add(this.dusk);
+    }
+  }
   region(stage: number, b: Bounds, aspect: number) {
     this.fill.color.setHex(0xd1eeff);
-    if (this.dusk) {
-      this.dusk.visible = false;
-      this.dusk.material.uniforms.amount.value = 0;
+    const trial = stage >= 5 && stage < 10 ? stage - 5 : -1;
+    const shrine = shrines[trial];
+    if (this.trial !== trial) {
+      const mark = this.material.uniforms.goldLeaf;
+      mark.value.dispose();
+      mark.value = crest(trial);
+      this.trial = trial;
     }
-    this.stage = stage === -1 ? 5 : stage % 5;
+    this.material.uniforms.court.value = trial;
+    this.material.uniforms.toll.value = 0;
+    this.stage = shrine?.sky ?? (stage === -1 ? 5 : stage % 5);
     this.sky =
       this.stage === 5 ? (this.grove ??= loader.load(grove)) : this.stage ? atlas : original;
     this.sky.colorSpace = T.SRGBColorSpace;
+    if (shrine) this.prepareSky();
+    if (this.dusk) {
+      this.dusk.visible = !!shrine;
+      const u = this.dusk.material.uniforms;
+      u.amount.value = trial === 3 ? 0.28 : 0;
+      u.court.value = trial;
+      u.day.value = this.sky;
+      u.shift.value = this.sky.offset;
+      u.crop.value = this.sky.repeat;
+    }
     this.material.uniforms.sky.value = this.sky;
     this.rim.color.setHex(
-      [0xff8847, 0x76dfff, 0xff72ed, 0xff6314, 0xffd976, 0xffc683][this.stage],
+      shrine?.light ?? [0xff8847, 0x76dfff, 0xff72ed, 0xff6314, 0xffd976, 0xffc683][this.stage],
     );
-    this.rim.intensity = this.stage === 4 ? 4.8 : 3.7;
+    this.rim.intensity = shrine ? 5.1 : this.stage === 4 ? 4.8 : 3.7;
     this.resize(b, aspect);
   }
   mirror = new T.WebGLRenderTarget(600, 360);
@@ -220,6 +278,8 @@ export class Roof {
   material = new T.ShaderMaterial({
     uniforms: {
       time: { value: 0 },
+      court: { value: -1 },
+      toll: { value: 0 },
       goldLeaf: { value: crest() },
       tint: { value: new T.Color() },
       extents: { value: new T.Vector2() },
@@ -258,14 +318,14 @@ export class Roof {
     const left = this.stage === 2 || this.stage === 4 ? 0.5 : 0;
     const part = this.stage && this.stage !== 5 ? 0.5 : 1;
     const accent = [0xff4818, 0x44dfff, 0xf05cff, 0xff5a0e, 0xffbc3d, 0xffb32e][this.stage];
-    this.material.uniforms.tint.value.setHex(accent);
+    this.material.uniforms.tint.value.setHex(shrines[this.trial]?.light ?? accent);
     this.material.uniforms.tileUV.value.set(left, row, part, part);
     const x = b.x + 0.97,
       z = b.z + 0.85;
     // Stop at the brass rail instead of poking through the recessed tiles.
     this.floor.scale.set((x - 0.23) * 2, (z - 0.23) * 2, 1);
     this.material.uniforms.extents.value.set(x, z);
-    this.frame.build(x, z, this.stage);
+    this.frame.build(x, z, this.stage, this.trial);
   }
   // As the camera descends, lift the skyline out of the dark lower half of
   // the panorama. Retain the painted sun's aspect ratio in portrait, too.
@@ -291,6 +351,7 @@ export class Roof {
   ) {
     this.horizon(camera, aim);
     this.frame.update(time);
+    if (this.dusk) this.dusk.material.uniforms.time.value = time;
     this.material.uniforms.time.value = time;
     const mirror = this.reflected;
     // Only reuse the texture on steady shots and for a single frame.
@@ -322,7 +383,7 @@ export class Roof {
     this.frame.reflecting(false);
     this.floor.visible = true;
     if (this.dusk) this.dusk.visible = night;
-    this.scene.background = this.sky;
+    this.scene.background = night ? null : this.sky;
     renderer.render(this.scene, camera);
   }
 }

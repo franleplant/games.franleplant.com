@@ -3,6 +3,8 @@
  * Point PLAYWRIGHT at a local playwright-core/index.mjs if not installed.
  *
  *   node tools/cot-review.ts tempest
+ *   node tools/cot-review.ts tempest counter
+ *   node tools/cot-review.ts warden frames=115,360,570
  *   node tools/cot-review.ts architect phone slow frames=400,410,420
  *
  * A fresh temp folder holds the trace and any requested screenshots.
@@ -20,7 +22,9 @@ import type { View } from "../games/chain-of-thought/view.ts";
 
 const args = process.argv.slice(2);
 const boss =
-  args.find((x) => ["architect", "tempest", "fox"].includes(x)) ?? "tempest";
+  args.find((x) =>
+    ["architect", "tempest", "fox", "moth", "warden"].includes(x),
+  ) ?? "tempest";
 const viewport = args.includes("phone")
   ? { width: 390, height: 844 }
   : { width: 960, height: 540 };
@@ -112,7 +116,15 @@ function clock() {
   };
 }
 
-function startDuel({ boss, delay }: { boss: string; delay: number }) {
+function startDuel({
+  boss,
+  delay,
+  counter,
+}: {
+  boss: string;
+  delay: number;
+  counter: boolean;
+}) {
   document.getElementById("duel")!.click();
   document.getElementById(boss)!.click();
   const { f, view: v, Box3, Line3, Ray } = window.observe();
@@ -181,7 +193,9 @@ function startDuel({ boss, delay }: { boss: string; delay: number }) {
             ? 1
             : Math.min(f.units.length, f.capacity);
         key("Space");
-        release = frame + 5 + 14 * (marks - 1);
+        const charge =
+          (f.throne && f.combo === 2) || (counter && f.storm?.exposed);
+        release = frame + (charge ? 24 : 5) + 14 * (marks - 1);
       }
       ready = frame + 12;
     }
@@ -348,8 +362,11 @@ function startDuel({ boss, delay }: { boss: string; delay: number }) {
           ? "sweep"
           : f.judgement
             ? "thrust"
-            : undefined,
-      progress: f.storm?.bite?.progress ?? f.judgement?.progress,
+            : f.throne?.move,
+      progress:
+        f.storm?.bite?.progress ?? f.judgement?.progress ?? f.throne?.progress,
+      reversals: f.reversals,
+      secondPhase: f.secondPhase,
       anchor: project(floor),
       hero: project(position(hero.head)),
       boss: head && project(position(head)),
@@ -542,6 +559,7 @@ try {
   await page.evaluate(startDuel, {
     boss,
     delay: args.includes("slow") ? 18 : 11,
+    counter: args.includes("counter"),
   });
   const frames: Frame[] = [];
   for (const until of new Set([...snaps.sort((a, b) => a - b), 2400])) {

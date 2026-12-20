@@ -44,6 +44,7 @@ const store = checkpoint<Journey>("chain-of-thought", () => campaign);
 if (store.initial && valid(store.initial) && !store.initial.endless) campaign = store.initial;
 saved = campaign;
 const closet = new Armory(campaign);
+let pendingArmor: string | undefined;
 let suit = closet.equipped,
   yaw = -0.37,
   turn: { id: number; x: number } | undefined;
@@ -87,6 +88,7 @@ function updateButtons() {
     : "Start run";
   el("owned").textContent = closet.unlocked.size + " / " + armor.length;
   el("fresh").hidden = !campaign;
+  el("secondAct").hidden = !closet.unlocked.has(2) || !!(campaign && campaign.stage >= 4);
 }
 function cancel() {
   pressed.clear();
@@ -163,9 +165,11 @@ function panel(mode: Mode, tag: string, name: string, text: string, options: Opt
       copy.textContent = info;
       if (relic !== undefined) {
         const art = document.createElement("i");
-        art.className = "relic";
+        const columns = relic >= 8 ? 5 : 4;
+        const tile = relic >= 8 ? relic - 8 : relic;
+        art.className = relic >= 8 ? "relic talisman" : "relic";
         art.style.backgroundPosition =
-          ((relic % 4) * 100) / 3 + "% " + Math.floor(relic / 4) * 100 + "%";
+          ((tile % columns) * 100) / (columns - 1) + "% " + Math.floor(tile / columns) * 100 + "%";
         const boost = document.createElement("em");
         boost.textContent = [
           "4 → 6 targets",
@@ -176,6 +180,16 @@ function panel(mode: Mode, tag: string, name: string, text: string, options: Opt
           "2× finisher",
           "2× protection",
           "+1 per kill",
+          "Full repair",
+          "+70 ms",
+          "Free launch",
+          "2 per parry",
+          "+1 sec",
+          "+1 per wave",
+          "+180 ms",
+          "2× recovery",
+          "Second chance",
+          "+2 damage",
         ][relic];
         const next = advance(f.run, relic);
         copy.textContent += "  ·  " + next.life + "/" + next.max + " HP";
@@ -207,6 +221,7 @@ function skipEntrance() {
 function launch(j: Journey) {
   view ??= createGraphics(() => new View(canvas, over));
   saved = j;
+  pendingArmor = undefined;
   if (!j.endless && !j.duel && !j.memory) {
     campaign = j;
     store.save();
@@ -233,7 +248,8 @@ function launch(j: Journey) {
     return;
   }
   resume();
-  const intro = j.duel ? "boss" + j.stage : f.rival && !j.stage && !j.endless ? "fox" : "";
+  const intro =
+    j.duel || f.throne ? "boss" + j.stage : f.rival && !j.stage && !j.endless ? "fox" : "";
   if (!still && intro && !introductions.has(intro)) {
     introductions.add(intro);
     view.opening = 0;
@@ -276,10 +292,37 @@ function play() {
   }
   launch(campaign);
 }
+function returnToCourt() {
+  const enter = () =>
+    launch({
+      ...start(assist),
+      stage: 5,
+      mods: [0, 3, 5, 6, 8],
+      charge: 4,
+    });
+  panel(
+    "help",
+    "Act II  /  Trials 06–10",
+    "Beyond the gate",
+    "<p>Hunt Veil Moth and silence the Bell Warden. Start at Lantern Court with a fresh score, a full repair and five equipped mods.</p>" +
+      (campaign ? "<p>This replaces the saved campaign.</p>" : ""),
+    [
+      ["Enter Act II", enter],
+      ["Back", home],
+    ],
+  );
+}
 function duelKey(stage: number) {
   return (
-    (stage === 0 ? "cot:fox:" : stage === 1 ? "cot:storm:" : "cot:duel:") +
-    (assist ? "story" : "standard")
+    (stage === 0
+      ? "cot:fox:"
+      : stage === 1
+        ? "cot:storm:"
+        : stage === 6
+          ? "cot:moth:"
+          : stage === 9
+            ? "cot:warden:"
+            : "cot:duel:") + (assist ? "story" : "standard")
   );
 }
 function duels() {
@@ -300,6 +343,14 @@ function duels() {
           charge: 4,
         }),
     ],
+    [
+      "Veil Moth",
+      () => launch({ ...start(assist, false, 4224), stage: 6, duel: true, charge: 2 }),
+    ],
+    [
+      "Bell Warden",
+      () => launch({ ...start(assist, false, 4225), stage: 9, duel: true, charge: 2 }),
+    ],
   ]);
   el("panel").dataset.brief = "duels";
   const cards = el("options").querySelectorAll("button");
@@ -307,14 +358,16 @@ function duels() {
     const name = b.textContent;
     let best = 0;
     try {
-      best = Number(localStorage.getItem(duelKey([0, 1, 4][i])));
+      best = Number(localStorage.getItem(duelKey([0, 1, 4, 6, 9][i])));
     } catch {}
-    b.id = ["fox", "tempest", "architect"][i];
+    b.id = ["fox", "tempest", "architect", "moth", "warden"][i];
     b.className = "opponent";
     const hint = [
       "Flank her guard. Vary your finish.",
       "Cut a gold orb, then the dragon.",
       "Parry the blades. Break both mirrors.",
+      "Dodge the dive. Catch both sickles.",
+      "Reverse the bell on white.",
     ][i];
     b.innerHTML =
       "<em>" +
@@ -334,6 +387,8 @@ function retry() {
 }
 function celebrate() {
   const j = f.run;
+  // The final cut can outlast a tab. Save the unlock before retiring the checkpoint.
+  pendingArmor = closet.earn(j);
   if (!j.endless && !j.duel && !j.memory) {
     campaign =
       j.stage === chapters.length - 1
@@ -358,17 +413,21 @@ function celebrate() {
   audio(enabled);
   gong(true);
   finishing = 0;
-  find("#clear span").textContent = f.fox
-    ? "The Fox falls"
-    : f.memory
-      ? "Memory secured"
-      : f.storm
-        ? "Stormcoil slain"
-        : f.run.endless
-          ? "Sector clear"
-          : f.run.stage === 4
-            ? "System offline"
-            : "Trial " + pad(f.run.stage + 1) + " clear";
+  find("#clear span").textContent = f.throne
+    ? f.sovereign === "warden"
+      ? "The bell falls silent"
+      : "The veil parts"
+    : f.fox
+      ? "The Fox falls"
+      : f.memory
+        ? "Memory secured"
+        : f.storm
+          ? "Stormcoil slain"
+          : f.run.endless
+            ? "Sector clear"
+            : f.run.stage === 4
+              ? "System offline"
+              : "Trial " + pad(f.run.stage + 1) + " clear";
   view!.emit({ kind: "kill", x: f.hero.x, z: f.hero.z, size: 1.65, angle: 0 });
 }
 function inspect() {
@@ -396,15 +455,17 @@ function pause() {
         ? "Tap Cut to attack or hold to chain. Tap empty ground to dash. Tap Parry on gold."
         : "Move with WASD. Tap Space to cut or hold to chain. F parries gold. Shift dashes.") +
       "</p><p>" +
-      (f.fox
-        ? "Strike from outside her attack lane or parry to open her guard. She learns repeated combos and can counter your second hit."
-        : f.storm
-          ? "Link a gold orb to the head. Dash out of a red bite. Break a charging shield with a parry or a chain through both orbs to the head."
-          : f.boss && f.swordExchange
-            ? "Parry the thrust on gold. Break the mirrors, then dodge the red sweep and parry the next thrust."
-            : f.rival
-              ? "Flank the duelist or break her guard with a parry."
-              : "Burst clears fire and violet replays. Dash on the white flash to reverse a replay.") +
+      (f.throne
+        ? f.throne.advice
+        : f.fox
+          ? "Strike from outside her attack lane or parry to open her guard. She learns repeated combos and can counter your second hit."
+          : f.storm
+            ? "Link a gold orb to the head. Dash out of a red bite. Break a charging shield with a parry or a chain through both orbs to the head."
+            : f.boss && f.swordExchange
+              ? "Parry the thrust on gold. Break the mirrors, then dodge the red sweep and parry the next thrust."
+              : f.rival
+                ? "Flank the duelist or break her guard with a parry."
+                : "Burst clears fire and violet replays. Dash on the white flash to reverse a replay.") +
       "</p>" +
       (f.rival || f.boss || f.storm
         ? "<p><b>Crosscut.</b> " +
@@ -469,22 +530,24 @@ function finish() {
       ],
     );
   } else if (f.result === "lost") {
-    const hint = f.fox
-      ? "Parry gold or strike from her side. If she reads your combo, " +
-        (touch ? "hold Cut" : "hold Space") +
-        " and release on the chime for a Crosscut."
-      : f.storm
-        ? "Cut a gold orb and finish on the head. Alternate sides. Parry the beam on gold."
-        : f.rival
-          ? (touch ? "Tap Parry" : "Press F") +
-            " on the gold flash to break her guard. Then tap " +
-            (touch ? "Cut" : "Space") +
-            " three times."
-          : f.copy
-            ? "Dash when the ring flashes white to reverse a replay. Red replays resist Burst."
-            : touch
-              ? "Tap empty ground to evade. Swipe through several enemies before lifting."
-              : "Tap empty ground to evade. Hold Space to automatically chain targets.";
+    const hint = f.throne
+      ? f.throne.advice
+      : f.fox
+        ? "Parry gold or strike from her side. If she reads your combo, " +
+          (touch ? "hold Cut" : "hold Space") +
+          " and release on the chime for a Crosscut."
+        : f.storm
+          ? "Cut a gold orb and finish on the head. Alternate sides. Parry the beam on gold."
+          : f.rival
+            ? (touch ? "Tap Parry" : "Press F") +
+              " on the gold flash to break her guard. Then tap " +
+              (touch ? "Cut" : "Space") +
+              " three times."
+            : f.copy
+              ? "Dash when the ring flashes white to reverse a replay. Red replays resist Burst."
+              : touch
+                ? "Tap empty ground to evade. Swipe through several enemies before lifting."
+                : "Tap empty ground to evade. Hold Space to automatically chain targets.";
     panel("lost", title(j), "Signal lost", "<p>" + hint + "</p>" + stats, [
       ["Retry trial", retry],
       ["Title screen", home],
@@ -500,7 +563,13 @@ function finish() {
     panel(
       "won",
       "Boss duel  /  " + (j.assist ? "Story" : "Standard"),
-      f.fox ? "The Fox falls" : f.storm ? "Stormcoil slain" : "Architect down",
+      f.throne
+        ? f.throne.title + " defeated"
+        : f.fox
+          ? "The Fox falls"
+          : f.storm
+            ? "Stormcoil slain"
+            : "Architect down",
       "<p>" +
         best +
         (f.crosscuts
@@ -519,9 +588,9 @@ function finish() {
     store.save();
     panel(
       "won",
-      "All five trials complete",
+      "Both acts complete  /  10 of 10",
       "Unbound",
-      "<p>The Architect falls. For the first time, no one is recording your next move.</p>" +
+      "<p>The last bell goes silent. The machine waits for a move it can predict. You sheath your blade and walk away.</p>" +
         counterAward() +
         stats,
       [
@@ -531,22 +600,28 @@ function finish() {
       ],
     );
   } else {
-    const choices: Option[] = paths[j.stage]?.map((i) => [
-      skills[i].name,
-      () => launch(advance(j, i)),
-      skills[i].info,
-      i,
-    ]) ?? [["Continue", () => launch(advance(j))]];
+    const choices: Option[] = (j.endless && j.stage >= 4 ? undefined : paths[j.stage])?.map(
+      (i) => [skills[i].name, () => launch(advance(j, i)), skills[i].info, i],
+    ) ?? [["Continue", () => launch(advance(j))]];
     const story = [
       "Stormcoil guards the next gate. Cut a gold orb, then its head. Switch sides on the next attack.",
       "The system has learned your style. It will replay every cut in violet. Move before the echo hits.",
       "The Mirrors seal your replays in red. A timed dash can turn one against them.",
       "End your chain on the Architect. When its shield rises, take out both Mirrors.",
+      "The Architect is down, but the bells are still ringing. Cross Lantern Court to find the signal.",
+      "Veil Moth waits above the lanterns. Dash clear of the dive and parry both sickles on gold.",
+      "Silk gives way to bronze. In the Silent Choir, bell strikes cut across the roof. Leave the gold lines.",
+      "The Fox has copied your blade. Dash on white to turn her shadow against her.",
+      "One voice remains. Dash when the Warden’s trail flashes white to send the toll back.",
     ][j.stage];
     panel(
       "upgrade",
       title(j) + " clear",
-      paths[j.stage] ? "Choose a mod" : "Sector clear",
+      j.stage === 4 && !j.endless
+        ? "Act I complete"
+        : choices.length > 1
+          ? "Choose a mod"
+          : "Sector clear",
       counterAward() + "<p>" + (j.endless ? stats : story) + "</p>",
       choices,
     );
@@ -561,7 +636,9 @@ function finish() {
               '"></i>',
           )
           .join("") +
-        "<b>Next  /  " +
+        "<b>" +
+        (j.stage >= 4 ? "Act II" : "Act I") +
+        "  /  " +
         pad(j.stage + 2) +
         " " +
         chapters[j.stage + 1].name +
@@ -569,7 +646,8 @@ function finish() {
     }
   }
   if (f.result === "clear") {
-    const reward = closet.earn(j);
+    const reward = pendingArmor ?? closet.earn(j);
+    pendingArmor = undefined;
     if (reward) {
       el("unlocked").textContent = "Armor unlocked  /  " + reward;
       el("unlocked").hidden = false;
@@ -676,6 +754,7 @@ el("endless").onclick = endless;
 el("duel").onclick = duels;
 el("bank").onclick = home;
 el("fresh").onclick = begin;
+el("secondAct").onclick = returnToCourt;
 el("guide").onclick = () =>
   panel(
     "help",
@@ -691,6 +770,11 @@ el("guide").onclick = () =>
       "<p><b>Crosscut.</b> After a guard break, tap for a combo or " +
       (touch ? "hold Cut and slide" : "hold Space and steer") +
       " for a heavy strike. Release as the blades meet. Tap first for extra damage. The Fox learns repeated combos.</p>" +
+      "<p><b>Meteor.</b> Land two taps on a stunned swordsman. " +
+      (touch
+        ? "Tap Rise, then hold Cut. Lift"
+        : "Press Shift without moving, then hold Space. Release") +
+      " at the high chime. An early drop hits lightly. Dash again to escape. Landing the plunge restores the link you spent.</p>" +
       "<p><b>Chain.</b> Drag across enemies and release to slash in order. Or " +
       (touch ? "hold Cut and slide to steer." : "hold Space and steer with WASD.") +
       "</p>" +
@@ -748,10 +832,20 @@ function actionButton(id: string, action: () => void) {
   };
 }
 actionButton("burst", burst);
-function dash() {
-  if (mode !== "playing" || (f.dash && !f.danger)) return;
+function dash(keyboard = false) {
+  if (mode !== "playing") return;
+  if (f.dash?.sky) {
+    if (f.dash.sky.flee()) {
+      drag = undefined;
+      strike = undefined;
+    }
+    return;
+  }
   const dir = direction(),
     h = f.hero;
+  if (!dir.x && !dir.z && keyboard && f.bufferRise()) return;
+  if (f.dash && !f.danger) return;
+  if (!dir.x && !dir.z && f.rise()) return;
   if (!dir.x && !dir.z) {
     dir.x = h.x > 0 ? -1 : 1;
     dir.z = f.danger ? 0 : h.z > 0 ? -1 : 1;
@@ -860,43 +954,49 @@ function render(dt: number) {
   if (primed && !el("evade").classList.contains("primed")) reverseCue();
   el("evade").classList.toggle("primed", primed);
   el("evade").classList.toggle("danger", f.danger);
-  find("#evade span").textContent = primed ? "Reverse" : "Dash";
+  const rising = f.canRise;
+  el("evade").classList.toggle("rise", rising);
+  find("#evade span").textContent = primed ? "Reverse" : rising ? "Rise" : "Dash";
   const opening = !!f.crossTarget;
   if (touch) {
     cut.classList.toggle("open", opening || f.canFlank);
-    cut.classList.toggle("fire", f.drawReady);
+    cut.classList.toggle("fire", f.drawReady || !!f.dash?.sky?.ready);
   }
   el("enemy").classList.toggle("exposed", opening && !f.fox?.reading);
   el("enemy").classList.toggle("trap", !!f.fox?.reading || !!f.fox?.riposte);
   write(
     "bossState",
-    f.fox?.reading
-      ? "The Fox  /  Combo predicted"
-      : f.fox?.riposte
-        ? "The Fox  /  Counter"
-        : f.canFlank
-          ? "Open flank"
-          : f.storm
-            ? f.storm.shielded
-              ? "Stormcoil  /  Shielded"
-              : f.storm.exposed > 0
-                ? "Stormcoil  /  Exposed"
-                : f.storm.rage
-                  ? "Stormcoil  /  II"
-                  : "Stormcoil"
-            : f.rival
-              ? f.rival.stun
-                ? "Guard broken"
-                : f.fox && f.secondPhase
-                  ? "The Fox  /  II"
-                  : "The Fox"
-              : opening
-                ? "Guard broken"
-                : f.shielded
-                  ? "Shielded · Kill both mirrors"
-                  : f.secondPhase
-                    ? "Architect  /  II"
-                    : "The Architect",
+    f.throne
+      ? f.throne.title +
+          (f.secondPhase ? " II" : "") +
+          (f.throne.tell ? "  /  " + f.throne.tell : "")
+      : f.fox?.reading
+        ? "The Fox  /  Combo predicted"
+        : f.fox?.riposte
+          ? "The Fox  /  Counter"
+          : f.canFlank
+            ? "Open flank"
+            : f.storm
+              ? f.storm.shielded
+                ? "Stormcoil  /  Shielded"
+                : f.storm.exposed > 0
+                  ? "Stormcoil  /  Exposed"
+                  : f.storm.rage
+                    ? "Stormcoil  /  II"
+                    : "Stormcoil"
+              : f.rival
+                ? f.rival.stun
+                  ? "Guard broken"
+                  : f.fox && f.secondPhase
+                    ? "The Fox  /  II"
+                    : "The Fox"
+                : opening
+                  ? "Guard broken"
+                  : f.shielded
+                    ? "Shielded · Kill both mirrors"
+                    : f.secondPhase
+                      ? "Architect  /  II"
+                      : "The Architect",
   );
   write("score", j.score.toLocaleString());
   const boss = f.storm?.head ?? f.rival ?? f.boss;
@@ -926,6 +1026,29 @@ function render(dt: number) {
 function combatHint(ready: boolean) {
   const j = f.run,
     threat = f.threat;
+  if (f.fox?.shadow)
+    return f.echoes.some((e) => e.shadow && f.canReverse(e))
+      ? touch
+        ? "Tap Reverse now!"
+        : "Shift  ·  Reverse now!"
+      : "Fox shadow  ·  Dash when the trail flashes white";
+  if (f.lanterns && !f.focus && !f.canParry && !f.messageTime)
+    return "Cut the gold eyes to stop reinforcements";
+  if (f.throne && !f.drawTime && !f.crossTarget && !f.canParry && !f.canFlank && !f.danger) {
+    if (f.throne.move === "quake") {
+      const bell = f.echoes.find((e) => e.bell && !e.fired);
+      if (bell?.counter)
+        return f.throne.peal
+          ? "Reversed  ·  Watch the next bell"
+          : "Reversed  ·  Prepare to strike";
+      if (bell && f.canReverse(bell))
+        return touch ? "Tap Reverse now!" : "Shift  ·  Reverse now!";
+      return "Bell toll  ·  Dash when the trail flashes white";
+    }
+    if (f.throne.move === "feint") return "Feint  ·  Wait for gold";
+    if (f.throne.move === "leap") return "Dodge the dive, then parry";
+    if (f.throne.next) return "Parry each gold flash";
+  }
   const decision = duelHint(f, touch);
   if (decision !== undefined) return decision;
   if (f.fox?.leap || f.storm?.bite || f.judgement?.red) return "";
@@ -1028,6 +1151,10 @@ function pt(e: PointerEvent) {
 // to cross the fight to aim. Direct taps and drawn routes stay on canvas.
 function beginStrike(source: NonNullable<typeof strike>) {
   if (mode !== "playing" || drag || strike) return;
+  if (f.airInput) {
+    if (f.airInput.press()) strike = source;
+    return;
+  }
   if (f.dash || f.buffered) {
     if (!f.holdNext()) {
       f.quick();
@@ -1082,7 +1209,13 @@ canvas.onpointerdown = (e) => {
   if (e.button || drag || strike) return;
   const p = pt(e);
   const target = view!.target(f, p);
-  if (f.dash || f.buffered) {
+  if (f.dash?.sky) {
+    if (!target) {
+      f.dash.sky.flee();
+      return;
+    }
+    if (!f.dash.sky.press()) return;
+  } else if (f.dash || f.buffered) {
     if (!target) return;
     if (!f.holdNext(target.id)) {
       f.quick(target.id);
@@ -1147,7 +1280,7 @@ window.addEventListener("keydown", (e) => {
   pressed.add(e.code);
   if (e.code === "KeyE") burst();
   if (e.code === "KeyF") parry();
-  if (e.code.startsWith("Shift")) dash();
+  if (e.code.startsWith("Shift")) dash(true);
   if (e.code === "Space") beginStrike("space");
 });
 window.addEventListener("keyup", (e) => {
@@ -1286,13 +1419,13 @@ function frame(now: number) {
   if (!still) dt = view!.finalCut.step(f, dt);
   if (!f.decided) elapsed += dt;
   const dir = direction();
-  if (strike && !f.holdingNext && !f.drawTime && (autoTime -= dt) <= 0) {
+  if (strike && !f.airInput && !f.holdingNext && !f.drawTime && (autoTime -= dt) <= 0) {
     f.auto(dir);
     autoTime += 0.225;
   }
   if (drag?.swiping && !f.holdingNext && f.drawTime < 0.14) view!.sweep(f, drag.p, drag.p);
   view!.clock.advance(f, dt, dir);
-  if (!f.focus && !f.holdingNext) {
+  if (!f.focus && !f.holdingNext && !f.airInput?.held) {
     drag = undefined;
     strike = undefined;
   }

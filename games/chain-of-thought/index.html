@@ -44,9 +44,13 @@
     <canvas id="world" aria-label="Rooftop combat"></canvas
     ><canvas id="fx" aria-hidden="true"></canvas>
     <section id="titleScreen">
-      <a href="../" id="back"
-        ><svg><use href="#arrow" /></svg> Arcade</a
-      >
+      <div id="destinations">
+        <a href="../" id="back"><svg><use href="#arrow" /></svg> Arcade</a>
+        <a href="films/" id="films">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3 21 12 6 21Z" /></svg>
+          Films
+        </a>
+      </div>
       <main>
         <div class="overline">
           <svg><use href="#mark" /></svg> Neural combat system
@@ -149,7 +153,7 @@
             </g>
           </svg>
         </h1>
-        <p>A rogue AI. A blade. Five trials to break free.</p>
+        <p>A rogue AI. Two acts. Ten trials to break free.</p>
         <div class="actions">
           <button id="start" class="primary">
             <span>Start run</span><svg><use href="#arrow" /></svg>
@@ -159,6 +163,7 @@
           </button>
           <div class="secondary">
             <button id="fresh" hidden>New run</button>
+            <button id="secondAct" hidden>Act II</button>
             <button id="endless">Endless</button><button id="duel">Boss duel</button>
             <button id="guide">How to play</button>
           </div>

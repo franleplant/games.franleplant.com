@@ -1,5 +1,6 @@
 import { Path, packet, travel } from "./engine.ts";
-import { dist, type Fight, type Point, type Unit } from "./combat.ts";
+import { dist, slashTime, type Fight, type Point, type Unit } from "./combat.ts";
+import { interval } from "./clock.ts";
 
 export const biteRadius = 2.41;
 
@@ -30,10 +31,14 @@ export class Storm {
   bite?: { from: Point; to: Point; progress: number };
   private bitePending = false;
   private biteMissed = false;
+  private readonly run: Fight["run"];
+  private lastLead = 0;
+  circuits = 0;
   lastNode = 0;
   linkTime = 0;
   constructor(f: Fight) {
     const b = f.bounds;
+    this.run = f.run;
     for (const side of [-1, 1]) f.add("node", { x: b.x * side * 0.69, z: b.z * 0.18 });
     this.nodes = f.units.slice();
     f.add("coil", { x: 0, z: -b.z * 0.48 });
@@ -53,6 +58,36 @@ export class Storm {
   }
   get open() {
     return this.nodes.filter((n) => n.id !== this.guarded);
+  }
+  get directed() {
+    return !!this.run.duel && !this.run.assist;
+  }
+  // The first circuit may start on either side. Later crowns remember
+  // the entry point of the last successful circuit and reverse its order.
+  get lead() {
+    if (!this.directed || this.exposed) return;
+    if (this.shielded) {
+      if (this.lastLead) return this.nodes.find((n) => n.id !== this.lastLead);
+    } else if (this.guarded) return this.open[0];
+  }
+  get side() {
+    const lead = this.lead;
+    return lead ? (lead.x < 0 ? "left" : "right") : undefined;
+  }
+  interceptTime(f: Fight) {
+    const beam = this.beam;
+    if (!beam || beam.fired) return 0;
+    // The intercept lands at contact with orb two, not on key release.
+    // Round each leg up to a tick, exactly as for combat movement.
+    const first = this.nodes.find((n) => n.id === f.marks[0]) ?? this.lead ?? this.nodes[0];
+    const second = this.nodes[first === this.nodes[0] ? 1 : 0];
+    const ticks =
+      Math.ceil(slashTime(f.hero, first) / interval) +
+      Math.ceil(slashTime(first, second) / interval);
+    return Math.max(0, beam.delay - beam.time - ticks * interval - f.lock);
+  }
+  get anticipatingBite() {
+    return this.bitePending || !!this.bite;
   }
   canCounter(f: Fight) {
     const beam = this.beam;
@@ -80,19 +115,24 @@ export class Storm {
           ? "Switch sides  ·  Gold to head"
           : "Cut a gold orb, then the head";
   }
-  // Holding a direction deliberately selects a conductor, including the guarded one.
-  // Neutral auto-targeting takes the safe two-stop route. Cross both for extra damage.
+  // In the duel a neutral cut goes to the nearer orb, just like a tap.
+  // Steering can still connect the second orb before committing the head.
+  // The campaign keeps assisted routing for the first encounter.
   auto(f: Fight, dir: Point) {
     if (f.marks.includes(this.head.id)) return;
-    // While the crown is charging, both conductors are live. Let either
-    // stick direction pick the first one and trace a circuit to the head.
+    const side = Math.sign(dir.x);
+    const nearest = this.nodes[(side || f.hero.x) > 0 ? 1 : 0];
     if (this.shielded) {
-      if (!this.groundable) return;
-      const side = Math.sign(dir.x || f.hero.x);
-      const next =
-        (!f.marks.length && this.nodes.find((n) => Math.sign(n.x) === side)) ||
-        this.nodes.find((n) => !f.marks.includes(n.id));
-      f.mark(next?.id ?? this.head.id);
+      if (!this.groundable && !this.directed) return;
+      if (!f.marks.length) {
+        // Choose the entry side while the beam winds up. An unsteered
+        // hold keeps focus and leaves the gold parry available.
+        if (this.directed && (!side || this.bite || this.bitePending)) return;
+        f.mark(nearest.id);
+      } else if (this.groundable) {
+        const next = this.nodes.find((n) => !f.marks.includes(n.id));
+        f.mark(next?.id ?? this.head.id);
+      }
       return;
     }
     if (!f.marks.length && this.linkTime > 0 && this.valid(this.lastNode)) {
@@ -100,12 +140,11 @@ export class Storm {
       return;
     }
     if (!f.marks.length && this.exposed <= 0) {
-      const n = dir.x ? this.nodes.find((n) => Math.sign(n.x) === Math.sign(dir.x)) : this.open[0];
-      f.mark(n!.id);
+      f.mark(this.directed || side ? nearest.id : this.open[0].id);
       return;
     }
     if (f.marks.length === 1 && !this.valid(f.marks[0])) {
-      f.mark(this.open[0].id);
+      if (!this.directed || (side && nearest === this.open[0])) f.mark(this.open[0].id);
       return;
     }
     f.mark(this.head.id);
@@ -123,8 +162,15 @@ export class Storm {
       // Ground the beam at physical contact with the second orb. This must
       // be one sweep, not two unrelated taps or a late hit after the bolt.
       if (this.groundable && f.strikes === 1 && f.marks[0] === this.head.id) {
-        this.interrupt(f);
-        f.effect("shatter", this.head, 1.7);
+        if (this.lead && this.lastNode !== this.lead.id) {
+          f.effect("armor", u);
+          f.say("Start on the " + this.side + " orb");
+        } else {
+          this.lastLead = this.lastNode;
+          this.circuits++;
+          this.interrupt(f);
+          f.effect("shatter", this.head, 1.7);
+        }
       }
       this.lastNode = u.id;
       this.linkTime = 1;
@@ -136,6 +182,7 @@ export class Storm {
     this.linkTime = 0;
     if (this.shielded) {
       f.effect("armor", u);
+      if (this.directed && !this.groundable) f.say("Too late  ·  Catch the next beam");
       return;
     }
     if (!this.valid(source)) {
@@ -149,7 +196,13 @@ export class Storm {
     // A full overload or timed counter can finish the ten remaining
     // points of the campaign dragon in one opening.
     const heavy = f.run.duel || f.run.assist ? 9 : 10;
-    const amount = this.exposed > 0 ? (f.crosscut || over ? heavy : 6) : over ? 5 : 3;
+    const switched = this.directed && this.guarded && f.strikes === 1 && !this.exposed;
+    const amount =
+      this.exposed > 0 ? (f.crosscut || over ? heavy : 6) : over || switched ? 5 : 3;
+    if (switched) {
+      f.effect("shatter", u, 1.23);
+      f.say("Switch cut  ·  Heavy hit");
+    }
     if (this.biteMissed && this.exposed) f.rewardCounter();
     if (source) this.guarded = source;
     this.exposed = 0;
@@ -170,12 +223,13 @@ export class Storm {
       this.bitePending = this.shielded && !f.run.duel;
       if (this.shielded) f.run.charge = Math.max(f.run.charge, f.cost);
       else f.say("Storm surge  ·  Leave the circles");
-    } else if (this.rage && f.run.duel && !f.run.assist && u.hp > 0) {
-      // Re-form the crown after each exposed hit. Keep the next beam on
-      // the player's heels as the vault lands.
+    } else if (this.rage && !f.run.assist && u.hp > 0) {
+      // A light answer leaves a second crown. A full overload or charged
+      // Crosscut can still end the campaign fight at the first opening.
       this.shielded = true;
-      this.bitePending = before > 12 && u.hp <= 12;
-      this.wait = this.bitePending ? 0.53 : Math.min(this.wait, 0.68);
+      this.bitePending = !!f.run.duel && before > 12 && u.hp <= 12;
+      this.wait = this.bitePending ? 0.53 : Math.min(this.wait, f.run.duel ? 0.68 : 0.9);
+      if (!f.run.duel) f.say("Crown restored  ·  Parry the beam on gold");
     } else if (over) {
       f.say("Overload  +500");
       f.run.score += 500;
@@ -221,7 +275,7 @@ export class Storm {
       (f.bounds.z + 1 - Math.sign(z) * h.z) / Math.abs(z),
     );
     const to = { x: h.x + x * length, z: h.z + z * length };
-    const delay = this.rage ? 0.78 : 1.02;
+    const delay = this.rage ? (this.directed ? 1.06 : 0.78) : 1.02;
     this.shots.push({
       from: point(h),
       to,

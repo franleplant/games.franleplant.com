@@ -5,6 +5,7 @@ import { model, type Model } from "./models.ts";
 import { motionFlow, type Motion } from "./flow.ts";
 import { pose } from "./poses.ts";
 import { cutPoint } from "./swordplay.ts";
+import { Throne } from "./throne.ts";
 
 // The same joint pivots and lengths as the production humanoids, without
 // canvas textures. This exercises the WebAssembly IK solve in Node.
@@ -140,6 +141,92 @@ test("the Fox keeps her swords crossed while absorbing the bait", () => {
 });
 
 for (const fps of [30, 60, 120]) {
+  test(`the Warden drives through planted boots before the cleavers bottom out at ${fps} Hz`, () => {
+    const rig = model("duelist", 0, "warden");
+    const phrase = new Throne("warden");
+    phrase.move = "quake";
+    const group = new Group();
+    group.add(rig.root);
+    let high = 0,
+      back = 0,
+      carried = false;
+    const end = Math.round(fps * 1.1);
+    for (let i = 0; i < end; i++) {
+      const t = (phrase.progress = i / end);
+      pose(
+        rig,
+        { ...idle, time: i / fps, wind: Math.sin(Math.PI * t), elapsed: 1 / fps },
+        phrase,
+      );
+      const { y, z } = rig.hips.position;
+      if (t > 0.53 && t < 0.7) {
+        high = Math.max(high, y);
+        back = Math.min(back, z);
+      }
+      if (t > 0.8 && high - y > 0.19 && point(rig.tip).y > 1.3) carried = true;
+      if (t > 0.3) for (const { foot } of rig.legs) assert.ok(Math.abs(sole(foot)) < 0.001);
+    }
+    assert.ok(carried, "shoulders swung before the legs drove down");
+    assert.ok(high - rig.hips.position.y > 0.28 && rig.hips.position.z - back > 0.24);
+    assert.ok(rig.body.rotation.x > 0.52 && point(rig.tip).y > 0);
+  });
+
+  test(`Moth gathers at the apex and sweeps forward into the landing at ${fps} Hz`, () => {
+    const rig = model("duelist", 0, "moth");
+    const phrase = new Throne("moth");
+    phrase.move = "leap";
+    const end = Math.round(fps * 1.02);
+    let behind = false;
+    for (let i = 0; i <= Math.ceil(end * 0.862); i++) {
+      const t = (phrase.progress = i / end);
+      pose(
+        rig,
+        { ...idle, time: i / fps, elapsed: 1 / fps, leap: t, attack: t > 0.83 ? 0.08 : 0 },
+        phrase,
+      );
+      if (t > 0.29 && t < 0.5 && point(rig.tip).z < -0.5) behind = true;
+    }
+    assert.ok(behind && point(rig.tip).z > 2.4, "sickle failed to travel through the dive");
+    assert.ok(rig.body.rotation.x > 0.68, "torso stayed upright at impact");
+    assert.ok(Math.abs(sole(rig.legs[1].foot)) < 0.012);
+  });
+
+  test(`a thrust loads back and steps beyond the front knee at ${fps} Hz`, () => {
+    const rig = actor("hero");
+    const frames = Math.round(0.162 * fps);
+    pose(rig, idle);
+    let back = 0;
+    for (let i = 1; i <= frames; i++) {
+      pose(rig, { ...idle, time: i / fps, thrust: true, attack: i / frames });
+      back = Math.min(back, rig.hips.position.z);
+      assert.ok(Math.abs(sole(rig.legs[1].foot)) < 0.001, "lost rear boot");
+    }
+    assert.ok(back < -0.025 && rig.hips.position.z - back > 0.27);
+    assert.ok(point(rig.arms[0].hand).z > point(rig.legs[0].knee).z);
+    assert.ok(Math.abs(point(rig.tip).x) < 0.1 && point(rig.tip).z > 3.2);
+  });
+
+  test(`turning toward a feint replants one foot at a time at ${fps} Hz`, () => {
+    const rig = actor("hero");
+    const toes = () =>
+      rig.legs.map(({ foot }) => foot.localToWorld(new Vector3(0, -0.118, 0.25)));
+    pose(rig, idle);
+    let prev = toes(),
+      steps = 0;
+    for (let i = 1; i < fps * 0.48; i++) {
+      rig.root.parent!.rotation.y = (4.6 * i) / fps;
+      pose(rig, { ...idle, time: i / fps });
+      const now = toes();
+      if (now.some((foot) => foot.y > 0.045)) steps++;
+      // The toe that is touching down may still be descending. Its patch
+      // on the roof should stay fixed through the transfer.
+      const slides = now.map((p, j) => Math.hypot(p.x - prev[j].x, p.z - prev[j].z));
+      assert.ok(Math.min(...slides) < 0.008, "both toes slid");
+      prev = now;
+    }
+    assert.ok(steps > 0.08 * fps);
+  });
+
   test(`a light cut winds into the two-handed Crosscut by the chime at ${fps} Hz`, () => {
     for (const side of [-1, 1]) {
       const rig = actor("hero");

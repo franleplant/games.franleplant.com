@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SkinnedMesh, Vector3 } from "three";
+import { Ray, SkinnedMesh, Vector3 } from "three";
 import { model } from "./models.ts";
 import { pose } from "./poses.ts";
 import { Throne } from "./throne.ts";
@@ -100,4 +100,120 @@ for (const id of ["moth", "warden"] as const) {
       assert.ok(control.quaternion.angleTo(rest) > 0.005);
     },
   );
+}
+
+for (const id of ["moth", "warden"] as const) {
+  test(id + " plants its skinned heels and toes through the shared ankle roll", () => {
+    const rig = model("duelist", 0, id);
+    const mesh = rig.root.getObjectByName(id + "-sculpt");
+    assert.ok(mesh instanceof SkinnedMesh);
+    const { skinWeight, skinIndex, finish } = mesh.geometry.attributes;
+    assert.equal(finish.count, skinIndex.count);
+    const vertex = new Vector3();
+    for (const { foot } of rig.legs) {
+      const joint = mesh.skeleton.bones.findIndex((bone) => bone.id === foot.id);
+      const sole: number[] = [];
+      for (let i = 0; i < skinIndex.count; i++) {
+        if (
+          (skinIndex.getX(i) === joint && skinWeight.getX(i) > 0.1) ||
+          (skinIndex.getY(i) === joint && skinWeight.getY(i) > 0.1)
+        )
+          sole.push(i);
+      }
+      assert.ok(sole.length);
+      const rest = foot.position.clone();
+      for (const angle of [-0.32, -0.15, 0, 0.16, 0.36, 0.54]) {
+        const height = 0.118 * Math.cos(angle) + (angle < 0 ? -0.122 : 0.25) * Math.sin(angle);
+        foot.position.y = rest.y + height - 0.118;
+        foot.rotation.x = angle;
+        rig.root.updateMatrixWorld(true);
+        let y = Infinity;
+        for (const j of sole) y = Math.min(y, mesh.getVertexPosition(j, vertex).y);
+        assert.ok(Math.abs(y) < 0.0002, "support at " + angle + " drifted to " + y);
+      }
+      foot.position.copy(rest);
+      foot.rotation.x = 0;
+    }
+  });
+  test(id + " narrows its eyelids and opens its jaw on the strike", () => {
+    const rig = model("duelist", 0, id),
+      mouth = rig.root.getObjectByName("jaw")!;
+    const lids = [-1, 1].map((s) => rig.root.getObjectByName("lid" + s)!);
+    const frame = { time: 0, run: 0, step: 0, wind: 0 };
+    pose(rig, frame);
+    const rest = [mouth, ...lids].map((b) => b.rotation.x);
+    pose(rig, { ...frame, attack: 1 });
+    for (const [i, bone] of [mouth, ...lids].entries())
+      assert.ok(bone.rotation.x > rest[i] + 0.05);
+  });
+}
+
+for (const id of ["warden", "moth"] as const) {
+  test(id + " clears the pommel while keeping the solved contact and blade orientation", () => {
+    const rig = model("duelist", 0, id);
+    const mesh = rig.root.getObjectByName(id + "-sculpt");
+    assert.ok(mesh instanceof SkinnedMesh);
+    const { skinIndex, skinWeight } = mesh.geometry.attributes;
+    const sleeves = rig.arms.map(({ elbow }) => {
+      const index = mesh.skeleton.bones.findIndex((b) => b.id === elbow.id);
+      const vertices = new Set<number>();
+      for (let i = 0; i < skinIndex.count; i++) {
+        if (skinIndex.getX(i) === index && skinWeight.getX(i) > 0.9) vertices.add(i);
+      }
+      const triangles: number[] = [];
+      const faces = mesh.geometry.index!.array;
+      for (let j = 0; j < faces.length; j += 3)
+        if (vertices.has(faces[j]) && vertices.has(faces[j + 1]) && vertices.has(faces[j + 2]))
+          triangles.push(faces[j], faces[j + 1], faces[j + 2]);
+      assert.ok(triangles.length);
+      return { triangles, vertices };
+    });
+    const points: Vector3[] = [];
+    const hit = new Vector3();
+    const ray = new Ray(new Vector3(0, 0, -0.295), new Vector3(0, 0, 1));
+    const phrase = new Throne(id);
+    phrase.move = id === "warden" ? "quake" : "leap";
+    for (let tick = 0; tick <= 60; tick++) {
+      phrase.progress = tick / 60;
+      pose(
+        rig,
+        {
+          step: 0,
+          run: 0,
+          time: tick / 60,
+          elapsed: 1 / 60,
+          wind: Math.sin(Math.PI * phrase.progress),
+          leap: id === "moth" ? phrase.progress : 0,
+        },
+        phrase,
+      );
+      rig.root.updateMatrixWorld(true);
+      const solved = rig.arms.map(({ hand, elbow }, i) => {
+        assert.ok(Math.abs(elbow.position.length() - 0.419) < 0.03);
+        const { triangles, vertices } = sleeves[i];
+        const toHand = hand.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
+        for (const vertex of vertices)
+          mesh.getVertexPosition(vertex, (points[vertex] ??= new Vector3())).applyMatrix4(toHand);
+        for (let j = 0; j < triangles.length; j += 3) {
+          if (
+            ray.intersectTriangle(
+              points[triangles[j]],
+              points[triangles[j + 1]],
+              points[triangles[j + 2]],
+              false,
+              hit,
+            )
+          )
+            assert.ok(hit.z > -0.15, "haft pierced sleeve at " + tick);
+        }
+        return hand.matrixWorld.clone();
+      });
+      rig.boss!.release();
+      rig.root.updateMatrixWorld(true);
+      for (const [i, { hand }] of rig.arms.entries())
+        assert.ok(
+          hand.matrixWorld.elements.every((v, j) => Math.abs(v - solved[i].elements[j]) < 1e-9),
+        );
+    }
+  });
 }

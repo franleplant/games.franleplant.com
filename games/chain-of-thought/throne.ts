@@ -22,7 +22,8 @@ export class Throne {
   private impact = false;
   private perfect = true;
   private flank = false;
-  private lastFinish = 0;
+  private retaliation = false;
+  private blocked = false;
   private phaseTurns = 0;
   private returned = 0;
   private reversed = false;
@@ -60,6 +61,10 @@ export class Throne {
   get next() {
     return this.rhythm.length;
   }
+  get paired() {
+    const next = this.rhythm[0];
+    return next === "swing" || next === "rush";
+  }
   get tell() {
     switch (this.move) {
       case "feint":
@@ -80,20 +85,32 @@ export class Throne {
       p.z *= z;
     }
   }
-  // Repeated cash-outs do not invalidate a successful strike. They change the
-  // rhythm of the NEXT phrase, which can be countered or bypassed by flanking.
+  // A repeated finisher lands against a crossed guard. The response varies
+  // with the phase and can still be countered or bypassed by flanking.
   start(f: Fight, u: Unit) {
     const n = this.turns++;
     this.perfect = true;
     this.flank = false;
     this.missed = false;
+    this.blocked = false;
     this.toll = this.returned = 0;
-    if (this.name === "moth") {
+    if (this.retaliation && this.name === "moth") {
+      // Two locked landings. In the alternate phrase a gap between the
+      // sickles lets a thrust stop the second dive before it begins.
+      this.rhythm =
+        n % 2 ? ["leap", "rush", "swing", "leap", "rush"] : ["leap", "feint", "leap", "rush"];
+      this.retaliation = false;
+    } else if (this.retaliation && (!f.secondPhase || this.phaseTurns % 3)) {
+      // The three-bell exchange keeps its place in the rotation. Between
+      // peals the Warden can lead with either weapon before the short toll.
+      if (f.secondPhase) this.phaseTurns++;
+      this.rhythm = n % 2 ? ["swing", "quake", "rush", "swing"] : ["quake", "rush", "swing"];
+    } else if (this.name === "moth") {
       this.rhythm =
         n === 0
           ? ["swing", "rush"]
           : f.secondPhase && !f.run.assist
-            ? this.lastFinish >= 2 || n % 2
+            ? n % 2
               ? ["feint", "rush", "leap", "rush"]
               : ["leap", "swing", "rush"]
             : n % 2
@@ -102,6 +119,7 @@ export class Throne {
     } else if (f.secondPhase) {
       const round = this.phaseTurns++;
       if (round % 3 === 0) {
+        this.retaliation = false;
         // The third bell can break his entire guard. Each earlier reversal
         // cancels one of the two swords he would otherwise answer with.
         this.rhythm = ["quake", "quake", "quake"];
@@ -114,10 +132,19 @@ export class Throne {
             ? ["rush", "swing", "rush", "swing"]
             : ["swing", "rush", "quake", "rush"];
     } else {
-      this.rhythm = n % 2 || this.lastFinish >= 2 ? ["swing", "rush"] : ["quake", "swing"];
+      this.rhythm = n % 2 ? ["swing", "rush"] : ["quake", "swing"];
     }
-    if (this.lastFinish >= 2) this.lastFinish = 0;
     this.nextBeat(f, u);
+  }
+  // An attack before gold lets the second hand join in. Telegraph the
+  // answer with the free blade and play it at the end of the exchange.
+  // Queued attacks can never keep extending the flurry.
+  provoke(f: Fight, u: Unit) {
+    if (this.move === "guard") return this.start(f, u);
+    if (this.blocked || f.run.assist || u.wind <= f.parryWindow) return;
+    this.blocked = true;
+    this.rhythm.push("rush");
+    f.effect("spark", u, 1.35, u.face);
   }
   private nextBeat(f: Fight, u: Unit) {
     const beat = this.rhythm.shift();
@@ -156,7 +183,7 @@ export class Throne {
     if (beat === "quake") {
       // The red thread is a real echo, so either stepping clear or reversing
       // on white is valid. A perfect reversal takes the next blow away.
-      this.period = [1.1, 1.27, 0.92, 0.74][this.toll];
+      this.period = this.retaliation ? 0.78 : [1.1, 1.27, 0.92, 0.74][this.toll];
       const start = pos(u);
       if (this.toll) {
         // Cast alternately from the two hanging bells, then the blade tip.
@@ -190,6 +217,7 @@ export class Throne {
   // dive so none can fire while the player is juggling the defender.
   open(f: Fight, u: Unit, flank = false) {
     this.flank = flank;
+    this.retaliation = false;
     this.rhythm = [];
     this.move = "stun";
     this.progress = 0;
@@ -197,7 +225,9 @@ export class Throne {
     u.wind = u.swing = u.flurry = 0;
     u.delay = 0.31;
     f.combo = f.comboTime = 0;
-    if (this.perfect && (flank || this.turns > 1)) f.rewardCounter();
+  }
+  get cleanOpening() {
+    return this.move === "stun" && this.perfect && (this.flank || this.turns > 1);
   }
   deflect(f: Fight, u: Unit) {
     if (this.nextBeat(f, u)) return true;
@@ -213,9 +243,9 @@ export class Throne {
     if (!this.missed || !u.landed || f.run.assist) this.open(f, u);
     else this.reset(u);
   }
-  answered(f: Fight, u: Unit) {
+  answered(f: Fight, u: Unit, predicted = false) {
     if (f.combo !== 3 && !f.crosscut) return;
-    this.lastFinish = f.crosscut ? this.lastFinish + 1 : 0;
+    this.retaliation = predicted;
     this.reset(u);
   }
   private reset(u: Unit) {
@@ -248,6 +278,10 @@ export class Throne {
           : this.returned === 1
             ? ["swing", "rush"]
             : ["swing", "rush", "swing"];
+      f.say("Returning blade  ·  Parry on gold");
+    } else if (this.retaliation) {
+      this.retaliation = false;
+      if (reversed) this.rhythm.shift();
       f.say("Returning blade  ·  Parry on gold");
     } else if (reversed) {
       this.open(f, u);

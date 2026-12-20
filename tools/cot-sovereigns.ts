@@ -15,7 +15,10 @@ type Gltf = {
   bufferViews: { byteOffset?: number; byteStride?: number }[];
   skins: { name: string; joints: number[]; inverseBindMatrices: number }[];
   nodes: { name: string; children?: number[]; mesh?: number; skin?: number }[];
-  materials: { name: string }[];
+  materials: {
+    name: string;
+    pbrMetallicRoughness?: { roughnessFactor?: number; metallicFactor?: number };
+  }[];
   meshes: {
     primitives: { attributes: Record<string, number>; indices: number; material: number }[];
   }[];
@@ -41,7 +44,9 @@ function values(id: number) {
 }
 function figure(name: string) {
   const idx = gltf.skins.findIndex((k) => k.name === name);
+  if (idx < 0) throw Error(`Missing skin ${name}`);
   const skin = gltf.skins[idx];
+  if (skin.joints.length > 256) throw Error(`Oversized ${name} bone palette`);
   const bind = values(skin.inverseBindMatrices);
   const parents = skin.joints.map((j) =>
     skin.joints.findIndex((p) => gltf.nodes[p].children?.includes(j)),
@@ -50,6 +55,7 @@ function figure(name: string) {
     new Vector3().setFromMatrixPosition(new Matrix4().fromArray(bind, 16 * i).invert()),
   );
   const pelvis = skin.joints.findIndex((j) => gltf.nodes[j].name === "pelvis");
+  if (pelvis < 0) throw Error(`Missing pelvis joint in ${name}`);
   const origin = centers[pelvis].clone().sub(new Vector3(0, 1.215, 0));
   const bones = skin.joints.map((j, i) => {
     const parent = parents[i],
@@ -63,19 +69,23 @@ function figure(name: string) {
   function batch(lit: boolean) {
     const vertices: number[] = [],
       faces: number[] = [],
-      colors: number[] = [];
+      colors: number[] = [],
+      cavity: number[] = [];
     const runs: number[] = [];
     let last = -1;
     for (const node of gltf.nodes) {
       if (node.skin !== idx || node.mesh === undefined) continue;
       for (const prim of gltf.meshes[node.mesh].primitives) {
-        const { name } = gltf.materials[prim.material];
+        const { name, pbrMetallicRoughness: surface } = gltf.materials[prim.material];
         if (!/^(glow|enamel)_[0-9a-f]{6}$/.test(name)) throw Error("Check palette " + name);
         if (lit !== name.startsWith("glow_")) continue;
         const xyz = values(prim.attributes.POSITION),
           idx = values(prim.indices),
           joints = values(prim.attributes.JOINTS_0),
           wt = values(prim.attributes.WEIGHTS_0);
+        if (prim.attributes._CAVITY === undefined)
+          throw Error("Include Blender custom attributes to export _CAVITY");
+        const occlusion = values(prim.attributes._CAVITY);
         const refs = new Map<number, number>();
         for (const id of idx) {
           if (!refs.has(id)) {
@@ -85,6 +95,10 @@ function figure(name: string) {
               xyz[id * 3 + 1] - origin.y,
               xyz[id * 3 + 2] - origin.z,
             );
+            // Two four-bit cavity samples per byte travel with the bind geometry.
+            const nibble = Math.round(Math.max(0, Math.min(1, occlusion[id])) * 15);
+            if ((vertices.length / 3) % 2 === 1) cavity.push(nibble);
+            else cavity[cavity.length - 1] |= nibble << 4;
             const i = id * 4;
             if (wt[i + 2] > 0.001 || Math.abs(wt[i] + wt[i + 1] - 1) > 0.001)
               throw Error("Expected rigid or blended vertex");
@@ -100,10 +114,22 @@ function figure(name: string) {
           }
           faces.push(refs.get(id)!);
         }
-        colors.push(vertices.length / 3, parseInt(name.split("_")[1], 16));
+        // Each primitive has one Blender material. Store its PBR pair once
+        // alongside the palette stop, independent of the vertex count.
+        colors.push(
+          vertices.length / 3,
+          parseInt(name.split("_")[1], 16),
+          Math.round(255 * (surface?.roughnessFactor ?? 1)),
+          Math.round(255 * (surface?.metallicFactor ?? 1)),
+        );
       }
     }
-    return { mesh: pack(vertices, faces), bones: Buffer.from(runs).toString("base64"), colors };
+    return {
+      mesh: pack(vertices, faces),
+      bones: Buffer.from(runs).toString("base64"),
+      cavity: Buffer.from(cavity).toString("base64"),
+      colors,
+    };
   }
   return { bones, coat: batch(false), fire: batch(true) };
 }

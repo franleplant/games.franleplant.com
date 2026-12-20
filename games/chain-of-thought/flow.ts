@@ -9,6 +9,7 @@ export type Motion = {
   time: number;
   run: number;
   wind: number;
+  threat?: number;
   attack?: number;
   recovery?: number;
   direction?: number;
@@ -23,6 +24,9 @@ export type Motion = {
   charged?: boolean;
   draw?: number;
   finisher?: boolean;
+  thrust?: boolean;
+  highGuard?: boolean;
+  coveredSide?: number;
   // Signed angular sweep of an arcing flank strike, and its loaded hold.
   traverse?: number;
   drawLoad?: number;
@@ -88,6 +92,7 @@ class Flow {
   guard = 0;
   stagger = 0;
   landing = 0;
+  heavyLanding = 0;
   dash = 0;
   leap = 0;
   retreat = 0;

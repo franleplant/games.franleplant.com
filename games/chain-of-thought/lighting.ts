@@ -1,7 +1,7 @@
 import * as T from "three";
 import type { Model } from "./models.ts";
 
-// Per-actor material uniforms share the same two compiled programs. Keep the
+// Per-actor material uniforms share the compiled lighting programs. Keep the
 // brushed finish in joint space so it travels with a rotating arm or blade.
 export function lightArmor(root: T.Group) {
   const damage = { value: 0 },
@@ -24,11 +24,14 @@ export function lightArmor(root: T.Group) {
     }
     const lit = m instanceof T.MeshPhongMaterial;
     const material = m.clone();
-    material.customProgramCacheKey = () => (lit ? "ronin-metal" : "ronin-inlay");
+    const authored = lit && o.geometry.hasAttribute("finish");
+    material.customProgramCacheKey = () =>
+      authored ? "ronin-finish" : lit ? "ronin-metal" : "ronin-inlay";
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, { injury: damage, burn, edge, edgeBoost });
       shader.vertexShader =
         `attribute float recess;
+      ${authored ? "attribute vec2 finish; varying vec2 surfaceFinish;" : ""}
       varying float cavity;
       varying float fire;
       varying vec3 platePoint;
@@ -39,6 +42,7 @@ export function lightArmor(root: T.Group) {
           `
         #include <project_vertex>
         platePoint=position;
+        ${authored ? "surfaceFinish=finish;" : ""}
         #ifdef PHONG
           cavity=recess;
         #else
@@ -51,6 +55,7 @@ export function lightArmor(root: T.Group) {
         `
         varying vec3 platePoint;
         varying float altitude;
+        ${authored ? "varying vec2 surfaceFinish;" : ""}
         varying float cavity;
         varying float fire;
         uniform float injury,burn,edgeBoost;
@@ -79,12 +84,23 @@ export function lightArmor(root: T.Group) {
                     smoothstep(.086,.28,pigment.r);
         float metal=max(gilded,steel)*(1.-cloth);
         float glaze=smoothstep(42.,62.,shininess);
+        ${
+          authored
+            ? `
+        // Remap the roughness and metalness exported from the Blender
+        // palette into the same lighting model as the painted cast.
+        cloth=smoothstep(.56,.76,surfaceFinish.x);
+        metal=smoothstep(.22,.82,surfaceFinish.y);
+        glaze=1.-smoothstep(.26,.64,surfaceFinish.x);`
+            : ""
+        }
         vec3 base=mix(vec3(.044+.017*glaze),max(pigment,.06),metal);
         material.specularColor=mix(base,vec3(.018),cloth);
         // Spread a glint over the pixel footprint when a polished cord
         // or the bevel of a blade narrows to a few pixels during combat.
         vec3 slope=fwidth(nonPerturbedNormal);
         float lobe=mix(49.+46.*metal+29.*glaze,15.,cloth);
+        ${authored ? "lobe=mix(11.,174.,pow(1.-surfaceFinish.x,2.));" : ""}
         material.specularShininess=lobe/(1.+min(4.,.12*lobe*dot(slope,slope)));
         material.diffuseColor*=1.-.62*metal;
       `,
@@ -110,11 +126,15 @@ export function lightArmor(root: T.Group) {
           outgoingLight+=radiance*coat*(.51+.17*metal-.39*cloth);
           // Dark lacquer picks up the sky along its edge. A silk nap
           // scatters a broad tint across folds instead of a sharp glint.
-          vec3 bounce=mix(sky,edge,smoothstep(-.36,.49,normal.x));
-          float turn=clamp(.59+.61*normal.y,0.,1.);
-          outgoingLight+=bounce*(.08+.36*turn)*rim*(1.-.42*metal);
-          outgoingLight+=cloth*(.32*diffuseColor.rgb+.076*bounce)*grazing;
-          outgoingLight+=diffuseColor.rgb*vec3(.12,.15,.20)*(.52+.48*normal.y);
+          vec3 bounce=mix(sky,edge,smoothstep(-.29,.51,normal.x));
+          float turn=clamp(.62+.61*normal.y,0.,1.);
+          // Give broad forms a cool reflected fill under the key. On
+          // polished edges narrow the warm rim to keep the dark facets.
+          vec3 silk=mix(bounce,diffuseColor.rgb,.54);
+          float bevel=mix(grazing*grazing,rim*grazing,metal);
+          outgoingLight+=bounce*(.096+.52*turn)*bevel*(1.-.39*metal-.31*cloth);
+          outgoingLight+=cloth*(.26*diffuseColor.rgb+.11*silk)*grazing;
+          outgoingLight+=diffuseColor.rgb*vec3(.16,.20,.29)*(.74+.26*normal.y);
           float detail=1.-smoothstep(.002,.013,max(length(dFdx(P)),length(dFdy(P))));
           if(detail>0.){
             float grain=fleck(floor(P*vec3(172.,580.,187.)));
@@ -122,7 +142,7 @@ export function lightArmor(root: T.Group) {
             outgoingLight*=1.+(grain*.092+satin*.118-.105)*detail;
           }
           outgoingLight*=1.-.56*cavity;
-          outgoingLight*=mix(.52,1.,smoothstep(-.06,.74,altitude));
+          outgoingLight*=mix(.51,1.,smoothstep(-.06,.93,altitude));
           vec3 highlight=max(outgoingLight-.67,0.);
           outgoingLight-=highlight-highlight/(1.+highlight*3.);
           outgoingLight+=vec3(1.,.58,.22)*edgeBoost*(.031+1.32*rim);

@@ -73,6 +73,14 @@ export const armor = [
     region: 4,
     goal: "Defeat Bell Warden in Trial 10 or Boss Duel.",
   },
+  {
+    name: "Afterimage",
+    shell: 0x282046,
+    trim: 0x8bfff2,
+    silk: 0x9076ff,
+    region: 2,
+    goal: "Defeat all five bosses in one Ghost Run.",
+  },
 ] as const;
 
 export function award(j: Journey) {
@@ -119,8 +127,8 @@ export class Armory {
       );
     } catch {}
   }
-  earn(j: Journey) {
-    const n = award(j);
+  earn(j: Journey | "ghost") {
+    const n = j === "ghost" ? 9 : award(j);
     if (this.unlocked.has(n)) return;
     this.unlocked.add(n);
     if (n === 2) this.unlocked.add(1);

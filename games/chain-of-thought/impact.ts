@@ -1,5 +1,6 @@
 import { clamp, type Effect, type Fight } from "./combat.ts";
 import { chargeVisible } from "./rhythm.ts";
+import { large } from "./accessibility.ts";
 import type { View } from "./view.ts";
 
 type Context = CanvasRenderingContext2D;
@@ -13,6 +14,7 @@ type Call =
   | "HOLD"
   | "RELEASE"
   | "RISE"
+  | "THRUST"
   | "PLUNGE"
   | "METEOR"
   | "WAIT"
@@ -48,20 +50,22 @@ function callout(v: View, text: Call, age: number, still: boolean, boss: boolean
   const { width: w, height: h, ctx: c } = v;
   const sky = f?.dash?.sky;
   const charging = text === "HOLD" || text === "RELEASE" || text === "WAIT" || text === "TAP";
-  const prompt = text === "PARRY" || text === "DASH" || charging || text === "FLANK";
-  const size = clamp(Math.min(w * 0.069, h * 0.045), 17, 42);
+  const follow = text === "THRUST" || text === "RISE";
+  const prompt = text === "PARRY" || text === "DASH" || charging || text === "FLANK" || follow;
+  const base = clamp(Math.min(w * 0.069, h * 0.045), 17, 42);
+  const size = large ? Math.min(base * 1.26, w * 0.094) : base;
   // Keep the release cue in one place as the airborne camera tracks the hip.
   const bottom = sky || (boss && v.screen(v.hero.group.position, 1).z < h * 0.62);
   const y =
     w <= h && bottom
       ? 0.734 * h
       : w > h
-        ? Math.max(64, h * 0.173)
-        : Math.min(h * 0.305, Math.max(149, h * 0.226));
+        ? Math.max(large ? 72 : 64, h * 0.173)
+        : Math.min(h * 0.305, Math.max(large ? 160 : 149, h * 0.226));
   const hot = text === "DASH" || text === "FINISHER";
   const cross = text === "CROSSCUT" || text === "FLANK" || charging;
   const ink =
-    sky || text === "METEOR" || text === "PLUNGE"
+    sky || text === "METEOR" || text === "PLUNGE" || text === "RISE"
       ? "#b4daff"
       : cross
         ? mint
@@ -230,6 +234,8 @@ export class Ink {
       callout(v, "FLANK", 0, still, boss);
     else if (f.canParry) callout(v, "PARRY", 0, still, boss);
     else if (chargeVisible(f)) callout(v, f.drawReady ? "RELEASE" : "HOLD", 0, still, boss, f);
+    else if (f.canThrust) callout(v, "THRUST", 0, still, boss);
+    else if (f.canRise && f.prediction !== "Meteor") callout(v, "RISE", 0, still, boss);
     else if (final && !f.focus && !f.warning)
       callout(
         v,

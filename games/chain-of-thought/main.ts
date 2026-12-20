@@ -13,12 +13,17 @@ import {
   type Point,
 } from "./combat.ts";
 import { armor, Armory } from "./armor.ts";
+import { clock, duel, GhostRun, opponents, readGhost } from "./ghost.ts";
+import { menuKey, Movement, PointerGuard } from "./selection.ts";
+import { addEditor, guide, labelControls, loadControls } from "./guide.ts";
+import { accessMenu, initAccess, reduced as still } from "./accessibility.ts";
+import { Practice, drills, tempos, type Result, type Tempo } from "./practice.ts";
 
 import { daySeed } from "./memory.ts";
 import grove from "./grove.jpg";
 import { photoMode } from "./photo.ts";
 import { View } from "./view.ts";
-import { chargeVisible, duelHint } from "./rhythm.ts";
+import { chargeVisible, duelHint, finishingCut, recovering } from "./rhythm.ts";
 import { audio, bladeCue, gong, music, reverseCue, sound, swordSwing } from "./sound.ts";
 
 type Mode =
@@ -28,6 +33,7 @@ type Mode =
   | "photo"
   | "pause"
   | "help"
+  | "trained"
   | "lost"
   | "upgrade"
   | "won"
@@ -39,6 +45,10 @@ let mode: Mode = "title",
   view: View | undefined,
   f: Fight;
 let saved: Journey | null = null;
+let ghost: GhostRun | undefined;
+let practice: Practice | undefined;
+let tempo: Tempo = "Guided";
+const learned = new Set<number>();
 let campaign: Journey | null = null;
 const store = checkpoint<Journey>("chain-of-thought", () => campaign);
 if (store.initial && valid(store.initial) && !store.initial.endless) campaign = store.initial;
@@ -51,7 +61,12 @@ let suit = closet.equipped,
 let returnTo = "start";
 const touch = matchMedia("(pointer:coarse)").matches;
 const cut = el("cut");
-cut.hidden = !touch;
+const stick = el("steer");
+const movement = new Movement();
+const controls = loadControls();
+initAccess();
+labelControls(controls);
+cut.hidden = stick.hidden = !touch;
 let assist = saved?.assist ?? false,
   enabled = true,
   record = 0;
@@ -62,19 +77,21 @@ try {
 const canvas = find<HTMLCanvasElement>("#world"),
   over = find<HTMLCanvasElement>("#fx");
 const pad = (n: number) => String(n).padStart(2, "0");
-const pressed = new Set<string>();
+const pointers = new PointerGuard();
 let drag: { id: number; p: Point; swiping: boolean } | undefined;
 let strike: "space" | { id: number; origin: Point; aim?: Point } | undefined;
 let autoTime = 0;
 let last = performance.now();
 const title = (j: Journey) =>
-  j.memory
-    ? "Last Memory"
-    : j.duel
-      ? "Boss duel"
-      : j.endless
-        ? "Endless " + pad(j.stage + 1)
-        : pad(j.stage + 1) + " / " + chapters[j.stage].name;
+  ghost
+    ? "Ghost run  /  " + (ghost.rounds.length + 1) + " of " + opponents.length
+    : j.memory
+      ? "Last Memory"
+      : j.duel
+        ? "Boss duel"
+        : j.endless
+          ? "Endless " + pad(j.stage + 1)
+          : pad(j.stage + 1) + " / " + chapters[j.stage].name;
 function updateButtons() {
   el("sound").setAttribute("aria-label", enabled ? "Mute" : "Unmute");
   find("#sound use").setAttribute("href", enabled ? "#soundon" : "#soundoff");
@@ -90,11 +107,15 @@ function updateButtons() {
   el("fresh").hidden = !campaign;
   el("secondAct").hidden = !closet.unlocked.has(2) || !!(campaign && campaign.stage >= 4);
 }
-function cancel() {
-  pressed.clear();
+function cancelStrike() {
   drag = undefined;
   strike = undefined;
   f?.cancelInput();
+}
+function cancel() {
+  movement.clear();
+  stick.classList.remove("held");
+  cancelStrike();
 }
 function set(next: Mode) {
   cancel();
@@ -102,16 +123,19 @@ function set(next: Mode) {
   mode = next;
   document.body.dataset.mode = next;
   const active = mode === "playing";
+  if (!active) write("hint", "");
   el("titleScreen").hidden = mode !== "title" && mode !== "help";
   el("titleScreen").inert = mode === "help";
   document.getElementById("arcade-help")?.toggleAttribute("inert", mode !== "title");
   el("photo").hidden = mode !== "photo";
   el("showroom").hidden = mode !== "armory";
   el("unlocked").hidden = true;
+  el("lineup").hidden = true;
   el("bank").hidden = el("route").hidden = true;
   el("closePanel").hidden = mode !== "help";
   delete el("panel").dataset.brief;
   el("hud").hidden = el("pause").hidden = !active;
+  el("repeatDrill").hidden = el("drillSteps").hidden = !(active && practice);
   el("panel").hidden =
     active || mode === "photo" || mode === "title" || mode === "clear" || mode === "armory";
   el("clear").hidden = mode !== "clear";
@@ -119,6 +143,8 @@ function set(next: Mode) {
   updateButtons();
 }
 function home() {
+  ghost = undefined;
+  practice = undefined;
   const back = mode === "help" || mode === "armory";
   if (!back && campaign) assist = campaign.assist;
   turn = undefined;
@@ -127,13 +153,29 @@ function home() {
     preventScroll: true,
   });
 }
-type Option = [string, () => void, string?, number?];
-function panel(mode: Mode, tag: string, name: string, text: string, options: Option[]) {
+type Option = [string, () => void, string?, number?, string?];
+function panel(
+  mode: Mode,
+  tag: string,
+  name: string,
+  text: string,
+  options: Option[],
+  optionsFirst = false,
+) {
   set(mode);
+  // Keep the tab sequence aligned with the guide's visual reading order.
+  if (optionsFirst) el("copy").before(el("options"));
+  else el("report").after(el("options"));
   el("status").textContent = tag;
   el("headline").textContent = name;
-  el("copy").innerHTML = text;
+  el("copy").innerHTML =
+    !touch && (mode === "pause" || mode === "lost") ? controls.instructions(text, true) : text;
+  if (mode === "pause") {
+    accessMenu(el("copy"));
+    if (!touch) addEditor(el("copy"), controls);
+  }
   const results = mode === "upgrade" || mode === "won" || mode === "lost";
+  el("decisionKeys").hidden = touch || !results;
   el("report").hidden = !results;
   if (results) {
     const hits = f.damageTaken + (f.memory?.breaches ?? 0);
@@ -155,7 +197,7 @@ function panel(mode: Mode, tag: string, name: string, text: string, options: Opt
       "</b></span>";
   }
   el("options").replaceChildren();
-  for (const [i, [label, action, info, relic]] of options.entries()) {
+  for (const [i, [label, action, info, relic, caption]] of options.entries()) {
     const b = document.createElement("button");
     b.className = info ? "choice" : i === 0 ? "primary" : "";
     if (info) {
@@ -169,35 +211,45 @@ function panel(mode: Mode, tag: string, name: string, text: string, options: Opt
         const tile = relic >= 8 ? relic - 8 : relic;
         art.className = relic >= 8 ? "relic talisman" : "relic";
         art.style.backgroundPosition =
-          ((tile % columns) * 100) / (columns - 1) + "% " + Math.floor(tile / columns) * 100 + "%";
+          ((tile % columns) * 100) / (columns - 1) +
+          "% " +
+          Math.floor(tile / columns) * 100 +
+          "%";
         const boost = document.createElement("em");
-        boost.textContent = [
-          "4 → 6 targets",
-          f.run.max + " → " + (f.run.max + 2) + " integrity",
-          "2.2 → 3.4 sec",
-          "4 → 3 links",
-          "+1 integrity",
-          "2× finisher",
-          "2× protection",
-          "+1 per kill",
-          "Full repair",
-          "+70 ms",
-          "Free launch",
-          "2 per parry",
-          "+1 sec",
-          "+1 per wave",
-          "+180 ms",
-          "2× recovery",
-          "Second chance",
-          "+2 damage",
-        ][relic];
-        const next = advance(f.run, relic);
-        copy.textContent += "  ·  " + next.life + "/" + next.max + " HP";
+        boost.textContent =
+          caption ??
+          [
+            "4 → 6 targets",
+            f.run.max + " → " + (f.run.max + 2) + " integrity",
+            "2.2 → 3.4 sec",
+            "4 → 3 links",
+            "+1 integrity",
+            "2× finisher",
+            "2× protection",
+            "+1 per kill",
+            "Full repair",
+            "+70 ms",
+            "Free launch",
+            "2 per parry",
+            "+1 sec",
+            "+1 per wave",
+            "+180 ms",
+            "2× recovery",
+            "Second chance",
+            "+2 damage",
+          ][relic];
+        if (!caption) {
+          const next = advance(f.run, relic);
+          copy.textContent += "  ·  " + next.life + "/" + next.max + " HP";
+        }
         b.append(art, boost);
       }
       b.append(name, copy);
     } else b.textContent = label;
-    b.onclick = action;
+    b.onclick = (event) => {
+      if (!event.detail || (!results && mode !== "trained") || pointers.accept(performance.now()))
+        action();
+    };
     el("options").append(b);
   }
   el("panel").scrollTop = 0;
@@ -218,11 +270,14 @@ function skipEntrance() {
   view.draw(f, 0);
   return true;
 }
-function launch(j: Journey) {
+function launch(j: Journey, race?: GhostRun, drill?: Practice) {
+  ghost = race;
+  practice = drill;
+  el("pace").hidden = !ghost?.best;
   view ??= createGraphics(() => new View(canvas, over));
-  saved = j;
+  if (!drill) saved = j;
   pendingArmor = undefined;
-  if (!j.endless && !j.duel && !j.memory) {
+  if (!drill && !j.endless && !j.duel && !j.memory) {
     campaign = j;
     store.save();
   }
@@ -250,14 +305,14 @@ function launch(j: Journey) {
   resume();
   const intro =
     j.duel || f.throne ? "boss" + j.stage : f.rival && !j.stage && !j.endless ? "fox" : "";
-  if (!still && intro && !introductions.has(intro)) {
+  if (!drill && !still && intro && !introductions.has(intro)) {
     introductions.add(intro);
     view.opening = 0;
     el("pause").hidden = true;
     el("hud").hidden = true;
   }
   gong(false);
-  el("level").textContent = title(j);
+  el("level").textContent = drill ? "Practice  /  " + pad(drill.index + 1) : title(j);
   render(0);
   last = performance.now();
 }
@@ -325,50 +380,36 @@ function duelKey(stage: number) {
             : "cot:duel:") + (assist ? "story" : "standard")
   );
 }
+function startGhost() {
+  launch(duel(0, assist), new GhostRun(assist));
+}
 function duels() {
-  panel("help", "Timed challenge  /  " + (assist ? "Story" : "Standard"), "Boss duel", "", [
-    ["The Fox", () => launch({ ...start(assist, false, 4223), stage: 0, duel: true })],
-    [
-      "Stormcoil",
-      () => launch({ ...start(assist, false, 4222), stage: 1, duel: true, charge: 2 }),
-    ],
-    [
-      "The Architect",
-      () =>
-        launch({
-          ...start(assist, false, 4221),
-          stage: 4,
-          duel: true,
-          mods: [0, 3, 5, 6],
-          charge: 4,
-        }),
-    ],
-    [
-      "Veil Moth",
-      () => launch({ ...start(assist, false, 4224), stage: 6, duel: true, charge: 2 }),
-    ],
-    [
-      "Bell Warden",
-      () => launch({ ...start(assist, false, 4225), stage: 9, duel: true, charge: 2 }),
-    ],
-  ]);
+  ghost = undefined;
+  const best = readGhost(assist)?.at(-1)?.at(-1)?.[0];
+  panel(
+    "help",
+    "Timed challenge  /  " + (assist ? "Story" : "Standard"),
+    "Boss duel",
+    '<button id="ghostStart" class="primary">Ghost run <svg><use href="#arrow" /></svg></button>' +
+      "<span>Five bosses. One life bar.<br>" +
+      (best
+        ? "Your ghost  /  <b>" + clock(best) + "</b>"
+        : "Steal mods or heal between fights.") +
+      "</span>",
+    opponents.map(({ name }, i) => [name, () => launch(duel(i, assist))]),
+  );
+  el("ghostStart").onclick = startGhost;
+  el("ghostStart").focus({ preventScroll: true });
   el("panel").dataset.brief = "duels";
   const cards = el("options").querySelectorAll("button");
   cards.forEach((b, i) => {
-    const name = b.textContent;
+    const { name, stage, id, hint } = opponents[i];
     let best = 0;
     try {
-      best = Number(localStorage.getItem(duelKey([0, 1, 4, 6, 9][i])));
+      best = Number(localStorage.getItem(duelKey(stage)));
     } catch {}
-    b.id = ["fox", "tempest", "architect", "moth", "warden"][i];
+    b.id = id;
     b.className = "opponent";
-    const hint = [
-      "Flank her guard. Vary your finish.",
-      "Cut a gold orb, then the dragon.",
-      "Parry the blades. Break both mirrors.",
-      "Dodge the dive. Catch both sickles.",
-      "Reverse the bell on white.",
-    ][i];
     b.innerHTML =
       "<em>" +
       (best ? "Best  /  " + best.toFixed(1) + "s" : "First attempt") +
@@ -379,6 +420,91 @@ function duels() {
       "</small>";
   });
 }
+
+function ghostResult(race: GhostRun) {
+  const won = f.result === "clear";
+  const n = race.rounds.length;
+  const next = opponents[n];
+  const difference = race.difference;
+  const running = won && !race.complete;
+  const options: Option[] = [];
+  let summary = clock(won ? race.total : race.time(elapsed));
+  if (won && difference !== undefined) {
+    summary += difference
+      ? "  ·  " +
+        (Math.abs(difference) / 100).toFixed(2) +
+        "s " +
+        (difference < 0 ? "ahead of" : "behind") +
+        " your ghost"
+      : "  ·  Tied with your ghost";
+  } else if (race.complete) summary += "  ·  Race your ghost on the next run.";
+  else if (!won) summary += "  ·  " + next.hint;
+  else summary += "  ·  " + f.run.life + "/" + f.run.max + " HP left";
+  if (running) {
+    const relic = opponents[n - 1].relic!;
+    for (const steal of [true, false]) {
+      const j = race.next(f.run, steal);
+      const health = j ? j.life + "/" + j.max + " HP" : "Need 2 HP";
+      options.push([
+        steal ? skills[relic].name : f.run.life === f.run.max ? "Keep full HP" : "Mend",
+        () => {
+          if (j) launch(j, race);
+        },
+        steal ? skills[relic].info : "Leave this mod behind. Keep your other mods and links.",
+        steal ? relic : 8,
+        (steal ? "Steal −1 HP" : f.run.life === f.run.max ? "Pass" : "Heal +2 HP") +
+          "  ·  " +
+          health,
+      ]);
+    }
+  } else {
+    options.push(["Run again", startGhost], ["Boss duel", duels], ["Title screen", home]);
+  }
+  panel(
+    running ? "upgrade" : won ? "won" : "lost",
+    "Ghost run  /  " +
+      (race.assist ? "Story" : "Standard") +
+      "  /  " +
+      n +
+      " of " +
+      opponents.length,
+    running
+      ? "Next · " + next.name
+      : won
+        ? race.personalBest
+          ? "New ghost"
+          : "Run complete"
+        : "Run ended",
+    summary,
+    options,
+  );
+  el("panel").dataset.brief = "ghost";
+  el("report").hidden = true;
+  if (running && f.run.life < 2) {
+    const [steal, mend] = el("options").querySelectorAll("button");
+    steal.disabled = true;
+    mend.focus({ preventScroll: true });
+  }
+  const lineup = el("lineup");
+  lineup.hidden = false;
+  lineup.replaceChildren(
+    ...opponents.map(({ name, id }, i) => {
+      const tile = document.createElement("span");
+      const time = i < n ? (race.segment(i) / 100).toFixed(2) + "s" : "";
+      tile.className =
+        "portrait " + id + (i < n ? " fallen" : i === n ? (won ? " current" : " lost") : "");
+      tile.setAttribute("role", "img");
+      tile.setAttribute("aria-label", name + (time ? " defeated in " + time : ""));
+      tile.innerHTML = "<b>" + time + "</b>";
+      return tile;
+    }),
+  );
+  if (pendingArmor) {
+    write("unlocked", "Armor unlocked  /  " + pendingArmor);
+    el("unlocked").hidden = false;
+    pendingArmor = undefined;
+  }
+}
 function endless() {
   launch(start(assist, true));
 }
@@ -388,7 +514,10 @@ function retry() {
 function celebrate() {
   const j = f.run;
   // The final cut can outlast a tab. Save the unlock before retiring the checkpoint.
-  pendingArmor = closet.earn(j);
+  if (ghost) {
+    ghost.clear(elapsed);
+    if (ghost.complete) pendingArmor = closet.earn("ghost");
+  } else pendingArmor = closet.earn(j);
   if (!j.endless && !j.duel && !j.memory) {
     campaign =
       j.stage === chapters.length - 1
@@ -404,7 +533,7 @@ function celebrate() {
           };
     store.save();
   }
-  if (matchMedia("(prefers-reduced-motion:reduce)").matches) {
+  if (still) {
     finish();
     gong(true);
     return;
@@ -434,10 +563,11 @@ function inspect() {
   set("photo");
   photoMode(view!, f, resume);
 }
-function counterAward() {
-  return f.counterBonus
-    ? "<p><b>Clean counter  +" + f.counterBonus.toLocaleString() + "</b></p>"
-    : "";
+function waveAwards() {
+  const awards = [];
+  if (f.merit.waveBonus) awards.push("Wave bonus +" + f.merit.waveBonus.toLocaleString());
+  if (f.counterBonus) awards.push("Clean counter +" + f.counterBonus.toLocaleString());
+  return awards.length ? "<p><b>" + awards.join(" · ") + "</b></p>" : "";
 }
 function pause() {
   if (mode === "pause") {
@@ -446,21 +576,40 @@ function pause() {
   }
   if (mode !== "playing") return;
   skipEntrance();
+  if (practice) {
+    panel(
+      "pause", "Practice  /  " + practice.lesson.name, "Paused",
+      "<p>" + practice.lesson.goal + "</p>",
+      [["Resume", resume], ["Retry drill", repeatDrill], ["All drills", practiceMenu], ["Title screen", home]],
+    );
+    addTempo();
+    return;
+  }
   panel(
     "pause",
     title(f.run),
     "Paused",
-    "<p>" +
+    (ghost
+      ? "<p><b>Ghost run</b>  ·  Five bosses on one life bar. " +
+        (ghost.best
+          ? "The violet bar tracks boss health in your fastest run."
+          : "Finish all five to record your ghost.") +
+        "</p>"
+      : "") +
+      "<p>" +
       (touch
-        ? "Tap Cut to attack or hold to chain. Tap empty ground to dash. Tap Parry on gold."
-        : "Move with WASD. Tap Space to cut or hold to chain. F parries gold. Shift dashes.") +
+        ? "Slide to move. Tap Cut or hold to chain. To dash, double-tap the stick edge or tap empty ground."
+        : "Move with WASD. Tap Space to cut or hold to chain. F parries gold. Shift dashes. E releases Burst.") +
       "</p><p>" +
       (f.throne
         ? f.throne.advice
         : f.fox
           ? "Strike from outside her attack lane or parry to open her guard. She learns repeated combos and can counter your second hit."
           : f.storm
-            ? "Link a gold orb to the head. Dash out of a red bite. Break a charging shield with a parry or a chain through both orbs to the head."
+            ? f.storm.directed
+              ? (touch ? "Hold Cut and slide" : "Hold Space and aim with A or D") +
+                " toward the gold orb. Switch sides after each hit. When the shield rises, link both orbs to the head during the beam or parry on gold."
+              : "Link a gold orb to the head. Dash out of a red bite. Break a charging shield with a parry or a chain through both orbs to the head."
             : f.boss && f.swordExchange
               ? "Parry the thrust on gold. Break the mirrors, then dodge the red sweep and parry the next thrust."
               : f.rival
@@ -482,12 +631,18 @@ function pause() {
     [
       ["Resume", resume],
       [touch ? "Photo mode" : "Photo mode  /  V", inspect],
-      [f.memory ? "Retry" : "Retry trial", retry],
+      ghost ? ["Restart Ghost run", startGhost] : [f.memory ? "Retry" : "Retry trial", retry],
       ["Title screen", home],
     ],
   );
 }
 function finish() {
+  if (ghost) {
+    ghostResult(ghost);
+    audio(enabled);
+    if (f.result === "lost") gong(false, true);
+    return;
+  }
   const j = f.run,
     stats =
       j.score.toLocaleString() +
@@ -530,24 +685,29 @@ function finish() {
       ],
     );
   } else if (f.result === "lost") {
-    const hint = f.throne
-      ? f.throne.advice
-      : f.fox
-        ? "Parry gold or strike from her side. If she reads your combo, " +
-          (touch ? "hold Cut" : "hold Space") +
-          " and release on the chime for a Crosscut."
-        : f.storm
-          ? "Cut a gold orb and finish on the head. Alternate sides. Parry the beam on gold."
-          : f.rival
-            ? (touch ? "Tap Parry" : "Press F") +
-              " on the gold flash to break her guard. Then tap " +
-              (touch ? "Cut" : "Space") +
-              " three times."
-            : f.copy
-              ? "Dash when the ring flashes white to reverse a replay. Red replays resist Burst."
-              : touch
-                ? "Tap empty ground to evade. Swipe through several enemies before lifting."
-                : "Tap empty ground to evade. Hold Space to automatically chain targets.";
+    const hint = f.formation.members.length
+      ? "Blue knots share a guard. Hold " +
+        (touch ? "Cut" : "Space") +
+        " until at least two knots turn green, then release. A full eight-link Burst can also break them."
+      : f.throne
+        ? f.throne.advice
+        : f.fox
+          ? "Parry gold or strike from her side. If she reads your combo, " +
+            (touch ? "hold Cut" : "hold Space") +
+            " and release on the chime for a Crosscut."
+          : f.storm
+            ? (touch ? "Hold Cut and slide" : "Hold Space and aim with A or D") +
+              " toward the gold orb. Finish on the head, then switch sides. Parry the beam on gold."
+            : f.rival
+              ? (touch ? "Tap Parry" : "Press F") +
+                " on the gold flash to break her guard. Then tap " +
+                (touch ? "Cut" : "Space") +
+                " three times."
+              : f.copy
+                ? "Dash when the ring flashes white to reverse a replay. Red replays resist Burst."
+                : touch
+                  ? "Tap empty ground to evade. Swipe through several enemies before lifting."
+                  : "Press Shift to evade. Hold Space to automatically chain targets.";
     panel("lost", title(j), "Signal lost", "<p>" + hint + "</p>" + stats, [
       ["Retry trial", retry],
       ["Title screen", home],
@@ -579,6 +739,7 @@ function finish() {
         stats,
       [
         ["Fight again", retry],
+        ["Ghost run", startGhost],
         ["Boss duel", duels],
         ["Title screen", home],
       ],
@@ -591,9 +752,11 @@ function finish() {
       "Both acts complete  /  10 of 10",
       "Unbound",
       "<p>The last bell goes silent. The machine waits for a move it can predict. You sheath your blade and walk away.</p>" +
-        counterAward() +
-        stats,
+        waveAwards() +
+        stats +
+        "<p><b>Ghost run</b>  ·  Face all five bosses on one life bar.</p>",
       [
+        ["Ghost run", startGhost],
         ["Endless", endless],
         ["New run", begin],
         ["Title screen", home],
@@ -610,7 +773,7 @@ function finish() {
       "End your chain on the Architect. When its shield rises, take out both Mirrors.",
       "The Architect is down, but the bells are still ringing. Cross Lantern Court to find the signal.",
       "Veil Moth waits above the lanterns. Dash clear of the dive and parry both sickles on gold.",
-      "Silk gives way to bronze. In the Silent Choir, bell strikes cut across the roof. Leave the gold lines.",
+      "In the Silent Choir, bell strikes cross the roof. Leave the gold X or reverse a trail to silence it.",
       "The Fox has copied your blade. Dash on white to turn her shadow against her.",
       "One voice remains. Dash when the Warden’s trail flashes white to send the toll back.",
     ][j.stage];
@@ -622,7 +785,7 @@ function finish() {
         : choices.length > 1
           ? "Choose a mod"
           : "Sector clear",
-      counterAward() + "<p>" + (j.endless ? stats : story) + "</p>",
+      waveAwards() + "<p>" + (j.endless ? stats : story) + "</p>",
       choices,
     );
     if (!j.endless) {
@@ -752,40 +915,97 @@ room.onlostpointercapture = (e) => {
 el("start").onclick = play;
 el("endless").onclick = endless;
 el("duel").onclick = duels;
-el("bank").onclick = home;
+el("bank").onclick = (event) => {
+  if (!event.detail || pointers.accept(performance.now())) home();
+};
 el("fresh").onclick = begin;
 el("secondAct").onclick = returnToCourt;
-el("guide").onclick = () =>
+function howToPlay() {
+  const lesson = guide(touch);
   panel(
     "help",
-    "Neural combat system",
+    "First duel",
     "How to play",
-    "<p><b>Break guard.</b> " +
-      (touch
-        ? "Tap Cut or tap an enemy to attack. Tap empty ground to dash."
-        : "Move with WASD or arrows. Tap Space to cut. Shift dashes.") +
-      " Strike from the Fox’s side as she winds up or parry on gold" +
-      (touch ? "." : " with F.") +
-      " Dash out of red.</p>" +
-      "<p><b>Crosscut.</b> After a guard break, tap for a combo or " +
-      (touch ? "hold Cut and slide" : "hold Space and steer") +
-      " for a heavy strike. Release as the blades meet. Tap first for extra damage. The Fox learns repeated combos.</p>" +
-      "<p><b>Meteor.</b> Land two taps on a stunned swordsman. " +
-      (touch
-        ? "Tap Rise, then hold Cut. Lift"
-        : "Press Shift without moving, then hold Space. Release") +
-      " at the high chime. An early drop hits lightly. Dash again to escape. Landing the plunge restores the link you spent.</p>" +
-      "<p><b>Chain.</b> Drag across enemies and release to slash in order. Or " +
-      (touch ? "hold Cut and slide to steer." : "hold Space and steer with WASD.") +
-      "</p>" +
-      "<p><b>Evade.</b> Dash with Shift or tap empty ground. Leave the violet trail before the AI replays your cut. Dash as the ring flashes white to reverse it for two links. Vary your escape so it can’t predict you.</p>" +
-      "<p><b>Burst.</b> Each extra target in a cut adds a link. Tap Burst, right-click or press E to clear fire and echoes. Red replays resist Burst. Destroy both Mirrors to disable the Architect’s shield.</p>" +
-      "<p>Story difficulty gives extra health and slower enemies. Pause with P or Esc. M toggles sound. Endless, Boss Duel and Last Memory keep your campaign save intact.</p>",
+    (touch ? lesson : controls.instructions(lesson, true)),
     [
-      ["Back", home],
+      ["Practice", practiceMenu],
       [campaign ? "Continue" : "Start run", play],
     ],
+    true,
   );
+  el("panel").dataset.brief = "guide";
+  find("button", el("options")).id = "practice";
+  accessMenu(el("copy"));
+  if (!touch) addEditor(el("copy"), controls);
+}
+el("guide").onclick = howToPlay;
+
+function addTempo() {
+  const label = document.createElement("label");
+  const select = document.createElement("select");
+  label.className = "tempo";
+  label.textContent = "Practice speed";
+  select.id = "tempo";
+  for (const choice of tempos) select.append(new Option(choice));
+  select.value = tempo;
+  select.onchange = () => {
+    tempo = tempos[select.selectedIndex];
+    if (practice) practice.tempo = tempo;
+  };
+  label.append(select);
+  el("copy").prepend(label);
+}
+
+function practiceMenu() {
+  practice = undefined;
+  panel(
+    "help",
+    "Training  /  " + learned.size + " of " + drills.length,
+    "Practice",
+    "<p>Guided slows time at each cue. Retry freely. Your save and records stay intact.</p>",
+    drills.map(({ name }, i) => [name, () => runDrill(i)]),
+  );
+  el("panel").dataset.brief = "practice";
+  el("options").querySelectorAll("button").forEach((b, i) => {
+    b.className = "drill";
+    b.id = "drill" + i;
+    b.innerHTML =
+      "<i>" + (learned.has(i) ? "✓" : pad(i + 1)) + "</i><span>" + drills[i].name +
+      "<small>" + drills[i].route.join("  ›  ") + '</small></span><svg><use href="#arrow" /></svg>';
+  });
+  addTempo();
+}
+
+function runDrill(index: number) {
+  const drill = new Practice(index, tempo);
+  el("drillSteps").replaceChildren(...drill.lesson.route.map((label) => {
+    const item = document.createElement("li");
+    item.textContent = label;
+    return item;
+  }));
+  launch(drill.setup(), undefined, drill);
+}
+function repeatDrill() {
+  if (practice) runDrill(practice.index);
+}
+el("repeatDrill").onclick = repeatDrill;
+if (!touch) el("repeatDrill").title = "Retry drill / Backspace";
+
+function debrief(drill: Practice, result: Result) {
+  if (result.pass) learned.add(drill.index);
+  const next = drill.index + 1;
+  const options: Option[] = [["Retry", repeatDrill], ["All drills", practiceMenu], ["Title screen", home]];
+  if (result.pass && drills[next]) options.unshift([drills[next].name + " →", () => runDrill(next)]);
+  panel(
+    "trained",
+    drill.lesson.name + "  /  " + (result.pass ? "Complete" : "Practice"),
+    result.title,
+    "<p>" + result.advice + "</p>",
+    options,
+  );
+  el("panel").dataset.brief = result.pass ? "passed" : "again";
+  if (result.pass) gong(true);
+}
 el("assist").onclick = () => {
   assist = !assist;
   updateButtons();
@@ -893,13 +1113,13 @@ function render(dt: number) {
     const { ctx, width, height, opening } = view!;
     const first = f.rival
       ? touch
-        ? "TAP GROUND TO DASH     /     PARRY GOLD"
+        ? "SLIDE TO MOVE     /     PARRY GOLD"
         : "WASD TO MOVE     /     F TO PARRY GOLD"
       : f.storm
         ? "LINK A GOLD ORB TO THE HEAD"
         : touch
           ? "PARRY GOLD     /     DASH OUT OF RED"
-          : "F TO PARRY GOLD     /     SHIFT TO DASH";
+          : "F TO PARRY GOLD     /     Shift TO DASH";
     ctx.save();
     ctx.globalAlpha = Math.min(1, (0.8 - opening) * 8);
     ctx.font =
@@ -907,7 +1127,12 @@ function render(dt: number) {
     ctx.fillStyle = "#ffe9b7";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(first, width * 0.5, height * 0.958, width * 0.92);
+    ctx.fillText(
+      controls.instructions(first).toUpperCase(),
+      width * 0.5,
+      height * 0.958,
+      width * 0.92,
+    );
     ctx.restore();
   }
   if (f.decided) {
@@ -926,12 +1151,14 @@ function render(dt: number) {
   );
   write(
     "wave",
-    f.memory
+    practice ? practice.lesson.name : f.memory
       ? Math.floor(Math.ceil(f.memory.remaining) / 60) +
           ":" +
           pad(Math.ceil(f.memory.remaining) % 60)
       : j.duel
-        ? elapsed.toFixed(1) + " s"
+        ? ghost
+          ? clock(ghost.time(elapsed))
+          : elapsed.toFixed(1) + " s"
         : f.arrivals && !f.units.length
           ? "Incoming"
           : "Wave " + f.wave + " / " + f.waves.length,
@@ -949,65 +1176,94 @@ function render(dt: number) {
   if (gold && !parryButton.classList.contains("primed")) reverseCue("parry");
   parryButton.classList.toggle("primed", gold);
   parryButton.classList.toggle("cooling", f.parryCooldown > 0);
-  parryButton.style.setProperty("--cool", String(Math.min(1, f.parryCooldown / f.guardRecovery)));
+  parryButton.style.setProperty(
+    "--cool",
+    String(Math.min(1, f.parryCooldown / f.guardRecovery)),
+  );
   const primed = f.echoes.some((e) => f.canReverse(e));
   if (primed && !el("evade").classList.contains("primed")) reverseCue();
   el("evade").classList.toggle("primed", primed);
   el("evade").classList.toggle("danger", f.danger);
-  const rising = f.canRise;
+  const heading = direction();
+  const rising = f.canRise && !heading.x && !heading.z;
   el("evade").classList.toggle("rise", rising);
   find("#evade span").textContent = primed ? "Reverse" : rising ? "Rise" : "Dash";
-  const opening = !!f.crossTarget;
+  const resting = recovering(f);
+  const committed = finishingCut(f);
+  const opening = !!f.crossTarget && !committed && !(resting && f.rival?.punished && !j.assist);
   if (touch) {
-    cut.classList.toggle("open", opening || f.canFlank);
+    cut.classList.toggle("open", opening || f.canFlank || f.canThrust);
     cut.classList.toggle("fire", f.drawReady || !!f.dash?.sky?.ready);
   }
-  el("enemy").classList.toggle("exposed", opening && !f.fox?.reading);
-  el("enemy").classList.toggle("trap", !!f.fox?.reading || !!f.fox?.riposte);
+  el("enemy").classList.toggle("exposed", opening && !f.fox?.reading && !f.prediction);
+  el("enemy").classList.toggle("trap", !!f.fox?.reading || !!f.fox?.riposte || !!f.prediction);
   write(
     "bossState",
-    f.throne
-      ? f.throne.title +
-          (f.secondPhase ? " II" : "") +
-          (f.throne.tell ? "  /  " + f.throne.tell : "")
-      : f.fox?.reading
-        ? "The Fox  /  Combo predicted"
-        : f.fox?.riposte
-          ? "The Fox  /  Counter"
-          : f.canFlank
-            ? "Open flank"
-            : f.storm
-              ? f.storm.shielded
-                ? "Stormcoil  /  Shielded"
-                : f.storm.exposed > 0
-                  ? "Stormcoil  /  Exposed"
-                  : f.storm.rage
-                    ? "Stormcoil  /  II"
-                    : "Stormcoil"
-              : f.rival
-                ? f.rival.stun
-                  ? "Guard broken"
-                  : f.fox && f.secondPhase
-                    ? "The Fox  /  II"
-                    : "The Fox"
-                : opening
-                  ? "Guard broken"
-                  : f.shielded
-                    ? "Shielded · Kill both mirrors"
-                    : f.secondPhase
-                      ? "Architect  /  II"
-                      : "The Architect",
+    f.canThrust
+      ? "Thrust  /  2 links"
+      : f.thrusting
+        ? "Thrust  /  Parry next"
+        : f.prediction
+          ? f.prediction + " predicted"
+          : f.throne
+            ? f.throne.title +
+              (f.secondPhase ? " II" : "") +
+              (f.throne.tell ? "  /  " + f.throne.tell : "")
+            : f.fox?.reading
+              ? "The Fox  /  Combo predicted"
+              : f.fox?.riposte
+                ? "The Fox  /  Counter"
+                : f.canFlank
+                  ? "Open flank"
+                  : f.storm
+                    ? f.storm.shielded
+                      ? "Stormcoil  /  Shielded"
+                      : f.storm.exposed > 0
+                        ? "Stormcoil  /  Exposed"
+                        : f.storm.rage
+                          ? "Stormcoil  /  II"
+                          : "Stormcoil"
+                    : f.rival
+                      ? committed
+                        ? "The Fox"
+                        : resting
+                          ? "Recovering"
+                          : f.rival.stun
+                            ? "Guard broken"
+                            : f.fox && f.secondPhase
+                              ? "The Fox  /  II"
+                              : "The Fox"
+                      : opening
+                        ? "Guard broken"
+                        : f.shielded
+                          ? "Shielded · Kill both mirrors"
+                          : f.secondPhase
+                            ? "Architect  /  II"
+                            : "The Architect",
   );
-  write("score", j.score.toLocaleString());
+  write(
+    "score",
+    practice ? practice.tempo :
+      ghost ? (ghost.target ? "PB " + clock(ghost.target) : "") : j.score.toLocaleString(),
+  );
   const boss = f.storm?.head ?? f.rival ?? f.boss;
-  el("enemy").hidden = !boss || boss.hp <= 0;
-  if (boss) find("#enemy i").style.width = (100 * boss.hp) / boss.max + "%";
-  el("combo").hidden = f.chain < 2;
-  if (f.chain >= 2) {
+  el("enemy").hidden = !!practice || !boss || boss.hp <= 0;
+  if (boss) {
+    el("bossHealth").setAttribute("aria-valuemax", String(boss.max));
+    el("bossHealth").setAttribute("aria-valuenow", String(Math.max(0, boss.hp)));
+    find("#enemy i").style.width = (100 * boss.hp) / boss.max + "%";
+    if (ghost) {
+      ghost.sample(elapsed, boss);
+      const remaining = ghost.remaining(elapsed);
+      if (remaining !== undefined) el("pace").style.setProperty("--left", remaining + "%");
+    }
+  }
+  el("combo").hidden = !!practice || f.chain < 2;
+  if (!practice && f.chain >= 2) {
     const combo = find("#combo strong");
     if (combo.textContent !== String(f.chain)) {
       combo.textContent = String(f.chain);
-      if (!matchMedia("(prefers-reduced-motion:reduce)").matches)
+      if (!still)
         combo.animate(
           [{ transform: "scale(1.4)", color: "#ffba68" }, { transform: "scale(1)" }],
           {
@@ -1018,23 +1274,56 @@ function render(dt: number) {
     el("combo").style.setProperty("--chain", (f.chainTime / 2.5) * 100 + "%");
   }
   const hint = el("hint");
-  hint.classList.toggle("attack", !!(opening || f.canFlank));
-  hint.classList.toggle("fire", chargeVisible(f) && f.drawReady);
-  write("hint", combatHint(ready));
+  hint.classList.toggle("attack", !gold && !!(opening || f.canFlank || f.canThrust));
+  hint.classList.toggle("fire", (chargeVisible(f) && f.drawReady) || !!f.dash?.sky?.ready);
+  if (practice) {
+    const index = practice.progress(f);
+    Array.from(el("drillSteps").children).forEach((item, i) => {
+      item.classList.toggle("done", i < index);
+      if (i === index) item.setAttribute("aria-current", "step");
+      else item.removeAttribute("aria-current");
+    });
+  }
+  const cue = practice
+    ? practice.hint(f, touch, !!(heading.x || heading.z))
+    : combatHint(ready);
+  write("hint", touch ? cue : controls.instructions(cue));
 }
 
 function combatHint(ready: boolean) {
   const j = f.run,
     threat = f.threat;
-  if (f.fox?.shadow)
-    return f.echoes.some((e) => e.shadow && f.canReverse(e))
+  if (
+    !f.units.length &&
+    !f.memory &&
+    !f.canParry &&
+    !f.echoes.some((e) => !e.fired && !e.harmless)
+  )
+    return "";
+  if (f.fox?.shadow) {
+    const shadow = f.echoes.find((e) => e.shadow && !e.fired);
+    if (!shadow) return "";
+    if (shadow.counter) return "Shadow reversed";
+    return f.canReverse(shadow)
       ? touch
         ? "Tap Reverse now!"
         : "Shift  ·  Reverse now!"
       : "Fox shadow  ·  Dash when the trail flashes white";
+  }
+  const group = f.groupHint(touch);
+  if (group) return group;
   if (f.lanterns && !f.focus && !f.canParry && !f.messageTime)
     return "Cut the gold eyes to stop reinforcements";
-  if (f.throne && !f.drawTime && !f.crossTarget && !f.canParry && !f.canFlank && !f.danger) {
+  if (
+    f.throne &&
+    !f.canThrust &&
+    !f.thrusting &&
+    !f.drawTime &&
+    !f.crossTarget &&
+    !f.canParry &&
+    !f.canFlank &&
+    !f.danger
+  ) {
     if (f.throne.move === "quake") {
       const bell = f.echoes.find((e) => e.bell && !e.fired);
       if (bell?.counter)
@@ -1049,6 +1338,9 @@ function combatHint(ready: boolean) {
     if (f.throne.move === "leap") return "Dodge the dive, then parry";
     if (f.throne.next) return "Parry each gold flash";
   }
+  const moving = direction();
+  if (f.canRise && (moving.x || moving.z))
+    return touch ? "Lift your thumb, then tap Rise" : "Stop moving, then Shift to launch";
   const decision = duelHint(f, touch);
   if (decision !== undefined) return decision;
   if (f.fox?.leap || f.storm?.bite || f.judgement?.red) return "";
@@ -1072,10 +1364,12 @@ function combatHint(ready: boolean) {
       return "Finish on the head";
     }
     if (f.messageTime) return f.message;
-    if (f.storm.charge > 0) return touch ? "Parry on gold or dash" : "F on gold or Shift to dash";
+    if (f.storm.charge > 0)
+      return touch ? "Parry on gold or dash" : "F on gold or Shift to dash";
     return f.storm.preview;
   }
-  if (f.rifts.some((r) => !r.fired)) return "Leave the gold X!";
+  if (f.rifts.some((r) => !r.fired && f.onLine(r.a, r.b, 0.74)))
+    return touch ? "Dash off the X!" : "Shift  ·  Dash off the X!";
   if (f.boss?.stun && !f.shielded)
     return f.run.duel
       ? touch
@@ -1089,8 +1383,8 @@ function combatHint(ready: boolean) {
     return "Mark two, then the Architect last.";
   if (threat) {
     if (f.canReverse(threat)) return touch ? "Tap Reverse now!" : "Press Shift now!";
-    if (!f.inPath(threat, f.hero)) return "Return to the red trail!";
-    return "Stay on red. Wait for white.";
+    if (!f.inPath(threat, f.hero)) return "Step back onto your trail!";
+    return "Stay on the trail · Wait for Reverse";
   }
   if (f.focus && f.units.length) {
     if (f.risking) return "Red route · Reverse after cutting";
@@ -1132,20 +1426,55 @@ function combatHint(ready: boolean) {
   if (f.wave === 3)
     return touch ? "Tap empty ground to dash." : "Tap empty ground or press Shift to dash.";
   if (ready)
-    return touch ? "Tap Burst to blast nearby enemies." : "Burst charged. Tap Burst or press E.";
+    return touch
+      ? "Tap Burst to blast nearby enemies."
+      : "Burst charged. Tap Burst or press E.";
   return f.wave === 2 ? "Each extra target charges Burst." : "";
 }
 function direction() {
   if (strike && strike !== "space" && strike.aim) return strike.aim;
-  const key = (a: string, b: string) => Number(pressed.has(a) || pressed.has(b));
-  return {
-    x: key("KeyD", "ArrowRight") - key("KeyA", "ArrowLeft"),
-    z: key("KeyS", "ArrowDown") - key("KeyW", "ArrowUp"),
-  };
+  return movement.direction;
 }
 function pt(e: PointerEvent) {
   return { x: e.clientX, z: e.clientY };
 }
+
+// Capture continues outside the disk, including over the attack buttons.
+// Losing just this pointer must never cancel a second thumb's charge.
+function steer(e: PointerEvent) {
+  const rect = stick.getBoundingClientRect();
+  const x = e.clientX - rect.left - rect.width / 2;
+  const z = e.clientY - rect.top - rect.height / 2;
+  const aim = movement.steer(
+    e.pointerId,
+    x,
+    z,
+    rect.width / 2,
+    e.type === "pointerdown" ? performance.now() : undefined,
+  );
+  if (!aim) return;
+  const distance = Math.min(rect.width * 0.3, Math.hypot(x, z));
+  stick.style.setProperty("--dx", aim.x * distance + "px");
+  stick.style.setProperty("--dz", aim.z * distance + "px");
+  return true;
+}
+stick.onpointerdown = (e) => {
+  if (e.button || mode !== "playing" || !steer(e)) return;
+  e.preventDefault();
+  stick.setPointerCapture(e.pointerId);
+  stick.classList.add("held");
+  if (movement.takeDash() && !strike && !drag && !f.focus && !f.buffered && !f.dash) dash();
+};
+stick.onpointermove = (e) => {
+  if (stick.classList.contains("held") && stick.hasPointerCapture(e.pointerId)) steer(e);
+};
+stick.onpointerup =
+  stick.onpointercancel =
+  stick.onlostpointercapture =
+    (e) => {
+      if (movement.release(e.pointerId, e.type === "pointerup" ? performance.now() : undefined))
+        stick.classList.remove("held");
+    };
 // Cut and Space share the same one-hit buffer, charge timing and chain.
 // A thumb on Cut steers relative to its starting point, so it never has
 // to cross the fight to aim. Direct taps and drawn routes stay on canvas.
@@ -1192,7 +1521,7 @@ cut.onpointerup = (e) => {
   f.release(aim && target ? { x: target.x + aim.x, z: target.z + aim.z } : undefined);
 };
 cut.onlostpointercapture = (e) => {
-  if (strike && strike !== "space" && strike.id === e.pointerId) cancel();
+  if (strike && strike !== "space" && strike.id === e.pointerId) cancelStrike();
 };
 cut.onclick = (e) => {
   if (!e.detail && mode === "playing" && !drag && !strike) f.quick();
@@ -1245,10 +1574,18 @@ canvas.onpointerup = (e) => {
   drag = undefined;
 };
 canvas.onlostpointercapture = (e) => {
-  if (e.pointerId === drag?.id) cancel();
+  if (e.pointerId === drag?.id) cancelStrike();
 };
+window.addEventListener(
+  "pointerdown",
+  () => {
+    if (mode === "playing" || mode === "clear") pointers.attack(performance.now());
+  },
+  true,
+);
 window.addEventListener("keydown", (e) => {
   if (mode === "photo") return;
+  if (e.target instanceof HTMLSelectElement && e.code !== "Escape" && e.code !== "KeyP") return;
   if ((mode === "playing" || mode === "pause") && e.code === "KeyV" && !e.repeat) {
     skipEntrance();
     inspect();
@@ -1259,7 +1596,17 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (e.code === "Escape" || e.code === "KeyP") {
-    if (!e.repeat) mode === "help" || mode === "armory" ? home() : pause();
+    if (!e.repeat) {
+      if (mode === "trained") practiceMenu();
+      else if (mode === "help" && el("panel").dataset.brief === "practice") howToPlay();
+      else if (mode === "help" || mode === "armory") home();
+      else pause();
+    }
+    return;
+  }
+  if (practice && e.code === "Backspace" && (mode === "playing" || mode === "trained")) {
+    e.preventDefault();
+    if (!e.repeat) repeatDrill();
     return;
   }
   if (mode === "armory" && ["ArrowLeft", "ArrowRight"].includes(e.code)) {
@@ -1269,6 +1616,31 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (mode !== "playing") {
+    if (e.target instanceof Element && e.target.closest("details")) return;
+    const choosing = mode === "help" && el("panel").dataset.brief === "duels";
+    if (
+      mode === "upgrade" ||
+      mode === "won" ||
+      mode === "lost" ||
+      mode === "trained" ||
+      (mode === "help" && el("panel").dataset.brief === "practice") ||
+      mode === "pause" ||
+      choosing
+    ) {
+      const step = menuKey(e.code, e.repeat);
+      if (step !== undefined && (!choosing || step || e.repeat)) {
+        e.preventDefault();
+        if (step) {
+          const buttons = [
+            ...(choosing ? [el("ghostStart")] : []),
+            ...el("options").querySelectorAll<HTMLButtonElement>("button:enabled"),
+          ];
+          const active = buttons.findIndex((b) => b === document.activeElement);
+          buttons[(Math.max(0, active) + step + buttons.length) % buttons.length].focus();
+        }
+        return;
+      }
+    }
     if (mode === "title" && e.code === "Enter" && document.activeElement === document.body)
       el("start").click();
     return;
@@ -1276,16 +1648,23 @@ window.addEventListener("keydown", (e) => {
   if (["Space", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(e.code))
     e.preventDefault();
   if (e.repeat) return;
-  if (skipEntrance()) return;
-  pressed.add(e.code);
-  if (e.code === "KeyE") burst();
-  if (e.code === "KeyF") parry();
-  if (e.code.startsWith("Shift")) dash(true);
-  if (e.code === "Space") beginStrike("space");
+  // Start moving on the very same press that dismisses the entrance.
+  // Held movement otherwise gets no new keydown until the key is lifted.
+  if (movement.down(e.code)) {
+    skipEntrance();
+    return;
+  }
+  const action = controls.action(e.code);
+  if (!action && e.code !== "Enter") return;
+  skipEntrance();
+  if (action === "burst") burst();
+  if (action === "parry") parry();
+  if (action === "evade") dash(true);
+  if (action === "cut") beginStrike("space");
 });
 window.addEventListener("keyup", (e) => {
-  pressed.delete(e.code);
-  if (e.code === "Space" && strike === "space") {
+  movement.up(e.code);
+  if (controls.action(e.code) === "cut" && strike === "space") {
     strike = undefined;
     f.release();
   }
@@ -1299,13 +1678,14 @@ document.addEventListener("visibilitychange", () => {
 
 const rain = find<HTMLCanvasElement>("#rain"),
   ink = rain.getContext("2d")!;
-const still = matchMedia("(prefers-reduced-motion:reduce)").matches;
 const drops = Array.from({ length: 220 }, () => ({
   x: Math.random(),
   y: Math.random(),
   r: Math.random(),
 }));
 function resize() {
+  // Screen rotation changes both the thumb origin and canvas projection.
+  if (stick.classList.contains("held") || drag || (strike && strike !== "space")) cancel();
   rain.width = innerWidth;
   rain.height = innerHeight;
   if (view) {
@@ -1382,7 +1762,7 @@ function weather(now: number) {
 }
 function frame(now: number) {
   requestAnimationFrame(frame);
-  if (document.hidden) return;
+  if (document.hidden || mode === "pause" || mode === "trained") return;
   let dt = Math.min(0.085, Math.max(0, (now - last) / 1000));
   last = now;
   weather(now);
@@ -1416,9 +1796,11 @@ function frame(now: number) {
     return;
   }
   view!.budget(dt);
+  const real = dt;
+  if (practice) dt *= practice.rate(f);
   if (!still) dt = view!.finalCut.step(f, dt);
   if (!f.decided) elapsed += dt;
-  const dir = direction();
+  const dir = f.focus || f.holdingNext || strike ? direction() : movement.walk;
   if (strike && !f.airInput && !f.holdingNext && !f.drawTime && (autoTime -= dt) <= 0) {
     f.auto(dir);
     autoTime += 0.225;
@@ -1435,7 +1817,12 @@ function frame(now: number) {
     f.memory ? -1 : f.run.stage,
     f.secondPhase || !!f.storm?.rage,
   );
+  const result = practice?.update(f, real);
   render(dt);
+  if (practice) {
+    if (result) debrief(practice, result);
+    return;
+  }
   if (f.result === "clear") celebrate();
   if (f.result === "lost") finish();
 }

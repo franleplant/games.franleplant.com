@@ -34,7 +34,11 @@
         <symbol id="mark" viewBox="0 0 36 36">
           <circle cx="18" cy="18" r="13" />
           <circle cx="18" cy="18" r="9" stroke-width=".8" />
-          <path fill="currentColor" stroke="none" d="M0 32 36 3 22 19 14 21ZM3 35l18-14-9 10Z" />
+          <path
+            fill="currentColor"
+            stroke="none"
+            d="M0 32 36 3 22 19 14 21ZM3 35l18-14-9 10Z"
+          />
         </symbol>
         <symbol id="expand" viewBox="0 0 24 24">
           <path d="M4 10V4h6M14 4h6v6m0 4v6h-6m-4 0H4v-6" />
@@ -45,9 +49,13 @@
     ><canvas id="fx" aria-hidden="true"></canvas>
     <section id="titleScreen">
       <div id="destinations">
-        <a href="../" id="back"><svg><use href="#arrow" /></svg> Arcade</a>
+        <a href="../" id="back"
+          ><svg><use href="#arrow" /></svg> Arcade</a
+        >
         <a href="films/" id="films">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3 21 12 6 21Z" /></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 3 21 12 6 21Z" />
+          </svg>
           Films
         </a>
       </div>
@@ -168,7 +176,9 @@
             <button id="guide">How to play</button>
           </div>
         </div>
-        <button id="assist" aria-pressed="false">Difficulty <b>Standard</b><span>⇄</span></button>
+        <button id="assist" aria-pressed="false">
+          Difficulty <b>Standard</b><span>⇄</span>
+        </button>
       </main>
       <footer>
         <span id="best"></span
@@ -192,32 +202,45 @@
       </div>
       <div id="enemy" hidden>
         <strong id="bossState">The Architect</strong>
-        <div><i></i></div>
+        <div id="bossHealth" role="meter" aria-labelledby="bossState">
+          <i></i>
+        </div>
+        <aside id="pace" hidden>Your ghost <span></span></aside>
       </div>
       <div id="core" hidden>
         <svg><use href="#bird" /></svg><span id="coreLife"></span>
       </div>
       <div id="combo" hidden><strong></strong><span>Chain</span></div>
-      <div id="hint"></div>
-      <button id="evade">
+      <ol id="drillSteps" aria-label="Drill sequence" hidden></ol>
+      <div id="hint" role="status" aria-atomic="true"></div>
+      <div id="steer" role="img" aria-label="Move by sliding your thumb" hidden>
+        <svg viewBox="0 0 80 80" aria-hidden="true">
+          <circle cx="40" cy="40" r="34" stroke-dasharray="42 11.4" stroke-dashoffset="-5.7" />
+          <path d="m35 11 5-4 5 4m24 24 4 5-4 5M45 69l-5 4-5-4M11 45l-4-5 4-5" />
+        </svg>
+        <i></i>
+      </div>
+      <button id="evade" aria-keyshortcuts="Shift">
         <svg viewBox="0 0 24 24">
           <path d="m10 5 6 7-9 7M17 5l6 7-9 7M0 10h7m-6 4h4" /></svg
         ><span>Dash</span><kbd>Shift</kbd>
       </button>
-      <button id="parry">
+      <button id="parry" aria-keyshortcuts="F">
         <svg viewBox="0 0 32 32" aria-hidden="true">
-          <path d="M5 27 26 6l1-3-4 1L6 22m-2-5 10 10M27 27l-9-9M5 4l9 9-3 3L4 7zM28 17l-10 10" />
+          <path
+            d="M5 27 26 6l1-3-4 1L6 22m-2-5 10 10M27 27l-9-9M5 4l9 9-3 3L4 7zM28 17l-10 10"
+          />
         </svg>
         <span>Parry</span><kbd>F</kbd>
       </button>
-      <button id="cut" hidden>
+      <button id="cut" aria-keyshortcuts="Space" hidden>
         <svg viewBox="0 0 32 32" aria-hidden="true">
           <path d="M3 29l7-7m-5-5 10 10M8 20 27 3l2-1-1 5-16 17" />
           <path d="M4 12 15 3m4 24 10-9" stroke-width="1.3" />
         </svg>
         Cut
       </button>
-      <button id="burst">
+      <button id="burst" aria-keyshortcuts="E">
         <span
           ><svg><use href="#mark" /></svg> Burst <b id="cost"></b> <kbd>E</kbd></span
         ><span id="meter"></span>
@@ -245,9 +268,11 @@
         <div class="overline" id="status"></div>
         <h2 id="headline"></h2>
         <div id="route" hidden></div>
+        <div id="lineup" hidden></div>
         <div id="copy"></div>
         <div id="report" hidden></div>
         <div id="options"></div>
+        <span id="decisionKeys" hidden>← → Choose &nbsp; · &nbsp; Enter to confirm</span>
         <div id="unlocked" hidden></div>
         <button id="bank" hidden>
           Save &amp; exit <svg><use href="#arrow" /></svg>
@@ -261,7 +286,13 @@
       <button id="fullscreen" aria-label="Toggle fullscreen">
         <svg><use href="#expand" /></svg>
       </button>
-      <button id="pause" aria-label="Pause" hidden>
+      <button id="repeatDrill" aria-label="Retry drill" aria-keyshortcuts="Backspace" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 11a8 8 0 1 1 1 5M4 4v7h7" />
+        </svg>
+        Retry
+      </button>
+      <button id="pause" aria-label="Pause" aria-keyshortcuts="Escape P" hidden>
         <svg viewBox="0 0 24 24">
           <path d="M8 5v14m8-14v14" stroke-width="4" />
         </svg>

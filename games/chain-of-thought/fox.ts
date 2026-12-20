@@ -18,6 +18,7 @@ export class Fox {
   private learned = false;
   private charged = 0;
   private retreats = 0;
+  private returnShadow = false;
   shadow = false;
   // A read is shown with crossed swords before the first tap. The response
   // is a real attack, so you can deliberately draw it and parry it.
@@ -100,7 +101,7 @@ export class Fox {
     u.flurry = u.swing = 0;
     f.combo = f.comboTime = 0;
   }
-  answered(f: Fight, u: Unit) {
+  answered(f: Fight, u: Unit, predicted = false) {
     if (this.reading && f.combo === 2 && !f.crosscut) {
       this.reading = false;
       this.riposte = true;
@@ -113,7 +114,8 @@ export class Fox {
       f.effect("draw", u, 1.32, u.face);
       f.say("Counter!  ·  Parry on gold");
     } else if (f.combo === 3 || f.crosscut) {
-      this.learned = !f.crosscut && !f.run.assist;
+      this.learned = !f.crosscut && !f.dash?.sky?.perfect && !f.run.assist;
+      this.returnShadow = predicted;
       this.charged = f.crosscut ? this.charged + 1 : 0;
       this.disengage(f, u);
     }
@@ -188,7 +190,8 @@ export class Fox {
       f.hitstop = Math.max(f.hitstop, 0.056);
     }
     if (!(event & 1)) return true;
-    if (this.retreat && f.run.stage === 8 && ++this.retreats % 2) {
+    if (this.retreat && ((f.run.stage === 8 && ++this.retreats % 2) || this.returnShadow)) {
+      this.returnShadow = false;
       this.shadow = true;
       const h = pos(f.hero),
         theta = Math.atan2(h.x - u.x, h.z - u.z);

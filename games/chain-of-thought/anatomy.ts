@@ -75,6 +75,51 @@ function cut(g: T.BufferGeometry, s: number, y: number, tilt: number, count: num
   return radii;
 }
 
+// A single bias-cut panel spans both bones, tucked under the upper binding
+// at one end and the leather cuff at the other. The center lies on the
+// half-angle pivot. Folds radiate away from the shortening inside elbow,
+// while the point of the ulna pulls the long fibers on the far side flat.
+function gusset(p: Parts, s: number, c: Suit, arm: boolean, flex: boolean) {
+  const dye = new T.Color(c.fox ? 0x69314c : arm ? 0x343c57 : 0x272e48);
+  const relief: number[] = [];
+  const profile = (x: number, w: number) => Math.exp(-((x / w) ** 2));
+  surface(p, 0, 32, 32, (u, v) => {
+    const a = tau * u;
+    const side = sin(a);
+    const front = (arm ? 1 : -1) * cos(a);
+    const t = v * 2 - 1;
+    const y = t * (arm ? 0.135 : 0.157);
+    const inside = smoothstep(front, -0.75, 0.92);
+    const point = profile(t + 0.037, 0.33) * smoothstep(-front, 0.36, 1);
+    const wing = t - 0.12 * side - 0.13 * cos(2 * a) + 0.23 * front;
+    const fold =
+      (1.24 * profile(wing + 0.23, 0.108) +
+        0.95 * profile(wing - 0.213, 0.128) -
+        1.32 * profile(wing, 0.105) +
+        0.48 * profile(wing - 0.45, 0.097)) *
+      (1 - t ** 4);
+    const bias = (flex ? 0.014 : 0.009) * (0.36 + 0.55 * inside) * fold;
+    const flare = smoothstep(Math.abs(t), 0.17, 0.86);
+    const r =
+      ((arm ? 0.09 : 0.104) +
+        flare * (0.017 + 0.008 * t) +
+        0.008 * profile(t - 0.26, 0.25) * side ** 2 +
+        bias -
+        smoothstep(Math.abs(t), 0.855, 1) * 0.032) *
+      (c.fox ? 0.962 : 1);
+    const depth =
+      r + (arm ? 0.01 : 0.012) * point - (flex ? 0.012 : 0.008) * profile(t, 0.34) * inside;
+    const tint =
+      (0.84 + 0.18 * side + 0.11 * point + 0.22 * fold) *
+      (1 - 0.53 * smoothstep(Math.abs(t), 0.43, 0.87));
+    relief.push(dye.r * tint, dye.g * tint, dye.b * tint);
+    return [s * (side * r + 0.004 * sin(3 * t)), y, cos(a) * depth];
+  });
+  const panel = p.pieces.at(-1)!;
+  panel.setAttribute("color", new T.Float32BufferAttribute(relief, 3));
+  panel.userData.gusset = true;
+}
+
 function dress(p: Parts, s: number, c: Suit, part: Region, flex: boolean) {
   const g = limbGeometry(part, s, flex);
   const upper = part === "arm" || part === "thigh",
@@ -101,7 +146,10 @@ function dress(p: Parts, s: number, c: Suit, part: Region, flex: boolean) {
     // Load bunches the inner folds and pulls the outer fibers smooth.
     const strain = flex ? 0.016 * (2 * compression - 1) : 0;
     const fold = (0.017 + 0.035 * compression + strain) * gather * ridge;
-    const scale = (width + fold) * (c.fox ? 0.955 : 1);
+    // Draw the overlapping ends inside the continuous joint panel.
+    const distance = upper ? y + length : -y;
+    const inset = 0.39 + 0.61 * smoothstep(distance, 0.035, arm ? 0.118 : 0.143);
+    const scale = (width + fold) * (c.fox ? 0.955 : 1) * inset;
     // The taut sleeve broadens at the seam and limits the biceps peak
     // where the cloth is compressed beneath the shoulder plate.
     const pressure = part === "arm" ? smoothstep(z, 0.127, 0.211) * 0.064 : 0;
@@ -122,7 +170,8 @@ function dress(p: Parts, s: number, c: Suit, part: Region, flex: boolean) {
   g.computeVertexNormals();
   p.add(g, base, 0, 0, 0);
   g.setAttribute("color", new T.BufferAttribute(dye, 3));
-  if (upper) {
+  if (!upper) gusset(p, s, c, arm, flex);
+  else {
     const n = 32;
     const bind = (
       center: number,
@@ -154,13 +203,12 @@ function dress(p: Parts, s: number, c: Suit, part: Region, flex: boolean) {
     };
     // One spiralled wrap above the elbow and a low, bias-bound knee.
     if (arm) {
-      bind(-0.318, 0.041, 0.14, c.silk, 0.004, true);
-      bind(-0.354, 0.033, -0.13, c.fox ? 0x331c32 : 0x131b32, 0.009, true);
-      bind(-0.382, 0.022, -0.13, 0x432834, 0.007);
+      bind(-0.281, 0.042, 0.122, c.silk, 0.006, true);
+      bind(-0.308, 0.029, -0.08, c.fox ? 0x431b33 : 0x1b1f34, 0.009);
     } else {
-      bind(-0.416, 0.046, -0.155, c.fox ? 0x702039 : 0x191b2d, 0.007, true);
-      bind(-0.455, 0.041, 0.115, c.silk, 0.011);
-      bind(-0.481, 0.039, 0.115, 0x392934, 0.013, true);
+      bind(-0.396, 0.052, -0.124, c.fox ? 0x702039 : 0x191b2d, 0.007, true);
+      bind(-0.428, 0.046, 0.103, c.silk, 0.011);
+      bind(-0.449, 0.024, 0.103, 0x392934, 0.014, true);
     }
   }
 }

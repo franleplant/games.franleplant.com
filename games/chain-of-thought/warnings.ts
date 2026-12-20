@@ -27,7 +27,10 @@ function drawLanding(v: View, f: Fight, pointer?: Point) {
     // sweep around the defender's center, interpolating the radius.
     if (f.storm)
       return v.screen(
-        { x: rival.x + (exit.x - rival.x) * u, z: rival.z + (exit.z - rival.z) * u },
+        {
+          x: rival.x + (exit.x - rival.x) * u,
+          z: rival.z + (exit.z - rival.z) * u,
+        },
         0.08,
       );
     const radius = begin + (endRadius - begin) * u;
@@ -136,6 +139,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   };
   const aiming = f.focus && !f.drawTime && !(f.clash && f.hitstop > 0);
   const quickAim = aiming && f.run.duel && f.marks.length <= 1 && f.focus < 0.14;
+  const crowded = !!(f.boss && f.units.length > 1 && (f.focus || f.dash));
   const hero = v.screen(v.hero.group.position, 1);
   const px = v.pixels(f.hero);
   v.hero.rig.head.getWorldPosition(head);
@@ -143,8 +147,15 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   if (aiming && !quickAim) {
     c.fillStyle = "#000e205c";
     c.fillRect(0, 0, w, h);
-    ring(hero, px * 1.42, "#150c12", 6);
-    ring(hero, px * 1.42, "#fff4d8", 3, 1 - f.focus / f.focusTime);
+    if (crowded) {
+      const y = hero.z + px * 1.42;
+      const left = { x: hero.x - 19, z: y };
+      line([left, { x: hero.x + 19, z: y }], "#150c12", 5);
+      line([left, { x: hero.x + 19 - (38 * f.focus) / f.focusTime, z: y }], "#fff4d8", 2.4);
+    } else {
+      ring(hero, px * 1.42, "#150c12", 6);
+      ring(hero, px * 1.42, "#fff4d8", 3, 1 - f.focus / f.focusTime);
+    }
   }
   if (f.hero.hurt > 0) {
     const top = hero.z < h / 2 ? 0 : h;
@@ -154,6 +165,40 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     c.fillStyle = edge;
     c.fillRect(0, 0, w, h);
   }
+  if (f.formation.members.length) {
+    // Keep the shared guard low on the roof, below the numbered cut path.
+    // Each travelling light runs from one live knot to the next.
+    const knots = f.formation.members.map((u) => v.screen(u, u.kind === "eye" ? 0.68 : 0.17));
+    const open = f.formation.linked(f);
+    const tint = open ? "#83ffca" : "#69cfff";
+    c.save();
+    for (let i = 1; i < knots.length; i++) {
+      const a = knots[i - 1],
+        b = knots[i];
+      const t = (f.time * 0.82 + i * 0.23) % 1;
+      const p = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+      line([a, b], "#071d389c", 3.8);
+      line([a, b], tint + "bd", 1.6);
+      ring(p, 2.4, tint, 2);
+      ring(p, 1, "#e9ffff", 1.7);
+    }
+    for (const [i, p] of knots.entries()) {
+      const free = f.formation.members[i].stun;
+      c.save();
+      c.translate(p.x, p.z);
+      c.rotate(Math.PI / 4);
+      const r = free ? 9 : open ? 5 : 6.5;
+      c.fillStyle = free ? "#26c696" : "#052840";
+      c.fillRect(-r, -r, r * 2, r * 2);
+      c.strokeStyle = free ? "#d6ffdd" : tint;
+      c.lineWidth = 1.9;
+      c.strokeRect(-r, -r, r * 2, r * 2);
+      c.fillStyle = open ? "#b5ffdd" : "#e2f8ff";
+      c.fillRect(-2, -2, 4, 4);
+      c.restore();
+    }
+    c.restore();
+  }
   if (f.lanterns) {
     for (const u of f.units) {
       if (u.kind !== "eye" || u.hp <= 0) continue;
@@ -162,7 +207,10 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       ring(p, radius, "#130b2550", 5);
       ring(p, radius, "#ffcf58", 2.8, f.reinforcement / f.gateTime);
       const a = tau * (f.reinforcement / f.gateTime - 0.25);
-      const spark = { x: p.x + radius * Math.cos(a), z: p.z + radius * Math.sin(a) };
+      const spark = {
+        x: p.x + radius * Math.cos(a),
+        z: p.z + radius * Math.sin(a),
+      };
       ring(spark, 2, "#fff9dc", 3.5);
     }
   }
@@ -170,8 +218,14 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     const path = [v.screen(r.a, 0.11), v.screen(r.b, 0.11)];
     const t = clamp(r.time / 1.15, 0, 1);
     c.globalAlpha = r.fired ? clamp(1 - (r.time - 1.15) / 0.29, 0, 1) : 1;
-    line(path, "#ff642253", px * 1.45);
-    line(path, r.fired ? "#fff3ae" : "#ff9628", r.fired ? px * 0.82 : 1 + t * 3);
+    const clear = !r.fired && !f.onLine(r.a, r.b, 0.74);
+    if (clear) c.globalAlpha = crowded ? 0.48 : 0.7;
+    line(path, clear ? "#ffaf281e" : "#ff642253", px * 1.45);
+    line(
+      path,
+      r.fired ? "#fff3ae" : clear ? "#ffc457" : "#ff9628",
+      r.fired ? px * 0.82 : clear ? 1.8 : 1 + t * 3,
+    );
     if (!r.fired) {
       c.setLineDash([13, 11]);
       c.lineDashOffset = -r.time * 85;
@@ -195,7 +249,24 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       continue;
     }
     c.globalAlpha = echo.fired ? clamp(1 - (echo.time - echo.delay) / 0.32, 0, 1) : 1;
-    if (f.boss && (f.focus || f.dash)) c.globalAlpha *= 0.54;
+    // A previous cut can pass directly through every numbered mark.
+    // Keep its floor path, reserving a full ring for the next reversal.
+    const secondary =
+      crowded &&
+      !echo.crossing &&
+      !echo.prediction &&
+      !f.canReverse(echo) &&
+      (echo.fired || echo.counter || cue !== echo || echo.delay - echo.time > 0.33);
+    if (secondary) {
+      c.globalAlpha *= echo.fired ? 0.32 : 0.62;
+      line(path, echo.sealed ? "#fa12502e" : "#c777f82e", px * 1.36);
+      c.setLineDash([6, 6]);
+      line(path, echo.counter ? "#ffde6d" : echo.sealed ? "#ff558f" : "#d798ff", 2);
+      c.setLineDash([]);
+      c.globalAlpha = 1;
+      continue;
+    }
+    if (f.boss && (f.focus || f.dash) && !f.canReverse(echo)) c.globalAlpha *= 0.54;
     line(path, echo.counter ? "#ffb82780" : echo.sealed ? "#fc1e395a" : "#ab3eff4f", px * 1.36);
     line(
       path,
@@ -296,7 +367,12 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
             },
             0.08,
           );
-        const ribbon = [edge(1, ray.from), edge(1, ray.to), edge(-1, ray.to), edge(-1, ray.from)];
+        const ribbon = [
+          edge(1, ray.from),
+          edge(1, ray.to),
+          edge(-1, ray.to),
+          edge(-1, ray.from),
+        ];
         line(ribbon, tint + "a1", 2);
         c.fillStyle = tint + (gold ? "46" : "26");
         c.fill();
@@ -313,7 +389,21 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     for (const u of dragon.nodes) {
       const p = v.center(u),
         s = v.pixels(u);
-      if (dragon.groundable) {
+      if (dragon.directed && (dragon.shielded || dragon.lead) && !dragon.anticipatingBite) {
+        const first = !dragon.lead || u === dragon.lead;
+        const tint = first ? "#ffe390" : dragon.shielded ? "#83eee9" : "#ffadf2";
+        const marked = f.marks.includes(u.id);
+        const caption = !first ? dragon.shielded ? "SECOND" : "LOCKED"
+          : dragon.shielded && dragon.lead ? "FIRST" : u.x < 0 ? "← LEFT" : "RIGHT →";
+        if (!f.dash && !marked) {
+          const r = Math.max(20, s * 0.81);
+          const time = dragon.beam?.delay ?? 1;
+          const fraction = dragon.groundable ? clamp(dragon.interceptTime(f) / (time - 0.25), 0, 1) : 1;
+          ring(p, r, "#102635cc", 4);
+          ring(p, r, tint, 2.25, fraction);
+          label(caption, { x: clamp(p.x, 33, w - 33), z: p.z + r + 13 }, tint, 12);
+        }
+      } else if (dragon.groundable) {
         ring(p, s * 0.77, "#ffd673", 2.4);
         if (f.focus && !f.marks.includes(u.id)) ring(p, s * 0.81, "#fff8d8", 1.5);
       } else if (u.id === dragon.guarded) {
@@ -364,7 +454,13 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   if (cut && !cut.red && cut.progress < 0.8) {
     const a = Math.atan2(cut.to.x - cut.from.x, cut.to.z - cut.from.z);
     const edge = (p: Point, side: number) =>
-      v.screen({ x: p.x + Math.cos(a) * 1.32 * side, z: p.z - Math.sin(a) * 1.32 * side }, 0.045);
+      v.screen(
+        {
+          x: p.x + Math.cos(a) * 1.32 * side,
+          z: p.z - Math.sin(a) * 1.32 * side,
+        },
+        0.045,
+      );
     const tint = parry ? "#ffed89" : "#ff7e39";
     for (const s of [-1, 1]) {
       line([edge(cut.from, s), edge(cut.to, s)], tint + "8a", 2);
@@ -419,7 +515,14 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       const a = (i * tau) / 3 + t * 1.07;
       groundArc(at, slamRadius, a, 2.12, "#ff132e62", 0.36);
       groundArc(at, slamRadius * 0.985, a, 1.7, "#ff9284", 0.056);
-      groundArc(at, slamRadius * (0.24 + 0.76 * t), a + 0.22, 2.04, "#fff3d4", 0.078 + 0.044 * t);
+      groundArc(
+        at,
+        slamRadius * (0.24 + 0.76 * t),
+        a + 0.22,
+        2.04,
+        "#fff3d4",
+        0.078 + 0.044 * t,
+      );
     }
     // Staggered points of the crest lean inwards to frame the landing site.
     c.fillStyle = "#ffe0bd";
@@ -477,9 +580,23 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
             inner = boss ? 1.32 : 0.29;
           const end = boss ? (ray.speed < 4 ? 2.68 : 3.75) : 13;
           const path = [sample(inner), sample(end)];
+          // Nine simultaneous eye rays can obscure a phone-sized route.
+          // Keep every trajectory visible, then bring the volleys up to
+          // full strength just before launch.
+          c.save();
+          if (!boss && f.formation.members.length) {
+            const ready = clamp((0.38 - u.wind) / 0.2, 0, 1);
+            const base = aiming ? 0.3 : 0.55;
+            c.globalAlpha *= base + (1 - base) * ready;
+            if (ready < 1 && ray.angle !== u.face) {
+              c.setLineDash([7, 6]);
+              c.lineDashOffset = -f.time * 46;
+            }
+          }
           line(path, boss ? "#ffad3445" : "#14cffe40", boss ? 4 : 6);
           line(path, boss ? "#ffce74" : "#8fffff", 1.25);
           if (boss) line([sample(end - 0.21), sample(end)], "#fffabc", 3);
+          c.restore();
         }
       } else {
         // Project the full painted lane onto the roof. A screen-space stroke
@@ -542,7 +659,28 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       }
       if (u.kind !== "god" && u.kind !== "duelist") ring(p, r, "#ff953a", 2, 1 - u.wind);
     }
-    if (u.kind === "duelist" && u.wind && f.canFlank && !f.dash) {
+    if (u.kind === "duelist" && f.canThrust) {
+      const span = clamp((u.wind - f.parryWindow * f.speed) / 0.25, 0, 1) * 2.91;
+      for (const offset of [0, Math.PI]) {
+        groundArc(u, 1.15, u.face + offset - span / 2, span, "#46ffda", 0.149);
+        groundArc(u, 1.18, u.face + offset - span / 2, span, "#e9fff4", 0.043);
+      }
+    } else if (u.kind === "duelist" && f.coveredSide && !f.dash) {
+      // The gap in the crossed guard is the exact sector accepted for a
+      // flank strike. The red back arc covers a dash straight through.
+      const half = Math.PI / 3;
+      const span = 2 * half - Math.asin(0.46);
+      const start = u.face + (f.coveredSide < 0 ? half : -half - span);
+      groundArc(u, 1.14, start, span, "#6ffff0", f.canFlank ? 0.173 : 0.091);
+      groundArc(
+        u,
+        1.14,
+        f.coveredSide < 0 ? start + span : u.face + half,
+        4 * half - span,
+        "#ff6793",
+        0.087,
+      );
+    } else if (u.kind === "duelist" && u.wind && f.canFlank && !f.dash) {
       groundArc(u, 1.1, u.face + Math.PI / 3, (tau * 2) / 3, "#6ffff0", 0.13);
       groundArc(u, 1.2, u.face + Math.PI / 3, (tau * 2) / 3, "#e1fff3", 0.038);
     }
@@ -553,11 +691,11 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         1.16,
         facing - 1.17,
         5.92 * Math.min(1, u.stun / window),
-        f.fox?.reading ? "#ff77ae" : "#ffd375",
+        f.fox?.reading || f.prediction ? "#ff77ae" : "#ffd375",
         0.102,
       );
     }
-    if (u.kind === "god" && f.shielded) {
+    if (u.kind === "god" && f.shielded && !crowded) {
       groundArc(u, 1.84, f.time, tau, "#ff629ca1", 0.097);
       for (const other of f.units)
         if (other.kind === "mirror") {
@@ -579,7 +717,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         );
     }
     const mark = f.marks.indexOf(u.id);
-    if (mark < 0 && aiming && !quickAim) {
+    if (mark < 0 && aiming && !quickAim && !crowded) {
       const a = Math.max(17, r * 0.92);
       for (let i = 0; i < 4; i++) {
         const x = i % 2 ? 1 : -1,
@@ -609,12 +747,16 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     line(path, "#fff4d5", px * 0.07);
   }
   if (chargeVisible(f)) drawLanding(v, f, pointer);
-  const grounding = f.storm?.groundable && f.focus;
+  const grounding = (f.formation.linked(f) || (f.storm?.groundable &&
+    (!f.storm.directed || (f.storm.interceptTime(f) && (!f.storm.lead || f.storm.lead.id === f.marks[0]))))) && f.focus;
   const marks = f.marks.map((id) => f.units.find((u) => u.id === id)!).filter(Boolean);
   if (aiming || (!f.storm && !f.focus && marks.length && f.trail.length + marks.length > 2)) {
     const path = [hero, ...marks.map((u) => v.center(u))];
     if (f.focus && pointer) path.push(pointer);
-    if (!quickAim || pointer) {
+    if (crowded && f.focus && !quickAim) {
+      line(path, "#0b1a28dd", 4.8);
+      line(path, "#84ffe3", 2.2);
+    } else if (!crowded && (!quickAim || pointer)) {
       line(
         path,
         grounding ? "#25f5c6db" : f.memory ? "#ffba337e" : f.dash ? "#fc31164b" : "#fc311693",
@@ -637,6 +779,25 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
       const p = v.center(u);
       const large = u.kind === "god" || u.kind === "coil";
       const r = Math.max(20, v.pixels(u) * (large ? 1.67 : 1));
+      if (crowded) {
+        if (f.dash && (parry || f.danger)) return;
+        // Dock one number outside each silhouette. Small ticks point back
+        // to their targets without stacking a second set of attack rings.
+        const side = p.x < w / 2 ? -1 : 1;
+        const badge = { x: clamp(p.x + side * r, 15, w - 15), z: p.z };
+        const color = f.dash ? "#ffe7b8" : "#95ffe9";
+        line([badge, { x: badge.x - side * 18, z: p.z }], "#08171e", 5);
+        line([badge, { x: badge.x - side * 18, z: p.z }], color, 2);
+        c.beginPath();
+        c.arc(badge.x, badge.z, 11.5, 0, tau);
+        c.fillStyle = "#052029";
+        c.fill();
+        c.strokeStyle = color;
+        c.lineWidth = 2;
+        c.stroke();
+        label(String(i + 1 + (f.dash ? f.strikes : 0)), badge, "#f6ffec", 15);
+        return;
+      }
       if (large || u.kind === "duelist" || (f.run.duel && f.boss)) {
         // Dock the route number on a side bracket. A ring above the
         // target crosses the mask as the boss raises its head to attack.
@@ -699,6 +860,30 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         ring(p, r + 7, "#ffb441", 2);
       label(String(i + 1 + f.strikes * Number(!!f.dash)), { x: p.x, z: p.z - r }, "white", 15);
     });
+  }
+  const bell = f.formation.bell;
+  if (bell) {
+    // The bell sits beside the numbered marker so the cut order stays legible.
+    const p = v.screen(bell, 2.1);
+    const ready = f.formation.rings(f);
+    const side = p.x < w / 2 ? 1 : -1;
+    c.save();
+    c.translate(clamp(p.x + side * 25, 15, w - 15), clamp(p.z, 50, h - 18));
+    c.rotate(Math.sin(f.time * (ready ? 16 : 3)) * (ready ? 0.28 : 0.09));
+    c.fillStyle = ready ? "#89ffdf" : "#ffdf89";
+    c.strokeStyle = "#221220";
+    c.lineWidth = 2.1;
+    c.beginPath();
+    c.arc(0, -8, 2, Math.PI, tau);
+    c.bezierCurveTo(9, -5, 4, 0, 9, 5);
+    c.lineTo(-9, 5);
+    c.bezierCurveTo(-4, 0, -9, -5, -2, -8);
+    c.closePath();
+    c.moveTo(2.7, 7);
+    c.arc(0, 7, 2.7, 0, Math.PI);
+    c.stroke();
+    c.fill();
+    c.restore();
   }
   if (f.memory && (f.risking || threat)) {
     const p = v.screen(origin, 1.7);

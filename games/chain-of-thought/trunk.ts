@@ -89,6 +89,7 @@ type Ribs = {
   rearRight: number;
   leftHip: number;
   rightHip: number;
+  neck?: number;
 };
 type Weights = [number, number, number, number];
 export function thoraxWeights(
@@ -99,6 +100,12 @@ export function thoraxWeights(
   ids: Weights,
 ): Weights {
   const { pelvis, lumbar, rest, breath } = ribs;
+  if (ribs.neck !== undefined && y > 0.674) {
+    ids[0] = rest;
+    ids[1] = ribs.neck;
+    const lift = smooth(y, 0.674, 0.893) * (1 - smooth(Math.hypot(x, z), 0.106, 0.247));
+    return [1 - lift, lift, 0, 0];
+  }
   if (y < 0.265) {
     ids[0] = pelvis;
     ids[1] = lumbar;
@@ -132,12 +139,17 @@ export class Trunk {
   private inverse = new T.Quaternion();
   private breath = 0;
   private recoil = 0;
+  private head?: T.Object3D;
+  private cervical = new T.Quaternion();
+  private target = new T.Quaternion();
+  private drift = 0;
 
   constructor(spine: T.Object3D, bones: T.Bone[], load: number[]) {
     this.bones = bones;
     this.spine = spine;
     this.ribs = spine.userData.ribs;
     this.load = load;
+    this.head = spine.getObjectByName("head");
   }
 
   update(
@@ -163,6 +175,21 @@ export class Trunk {
     // Blending two rotations would otherwise narrow the waist on twists.
     const widening = 0.14 * turn.y ** 2;
     lumbar.scale.set(1 + widening - 0.24 * rise, 1, 1 + widening - 0.41 * rise);
+    // Pivot from C7. The head keeps its solved gaze as the neck catches
+    // the deceleration of the chest and the fibers wind into the collar.
+    if (this.head && this.ribs.neck !== undefined) {
+      const neck = this.bones[this.ribs.neck];
+      const settle = reset || reduced ? 1 : 1 - Math.exp(-21 * dt);
+      this.target.identity().slerp(this.head.quaternion, 0.52);
+      this.cervical.slerp(this.target, settle);
+      this.drift += (0.018 * effort - 0.044 * this.recoil - this.drift) * settle;
+      neck.quaternion.copy(this.cervical);
+      neck.position.set(0, 0.697 + rise * 0.61, this.drift * 0.44);
+      this.head.position
+        .set(0, 0.223, this.drift * 0.56)
+        .applyQuaternion(this.cervical)
+        .add(neck.position);
+    }
   }
 
   // The external oblique on the driving side connects a loaded hip to

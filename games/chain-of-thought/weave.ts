@@ -3,7 +3,8 @@ import { tailorCoat, Train, LoomLeg } from "./haori.ts";
 import type { Parts } from "./models.ts";
 import type { Suit } from "./lacquer.ts";
 import type { Motion } from "./flow.ts";
-import { lacquered, line, form, stud, surface, type P3, type Point } from "./forge.ts";
+import { digits, fitGlove, closeGlove } from "./tenouchi.ts";
+import { lacquered, type P3 } from "./forge.ts";
 import { core, palette } from "./engine.ts";
 import { Antagonists, tension } from "./anatomy.ts";
 import { thoraxWeights, Trunk } from "./trunk.ts";
@@ -11,8 +12,7 @@ import { thoraxWeights, Trunk } from "./trunk.ts";
 const { sin, cos, PI, max, min } = Math;
 const fade = T.MathUtils.smoothstep;
 type Weight = [number, number, number, number];
-const gold = 0xf4bb57,
-  bronze = 0x9d6133;
+
 const vector = new T.Vector3();
 
 // One skin palette drives the cloth and five local pairs of shape keys.
@@ -93,6 +93,7 @@ export class Tailor {
       lumbar: this.bone(body),
       leftHip: this.bone(body),
       rightHip: this.bone(body),
+      neck: this.bone(body, 0.697),
     };
     body.userData.ribs = ribs;
     this.sew(p, p.pieces.length, body, [rest, breath, left, rearLeft], (x, y, z, ids) =>
@@ -156,7 +157,7 @@ export class Tailor {
     });
     return { base, muscle, joint };
   }
-  cuff(p: Parts, lower: T.Group, leg: boolean, joint: number) {
+  cuff(p: Parts, lower: T.Group, leg: boolean, joint: number, upper: number) {
     const base = this.bone(lower);
     const muscle = this.bone(lower, leg ? -0.21 : -0.15);
     if (p.pieces[0].userData.tissue) {
@@ -170,15 +171,30 @@ export class Tailor {
           (1 - fold - rotate) * 0.89 * fade(d, 0.043, 0.248) * (1 - fade(d, 0.436, 0.78));
         return [1 - fold - rotate - flesh, flesh, fold, rotate];
       });
-      // Pronators turn the vambrace and its cords together. Keep the
-      // hard cup over the patella on the tibia axis.
-      this.sew(p, p.pieces.length, lower, sleeve, (_x, y) => {
+      // This same panel crosses the hinge with no split between the
+      // upper and lower anchors. The outside tightens before the inside.
+      if (p.pieces[0].userData.gusset)
+        this.sew(p, 1, lower, [upper, joint, base, 0], (_x, y, z) => {
+          const inside = fade(z * (leg ? -1 : 1), -0.09, 0.09);
+          const side = fade(Math.abs(y), 0, (leg ? 0.148 : 0.128) * (0.82 + 0.18 * inside));
+          return [y > 0 ? side : 0, 1 - side, y < 0 ? side : 0, 0];
+        });
+      // Pronators turn the vambrace and its cords together. The riveted
+      // knee wings turn with the shin while their padded seat follows
+      // the kneecap upward when the knee is folded deeply.
+      const armor = p.pieces.findIndex((g) => g.userData.poleyn);
+      this.sew(p, armor < 0 ? p.pieces.length : armor, lower, sleeve, (_x, y) => {
         const d = -y / (leg ? 0.555 : 0.391);
         const rotate = fade(d, 0.256, 0.944);
         const wrap =
           (1 - rotate) * (leg ? 0.234 : 0.43) * fade(d, 0.018, 0.224) * (1 - fade(d, 0.49, 0.78));
         return [1 - wrap - rotate, wrap, 0, rotate];
       });
+      if (armor >= 0)
+        this.sew(p, p.pieces.length, lower, [base, joint, 0, 0], (_x, y) => {
+          const slide = 0.54 * fade(y, -0.157, 0.078);
+          return [1 - slide, slide, 0, 0];
+        });
       return { calf: muscle, twist };
     }
     this.sew(p, 1, lower, [base, muscle, joint, 0], (_x, y) => {
@@ -189,129 +205,24 @@ export class Tailor {
     });
     return { calf: muscle };
   }
-  hand(p: Parts, wrist: T.Group, s: number, sword: boolean, hero: boolean) {
+  hand(p: Parts, wrist: T.Group, s: number, c: Suit) {
     const hand = new T.Group();
     hand.name = "glove";
     wrist.add(hand);
-    const palm = this.bone(hand);
     const fingers: number[] = [];
-    const hide = hero ? 0x47303a : 0x382938;
-    // Offset the heel of the glove toward the knuckles. This leaves a
-    // channel for the grip and keeps the lower wraps of each finger visible.
-    form(
-      p,
-      hide,
-      [
-        [-0.043, 0, 0, 0, 0.052 * s],
-        [-0.029, 0.019, 0.064, 0, 0.05 * s],
-        [-0.005, 0.035, 0.086, 0, 0.039 * s],
-        [0.024, 0.057, 0.091, 0, 0.016 * s],
-        [0.053, 0.061, 0.081, -0.005],
-        [0.074, 0.048, 0.061, -0.008],
-        [0.086, 0.029, 0.037, -0.01],
-        [0.091, 0, 0, -0.011],
-      ],
-      14,
-    );
-    {
-      // A fitted copper-edged kote. The cuff rolls over the wrist
-      // and the lower edge scallops between individual knuckles.
-      const pad = (u: number, v: number, d = 0): P3 => {
-        const a = (u - 0.5) * 2.55;
-        const r = 0.074 + 0.009 * sin(PI * v) - 0.02 * v * v + d;
-        return [
-          s * r * cos(a),
-          -0.018 + 0.086 * v + 0.006 * cos(PI * 8 * u) * (1 - v),
-          0.093 * sin(a) * (1 - 0.32 * v * v),
-        ];
-      };
-      surface(p, hero ? 0x212637 : 0x612c47, 19, 5, (u, v) => pad(u, v));
-      for (const t of [0, 0.8]) surface(p, gold, 19, 1, (u, v) => pad(u, t + 0.079 * v, 0.003));
-      for (let j = 0; j < 4; j++) {
-        surface(p, hero ? (j % 2 ? 0x596179 : 0x838493) : bronze, 4, 5, (u, v) =>
-          pad(
-            0.192 + 0.206 * j + 0.062 * (u - 0.5) * sin(PI * v),
-            0.04 + 0.718 * v,
-            0.003 + 0.005 * sin(PI * u),
-          ),
-        );
-      }
+    const links: T.Object3D[] = [];
+    for (const {
+      parent,
+      pivot: [x, y, z],
+    } of digits) {
+      const anchor = links[parent] ?? hand;
+      const id = this.bone(anchor, y, s * x, z);
+      links.push(anchor.getObjectByName("thread" + id)!);
+      fingers.push(id);
     }
-    // The opposed thumb settles across the index finger.
-    line(
-      p,
-      hide,
-      [
-        [-0.018, 0.053, -0.008, 0],
-        [-0.046, 0.043, 0.02, 0.036],
-        [-0.066, 0.016, 0.055, 0.03],
-        [-0.064, -0.017, 0.074, 0.027],
-        [-0.046, -0.044, 0.078, 0.024],
-        [-0.016, -0.067, 0.057, 0.021],
-        [-0.005, -0.071, 0.046, 0.014],
-        [0.001, -0.071, 0.04, 0],
-      ],
-      s,
-      9,
-    );
-    // Two scales cover the thumb. Tuck the edges beneath the leather
-    // and leave a short contrasting welt at each joint.
-    for (let i = 0; i < 2; i++) {
-      const cap = (u: number, v: number, d = 0): P3 => {
-        const t = 0.5 * (i + v);
-        const a = (u - 0.5) * 2.19;
-        const r = 0.029 + 0.008 * (1 - t) + 0.003 * sin(v * PI) + d;
-        const x = 0.07 - 0.09 * (t - 0.48) ** 2;
-        return [
-          -s * (x + r * cos(a)),
-          0.036 - 0.076 * t + 0.012 * sin(a),
-          0.035 + 0.043 * t + 0.011 * sin(t * PI) + r * sin(a),
-        ];
-      };
-      surface(p, hero ? 0x61637b : 0x89405c, 7, 5, (u, v) => cap(u, v));
-      surface(p, i ? gold : bronze, 7, 1, (u, v) => cap(u, 0.79 + v * 0.12, 0.002));
-    }
-    stud(p, gold, -s * 0.104, 0.011, 0.059, 0.009, 0.009, 0.01);
-    this.sew(p, p.pieces.length, hand, [palm, 0, 0, 0], () => [1, 0, 0, 0]);
-    for (let i = 0; i < 4; i++) {
-      const z = 0.062 - i * 0.041;
-      const k = this.bone(hand, -0.02, 0.06 * s, z);
-      const length = [0.98, 1.04, 1, 0.9][i];
-      const mid = this.bone(hand, -0.065 * length, 0.059 * s, z);
-      fingers.push(k, mid);
-      const knots: Point[] = [
-        [0.041, 0.009, z, 0],
-        [0.054, 0, z, 0.023],
-        [0.063, -0.015, z, 0.025, 0.022],
-        [sword ? 0.059 : 0.067, -0.037 * length, z, 0.028, 0.021],
-        [sword ? 0.042 : 0.055, (sword ? -0.049 : -0.06) * length, z, 0.025, 0.02],
-        [sword ? 0.021 : 0.042, (sword ? -0.057 : -0.094) * length, z, 0.023, 0.02],
-        [sword ? -0.016 : 0.015, (sword ? -0.054 : -0.117) * length, z, 0.02, 0.019],
-        [sword ? -0.04 : 0.002, (sword ? -0.031 : -0.123) * length, z, 0.017],
-        [sword ? -0.043 : -0.003, (sword ? -0.017 : -0.124) * length, z, 0],
-      ];
-      line(p, hide, knots, s, 8);
-      if (hero) {
-        // Finger scales taper toward the interphalangeal knuckle.
-        const plate = (u: number, v: number, d = 0): P3 => {
-          const a = (u - 0.5) * 2.57;
-          const r = (0.026 + 0.003 * sin(PI * v)) * (1 - 0.09 * v) + d;
-          return [
-            s * (0.066 + 0.006 * sin(PI * v) - (sword ? 0.016 * v ** 2 : 0) + r * cos(a)),
-            -0.016 - (sword ? 0.034 : 0.043) * length * v - 0.006 * cos(a),
-            z + r * sin(a) * 0.78,
-          ];
-        };
-        surface(p, 0x636678, 6, 4, (u, v) => plate(u, v));
-        surface(p, gold, 6, 1, (u, v) => plate(u, 0.78 + 0.12 * v, 0.002));
-      }
-      stud(p, i === 0 ? gold : bronze, 0.072 * s, -0.027, z, 0.012, 0.018, 0.016);
-      this.sew(p, p.pieces.length, hand, [palm, k, mid, 0], (x, y) => {
-        const base = fade(y, -0.033, 0.007);
-        const tip = (1 - base) * max(fade(-y, 0.048, 0.081), fade(-x * s, -0.056, -0.01));
-        return [base, 1 - base - tip, tip, 0];
-      });
-    }
+    const heel = this.bone(hand);
+    this.sew(p, 1, hand, [0, 0, 0, 0], fitGlove(p, s, c, fingers, heel));
+    fingers.push(heel);
     return fingers;
   }
   coat(p: Parts, hips: T.Group, s: number, c: Suit) {
@@ -526,20 +437,11 @@ export function bindWeave(root: T.Group) {
             -limit,
             limit,
           );
-          // The support hand gathers from the little finger to the
-          // forefinger and lets go in the opposite order. Use exactly
-          // the same reach as the wrist solver so a cancelled overhead
-          // strike cannot close a glove in empty space.
-          for (let n = 0; n < 8; n++) {
-            const digit = n >> 1;
-            const curl = b.open
-              ? fade(this.clasp, 0.56 - 0.098 * digit, 0.998 - 0.043 * digit)
-              : 0;
-            const loose = b.open ? (0.075 + effort * 0.2) * (1 + digit * 0.12) : a[j + 15] * 0.34;
-            const angle = n % 2 === 1 ? 0.993 + 0.034 * digit : 0.328 + 0.043 * digit;
-            const flex = loose * (n % 2 === 1 ? 1.75 : 1);
-            bones[b.fingers[n]].rotation.z = -b.s * (flex + (angle - flex) * curl);
-          }
+          const reach = b.open ? fade(this.clasp, 0.23, 0.992) : 1;
+          const opposition = b.open
+            ? reach + (1 - reach) * (0.06 + 0.225 * effort)
+            : 0.837 + 0.163 * effort;
+          closeGlove(bones, b.fingers, b.s, opposition, 2 * (y * z - x * w));
         }
       }
     },

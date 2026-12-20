@@ -34,6 +34,8 @@ class Plant {
   yaw = 0;
   pitch = 0;
   lift = 0;
+  adjust = 0;
+  turn = 0;
   private running = false;
   private gather = 0;
 
@@ -51,7 +53,8 @@ class Plant {
     const lift = max(0, foot.y - 0.118);
     const angle = Math.atan2(sin(foot.yaw - this.yaw), cos(foot.yaw - this.yaw));
     // A turn beyond the ankle's range lifts the heel before replanting.
-    const pivot = smoothstep(Math.abs(angle), 0.28, 1.07);
+    this.turn = Math.abs(angle);
+    const pivot = smoothstep(this.turn, 0.28, 1.07);
     const pitch = foot.pitch + roll + pivot * 0.31;
     this.pitch += (pitch - this.pitch) * (!dt ? 1 : 1 - Math.exp(-dt * 47));
     const tip = this.pitch > 0 ? 0.25 : -0.122;
@@ -65,8 +68,8 @@ class Plant {
     this.gather = max(0, this.gather - dt * 10);
     // During the first stride the planted boot is still in the wide
     // fighting stance. Ignore the narrower running track until toe-off.
-    const limit = running ? 0.68 : 0.34;
-    const turning = pivot > (running ? 0.8 : 0.16);
+    const limit = running ? 0.68 : this.turn > 0.35 && !stepping ? 0.54 : 0.34;
+    const turning = this.adjust > 0 || pivot > (running ? 0.8 : 0.94);
     const released = free || this.gather > 0 || turning;
     // As the supporting leg reaches its limit, concede just the excess.
     // Recentring the entire leg here jerks the toe during a short thrust.
@@ -88,7 +91,7 @@ class Plant {
     const shift = tip * (1 - cos(this.pitch)) + 0.118 * sin(this.pitch);
     foot.x = this.x + sin(foot.yaw) * shift;
     foot.z = this.z + cos(foot.yaw) * shift;
-    foot.y = max(0.118 + this.lift, sole) + 0.088 * sin(Math.PI * this.gather);
+    foot.y = max(0.118 + this.lift, sole) + 0.088 * sin(Math.PI * max(this.gather, this.adjust));
   }
 }
 
@@ -148,6 +151,21 @@ export class Footwork {
     this.lateral += (dx * d - this.lateral) * follow;
     this.reverse += (max(0, -dz * d) - this.reverse) * follow;
     this.moving = this.speed > 10 || suspended;
+    // A sidestepping target can draw a stationary opponent round in a
+    // semicircle. Replant the most twisted ankle first, keeping the other
+    // sole still. Faster turns already have their own hop in the pose.
+    const [left, right] = this.plants;
+    if (!this.dt || this.speed > 1 || suspended || this.swivel > 0.25) {
+      left.adjust = right.adjust = 0;
+    } else {
+      for (const p of this.plants) {
+        p.adjust -= this.dt * 12.5;
+        if (p.adjust < 0.001) p.adjust = 0;
+      }
+      const free = left.turn > right.turn ? left : right;
+      if (!left.adjust && !right.adjust && free.turn > 0.36 && Math.abs(yaw) > 0.24 * dt)
+        free.adjust = 1 - dt * 5;
+    }
     if (this.dt && !this.moving) {
       for (const p of this.plants) {
         const x = p.x * cos(yaw) - p.z * sin(yaw) - dx;

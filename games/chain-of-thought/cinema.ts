@@ -338,10 +338,26 @@ export class BossCamera {
       const y = 1.11 + width * (dragon ? 0.62 : 1.25) + reach * 1.12 + shoulder * 0.86;
       this.center.lerp(pos.set(x, y, z), t);
       this.distance += (distance - this.distance) * t;
-      const pitch = 0.77 - width * (dragon ? 0.31 : 0.26) - focus * 0.16 - shoulder * 0.22;
+      // When the wheel buckles, put the attacking shoulder slightly
+      // nearer the lens than the Architect's trailing blades. Preserve
+      // the existing side on a crossing and hold still while targeting.
+      const dx = h.x - boss.x,
+        dz = h.z - boss.z;
+      const breakView = !dragon && boss.stun ? (1 - spread) * (1 - edge) : 0;
+      const pitch =
+        0.77 -
+        width * (dragon ? 0.31 : 0.26) -
+        focus * 0.16 -
+        shoulder * 0.22 -
+        0.11 * breakView * width;
       this.pitch += (pitch - this.pitch) * t;
       const yaw = width * (dragon ? 0.11 : 0.21) * (1 - edge) + 0.31 * focus + shoulder * 0.62;
-      this.yaw += (yaw - this.yaw) * t;
+      const lateral = Math.sign(dx) * clamp(Math.atan2(-dz, Math.abs(dx)) + 0.33, -0.84, 0.94);
+      const flanking = smooth((Math.abs(dx) - 0.54) / 1.17);
+      const target =
+        yaw + (lateral - yaw) * breakView * flanking * width + 0.34 * shoulder * breakView;
+      this.yaw +=
+        t === 1 ? target - this.yaw : clamp((target - this.yaw) * t, -dt * 1.93, dt * 1.93);
     }
     if (!this.distance) return;
     const d = this.distance - width * (lock * 0.82 + hit * 0.29);

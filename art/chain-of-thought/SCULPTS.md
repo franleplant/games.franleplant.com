@@ -2,7 +2,7 @@
 
 Open the studies in Blender 5.3.1. The posing armature in `masks.blend` rotates either mask. The two closed meshes in `limbs.blend` are the shared garment sculpts. For a posed fit check, open the [full combat rig](WARRIORS.md) and scrub the sword exercise.
 
-The first relative shape key in the mask file stores the relief pass over a subdivided cage. The sculpt uses localized inflate, carve, sharpen and volume-preserving smooth passes around the brows, cheekbones and smile. Restore that key to one for both exports. The following shape keys control the expressions.
+The first and last relative keys on the mask mesh are structural. **Bone ridges and folded edges** carries the rolled shell. **Falcon keel and fox malar ridge** hooks the Ronin’s bill below the jaw line, defines the Fox’s whisker pads and deepens the recess below each brow. Set both to one in both exports. Animate only the two keys between them.
 
 ## Export states
 
@@ -10,7 +10,7 @@ Use Object Data Properties → Shape Keys. The mask file contains 6,381 vertices
 
 | Scene | Keep at one | Neutral export, motion keys at zero | Flex export, motion keys at one |
 | --- | --- | --- | --- |
-| masks.blend | Bone ridges and folded edges | faces-out.obj | faces-flex.obj |
+| masks.blend | Bone ridges and folded edges, Falcon keel and fox malar ridge | faces-out.obj | faces-flex.obj |
 | limbs.blend | — | muscles-out.obj | muscles-flex.obj |
 
 The motion keys in the masks file are Kitsune • Snarl and Tengu • Frown. Select the mask mesh at the saved rest pose. For the garment exports, work on a copy. Select both meshes and choose Object → Clear → Location to undo their side-by-side spacing. Set **Load** on both objects for each export. Preserve the 40 vertices of each **Half-angle hinge** group at their exact local Z in both states, −0.419 for Sleeve and −0.585 for Hakama.
@@ -30,6 +30,19 @@ node --test games/chain-of-thought/anatomy.test.ts
 The packer separates the two contraction regions at each hinge and closes them for inspection. During rig assembly, `anatomy.ts` removes these caps, welds each pair to a shared index loop and rebuilds the normal fan through both expressions. The inner crease and outer arc deform at different rates on three bending pivots. The test checks both left and right outfits for open edges.
 
 Review the affected fighters in motion and Photo mode after packing. Eye rims and the smile intentionally remain open. Check the inserts, armor clearance, and hand contact against both expression endpoints and the poses in between.
+
+## Ronin and Fox shoulder armor
+
+Open `pauldrons.blend` in Blender 5.3.1. The Ronin shoulder has 4,948 vertices and the Fox shoulder has 4,714. Each right shoulder has seven closed layers. Keep the `Ronin.` and `Fox.` prefixes and the names Batting, Welt, Obsidian, Enamel, Pearl, Gilt and Lace.
+
+In a working copy, select the fourteen meshes in Object Mode and clear Location with Alt-G to remove the display offset. Export the selection to a single Wavefront OBJ at scale 1, forward −Z, up Y. Enable Apply Modifiers and disable triangulation, normals, UVs and materials. Preserve all quads.
+
+```sh
+node tools/cot-pauldrons.ts /path/to/pauldrons.obj
+node --test games/chain-of-thought/pauldrons.test.ts
+```
+
+`lacquer.ts` mirrors the right-hand source and shortens the rear sweep on the Ronin's drawing side. In `weave.ts`, the batting and welt track the moving deltoid under the five rigid layers. Scrub the full rig in `warriors.blend` and check the inner sleeve with the arm drawn across the sternum.
 
 ## Stormcoil's four-digit paw
 

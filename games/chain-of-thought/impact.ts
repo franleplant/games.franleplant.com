@@ -87,7 +87,8 @@ function callout(v: View, text: Call, age: number, still: boolean, boss: boolean
   c.font = "italic 900 " + size + "px Barlow,sans-serif";
   c.textAlign = "center";
   c.textBaseline = "middle";
-  const span = charging ? size * 3 : c.measureText(text).width * 0.5 + size * 0.87;
+  const label = text === "FLANK" && f?.backcut.side(f) ? "BACKCUT" : text;
+  const span = charging ? size * 3 : c.measureText(label).width * 0.5 + size * 0.87;
   if (prompt) brush(c, span * 1.08, size * 1.65, "#211117de");
   const lit = prompt && text !== "HOLD" && text !== "WAIT";
   brush(c, span, size * 1.56, lit ? (hot ? "#dc1935" : ink) : "#110c10f5");
@@ -132,7 +133,7 @@ function callout(v: View, text: Call, age: number, still: boolean, boss: boolean
   } else brush(c, span * 0.81, size * 0.1, prompt ? "#fff3c6" : ink);
   c.restore();
   c.fillStyle = lit ? (hot ? "#fff5df" : "#1f1316") : cross ? ink : hot ? "#ffebd6" : "#ffe483";
-  c.fillText(text, 0, -size * 0.05);
+  c.fillText(label, 0, -size * 0.05);
   c.restore();
 }
 

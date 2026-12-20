@@ -1,3 +1,5 @@
+import { pauldrons } from "./pauldrons.ts";
+import { sculpture } from "./sculpt.ts";
 import { anatomy } from "./anatomy.ts";
 import { scarf } from "./ronin.ts";
 import { cuirass } from "./trunk.ts";
@@ -215,7 +217,13 @@ function collar(p: Parts, c: Suit) {
           0.011 * sin(a + i);
       return [
         r * sin(a),
-        0.519 + i * 0.04 + 0.098 * v + 0.034 * sin(a * 2 + i * 1.27) - 0.033 * cos(a),
+        0.519 +
+          i * 0.04 +
+          0.098 * v +
+          0.034 * sin(a * 2 + i * 1.27) -
+          0.033 * cos(a) -
+          // Let the highest folds tuck below the jaw when she recoils.
+          (c.fox ? (0.016 + 0.07 * (i / 4) ** 2) * Math.max(0, cos(a)) ** 2 : 0),
         r * cos(a) + 0.006,
       ];
     });
@@ -223,47 +231,27 @@ function collar(p: Parts, c: Suit) {
 }
 
 export function shoulder(p: Parts, s: number, c: Suit) {
-  const dressed = c.hero || c.fox,
-    heavy = c.guard ? 1.2 : c.fox ? 0.961 : 1;
-  if (dressed) anatomy(p, s, c, "arm");
-  else {
-    form(
-      p,
-      ink,
-      [
-        [-0.463, 0.073, 0.078],
-        [-0.391, 0.113, 0.109],
-        [-0.33, 0.119, 0.111],
-        [-0.229, 0.134, 0.124],
-        [-0.122, 0.122, 0.126],
-        [0, 0.126, 0.123],
-        [0.074, 0.05, 0.06],
-      ],
-      12,
-      0.067,
-    );
-    p.orb(deep, s * 0.015, 0.004, 0, 0.159, 0.139, 0.163);
+  if (c.hero || c.fox) {
+    anatomy(p, s, c, "arm");
+    return pauldron(p, s, c);
   }
-  if (dressed) {
-    // Tuck gathered leather between the inner rim and the moving
-    // deltoid. A bias-cut welt rolls under the arm at either end.
-    const pad = (u: number, v: number, d = 0): P3 => {
-      const a = (u - 0.5) * 4.25;
-      const span = c.hero && s < 0 ? 0.259 : c.fox ? 0.192 : 0.134;
-      const padding = 0.5 + 0.5 * cos(11 * a + 1.13 * v);
-      const r = 0.103 + (0.073 + 0.005 * padding) * sin(PI * v) ** 0.53 + d;
-      return [
-        s * (0.014 + cos(a) * r),
-        -0.013 - span * v - (c.fox ? 0.048 : 0.035) * sin(a) ** 2 + 0.008 * sin(3 * a) * v,
-        1.12 * r * sin(a),
-      ];
-    };
-    surface(p, c.fox ? 0x632643 : 0x2c344a, 40, 13, (u, v) => pad(u, v));
-    surface(p, c.fox ? 0x7a3241 : 0x473243, 40, 3, (u, v) =>
-      pad(u, 0.743 + 0.095 * v, 0.004 + 0.003 * sin(PI * v)),
-    );
-  }
-  if (c.hero) return shoulderWing(p, s, c);
+  const heavy = c.guard ? 1.2 : 1;
+  form(
+    p,
+    ink,
+    [
+      [-0.463, 0.073, 0.078],
+      [-0.391, 0.113, 0.109],
+      [-0.33, 0.119, 0.111],
+      [-0.229, 0.134, 0.124],
+      [-0.122, 0.122, 0.126],
+      [0, 0.126, 0.123],
+      [0.074, 0.05, 0.06],
+    ],
+    12,
+    0.067,
+  );
+  p.orb(deep, s * 0.015, 0.004, 0, 0.159, 0.139, 0.163);
   const layers = 3;
   for (let i = 0; i < layers; i++) {
     const leaf = (u: number, v: number, pad = 0): P3 => {
@@ -280,40 +268,12 @@ export function shoulder(p: Parts, s: number, c: Suit) {
         sin(a) * r * (1.15 + 0.018 * i),
       ];
     };
-    surface(
-      p,
-      i === layers - 1 ? (c.fox ? 0x951848 : 0x282634) : c.shell,
-      14,
-      3,
-      (u, v) => leaf(u, v),
-      dressed,
-    );
-    if (dressed) {
-      surface(p, 0x160f1a, 18, 2, (u, v) => leaf(u, 0.81 + 0.167 * v, 0.007));
-      surface(p, i === 0 ? gold : copper, 18, 1, (u, v) => leaf(u, 0.885 + 0.061 * v, 0.009));
-      surface(p, c.silk, 18, 1, (u, v) => leaf(u, 0.971 + 0.024 * v, 0.007));
-      for (const t of [0.272, 0.728]) {
-        const [x, y, z] = leaf(t, 0.52, 0.007);
-        stud(p, gold, x, y, z, 0.011);
-        surface(p, c.silk, 2, 3, (u, v) =>
-          leaf(t + 0.015 * (u - 0.5) + 0.016 * sin(PI * v), 0.11 + 0.52 * v, 0.008),
-        );
-      }
-    }
-    surface(p, dressed ? copper : gold, 14, 1, (u, v) => leaf(u, 0.899 + 0.082 * v, 0.003));
+    surface(p, i === layers - 1 ? 0x282634 : c.shell, 14, 3, (u, v) => leaf(u, v));
+    surface(p, gold, 14, 1, (u, v) => leaf(u, 0.899 + 0.082 * v, 0.003));
     surface(p, copper, 14, 1, (u, v) => leaf(u, 0.998, -0.016 * v));
-    if (c.fox) {
-      for (const rim of [0, 1]) {
-        surface(p, copper, 1, 4, (u, v) => leaf(rim, v, -0.046 * u));
-        surface(p, gold, 1, 4, (u, v) => leaf(rim ? 1 - 0.018 * u : 0.018 * u, v, 0.003));
-      }
-      if (i === layers - 1)
-        surface(p, 0x321528, 16, 3, (u, v) => leaf(u, 1 - v * 0.41, -0.013 - 0.068 * v));
-    }
     for (const a of [0.171, 0.829]) {
       const [x, y, z] = leaf(a, 0.51, 0.006);
-      stud(p, dressed ? gold : copper, x, y, z, 0.017);
-      if (dressed) stud(p, c.silk, x + 0.006 * s, y - 0.029, z + 0.003, 0.008, 0.026, 0.009);
+      stud(p, copper, x, y, z, 0.017);
     }
   }
   // Folded cap closes the gap above the shoulder when the arm is raised.
@@ -322,61 +282,11 @@ export function shoulder(p: Parts, s: number, c: Suit) {
       r = (0.18 * heavy + d) * sin(v * PI * 0.51);
     return [
       s * (0.018 + r * cos(a)),
-      0.174 -
-        0.1 * v * v +
-        0.06 * cos(a * 2) * v +
-        (c.fox ? 0.022 * (1 - v * v) : 0) +
-        d * (1 - v),
+      0.174 - 0.1 * v * v + 0.06 * cos(a * 2) * v + d * (1 - v),
       r * sin(a) * 1.17,
     ];
   };
-  surface(p, c.shell, 16, 6, (u, v) => cap(u, v), dressed);
-  if (c.fox) {
-    // Fold the brocade over the medial rim. Return the cut edge to the
-    // padded lining under the collar when the elbow crosses the chest.
-    for (const j of [0, 1]) {
-      surface(p, copper, 1, 7, (u, v) => cap(j ? 1 - 0.026 * u : 0.026 * u, v, 0.003));
-      surface(p, deep, 3, 7, (u, v) => {
-        const [x, y, z] = cap(j, v, -0.015 * u);
-        return [x - s * 0.073 * u * v, y - 0.092 * u, z * (1 - 0.191 * u)];
-      });
-    }
-    surface(p, deep, 18, 2, (u, v) => cap(u, 0.882 + 0.131 * v, 0.004));
-    surface(p, gold, 18, 1, (u, v) => cap(u, 0.922 + 0.043 * v, 0.006));
-  }
-  if (dressed) {
-    const x = 0.115 * heavy,
-      z = 0.197 * heavy;
-    line(
-      p,
-      gold,
-      [
-        [0.077, 0.043, 0.139, 0.011],
-        [x, 0.009, z, 0.008],
-        [x + 0.009, -0.062, z + 0.014, 0.008],
-        [x + 0.027, -0.155, z + 0.022, 0.006],
-        [x + 0.041, -0.211, z + 0.037, 0.01],
-      ],
-      s,
-      5,
-    );
-    for (const i of sides) loop(p, gold, s * (x + i * 0.022), -0.018, z + 0.008, 0.024, 0.005);
-    stud(p, gold, s * x, -0.014, z + 0.009, 0.019);
-    stud(p, copper, s * (x + 0.041), -0.211, z + 0.037, 0.014);
-    form(
-      p,
-      c.fox ? c.silk : gold,
-      [
-        [-0.332, 0.026, 0.025, z + 0.061, s * (x + 0.059)],
-        [-0.305, 0.021, 0.021, z + 0.056, s * (x + 0.054)],
-        [-0.252, 0.012, 0.012, z + 0.041, s * (x + 0.043)],
-        [-0.212, 0.009, 0.009, z + 0.037, s * (x + 0.041)],
-      ],
-      12,
-      0.122,
-    );
-    p.drum(gold, s * (x + 0.042), -0.226, z + 0.037, 0.011, 0.014, 0.012, 8);
-  }
+  surface(p, c.shell, 16, 6, (u, v) => cap(u, v));
 }
 
 export function bracer(p: Parts, c: Suit, s: number) {
@@ -1089,99 +999,48 @@ function firesteel(p: Parts, l: Parts, c: Suit, length: number) {
   }
 }
 
-// A smaller saddle under the full feather cape leaves room to fold
-// the unarmed elbow. The leading arm gets deeper sweeps and a sun boss.
-function shoulderWing(p: Parts, s: number, c: Suit) {
-  const scale = s < 0 ? 1.056 : 0.946;
-  const cap = (u: number, v: number, d = 0): P3 => {
-    const angle = (u - 0.5) * 4.75,
-      r = (0.17 + d) * sin(0.5 * PI * v) * scale;
-    return [
-      s * (0.012 + r * cos(angle)),
-      0.18 - 0.106 * v * v - 0.041 * sin(angle) ** 2 * v,
-      1.18 * r * sin(angle),
-    ];
+// The Blender study is authored over the right upper arm. Mirror it onto
+// the guard side and give the drawing shoulder space to pass the scabbard.
+function pauldron(p: Parts, s: number, c: Suit) {
+  const set = c.fox ? pauldrons.Fox : pauldrons.Ronin;
+  const colors: Record<keyof typeof set, number> = {
+    Batting: c.fox ? 0x671d3b : 0x223354,
+    Welt: c.fox ? 0xa63d59 : 0x564451,
+    Obsidian: c.fox ? 0x341428 : 0x101b33,
+    Enamel: c.fox ? 0x9e1949 : 0x2c4360,
+    Pearl: c.fox ? 0xffe9ef : 0xffedcc,
+    Gilt: 0xdba651,
+    Lace: c.fox ? 0xff446b : c.silk,
   };
-  surface(p, s === 1 ? slate : c.shell, 20, 6, (u, v) => cap(u, v));
-  for (let i = 0; i < (s < 0 ? 4 : 2); i++) {
-    const plate = (u: number, v: number, d = 0): P3 => {
-      const angle = (u - 0.5) * 4.06;
-      const r = (0.169 + 0.009 * i + 0.023 * sin(1.92 * v) + d) * scale;
-      const line =
-        0.096 - 0.069 * i - 0.091 * v - 0.047 * sin(angle) ** 2 + 0.011 * cos(angle * 3);
-      const tip = (1 - u) ** 2 * (0.014 * i - 0.01);
-      return [
-        s * (0.016 + r * cos(angle)),
-        line + tip,
-        1.109 * r * sin(angle) - tip - 0.006 * i * v,
-      ];
-    };
-    surface(p, i === 0 ? c.shell : i === 3 ? deep : slate, 22, 4, (u, v) => plate(u, v), i === 0);
-    surface(p, ink, 22, 1, (u, v) => plate(u, 0.757 + 0.236 * v, 0.004));
-    surface(p, i === 0 ? gold : copper, 22, 1, (u, v) => plate(u, 0.868 + 0.082 * v, 0.007));
-    surface(p, copper, 22, 1, (u, v) => plate(u, 1, -0.014 * v));
-    // Return each plate into the leather lining, so the inside remains
-    // solid when an overhead cut exposes the underside of the pauldron.
-    surface(p, ink, 16, 1, (u, v) => {
-      const [x, y, z] = plate(u, 1 - v * 0.28, -0.014 - v * 0.067);
-      return [x, y - 0.012 * v, z * (1 - 0.27 * v)];
-    });
-    for (const edge of [0, 1])
-      surface(p, copper, 1, 4, (u, v) => {
-        const [x, y, z] = plate(edge, v, -0.052 * u);
-        return [x, y, z * (1 - 0.24 * u)];
-      });
-    for (const t of [0.21, 0.74, 0.87]) {
-      const [x, y, z] = plate(t, 0.39, 0.006);
-      stud(p, gold, x, y, z, 0.014);
-      surface(p, c.silk, 3, 4, (u, v) =>
-        plate(t + 0.015 * (u - 0.5) + 0.023 * v, 0.11 + 0.59 * v, 0.007 + 0.011 * sin(u * PI)),
-      );
+  for (const key of Object.keys(set) as (keyof typeof set)[]) {
+    const pad = key === "Batting" || key === "Welt";
+    const g = sculpture(set[key]);
+    const { position, uv } = g.attributes;
+    const scale = pad ? 1 : c.fox ? 0.92 : s < 0 ? 1 : 0.904;
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i),
+        y = position.getY(i),
+        z = position.getZ(i);
+      const tuck = pad ? 0 : Math.max(0, -z - 0.157) * (c.fox ? 0.05 : s < 0 ? 0 : 0.55);
+      position.setXYZ(i, s * x * scale, y * scale, (z + tuck) * scale);
+      uv.setXY(i, 0.5 + 1.21 * z + x * 0.52, 0.5 + 1.58 * y + 0.18 * z);
     }
+    if (s < 0) {
+      const ix = g.index!.array;
+      for (let i = 0; i < ix.length; i += 3) [ix[i], ix[i + 1]] = [ix[i + 1], ix[i]];
+    }
+    g.computeVertexNormals();
+    p.add(g, colors[key], 0, 0, 0);
+    const tint = g.attributes.color;
+    for (let i = 0; i < position.count; i++) {
+      const y = position.getY(i),
+        z = position.getZ(i);
+      const glow = 0.91 + 0.28 * Math.sin(6 * y + 1.07 * z) + 0.09 * Math.sin(14 * z - 2 * y);
+      tint.setXYZ(i, tint.getX(i) * glow, tint.getY(i) * glow, tint.getZ(i) * glow);
+    }
+    if (pad) g.userData.padding = true;
+    if (pad || key === "Lace") g.userData.detail = true;
   }
-  // The two load-bearing underside straps bridge the flared lower edges
-  // to the soft sleeve even when the arm reaches across the chest.
-  for (const t of [-1, 1]) {
-    surface(p, 0x533333, 3, 6, (u, v) => [
-      s * (0.026 + 0.046 * u + 0.019 * sin(PI * v)),
-      -0.037 - 0.146 * v,
-      t * (0.121 + 0.093 * sin(v * 2.27) - 0.028 * u),
-    ]);
-  }
-  if (s === 1) return;
-  // Raised champagne-gold vanes sweep back over the lamellar plates.
-  for (let i = 0; i < 5; i++) {
-    const vane = (u: number, v: number, d = 0): P3 => {
-      const start = 0.024 + 0.043 * i;
-      const z = 0.032 - 0.259 * v + 0.042 * i * v - 0.017 * i - 0.046 * sin(PI * v);
-      const r = 0.206 + 0.006 * i + 0.018 * sin(PI * v) + d;
-      const w = 0.081 * (u - 0.5) * sin(PI * v) ** 0.71;
-      return [
-        s * (r - 0.117 * v ** 3 + 0.012 * sin(PI * u)),
-        0.072 - start - 0.104 * v + 0.13 * v * v + w,
-        z + 0.017 * w,
-      ];
-    };
-    surface(p, i === 4 ? gold : c.shell, 5, 8, (u, v) => vane(u, v));
-    surface(p, gold, 1, 8, (u, v) => vane(0.43 + 0.096 * u, v, 0.002));
-  }
-  loop(p, gold, -0.221, -0.029, 0.045, 0.071, 0.008, 0, PI / 2);
-  p.drum(ink, -0.213, -0.029, 0.045, 0.068, 0.068, 0.022, 15, 0, 0, PI / 2);
-  stud(p, c.silk, -0.236, -0.029, 0.045, 0.018, 0.056, 0.056);
-  line(
-    p,
-    gold,
-    [
-      [0.232, -0.02, 0.012, 0.006],
-      [0.249, 0.001, 0.048, 0.009],
-      [0.25, -0.032, 0.063, 0.01],
-      [0.251, -0.05, 0.045, 0.007],
-      [0.255, -0.029, 0.029, 0.001],
-    ],
-    s,
-    5,
-    3,
-  );
 }
 
 function kote(p: Parts, s: number, c: Suit) {
@@ -1197,7 +1056,7 @@ function kote(p: Parts, s: number, c: Suit) {
   };
   surface(p, slate, 28, 7, (u, v) => cuff(u, v));
   for (const t of [0, 1]) {
-    surface(p, deep, 28, 4, (u, v) =>
+    surface(p, 0x463142, 28, 5, (u, v) =>
       cuff(
         u,
         t + (t ? 1 : -1) * 0.046 * sin(PI * v) + (t ? 0 : 0.105 * v * v),

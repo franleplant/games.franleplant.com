@@ -222,8 +222,14 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
   const shoulderHit = staggerOut * ease(flow.reaction / 0.053);
   const ribs = staggerOut * ease((flow.reaction - 0.048) / 0.145);
   const buckle = staggerOut * ease((flow.reaction - 0.13) / 0.18);
+  const jolt = shoulderHit * (1 - ribs) * intensity;
   const catchStep = sin(PI * ease((retreat - 0.36) / 0.6));
   const spring = sin(PI * ease(retreat)) * (1 - 0.78 * staggerOut);
+  const evadeStep = fox && !driven ? sin(PI * retreat) * intensity : 0;
+  const catchToe = driven && retreat < 0.056;
+  const coilBack = frame.pushOff ? ease((attack - 0.52) / 0.38)
+    : frame.retreat !== undefined && !driven ? 1 - ease(retreat / 0.213) : 0;
+  const landOnHeel = retreat && !driven ? ease((retreat - 0.675) / 0.285) : 0;
   const chop = ease((leap - 0.53) / 0.4);
   const toll = phrase?.move === "quake" ? phrase.progress : 0;
   const heave = ease(toll / 0.32);
@@ -273,6 +279,13 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
   const settling = hero && track ? track.finish : 0;
   const brace = settling * (1 - (track?.release ?? 0));
   const recover = hero && track && !track.raised && !run ? track.recover : 0;
+  const pickup = hero && stance && !attack && !dodge && !run && !hit
+    ? sin(PI * stance.plants[0].collect) * intensity : 0;
+  const offer = hero ? ease(flow.feint) * (1 - max(bind, attack, hit, fall)) * intensity : 0;
+  const slipBack = hero && frame.feint && !!dodge;
+  const yielding = hero && hit && !attack ? (1 - max(bind, slide, fall)) * intensity : 0;
+  const lash = yielding * ease(flow.reaction / 0.081) * (1 - ease((flow.reaction - 0.08) / 0.32));
+  const absorb = yielding * ease((flow.reaction - 0.09) / 0.31) * (1 - ease((flow.reaction - 0.53) / 0.47));
   stance?.prepare(
     m,
     flow.dt,
@@ -282,7 +295,7 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       airborne > 0.1 ||
       spring > 0.1 ||
       leapCut > 0.1 ||
-      slide > 0.13 ||
+      (slide > 0.13 && !slipBack) ||
       floating ||
       liftedFoe
     ),
@@ -300,6 +313,17 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
   const action = 1 - max(stagger, block, victoryPose, slide, airborne, fall, spring);
   const orbit = (frame.traverse ?? 0) / 2.42;
   const bank = orbit * sin(PI * attack) * intensity;
+  const reversal = hero && flow.riposte && attack ? bank : 0;
+  const outside = hero && flow.backcut
+    ? Math.sign(flow.backcut) * (attack ? ease(attack / 0.28) : ease(recovery / 0.76)) * action
+    : 0;
+  const drawAcross = outside * sin(PI * attack) * intensity;
+  const chamberSide = hero && flow.flank && (!attack || flow.backcut)
+    ? Math.sign(flow.flank) * ease(Math.abs(flow.flank)) * (1 - max(bind, dodge, hit, fall))
+    : 0;
+  const crossing = hero && (flow.riposte || flow.backcut) && !dodge && !hit;
+  const arrive = crossing ? attack ? ease((attack - 0.672) / 0.328) : ease((recovery - 0.34) / 0.56) : 0;
+  const landCut = arrive * (1 - (attack ? 1 : track?.compression ?? 0));
   // Finish the preceding cut, then start collecting the pommel while
   // recovery is still running in slow motion. The chime needs both hands.
   const drawLoad = attack
@@ -313,7 +337,11 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
     ? ease(flow.hold) * (1 - strike) * (1 - max(slide, block, victoryPose, wind))
     : 0;
   const stride = saturate(run) * (1 - max(cut, prepare, slide, stagger, victoryPose));
-  const cycle = stance?.phase(step / turn, stride) ?? step / turn;
+  const cycle = stance?.phase(step / turn, stride, frame.sidestep) ?? step / turn;
+  // While strafing, the legs follow roof velocity independently of
+  // the shoulders. Lower the pelvis over each receiving foot.
+  const acrossStep = frame.sidestep && stance ? ease((Math.abs(stance.lateral) - 0.18) / 0.42) * stride : 0;
+  const sideLoad = acrossStep * (0.5 + 0.5 * cos(2 * turn * (cycle - 0.114)));
   const gait = sin(cycle * turn) * stride;
   // A long approach leaves the floor. A cut within sword reach keeps
   // the supporting toe down. Aerial strikes already have their own arc.
@@ -579,12 +607,51 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
     hipYaw += 0.224 * recover;
     spineYaw += 0.117 * recover;
     lean += 0.134 * recover;
+    hipYaw -= 0.176 * pickup;
+    spineYaw += 0.232 * pickup;
+    roll += 0.145 * pickup;
+    lean += 0.117 * pickup;
+    hipYaw += 0.21 * offer * (1 - 1.63 * slide);
+    spineYaw -= 0.35 * offer * (1 - 1.46 * slide);
+    lean -= 0.22 * offer * land;
+    roll += 0.123 * offer;
+    if (yielding) {
+      // A glancing hit snaps the struck shoulder away first. The ribs
+      // fold over the back thigh after the feet have caught the weight.
+      const side = flow.response;
+      hipYaw += side * (0.15 * lash - 0.39 * absorb);
+      // Cancel the generic backward flinch. Otherwise it untwists the
+      // spine as the wounded shoulder is turning across the torso.
+      spineYaw -= 0.315 * flinch + side * (0.45 * lash + 0.54 * absorb);
+      lean += -0.13 * lash + 0.71 * absorb;
+      roll += side * (0.37 * lash - 0.21 * absorb);
+    }
     // Sink into the back hip as the edge is drawn. The outside hip leads
     // the curved step and the shoulders lag until the blade comes down.
     hipYaw = mix(hipYaw, -0.218 * drawSide, drawLoad) - 0.27 * bank;
     spineYaw = mix(spineYaw, -0.283 * drawSide, drawLoad) + 0.44 * bank;
     lean = mix(lean, 0.218, drawLoad) + 0.15 * Math.abs(bank);
     roll = mix(roll, -0.109 * drawSide, drawLoad) + 0.21 * bank;
+    // After the close bind turn the hip toward the exit, keeping the
+    // ribs and the weapon behind it until the landing leg reaches out.
+    hipYaw += 0.37 * reversal + 0.42 * drawAcross + 0.284 * chamberSide;
+    spineYaw -= 0.55 * reversal + 0.63 * drawAcross + 0.441 * chamberSide;
+    if (stance && acrossStep) {
+      lean += 0.123 * sideLoad;
+      roll += 0.213 * stance.lateral * acrossStep;
+      hipYaw += 0.196 * stance.lateral * acrossStep;
+    }
+    roll -= 0.43 * reversal + 0.56 * drawAcross;
+    lean += 0.16 * Math.abs(reversal) + 0.28 * Math.abs(drawAcross);
+    // The back leg catches the turn. Unwind from the waist before the
+    // shoulder follows and the hands close the last part of the arc.
+    if (crossing) {
+      const side = flow.riposte ? direction : -Math.sign(flow.backcut);
+      hipYaw += side * 0.284 * arrive;
+      spineYaw += side * (0.232 * landCut - 0.142 * arrive);
+      lean += 0.165 * arrive + 0.11 * landCut;
+      roll += side * 0.155 * arrive;
+    }
     if (thrust) {
       hipYaw = mix(hipYaw, -0.17 + 0.44 * reachPoint, thrust) - 0.16 * drawPoint;
       spineYaw = mix(spineYaw, -0.19 + 0.53 * reachPoint, thrust) - 0.13 * drawPoint;
@@ -609,6 +676,15 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       lean = mix(lean, 0.76 - 0.39 * catchStep, ribs);
       roll = mix(roll, -side * (0.32 + 0.14 * ribs - 0.36 * catchStep), shoulderHit);
     }
+    if (evadeStep) {
+      // Counter-rotate the ribs against the trailing hip during the
+      // retreat and keep looking down the blade until the heel catches.
+      lean += 0.566 * evadeStep;
+      roll += 0.258 * evadeStep;
+      spineYaw += 0.461 * evadeStep * (1 - 1.8 * retreat);
+    }
+    lean += 0.287 * coilBack + 0.162 * landOnHeel;
+    hipYaw += 0.234 * coilBack - 0.157 * landOnHeel;
     if (leap) {
       // The Fox coils then unwinds across the roof. The Moth banks on
       // the far wing then pitches into the dive, reaching past her feet.
@@ -685,7 +761,9 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       attack ? 86 : 50,
       lock,
     );
-    const spine = stance.trunk.track(lean, spineYaw, roll, stance.dt, attack ? 62 : 42, lock);
+    const spine = stance.trunk.track(
+      lean, spineYaw, roll, stance.dt, attack ? 62 : 42, max(lock, 0.24 * jolt, 0.39 * lash),
+    );
     // A change of target rotates the whole actor at the same time as the
     // local cut. Borrow from the spine twist when those two turns add up.
     if (stance.dt) {
@@ -731,6 +809,11 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
     m.head.rotation.x += (0.39 * lag + 0.19 * buckle) * intensity;
     m.head.rotation.y -= flow.response * (0.37 * lag + 0.21 * buckle) * intensity;
     m.head.rotation.z -= flow.response * (0.28 * lag + 0.12 * buckle) * intensity;
+  }
+  if (yielding) {
+    m.head.rotation.y -= flow.response * (0.52 * lash + 0.18 * absorb);
+    m.head.rotation.x += 0.48 * absorb - 0.15 * lash;
+    m.head.rotation.z += flow.response * 0.32 * lash;
   }
   if (fox && !m.boss)
     emote(m.head, frame, flow.dt, max(prepare, cut, 0.72 * airborne), max(stagger, recoil), roll);
@@ -844,6 +927,12 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
     pelvis -= 0.106 * sit;
     x += 0.102 * warning + 0.134 * drawPoint + 0.084 * commitStep - 0.052 * braceGuard;
     pelvis -= 0.158 * warning + 0.1 * drawPoint + 0.092 * thrust * reachPoint;
+    // Let the Fox rise out of the guard squat on a running step.
+    if (fox) pelvis += 0.119 * stride;
+    pelvis -= 0.097 * evadeStep + 0.291 * coilBack + 0.263 * landOnHeel;
+    z -= 0.034 * coilBack + 0.129 * landOnHeel;
+    pelvis -= 0.094 * acrossStep + 0.201 * sideLoad;
+    x += 0.074 * sideLoad * stance.lateral;
     if (hero) {
       x += 0.074 * readGuard + 0.074 * preload + 0.082 * drawBack;
       z += 0.183 * forwardCut + 0.058 * overhead - 0.145 * readGuard -
@@ -854,6 +943,16 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       x -= 0.135 * recover;
       z += 0.085 * recover;
       pelvis -= 0.113 * recover;
+      // Keep the mass low as the pivot ends and the old front knee
+      // rises. Settle on the rear leg, then lengthen the stance again.
+      z -= 0.084 * pickup + 0.106 * offer + 0.086 * absorb;
+      x += 0.155 * pickup + 0.097 * offer - 0.16 * flow.response * absorb;
+      pelvis -= 0.16 * pickup + 0.176 * absorb;
+      if (recover || pickup || track?.transfer)
+        pelvis = min(pelvis, 1.19 - 0.21 * max(recover, track?.transfer ?? 0));
+      pelvis -= 0.14 * Math.abs(reversal) + 0.29 * Math.abs(drawAcross);
+      x -= 0.143 * reversal + 0.164 * drawAcross;
+      z -= 0.133 * Math.abs(reversal) + 0.156 * Math.abs(drawAcross);
     }
     if (driven) {
       x = mix(x, flow.response * (0.085 - 0.23 * catchStep), buckle);
@@ -905,6 +1004,13 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
     x = hips.x;
     z = hips.z + 0.041 * flight;
     pelvis = hips.y + 0.073 * flight;
+    if (crossing) {
+      const load = attack ? ease((attack - 0.43) / 0.34) : arrive;
+      const spring = 1 - (track?.compression ?? 0);
+      x = mix(x, 0.075 - 0.213 * arrive, load);
+      z = mix(z, -0.14 + 0.376 * arrive + 0.121 * landCut, load);
+      pelvis = mix(pelvis, 1.095 - 0.167 * arrive - (attack ? 0 : 0.16 * spring), load);
+    }
   }
   for (const [i, { s, thigh, knee, foot }] of m.legs.entries()) {
     const p = feet[i];
@@ -919,6 +1025,9 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
     const pivotStep = stance?.sweep ?? 0;
     const turnLift = swivel * (forward < 0 ? 0.159 - 0.125 * brake : 0.073)
       + (forward < 0 ? 0.135 * pivotStep : 0);
+    const withdraw = forward > 0 ? saturate((dodge - 0.29) / 0.71) : saturate(dodge / 0.68);
+    const plantTurn = forward > 0 && recover > 0.25 && !stance?.moving && collect < 0.001;
+    const braceStep = slipBack && (forward > 0 ? dodge < 0.29 : dodge > 0.68);
     const lifted =
       floating * (forward > 0 ? 0.47 : 0.18) +
       liftedFoe * (forward > 0 ? 0.17 : 0.31) +
@@ -927,7 +1036,8 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
         ? (0.119 + 0.111 * finish + 0.086 * counter) * rise * Number(forward > 0)
           * (1 - heelCatch)
         : 0.22 * rise * Number(forward < 0)) +
-      slide * (forward > 0 ? 0.117 : 0.255) +
+      (slipBack ? sin(PI * withdraw) * (forward > 0 ? 0.165 : 0.215)
+        : slide * (forward > 0 ? 0.117 : 0.255)) +
       tuck * (forward > 0 ? 0.36 : 0.235) +
       airborne * (forward > 0 ? 0.494 : 0.26) +
       airborne * arc * (forward > 0 ? -0.19 * dive : 0.25 * dive) +
@@ -950,6 +1060,14 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       walk,
       stride,
     );
+    // Recover the heel behind the hip before driving the knee past
+    // the standing leg. Only the airborne part of the stride changes.
+    if (fox) p.z -= 0.236 * lift ** 2 * stride;
+    p.z += evadeStep * (forward > 0 ? 0.134 : -0.549);
+    if (stance && acrossStep) {
+      p.x = mix(p.x, 0.241 * s + (walk + 0.335) * stance.lateral, acrossStep);
+      p.z = mix(p.z, 0.163 * forward - (walk + 0.273) * stance.reverse, acrossStep);
+    }
     p.z -= leapCut * (forward > 0 ? 0.18 : 0.23);
     p.z -= floating * (forward > 0 ? 0.2 : 0.39) + liftedFoe * 0.15;
     p.x += floating * (forward > 0 ? -0.048 : 0.091);
@@ -961,6 +1079,7 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
     // Drive off the trailing toe, then open the stride to take the
     // landing on the lead heel. Keep the bent rear knee below the waist.
     p.z += flight * (forward > 0 ? 0.128 : -0.322);
+    if (slipBack && forward < 0) p.z -= 0.275 * sin(PI * dodge);
     if (leap) {
       // Extend the front boot to catch the fall while the trailing knee
       // folds behind the hip. Reach the plant before the impact hold.
@@ -1002,18 +1121,43 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
         lifted + turnLift + flight,
         stance.dt,
         stance.moving ||
+          slipBack ||
           stride > 0.18 ||
           swivel > 0.2 ||
           (forward > 0 && (grounded * rise > 0.08 || collect > 0.08)),
         stride > 0.04 && !stance.moving,
-        forward > 0 && recover > 0.25 && !stance.moving && collect < 0.001,
+        plantTurn ? "turn" : braceStep || catchToe || (crossing && !attack && recovery > 0.51) ? "hold" : false,
+        acrossStep > 0.1,
       );
       p.y +=
         turnLift +
         flight * (forward > 0 ? 0.145 : 0.212) +
-        0.054 * slide +
+        (slipBack ? 0.084 * sin(PI * withdraw) : 0.054 * slide) +
         0.11 * max(0, -s * bankStep) +
-        0.068 * max(0, forward * push);
+        (slipBack ? 0 : 0.068 * max(0, forward * push));
+      // Curl the leading heel clear of the planted shin after the
+      // step is solved, so its landing mark stays unchanged.
+      if (fox && forward > 0 && stride) {
+        const height = p.y - 0.118 * cos(p.pitch) - max(0.25 * sin(p.pitch), -0.122 * sin(p.pitch));
+        p.z -= 0.262 * lift ** 2 * stride * ease(height / 0.185);
+      }
+      if (evadeStep && m.root.parent) {
+        // Keep the leading toe on the roof through extension. Reach
+        // down with the trailing leg before the front leg catches up.
+        const down = forward > 0
+          ? 1 - ease((retreat - 0.041) / 0.178)
+          : ease((retreat - 0.626) / 0.245);
+        p.y -= down * m.root.parent.position.y / m.root.parent.scale.y;
+        if (forward > 0) p.y += 0.116 * landOnHeel * (1 - ease((retreat - 0.907) / 0.093));
+      }
+      if (driven && forward > 0) p.y += 0.147 * sin(PI * ease((retreat - 0.04) / 0.41));
+      if (crossing && attack && frame.landingMark && m.root.parent) {
+        stance.plants[i].cross(p, frame.landingMark, m.root.parent, attack, forward < 0, flow.riposte);
+      } else if (crossing && !attack) {
+        const plant = ease(recovery / 0.92);
+        const sole = 0.118 * cos(p.pitch) + max(0.25 * sin(p.pitch), -0.122 * sin(p.pitch));
+        p.y = mix(p.y, sole, plant);
+      }
     }
     joint.copy(thigh.position).applyQuaternion(m.hips.quaternion);
     // Account for the two hip sockets moving vertically as the pelvis
@@ -1063,6 +1207,9 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       yaw += s * stride * 0.91;
       pitch += stride * (-0.29 + 0.073 * sway);
       if (hero) {
+        target.y += 0.155 * sideLoad;
+        target.z += 0.242 * acrossStep;
+        pitch += 0.286 * acrossStep - 0.168 * sideLoad;
         target.x += 0.17 * warning;
         target.y += 0.14 * warning;
         target.z += 0.129 * warning;
@@ -1256,6 +1403,37 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       );
       pitch = mix(pitch, 0.29, recoil);
       yaw = mix(yaw, s * 1.72, recoil);
+      if (hero) {
+        // A Feint offers an opening under the blade. Never bury the
+        // point in the roof between the backstep and the interception.
+        const catchBlade = offer * (1 - block * 0.36);
+        target.lerp(point.set(-0.185 - 0.101 * slide, 0.232 + 0.08 * warning, 0.661), catchBlade);
+        yaw = mix(yaw, -1.085 + 0.187 * warning - 0.135 * slide, catchBlade);
+        pitch = mix(pitch, 0.286 + 0.327 * warning - 0.18 * slide, catchBlade);
+        bank = mix(bank, -0.82, catchBlade);
+        const open = catchBlade * flow.invitation;
+        target.lerp(point.set(-0.31, 0.227, 0.504), open);
+        yaw = mix(yaw, -1.096, open);
+        pitch = mix(pitch, -0.205, open);
+        bank = mix(bank, -0.21, open);
+        const recoilGrip = max(lash, absorb, recoil);
+        target.lerp(point.set(-0.52 - 0.193 * lash, 0.182 - 0.14 * absorb, 0.45 - 0.189 * lash), recoilGrip);
+        yaw = mix(yaw, -1.12 + 0.39 * absorb, recoilGrip);
+        pitch = mix(pitch, 0.167 - 0.48 * absorb, recoilGrip);
+        bank += 0.41 * absorb;
+        // An unanswered return finds the chest above the low point.
+        // The shock pulls the hand back, leaving the blade trailing
+        // below the cut through the first part of recoil.
+        if (flow.exposed) {
+          const beat = yielding * (1 - ease((flow.reaction - 0.25) / 0.5));
+          target.lerp(point.set(-0.395 - 0.26 * absorb, 0.19 - 0.104 * absorb, 0.437 - 0.205 * absorb), beat);
+          yaw = mix(yaw, -1.108 + 0.77 * absorb, beat);
+          pitch = mix(pitch, -0.237 - 0.109 * lash, beat);
+          bank = mix(bank, -0.32 + 0.73 * absorb, beat);
+        }
+        target.y -= 0.095 * pickup;
+        pitch -= 0.136 * pickup;
+      }
       if (fold || wrench) {
         target.y += 0.191 * s * wrench;
         target.z += 0.188 * s * wrench - 0.104 * fold;
@@ -1394,6 +1572,10 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
         target.lerp(point.set(s * 0.824, 0.324 + s * 0.146, 0.199), spring);
         yaw = mix(yaw, s * 1.765, spring);
         pitch = mix(pitch, -0.428 * s, spring);
+        target.z += (right ? 0.374 : -0.205) * evadeStep;
+        target.x -= 0.258 * s * evadeStep;
+        yaw -= 0.554 * s * evadeStep;
+        bank += 0.624 * evadeStep;
       }
       if (driven) {
         // Shield the wounded ribs with the near arm. The opposite wrist
@@ -1477,10 +1659,68 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       }
       if (track && right) {
         if (hero && !sky) track.guide(target, facing, attack, finisher, direction);
+        if (reversal) {
+          const cross = Math.abs(reversal);
+          target.lerp(point.set(0.17 * reversal, 0.88, 0.49), cross);
+          facing.slerp(
+            desired.setFromEuler(angles.set(-0.81 + 0.66 * ease((attack - 0.43) / 0.5),
+              0.41 * reversal, -0.55 * reversal, "YXZ")),
+            0.52 * cross,
+          );
+          // Carry the edge around the outside of the shoulder as the
+          // lead foot hooks back underneath the centre of mass.
+          const hook = ease((attack - 0.53) / 0.23) * intensity * (1 - bind);
+          const close = ease((attack - 0.73) / 0.31);
+          target.y += (0.198 + 0.194 * close) * hook;
+          target.z -= 0.12 * hook;
+          facing.slerp(desired.setFromEuler(angles.set(
+            -0.61 + 0.244 * close, Math.sign(reversal) * (0.52 - 0.24 * close), -0.42, "YXZ",
+          )), hook);
+        }
+        if (flow.riposte && !attack && !bind) {
+          const catchEdge = track.compression;
+          target.y += 0.26 * catchEdge + 0.102 * arrive + 0.08 * landCut;
+          target.z -= 0.064 * catchEdge;
+          angles.setFromQuaternion(facing, "YXZ");
+          angles.x -= 0.252 * catchEdge;
+          angles.y += 0.135 * catchEdge;
+          facing.setFromEuler(angles);
+        }
+        if (chamberSide) {
+          // Once the lane is open, let the wrist follow the turning
+          // waist to the outside hip before accelerating across the ribs.
+          const side = Math.sign(chamberSide);
+          target.lerp(point.set(side * 0.396, 0.172, 0.392), Math.abs(chamberSide));
+          facing.slerp(desired.setFromEuler(angles.set(
+            0.055, side * 0.908, -0.817 * side, "YXZ",
+          )), Math.abs(chamberSide));
+        }
+        if (outside) {
+          // Backcut: enter low behind the near hip and slice across
+          // the open ribs. Carry up on the same side through the stop.
+          const side = Math.sign(outside);
+          const reach = attack ? ease((attack - 0.36) / 0.64) : 1;
+          const slice = attack ? ease((attack - 0.625) / 0.415) : 1;
+          const trail = attack ? ease((attack - 0.56) / 0.27) * (1 - ease((attack - 0.894) / 0.136)) : 0;
+          const follow = attack ? 0 : 0.53 * (1 - track.compression) + 0.47 * ease((1 - recovery) / 0.42);
+          const across = 1 - reach;
+          target.lerp(point.set(
+            side * (0.496 * across - 0.238 * follow),
+            0.129 + 0.204 * reach + 0.087 * slice + 0.278 * follow,
+            0.712 - 0.431 * across - 0.112 * follow,
+          ), Math.abs(outside));
+          facing.slerp(desired.setFromEuler(angles.set(
+            0.144 * across - 0.163 * slice - 0.426 * follow,
+            side * (1.295 * across + 0.265 * trail - 0.706 * follow),
+            -1.1 * side, "YXZ",
+          )), Math.abs(outside));
+        }
         track.receive(target, facing, clash);
       }
     } else {
       target.set(0.456 + 0.09 * stride, 0.012 + 0.232 * stride, 0.229 - 0.33 * gait);
+      target.z -= 0.276 * sideLoad;
+      target.x += 0.153 * acrossStep;
       target.lerp(point.set(0.198, 0.31, 0.386), warning);
       // The free hand rides the turning shoulder so it cannot snap from
       // a bent elbow to full extension in the middle of a return cut.
@@ -1492,6 +1732,8 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       target.z += 0.268 * bankStep - 0.314 * backstep;
       target.lerp(point.set(0.35, 0.182, 0.2), victoryPose);
       target.lerp(point.set(0.73, 0.39, 0.17), recoil);
+      if (yielding)
+        target.lerp(point.set(0.32 - 0.18 * flow.response, 0.29, 0.415), max(lash, absorb));
       if (hero) {
         // Gather the second hand during the rising return. A buffered
         // overhead stroke then starts with both hands already on the hilt.
@@ -1503,6 +1745,7 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
           ? 1
           : max(
               block,
+              offer,
               heavy,
               sky ? ease((sky.time - (sky.slice || 0.33)) / 0.111) : 0,
               drawLoad,
@@ -1526,6 +1769,7 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
     }
     const commit = max(
       track?.catch && right ? 1 : bind,
+      outside && attack ? ease(attack / 0.44) : 0,
       sky ? ease(sky.lift / 0.91) : 0,
       support ** 4,
       attack ? ease((attack - 0.57) / 0.4) : ease((recovery - 0.89) / 0.11),
@@ -1543,7 +1787,8 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       facing,
       flow.dt,
       track?.catch && !blade ? 32 : attack ? 29 : dodge ? 20 : leap ? 22 : 16,
-      stance && !blade ? support ** 9 : commit,
+      // The support palm starts tracking the pommel before the fingers lock.
+      stance && !blade ? support ** 4 : commit,
     );
     m.boss?.clearance(target, facing, pivot, bind);
     if (stance) {
@@ -1559,7 +1804,7 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
           0.029 * rise +
           0.018 * breath +
           0.033 * block +
-          s * 0.042 * flinch - (s === flow.response ? 0.147 * (shoulderHit - buckle) : 0),
+          s * 0.042 * flinch - (s === flow.response ? 0.147 * (shoulderHit - buckle) + 0.05 * jolt : 0),
         0.128 * reach + 0.026 * across - 0.036 * recoil -
           (s === flow.response ? 0.134 * (shoulderHit - buckle) : 0),
         stance.dt,
@@ -1569,6 +1814,10 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       arm.position.copy(shoulder);
     }
     pole.set(s * (0.79 + 0.344 * drive), -0.84 + 0.386 * finish * rise + 0.32 * block, -0.81);
+    // Bring the leading elbow down under the hilt during the overhead
+    // cut. A rearward bend here would carry it over the mask at impact.
+    if (hero && right && direction > 0 && finisher && !flow.riposte && !track?.raised)
+      pole.set(-1, -2.3, 0);
     const chain = limb(
       pivot,
       arm,

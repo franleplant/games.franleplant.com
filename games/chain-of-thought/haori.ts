@@ -13,7 +13,7 @@ type Links = [number, number, number, number];
 
 // Cut two flared gores on a bias. The outer edge clears the leading leg.
 // Pleats start under the obi and widen toward the lining at the hem.
-function cut(side: number, u: number, v: number, pad = 0, folded = true): P3 {
+function cut(side: number, u: number, v: number, pad = 0, folded = true, fox = false): P3 {
   const angle = u * 1.945 + 0.014 + 0.105 * v;
   const root = 1 - T.MathUtils.smoothstep(v, 0, 0.22);
   const pleat = folded
@@ -26,6 +26,7 @@ function cut(side: number, u: number, v: number, pad = 0, folded = true): P3 {
   // The bias rises toward the outer seam so the nearer tail can
   // sweep over a retreating calf without swallowing the planted heel.
   const reach =
+    (fox ? 0.101 * sin(PI * u) - 0.009 : 0) +
     0.731 -
     0.327 * u -
     0.055 * sin(u * PI * 1.46) +
@@ -33,7 +34,8 @@ function cut(side: number, u: number, v: number, pad = 0, folded = true): P3 {
   return [
     side * (sin(angle) * r + 0.042 * v * v),
     0.066 - v * reach,
-    -cos(angle) * (0.23 - 0.05 * root + pleat + 0.231 * v + pad) - 0.187 * v * v,
+    -cos(angle) * (0.23 - 0.05 * root + pleat + (fox ? 0.192 : 0.231) * v + pad) -
+      (fox ? 0.131 : 0.187) * v * v,
   ];
 }
 
@@ -42,15 +44,22 @@ function cut(side: number, u: number, v: number, pad = 0, folded = true): P3 {
 export function tailorCoat(p: Parts, suit: Suit, side: number, pivot: (pos: P3) => number) {
   const guides = Array.from({ length: count }, (_, i) =>
     pivot(
-      cut(side, (i % columns) / (columns - 1), Math.floor(i / columns) / (rows - 1), 0, false),
+      cut(
+        side,
+        (i % columns) / (columns - 1),
+        Math.floor(i / columns) / (rows - 1),
+        0,
+        false,
+        suit.fox,
+      ),
     ),
   );
   const cloth: number[] = [];
   function stitch(u: number, v: number, pad = 0) {
     cloth.push(u, v);
-    return cut(side, u, v, pad);
+    return cut(side, u, v, pad, true, suit.fox);
   }
-  const thread = suit.hero ? 0xf2bb6c : 0xf6ce9c;
+  const thread = suit.hero ? 0xcd9956 : 0xdca573;
   const dye = suit.hero ? 0x252438 : 0x5b213e;
   surface(p, dye, 40, 18, (u, v) => stitch(u, v), true);
   // The lower fold is lined inside and out. Raise both piping edges, so a
@@ -59,7 +68,9 @@ export function tailorCoat(p: Parts, suit: Suit, side: number, pivot: (pos: P3) 
     stitch(u, 0.82 + v * 0.18, -0.012),
   );
   surface(p, thread, 40, 1, (u, v) => stitch(u, 1, -v * 0.012));
-  surface(p, suit.silk, 40, 4, (u, v) => stitch(u, 0.836 + 0.164 * v, 0.003));
+  surface(p, suit.fox ? 0x791f44 : 0x8b1a20, 40, 4, (u, v) =>
+    stitch(u, 0.836 + 0.164 * v, 0.003),
+  );
   for (const t of [0.838, 0.875, 0.98])
     surface(p, t === 0.875 ? 0x975530 : thread, 40, 1, (u, v) => stitch(u, t + v * 0.014, 0.006));
   for (const edge of [0, 0.983])
@@ -211,7 +222,8 @@ export class Train {
   private rotate = 0;
   private leg: LoomLeg;
   private other: LoomLeg;
-  constructor(bones: T.Bone[], side: number, leg: LoomLeg, other: LoomLeg) {
+  private splitTail: boolean;
+  constructor(bones: T.Bone[], side: number, leg: LoomLeg, other: LoomLeg, splitTail = false) {
     this.side = side;
     this.drivers = bones;
     this.hips = bones[0].parent!;
@@ -220,6 +232,7 @@ export class Train {
     this.old = positions(this.rest);
     this.leg = leg;
     this.other = other;
+    this.splitTail = splitTail;
     this.inverse = this.rest.map((_, i) => basis(this.rest, i, new T.Quaternion()).invert());
     const link = (i: number, j: number, weight: number) => {
       const a = this.points[i],
@@ -282,7 +295,14 @@ export class Train {
     const ankle = up.dot(this.leg.knee) + up.dot(this.leg.calf);
     const farAnkle = up.dot(this.other.knee) + up.dot(this.other.calf);
     const compression = T.MathUtils.smoothstep(max(ankle, farAnkle), -1.04, -0.54);
-    const instep = min(-0.179, max(ankle, farAnkle - 0.061) + 0.232 + 0.201 * compression);
+    // The two lighter Fox panels clear each calf independently. Let the
+    // central pleats hang even when the other foot leaves the ground.
+    const instep = this.splitTail
+      ? min(-0.369, ankle + 0.249)
+      : min(-0.179, max(ankle, farAnkle - 0.061) + 0.232 + 0.201 * compression);
+    const loft = this.splitTail
+      ? 0.063 + 0.147 * extension
+      : 0.05 + 0.091 * extension + 0.48 * compression;
     this.lag += dt;
     const steps = reset ? 1 : Math.floor((this.lag + 1e-10) / interval);
     if (!reset) this.lag -= steps * interval;
@@ -298,8 +318,10 @@ export class Train {
           u = (i % columns) / (columns - 1);
         const t = time - (steps - 1 - n) * interval;
         const wind = sin(6.8 * t - 3.42 * v + 2.7 * u + side * 1.6) * ease;
-        const loft = 0.05 + 0.091 * extension + 0.48 * compression;
-        const swing = min(0.84, a * (0.66 - 0.42 * u) + 0.06 * v * wind + loft * v);
+        const lift = this.splitTail
+          ? a * (0.24 - 0.096 * u) + (0.188 * u - 0.094) * v
+          : a * (0.66 - 0.42 * u);
+        const swing = min(this.splitTail ? 0.374 : 0.84, lift + 0.06 * v * wind + loft * v);
         const p = this.points[i],
           prev = this.old[i],
           rest = this.rest[i];

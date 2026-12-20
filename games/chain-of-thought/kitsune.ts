@@ -14,27 +14,56 @@ const ivory = 0xfff8e6,
 const bell = (x: number) => exp(-x * x);
 function ear(p: Parts, s: number) {
   // Roll the outer rim forward while the inner cup recedes into shadow.
-  function cup(u: number, t: number, d = 0): P3 {
+  function cup(u: number, t: number): P3 {
     const w = (0.081 + 0.04 * sin(PI * t)) * Math.pow(1 - t, 0.84);
-    const a = 0.126 + 0.134 * t + 0.034 * sin(PI * t) - 0.046 * (1 - t) ** 5;
+    const a = 0.126 + 0.151 * t + 0.022 * sin(PI * t) - 0.046 * (1 - t) ** 5;
     const ridge = w * 0.51 * bell((abs(u) - 0.74) / 0.239);
     return [
       s * (a + w * u),
-      0.074 + 0.385 * t - 0.032 * u * (1 - t),
-      0.052 - 0.164 * t - 0.023 * u * (1 - t) + ridge + d * (1 - t),
+      0.074 + 0.398 * t - 0.032 * u * (1 - t),
+      0.052 - 0.164 * t + 0.038 * t ** 4 - 0.026 * sin(t * PI) - 0.023 * u * (1 - t) + ridge,
     ];
   }
-  surface(p, ivory, 18, 12, (u, t) => cup(s * (2 * u - 1), t));
-  surface(p, ink, 12, 8, (u, t) => cup(s * (u * 1.26 - 0.63), 0.051 + t * 0.882, 0.003));
-  surface(p, cinnabar, 10, 9, (u, t) => cup(s * (u * 1.12 - 0.56), 0.089 + t * 0.701, 0.005));
-  for (const k of sides)
-    surface(p, gilt, 1, 10, (u, t) => cup(k * (0.597 + 0.057 * u), 0.088 + t * 0.713, 0.006));
-  surface(p, pearl, 12, 12, (u, t) => {
-    const a = s * (1 - 2 * u);
-    const [x, y, z] = cup(a, t);
-    return [x, y, z - (1 - t) * 0.098 * sqrt(max(0, 1 - a * a))];
-  });
-  surface(p, ink, 10, 5, (u, t) => cup(s * (2 * u - 1), 0.816 + t * 0.184, 0.006));
+  // The ridge, lining, and double gold return share vertices all the way
+  // into the moving ear tip. Keep the two faces sewn along the contour.
+  const folds = [
+    0, 0.045, 0.079, 0.122, 0.2, 0.3, 0.4, 0.5, 0.6, 0.67, 0.7, 0.727, 0.734, 0.751, 0.76, 0.774,
+    0.782, 0.798, 0.808, 0.853, 0.912, 0.957, 1,
+  ];
+  const knots = [
+    -1, -0.88, -0.77, -0.71, -0.674, -0.626, -0.61, -0.561, -0.52, -0.4, -0.24, 0, 0.24, 0.4, 0.52,
+    0.561, 0.61, 0.626, 0.674, 0.71, 0.77, 0.88, 1,
+  ];
+  const endpoint = (v: number) => folds[Math.round(v * (folds.length - 1))];
+  const pigment = new T.Color();
+  const edge = new T.Color(0xff9751);
+  const wine = new T.Color(0x350f22);
+  const inlay = new T.Color(0xe12c36);
+  for (const front of [true, false]) {
+    const a = (u: number) => (front ? s : -s) * knots[Math.round(u * (knots.length - 1))];
+    surface(p, ivory, knots.length - 1, folds.length - 1, (u, v) => {
+      const x = a(u),
+        t = endpoint(v);
+      const [l, h, d] = cup(x, t);
+      return [l, h, d - (front ? 0 : (1 - t) * 0.096 * sqrt(max(0, 1 - x * x)))];
+    });
+    const { uv, color } = p.pieces.at(-1)!.attributes;
+    for (let i = 0; i < uv.count; i++) {
+      const x = abs(a(uv.getX(i))),
+        t = endpoint(uv.getY(i));
+      if (t >= 0.798) pigment.setHex(ink);
+      else if ((t >= 0.781 && t <= 0.798) || (t >= 0.733 && t <= 0.752)) pigment.setHex(gilt);
+      else if (!front || x > 0.667) pigment.setHex(front ? ivory : pearl);
+      else if (x > 0.62) pigment.setHex(ink);
+      else if (x > 0.56) pigment.setHex(gilt);
+      else {
+        const fold = cos(PI * x);
+        pigment.copy(inlay).lerp(wine, 0.35 + 0.56 * fold * (1 - t));
+        pigment.lerp(edge, 0.36 * (1 - fold) * sin(PI * t));
+      }
+      color.setXYZ(i, pigment.r, pigment.g, pigment.b);
+    }
+  }
   for (let i = -3; i <= 3; i++) {
     // Start beneath the folded rim. As the ears pin back, the inner
     // tufts must clear the eye and never show a cut end at the brow.
@@ -47,7 +76,7 @@ function ear(p: Parts, s: number) {
         [x - 0.009, 0.098, 0.081, 0.011, 0.007],
         [x, 0.132, 0.103, 0.014, 0.011],
         [x + 0.012 + i * 0.004, 0.166, 0.087, 0.009],
-        [x + 0.026 + i * 0.006, 0.237 - 0.023 * abs(i) + 0.024 * sin(i * 5), 0.035, 0],
+        [x + 0.026 + i * 0.006, 0.225 - 0.019 * abs(i) + 0.024 * sin(i * 5), 0.035, 0],
       ],
       s,
       5,
@@ -77,9 +106,9 @@ export function kitsune(p: Parts, l: Parts) {
   surface(p, ink, 32, 6, (u, v) => {
     const q = 2 * u - 1;
     return [
-      0.057 * q,
+      0.075 * q,
       -0.179 + 0.097 * v + 0.011 * q * q,
-      0.162 + 0.075 * q ** 4 + 0.021 * v - 0.013 * sin(PI * v),
+      0.173 + 0.031 * q ** 4 + 0.021 * v - 0.013 * sin(PI * v),
     ];
   });
   moving.set(p.pieces.at(-1)!, "mouth");
@@ -100,7 +129,7 @@ export function kitsune(p: Parts, l: Parts) {
     // Raised red lacquer leaves run outward along the ridge above each orbit.
     paint(s, ink, [0.019, 0.04, 0.112, 0.147, 0.174, 0.11], 0.016, 0.004);
     paint(s, cinnabar, [0.017, 0.047, 0.096, 0.155, 0.176, 0.112], 0.011, 0.008, 0.006);
-    paint(s, cinnabar, [0.016, 0.058, 0.056, 0.154, 0.112, 0.179], 0.017, 0.004);
+    paint(s, cinnabar, [0.016, 0.058, 0.056, 0.154, 0.112, 0.179], 0.012, 0.004);
     paint(s, gilt, [0.019, 0.071, 0.046, 0.163, 0.088, 0.193], 0.003, 0.005);
     paint(s, gilt, [0.02, 0.06, 0.107, 0.17, 0.166, 0.132], 0.002, 0.009);
     paint(s, cinnabar, [0.025, -0.019, 0.115, -0.081, 0.19, 0.009], 0.013, 0.003, 0.006);
@@ -116,16 +145,16 @@ export function kitsune(p: Parts, l: Parts) {
     const throat = p.pieces.length;
     for (let j = 0; j < 2; j++) {
       const x = 0.045 + j * 0.021,
-        z = 0.259 - j * 0.027;
+        z = 0.276 - j * 0.032;
       line(
         p,
         j ? pearl : ivory,
         [
           [x - 0.002, -0.087, z - 0.006, 0.006],
-          [x - 0.001, -0.11, z, 0.012],
-          [x, -0.129 + j * 0.008, z - 0.001, 0.01],
-          [x + 0.003, -0.146 + j * 0.012, z - 0.006, 0.005],
-          [x + 0.005, -0.157 + j * 0.015, z - 0.018, 0],
+          [x - 0.001, -0.11, z, 0.014],
+          [x, -0.129 + j * 0.008, z - 0.001, 0.011],
+          [x + 0.003, -0.146 + j * 0.008, z - 0.006, 0.005],
+          [x + 0.005, -0.156 + j * 0.015, z - 0.012, 0],
         ],
         s,
         9,
@@ -134,6 +163,12 @@ export function kitsune(p: Parts, l: Parts) {
     }
     for (const g of p.pieces.slice(throat)) moving.set(g, "mouth");
     paint(s, cinnabar, [0.002, -0.182, 0.075, -0.179, 0.094, -0.161], 0.004, 0.006);
+    // Turn the glaze over the lifted upper lip and into the cheek.
+    paint(s, cinnabar, [0.027, -0.128, 0.072, -0.118, 0.099, -0.085], 0.004, 0.003, 0.002);
+    paint(s, gilt, [0.026, -0.126, 0.068, -0.117, 0.082, -0.103], 0.0015, 0.006);
+    paint(s, cinnabar, [0.057, 0.146, 0.102, 0.206, 0.144, 0.151], 0.0075, 0.004);
+    paint(s, gilt, [0.094, 0.136, 0.162, 0.173, 0.183, 0.086], 0.004, 0.007);
+
     // Each swept edge emerges from the cheek before peeling back.
     for (let i = 0; i < 3; i++) {
       const y = -0.1 - i * 0.021;
@@ -142,10 +177,10 @@ export function kitsune(p: Parts, l: Parts) {
         i === 1 ? pearl : ivory,
         [
           [0.052, y - 0.006, 0.151, 0],
-          [0.115, y + 0.024, 0.176 - i * 0.017, 0.035, 0.028],
-          [0.173, y + 0.049, 0.143 - i * 0.031, 0.032, 0.024],
+          [0.115, y + 0.03, 0.148 - i * 0.017, 0.031, 0.023],
+          [0.173, y + 0.046, 0.134 - i * 0.031, 0.034, 0.022],
           [0.227 - i * 0.013, y + 0.072, 0.079 - i * 0.039, 0.018, 0.013],
-          [0.281 - i * 0.016, y + 0.128 - i * 0.012, -0.031 - i * 0.049, 0],
+          [0.286 - i * 0.019, y + 0.144 - i * 0.015, -0.053 - i * 0.043, 0],
         ],
         s,
         7,
@@ -156,8 +191,8 @@ export function kitsune(p: Parts, l: Parts) {
       p,
       cinnabar,
       [
-        [0.085, -0.099, 0.207, 0],
-        [0.144, -0.064, 0.191, 0.007],
+        [0.085, -0.099, 0.194, 0],
+        [0.151, -0.068, 0.172, 0.007],
         [0.182, -0.046, 0.158, 0.008],
         [0.234, -0.017, 0.079, 0],
       ],
@@ -322,14 +357,13 @@ export function kitsune(p: Parts, l: Parts) {
         const hinge =
           (1 - T.MathUtils.smoothstep(q, 0.026, 0.116)) * T.MathUtils.smoothstep(z, 0.095, 0.218);
         const open =
-          hinge *
-          (1 - T.MathUtils.smoothstep(y + 0.152 - 0.026 * (q / 0.102) ** 2, -0.005, 0.004));
-        const yy = y + 0.017 * open,
+          hinge * (1 - T.MathUtils.smoothstep(y + 0.152 - 0.026 * (q / 0.102) ** 2, -0.005, 0.004));
+        const yy = y + 0.011 * open,
           zz = z + 0.018 * open;
         base.setXYZ(i, x, yy, zz);
         close.setXYZ(i, x, yy, zz);
         sway.setXYZ(i, x, yy, zz);
-        pin.setY(i, pin.getY(i) - 0.016 * open);
+        pin.setY(i, pin.getY(i) - 0.013 * open);
         pin.setZ(i, pin.getZ(i) - 0.005 * open);
       }
     }

@@ -33,13 +33,22 @@ export class Swordplay {
   release = 0;
   finish = 0;
   recover = 0;
+  transfer = 0;
   private height = 0;
   private elevation = 0;
   private sink = 0;
+  private descend = 0;
+  private impactAge = 1;
+  private groundCut = false;
+  private reach = 0;
   private exit = 1;
 
   get raised() {
     return this.height > 1.62;
+  }
+
+  get compression() {
+    return (1 - Math.min(1, this.impactAge / 0.062)) ** 2;
   }
 
   update(frame: Motion, dt: number, grip: Vector3, rotation: Quaternion) {
@@ -81,6 +90,18 @@ export class Swordplay {
     // A parry can interrupt the impact hold itself. The lock has its
     // own precise contact target until a counter peels off the bind.
     const raised = this.raised && !this.catch && !blocking && !dodge;
+    if (attack || !recovery || !dt)
+      this.groundCut = !!attack && finisher && !this.raised && !frame.traverse && !frame.backcut;
+    // The simulation drops the live dash on contact. Reserve one
+    // rendered interval for that last sample, including at 120 Hz.
+    this.reach = frame.swingDuration && attack < 1
+      ? attack / (1 + Math.min(dt, 1 / 30) / frame.swingDuration)
+      : attack;
+    // The shoulders initiate the cut. Leave the point above the mask
+    // until the collision tick, then let the grip sink through hitstop.
+    // Recovery can stay at 1 for several real frames.
+    this.impactAge = this.previousSwing && !attack ? 0 : this.impactAge + dt;
+    this.descend = this.groundCut && !clash && !attack ? this.compression : 0;
     this.sink = finisher && !this.raised && recovery && !attack
       ? 1 - smoothstep(1 - recovery, 0, 0.17)
       : 0;
@@ -115,6 +136,7 @@ export class Swordplay {
       smoothstep(this.time, 0.066, 0.132) * (1 - smoothstep(this.time, 0.198, 0.435)) * amplitude;
     this.release = smoothstep(this.time, 0.169, 0.362);
     this.recover = smoothstep(this.time, 0.125, 0.219) * (1 - smoothstep(this.time, 0.302, 0.47));
+    this.transfer = smoothstep(this.time, 0.255, 0.362) * (1 - smoothstep(this.time, 0.416, 0.574));
   }
 
   receive(target: Vector3, facing: Quaternion, clash: number) {
@@ -146,7 +168,27 @@ export class Swordplay {
       through.slerp(this.blade, 1 - smoothstep(attack, 0, 0.47)).slerp(facing, u * u);
       facing.slerp(through, weight * (1 - 0.08 * rise));
     }
-    if (heavy && attack && !this.raised) {
+    if (heavy && attack && this.groundCut) {
+      const wind = smoothstep(attack, 0.33, 0.645);
+      const t = this.reach;
+      const cut = Math.max(0, (t - 0.445) / 0.555) ** 1.7;
+      const drive = smoothstep(t, 0.705, 1);
+      const open = smoothstep(t, 0.879, 1);
+      const swing = smoothstep(attack, 0.42, 1.2);
+      angles.setFromQuaternion(facing, "YXZ");
+      angles.x = MathUtils.lerp(angles.x, -1.30 + 1.343 * cut + 0.052 * swing * (1 - open), wind);
+      angles.y = MathUtils.lerp(angles.y, direction * (-1.02 + 1.02 * drive), wind);
+      facing.setFromEuler(angles);
+      // Unfold the forehand elbow before dropping the grip. The edge
+      // stays over the mask until the last downstroke on both sides.
+      const extend = smoothstep(t, 0.787, 1);
+      target.lerp(to.set(
+        direction < 0 ? 0.227 - 0.239 * smoothstep(t, 0.58, 0.962)
+          : -(0.353 - 0.07 * drive) * (1 - extend),
+        MathUtils.lerp(0.926 + 0.081 * swing, 0.71, open),
+        direction < 0 ? 0.51 + 0.153 * drive : MathUtils.lerp(0.536 - 0.235 * swing, 0.67, extend),
+      ), wind);
+    } else if (heavy && attack && !this.raised) {
       // Open the shoulder while the blade is still high. Turning it
       // edge-on to the camera at mid-descent would compress nearly half
       // the visible arc into one beat. Keep descending into the freeze.
@@ -167,6 +209,14 @@ export class Swordplay {
       angles.setFromQuaternion(facing, "YXZ");
       angles.x += 0.139 * this.sink;
       target.y += 0.073 * this.sink;
+      facing.setFromEuler(angles);
+    }
+    if (this.descend) {
+      angles.setFromQuaternion(facing, "YXZ");
+      angles.x -= 0.144 * this.descend;
+      angles.y -= this.exit * 0.089 * this.descend;
+      target.y += 0.184 * this.descend;
+      target.z -= 0.084 * this.descend;
       facing.setFromEuler(angles);
     }
     if (this.elevation) {

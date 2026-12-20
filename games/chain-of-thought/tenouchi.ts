@@ -87,6 +87,35 @@ const across = new T.Vector3(1, 0, 0);
 const from = new T.Quaternion(),
   to = new T.Quaternion();
 
+const shaft = new T.Matrix4();
+const axis = new T.Vector3();
+
+// Let the off-hand palm flex under its bracer as the elbow catches up.
+// The sword, its driving arm and the receiving wrist stay on their IK paths.
+export function followGrip(palm: T.Object3D, hand: T.Object3D, clasp: number) {
+  const p = palm.position;
+  p.set(0, 0, 0);
+  if (!palm.parent || clasp <= 0) return;
+  palm.parent.updateWorldMatrix(true, false);
+  hand.updateWorldMatrix(true, false);
+  shaft.copy(palm.parent.matrixWorld).invert().multiply(hand.matrixWorld);
+  axis.setFromMatrixColumn(shaft, 2).normalize();
+  p.setFromMatrixPosition(shaft);
+  const along = p.dot(axis);
+  p.addScaledVector(axis, -along);
+  // Bias the contact toward the index web when the shaft enters at an angle.
+  p.x += 0.014 * axis.x;
+  p.y += 0.014 * axis.y;
+  const near = 1 - fades(p.length(), 0.04, 0.098);
+  const engage = fades(clasp, 0.32, 0.88);
+  // The pommel is 0.31 units behind the sword hand. Slide the heel
+  // off its end during the release, then relax back to the wrist.
+  const release = fades(along, 0.26, 0.326) * (1 - fades(along, 0.39, 0.45));
+  p.multiplyScalar(engage);
+  p.addScaledVector(axis, -0.029 * release);
+  p.clampLength(0, 0.03).multiplyScalar(near * fades(clasp, 0, 0.06));
+}
+
 // The animated grip crosses four authored poses. The little finger hooks
 // early, the index stays clear, then the thumb seats across it. Mapping the
 // support hand to the IK clearance also reverses the gesture on a cancel.

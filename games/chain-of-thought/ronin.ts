@@ -90,10 +90,16 @@ export function firebird(p: Parts, l: Parts, hair: Parts, suit: Suit) {
       );
     }
     // Fold the raised central keel and the edges of the nostrils into the bill.
-    paint(side, gilt, [0.006, 0.107, 0.019, -0.058, 0.001, -0.136], 0.005, 0.005, 0.006);
+    paint(side, gilt, [0.006, 0.107, 0.019, -0.058, 0.001, -0.162], 0.005, 0.005, 0.006);
     paint(side, gilt, [0.017, -0.014, 0.032, -0.048, 0.022, -0.082], 0.0021, 0.005);
-    paint(side, ink, [0.02, -0.023, 0.04, -0.034, 0.029, -0.056], 0.007, 0.007, 0.003);
-    paint(side, amber, [0.024, -0.024, 0.043, -0.03, 0.03, -0.055], 0.002, 0.012);
+    paint(side, ink, [0.017, -0.029, 0.04, -0.034, 0.029, -0.067], 0.01, 0.007, 0.003);
+    paint(side, amber, [0.016, -0.026, 0.042, -0.025, 0.03, -0.067], 0.0035, 0.012);
+    // Inset burnished edges follow the hooked beak and turn into
+    // a pair of hollow cheek vents below the raised cheekbone.
+    paint(side, amber, [0.006, -0.138, 0.018, -0.074, 0.02, -0.038], 0.003, 0.005);
+    paint(side, pigment, [0.032, -0.087, 0.047, -0.096, 0.071, -0.076], 0.005, 0.003);
+    paint(side, gilt, [0.033, -0.081, 0.055, -0.085, 0.063, -0.076], 0.002, 0.006);
+    paint(side, ink, [0.04, -0.125, 0.076, -0.112, 0.143, -0.074], 0.009, 0.002);
     // Dark angled cuts in the lower cheek have a golden foil return.
     for (let i = 0; i < 3; i++) {
       const x = 0.077 + i * 0.012,

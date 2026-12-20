@@ -29,6 +29,14 @@ export type Motion = {
   coveredSide?: number;
   // Signed angular sweep of an arcing flank strike, and its loaded hold.
   traverse?: number;
+  feint?: boolean;
+  riposte?: boolean;
+  backcut?: number;
+  flank?: number;
+  sidestep?: boolean;
+  pushOff?: boolean;
+  landingMark?: { x: number; z: number; yaw: number };
+  swingDuration?: number;
   drawLoad?: number;
   targetHeight?: number;
   opponentGap?: number;
@@ -106,6 +114,12 @@ class Flow {
   counter = 0;
   clasp = 0;
   reaction = 1;
+  riposte = false;
+  backcut = 0;
+  flank = 0;
+  feint = 0;
+  invitation = 0;
+  exposed = false;
   private previousAttack = 0;
   private previousBind = 0;
   constructor(m: Model) {
@@ -117,6 +131,11 @@ class Flow {
   }
   update({
     time,
+    riposte = false,
+    backcut = 0,
+    flank = 0,
+    feint = false,
+    threat = 0,
     elapsed,
     age = 0,
     blocking = 0,
@@ -163,6 +182,19 @@ class Flow {
       this.counter = Number(clash > 0 || this.deflect > 0.23);
     }
     if (!attack && !recovery) this.counter = 0;
+    if (attack || reset || !recovery) {
+      this.riposte = !!attack && riposte;
+      this.backcut = attack ? backcut : 0;
+    }
+    this.feint = approach(this.feint, feint && !attack ? 1 : 0, feint ? 0.07 : 0.12);
+    this.flank = approach(this.flank, flank, flank ? 0.207 : 0.133);
+    // The windup ends as the reply starts moving. Leave the lane
+    // open until an actual guard, dodge or impact takes the pose.
+    if (!hit || reset || clash) this.exposed = false;
+    else if (hit > this.hurt) this.exposed = this.invitation > 0.5;
+    this.invitation = feint && !reset && !clash && !dodge
+      ? Math.max(this.invitation, ease((threat - 0.64) / 0.36))
+      : 0;
     this.previousBind = clash;
     this.previousAttack = attack;
     this.deflect = Math.max(0, this.deflect - dt / 0.267);

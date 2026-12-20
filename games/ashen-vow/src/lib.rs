@@ -100,3 +100,11 @@ mod outcome {
     pub const OVERLOAD: i32 = 4;
     pub const RESONANCE: i32 = 16;
 }
+
+mod canvas;
+pub mod combat_fx;
+pub mod landmarks;
+pub mod overlays;
+pub mod requiem;
+pub mod stage;
+pub mod stage_light;

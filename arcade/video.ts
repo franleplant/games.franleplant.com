@@ -28,7 +28,63 @@ async function copyRange(
   }
 }
 
-export function videoResponse(request: Request, asset: Response) {
+type FilmEdge = {
+  cache: {
+    match(request: Request): Promise<Response | undefined>;
+    put(request: Request, response: Response): Promise<void>;
+  };
+  reload: () => Promise<Response>;
+};
+
+// The Workers Cache API can slice a complete object natively. A late seek must
+// not pull megabytes of discarded prefix through JS before sending a byte.
+async function cachedRange(
+  cache: FilmEdge["cache"],
+  key: URL,
+  body: ReadableStream<Uint8Array>,
+  headers: Headers,
+  { length, start, end }: { length: number; start: number; end: number },
+) {
+  const lookup = new Request(key, { headers: { Range: `bytes=${start}-${end}` } });
+  let hit = await cache.match(lookup);
+  if (!hit) {
+    // A cache fill needs a known length even when ASSETS omits it. pipeTo
+    // lets workerd transfer the file directly without buffering it in JS.
+    const stream = typeof FixedLengthStream === "undefined" ? null : new FixedLengthStream(length);
+    const full = new Response(stream?.readable ?? body, {
+      headers: {
+        "Content-Type": "video/mp4",
+        "Content-Length": String(length),
+        "Cache-Control": "public, max-age=86400",
+      },
+    });
+    try {
+      await Promise.all([
+        cache.put(new Request(key), full),
+        stream && body.pipeTo(stream.writable),
+      ]);
+    } finally {
+      if (stream && !stream.readable.locked) await stream.readable.cancel();
+    }
+    hit = await cache.match(lookup);
+  }
+  if (
+    hit?.status === 206 &&
+    hit.body &&
+    !hit.headers.has("content-encoding") &&
+    hit.headers.get("content-range") === headers.get("content-range") &&
+    hit.headers.get("content-length") === headers.get("content-length")
+  ) {
+    return new Response(hit.body, { status: 206, headers });
+  }
+  await hit?.body?.cancel();
+}
+
+export async function videoResponse(
+  request: Request,
+  asset: Response,
+  edge?: FilmEdge,
+): Promise<Response> {
   const length = Number(asset.headers.get("content-length") ?? asset.headers.get("x-media-length"));
   if (
     asset.status !== 200 ||
@@ -61,6 +117,33 @@ export function videoResponse(request: Request, asset: Response) {
   headers.set("Content-Range", `bytes ${start}-${end}/${length}`);
   headers.set("Content-Length", String(size));
   if (size === length) return new Response(asset.body, { headers, status: 206 });
+  const tag = headers.get("etag");
+  // Keep small probes on the streaming path. Only cache public static films
+  // identified by a strong ETag. A cache failure can trigger one fresh fetch.
+  if (
+    edge &&
+    end >= 1024 * 1024 &&
+    tag &&
+    /^"[^"]+"$/.test(tag) &&
+    headers.get("content-type") === "video/mp4" &&
+    !headers.has("set-cookie") &&
+    !/private|no-store/i.test(headers.get("cache-control") ?? "")
+  ) {
+    // Key by path and current version, excluding the user's query and headers.
+    const key = new URL(request.url);
+    key.search = "";
+    key.pathname = "/_film/" + encodeURIComponent(tag) + key.pathname;
+    const hit = await cachedRange(edge.cache, key, asset.body, headers, {
+      length,
+      start,
+      end,
+    }).catch(() => undefined);
+    if (hit) {
+      if (!asset.bodyUsed) void asset.body.cancel();
+      return hit;
+    }
+    if (asset.bodyUsed || asset.body.locked) return videoResponse(request, await edge.reload());
+  }
   // Workers derive Content-Length from the stream. Node uses the header above.
   const stream =
     typeof FixedLengthStream === "undefined"

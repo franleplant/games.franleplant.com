@@ -465,12 +465,16 @@ for (const fps of [30, 60, 120]) {
           pose(rig, { ...idle, time: i / fps, threat: i / ready, flank });
         let tip = point(rig.tip);
         assert.ok(tip.x * flank > 1.3 && tip.y < 1.4, "point never reached the outside hip");
+        const heel = () => rig.legs[1].foot.localToWorld(new Vector3(0, -0.118, -0.122)).y;
+
         for (let i = 1; i <= (strike ? 0.07 : 0.23) * fps; i++) {
           pose(rig, {
             ...idle, time: (i + ready) / fps,
             backcut: strike ? flank * 1.18 : 0,
             attack: strike ? i / (fps * 0.215) : 0,
           });
+          if (strike && i / fps >= 0.03 && i / fps <= 0.04)
+            assert.ok(heel() > 0.12, "tucked before rolling the rear heel");
           const next = point(rig.tip);
           assert.ok(tip.distanceTo(next) * fps < 71, "blade reversed through the guard");
           tip = next;
@@ -498,6 +502,39 @@ for (const fps of [30, 60, 120]) {
       const tip = point(rig.tip);
       assert.ok(tip.y > low + 0.7 && tip.z > 2.8 && Math.abs(tip.x) < 0.5);
     }
+  });
+
+  test(`the Fox withdraws its point before opening guard on retreat at ${fps} Hz`, () => {
+    const fox = actor("duelist");
+    pose(fox, idle);
+    const root = fox.root.parent!;
+    root.scale.setScalar(1.17);
+    const swing = Math.round(0.163 * fps);
+    for (let i = 1; i <= swing; i++) {
+      const attack = i / swing;
+      pose(fox, { ...idle, time: i / fps, attack, direction: 1, pushOff: attack > 0.5 });
+    }
+    const [rear, front] = fox.legs;
+    const toe = () => rear.foot.localToWorld(new Vector3(0, -0.118, 0.25));
+    let patch: Vector3 | undefined;
+    let raised = false;
+    for (let i = 0; i < fps * 0.365; i++) {
+      const retreat = i / (fps * 0.365);
+      root.position.set(0, 0.51 * Math.sin(Math.PI * retreat), -2.3 * retreat * (2 - retreat));
+      pose(fox, { ...idle, time: (i + swing + 1) / fps, retreat, blocking: 0.67 });
+      const tip = point(fox.tip);
+      // A return through the chest reads as another attack. Keep the
+      // blade oblique until its point has cleared the shoulder.
+      if (retreat < 0.18 && tip.y > 1.42) {
+        assert.ok(tip.x > 0.52, "swept the centreline before clearing the guard");
+        raised = true;
+      }
+      if (retreat < 0.83) continue;
+      patch ??= toe();
+      assert.ok(toe().distanceTo(patch) < 0.006 && Math.abs(patch.y) < 0.01, "lost the rear toe");
+      if (retreat < 0.92) assert.ok(sole(front.foot) > 0.1, "the leading boot fell too early");
+    }
+    assert.ok(raised && patch);
   });
 
   test(`the Fox keeps the lead toe under the blow during hitstop at ${fps} Hz`, () => {

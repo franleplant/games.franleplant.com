@@ -87,7 +87,10 @@ class Plant {
     rear: boolean,
     riposte: boolean,
   ) {
-    const open = smoothstep(phase, 0.06, 0.35);
+    // A lateral Backcut starts wide. Wind the rear ankle around
+    // the hip more gradually as the lead foot clears the roof.
+    const open = riposte ? smoothstep(phase, 0.06, 0.35)
+      : smoothstep(phase, 0, rear ? 0.544 : 0.419);
     const down = rear ? smoothstep(phase, 0.61, 0.883) : smoothstep(phase, 0.75, 0.978);
     const c = cos(actor.rotation.y), s = sin(actor.rotation.y);
     const dx = (landing.x - actor.position.x) / actor.scale.x;

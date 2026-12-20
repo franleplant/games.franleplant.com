@@ -47,25 +47,25 @@
             playsinline
             loop
             preload="none"
-            poster="masks.jpg"
-            src="masks.mp4"
+            poster="contact.jpg"
+            src="contact.mp4"
             aria-labelledby="title"
           ></video>
-          <button id="start" hidden aria-label="Watch Masks">
+          <button id="start" hidden aria-label="Watch Contact">
             <svg viewBox="0 0 48 48" aria-hidden="true">
               <path d="M16 8 41 24 16 40Z" />
             </svg>
           </button>
         </div>
         <div id="failure" role="status" hidden>
-          Playback stopped. <a id="direct" href="masks.mp4">Open the MP4</a>
+          Playback stopped. <a id="direct" href="contact.mp4">Open the MP4</a>
         </div>
         <div class="caption">
           <div aria-live="polite">
-            <p id="format">Close-up · Silent</p>
-            <h2 id="title">Masks</h2>
+            <p id="format">Before &amp; after</p>
+            <h2 id="title">Contact</h2>
           </div>
-          <a href="masks.mp4" id="save" download>
+          <a href="contact.mp4" id="save" download>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5" />
             </svg>
@@ -73,9 +73,20 @@
           </a>
         </div>
         <p id="description">
-          Follow the gold ridge down the Ronin’s mask. Watch how the Fox’s jaw
-          moves above her collar when the blade lands.
+          Same inputs, new camera and a higher Backcut. Slow down to see the
+          blade meet the Fox’s shoulder on frame 426. Sound plays at full speed.
         </p>
+        <div
+          data-chapters="contact"
+          role="group"
+          aria-label="Jump to a Backcut comparison"
+          hidden
+        >
+          <button data-at="0">Full speed</button>
+          <button data-at="2">Slow</button>
+          <button data-at="5.8">Close-up</button>
+          <button data-at="7.14">Impact</button>
+        </div>
         <div
           data-chapters="masks"
           role="group"
@@ -207,20 +218,32 @@
         </div>
       </section>
       <nav aria-label="Choose a film">
-        <h2>Pulse <span>New films</span></h2>
+        <h2>Kote <span>New films</span></h2>
         <a
-          data-film="masks"
-          href="masks.mp4"
+          data-film="contact"
+          href="contact.mp4"
           aria-current="true"
-          data-summary="Follow the gold ridge down the Ronin’s mask. Watch how the Fox’s jaw moves above her collar when the blade lands."
+          data-summary="Same inputs, new camera and a higher Backcut. Slow down to see the blade meet the Fox’s shoulder on frame 426. Sound plays at full speed."
         >
           <img
-            src="masks.jpg"
+            src="contact.jpg"
             alt=""
             width="160"
             height="90"
             fetchpriority="high"
           />
+          <span>
+            <small>Before &amp; after</small>
+            <strong>Contact</strong>
+            <time datetime="PT13S">0:13</time>
+          </span>
+        </a>
+        <a
+          data-film="masks"
+          href="masks.mp4"
+          data-summary="Follow the gold ridge down the Ronin’s mask. Watch how the Fox’s jaw moves above her collar when the blade lands."
+        >
+          <img src="masks.jpg" alt="" width="160" height="90" />
           <span>
             <small>Close-up · Silent</small>
             <strong>Masks</strong>

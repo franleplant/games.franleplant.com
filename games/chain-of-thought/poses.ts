@@ -125,6 +125,13 @@ function solvedPalm(destination: T.Vector3, { arm, elbow, hand }: Model["arms"][
 // A flurry commits the next wind-up before the old hand has fully recovered.
 // Keep its trail on the striking hand through that overlap.
 const leftHanded = new WeakSet<Model>();
+
+// Each stage poses the Ronin before his opponent. Read the last visible
+// shoulder for the line of attack, then pass the cut direction to the
+// receiving rig on the same tick. Replays on other stages stay independent.
+const opponents = new WeakMap<T.Object3D, Model>();
+const strokes = new WeakMap<Model, { time: number; side: number; pending: boolean }>();
+const pauldron = new T.Vector3();
 export function bladeHand(m: Model) {
   return m.arms[leftHanded.has(m) ? 1 : 0].hand;
 }
@@ -137,7 +144,13 @@ export function pose(m: Model, frame: Motion, phrase?: Throne) {
   m.boss?.animate(frame, phrase);
 }
 function solvePose(m: Model, frame: Motion, phrase?: Throne) {
-  const flow = motionFlow(m, frame);
+  const pulse = frame.hit && !frame.clash && !frame.defeat ? strokes.get(m) : undefined;
+  // The blow arrives at the end of this interval. Apply just the first
+  // impulse now so slow displays don't move the socket past the blade.
+  const received = pulse?.pending && pulse.time === frame.time
+    ? { ...frame, elapsed: Math.min(frame.elapsed ?? 1 / 120, 1 / 120) } : frame;
+  if (pulse) pulse.pending = false;
+  const flow = motionFlow(m, received);
   if (m.kind === "god") return judgement(m, frame, flow);
   let {
     step,
@@ -331,6 +344,20 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
   const gatherCut = chamberSide * (1 - ease(attack / 0.41)) * intensity;
   const setCut = Math.abs(gatherCut);
   const crossing = hero && (flow.riposte || flow.backcut) && !dodge && !hit;
+  const arena = m.root.parent?.parent;
+  if (fox && arena && !m.boss && !defeat) opponents.set(arena, m);
+  const opponent = outside && crossing && arena ? opponents.get(arena) : undefined;
+  const paired = !!opponent && opponent.root.parent?.parent === arena;
+  const elapsed = track?.impactAge ?? 1;
+  const sweepOut = outside && !attack ? ease((elapsed - 0.005) / 0.127) : 0;
+  if (paired && !attack && elapsed === 0)
+    strokes.set(opponent, { time, side: Math.sign(outside), pending: true });
+  if (fox && !pulse) strokes.delete(m);
+  const struckSide = pulse && time >= pulse.time && time - pulse.time < 0.2 ? pulse.side : 0;
+  const knock = struckSide ? ease((flow.reaction - 0.032) / 0.158) *
+    (1 - ease((flow.reaction - 0.29) / 0.334)) * intensity : 0;
+  const yieldStep = struckSide ? ease((flow.reaction - 0.24) / 0.337) *
+    (1 - ease((flow.reaction - 0.64) / 0.36)) * intensity : 0;
   const arrive = crossing ? attack ? ease((attack - 0.672) / 0.328) : ease((recovery - 0.34) / 0.56) : 0;
   const landCut = arrive * (1 - (attack ? 1 : track?.compression ?? 0));
   // Finish the preceding cut, then start collecting the pommel while
@@ -665,6 +692,19 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       lean += 0.165 * arrive + 0.11 * landCut;
       roll += side * 0.155 * arrive;
     }
+    if (outside) {
+      // Wind around the loaded leg. The heel launches the hip first,
+      // the shoulder whips past it on the way out of the cut.
+      const side = Math.sign(outside);
+      const lead = attack ? ease((attack - 0.39) / 0.537) : 1;
+      const turn = attack ? ease((attack - 0.63) / 0.469) : 0.89 + 0.11 * sweepOut;
+      const weight = Math.abs(outside) * (side < 0 ? 0.62 : 1) * intensity *
+        (attack ? ease((attack - 0.147) / 0.47) : ease((recovery - 0.29) / 0.487));
+      hipYaw = mix(hipYaw, side * (0.54 - 1.063 * lead + 0.163 * sweepOut), weight);
+      spineYaw = mix(spineYaw, side * (0.121 - 0.41 * turn - 0.462 * sweepOut), weight);
+      roll = mix(roll, side * (-0.413 + 0.55 * turn + 0.284 * sweepOut), weight);
+      lean = mix(lean, 0.811 - 0.447 * turn - 0.271 * sweepOut, weight);
+    }
     if (thrust) {
       hipYaw = mix(hipYaw, -0.17 + 0.44 * reachPoint, thrust) - 0.16 * drawPoint;
       spineYaw = mix(spineYaw, -0.19 + 0.53 * reachPoint, thrust) - 0.13 * drawPoint;
@@ -688,6 +728,14 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       spineYaw = mix(spineYaw, side * (0.55 - 0.42 * catchStep), ribs);
       lean = mix(lean, 0.76 - 0.39 * catchStep, ribs);
       roll = mix(roll, -side * (0.32 + 0.14 * ribs - 0.36 * catchStep), shoulderHit);
+    }
+    if (struckSide) {
+      // Lift the exposed shoulder with the rising edge. The pelvis
+      // catches up after the ribs as the other leg takes the load.
+      hipYaw += struckSide * (0.115 * knock + 0.359 * yieldStep);
+      spineYaw += struckSide * (0.394 * knock + 0.241 * yieldStep);
+      lean += -0.305 * knock + 0.426 * yieldStep;
+      roll += struckSide * (0.36 * knock - 0.274 * yieldStep);
     }
     if (evadeStep) {
       // Counter-rotate the ribs against the trailing hip during the
@@ -985,6 +1033,11 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       z = mix(z, -0.225 + 0.23 * catchStep, ribs);
       pelvis = mix(pelvis, 0.715 + 0.215 * catchStep, buckle);
     }
+    if (struckSide) {
+      x -= struckSide * (0.061 * knock + 0.153 * yieldStep);
+      z -= 0.102 * knock + 0.043 * yieldStep;
+      pelvis -= 0.087 * knock + 0.131 * yieldStep;
+    }
     pelvis += 0.11 * catchHigh - 0.095 * braceGuard - 0.082 * commitStep;
     z +=
       0.14 * thrust * reachPoint -
@@ -1039,6 +1092,8 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       z = mix(z, -0.14 + 0.376 * arrive + 0.121 * landCut, load);
       pelvis = mix(pelvis, 1.095 - 0.167 * arrive - (attack ? 0 : 0.16 * spring), load);
       pelvis -= 0.102 * glide;
+      z -= 0.113 * sweepOut * arrive;
+      pelvis += 0.122 * sweepOut * arrive;
     }
   }
   for (const [i, { s, thigh, knee, foot }] of m.legs.entries()) {
@@ -1515,6 +1570,13 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
         pitch = mix(pitch, 0.26 - 0.19 * reachPoint, thrust);
         bank = mix(bank, -1.49, thrust);
       }
+      if (struckSide) {
+        const side = s === struckSide;
+        target.y += side ? 0.313 * knock - 0.126 * yieldStep : -0.11 * knock;
+        target.z -= side ? 0.425 * knock : -0.204 * knock;
+        pitch += side ? 0.156 * knock + 0.114 * yieldStep : 0.36 * knock;
+        yaw += struckSide * (0.51 * knock + 0.378 * yieldStep);
+      }
       if (frame.coveredSide === s && wind) {
         const guard = ease((1 - wind) / 0.36) * (1 - max(bind, cut, stagger));
         target.lerp(point.set(s * 0.83, 0.14, -0.11), guard);
@@ -1768,15 +1830,15 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
           const reach = attack ? ease((attack - 0.36) / 0.64) : 1;
           const slice = attack ? ease((attack - 0.625) / 0.415) : 1;
           const trail = attack ? ease((attack - 0.56) / 0.27) * (1 - ease((attack - 0.894) / 0.136)) : 0;
-          const follow = attack ? 0 : 0.53 * (1 - track.compression) + 0.47 * ease((1 - recovery) / 0.42);
+          const follow = attack ? 0 : 0.271 * (1 - track.compression) + 0.729 * sweepOut;
           const across = 1 - reach;
           target.lerp(point.set(
-            side * (0.496 * across - 0.238 * follow),
-            0.129 + 0.204 * reach + 0.087 * slice + 0.278 * follow,
-            0.712 - 0.431 * across - 0.112 * follow,
+            side * (0.496 * across + 0.114 * reach - 0.517 * follow),
+            0.129 + 0.204 * reach + 0.107 * slice + 0.378 * follow,
+            0.685 - 0.411 * across - 0.174 * follow,
           ), Math.abs(outside));
           facing.slerp(desired.setFromEuler(angles.set(
-            0.144 * across - 0.163 * slice - 0.426 * follow,
+            0.144 * across - 0.163 * slice - 0.58 * follow,
             side * (1.295 * across + 0.265 * trail - 0.706 * follow),
             -1.1 * side, "YXZ",
           )), Math.abs(outside));
@@ -1917,6 +1979,24 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
           wrist.orientation.copy(facing);
           chain.orientation.copy(facing);
         }
+      }
+      if (paired && (attack ? attack > 0.53 : elapsed < 0.112)) {
+        // Aim from the reachable wrist. Lead the outside rim by one
+        // render interval, then let the point cut free of the shoulder.
+        const side = Math.sign(outside);
+        const press = attack ? ease((attack - 0.53) / 0.37) : 1 - ease(elapsed / 0.112);
+        const gap = attack ? 1 - attack : 0;
+        const spot = opponent.arms[side > 0 ? 1 : 0].arm;
+        m.root.worldToLocal(spot.getWorldPosition(pauldron));
+        pauldron.sub(palm).sub(point.copy(m.body.position).applyQuaternion(m.hips.quaternion)).sub(m.hips.position);
+        pauldron.x += side * (0.036 + 4.49 * gap - 0.29 * sweepOut);
+        pauldron.y += (attack ? -2.58 * gap : 0.407 * ease(elapsed / 0.069)) - 0.06;
+        angles.setFromQuaternion(facing, "YXZ");
+        angles.y = Math.atan2(pauldron.x, Math.max(0.36, pauldron.z));
+        angles.x = -Math.atan2(pauldron.y, Math.max(0.36, Math.hypot(pauldron.x, pauldron.z)));
+        facing.slerp(desired.setFromEuler(angles), press);
+        wrist.orientation.copy(facing);
+        chain.orientation.copy(facing);
       }
       sword.copy(facing);
     }

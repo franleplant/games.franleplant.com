@@ -116,7 +116,7 @@ export class Tailor {
         const d = -y / (leg ? 0.585 : 0.419);
         const forward = fade(z, -0.073, 0.08);
         const outside = leg ? forward : 1 - forward;
-        const zone = fade(d, leg ? 0.68 : 0.615, 1);
+        const zone = fade(d, leg ? 0.68 : 0.642 + 0.062 * outside, 1);
         if (zone > 0) {
           const arc = 4 * zone * (1 - zone) * (0.16 + outside * 0.76);
           ids[0] = base;
@@ -190,7 +190,7 @@ export class Tailor {
       const sleeve = [base, muscle, joint, twist] as Weight;
       this.sew(p, 1, lower, [...sleeve], (_x, y, z, ids) => {
         const d = -y / (leg ? 0.555 : 0.391);
-        const fold = fade(y, leg ? -0.179 : -0.156, 0);
+        const fold = fade(y, leg ? -0.179 : -0.139 + 0.018 * fade(-z, -0.053, 0.072), 0);
         if (fold > 0) {
           const outside = fade(leg ? z : -z, -0.073, 0.08);
           const arc = 4 * fold * (1 - fold) * (0.16 + outside * 0.76);
@@ -210,11 +210,17 @@ export class Tailor {
       // the kneecap upward when the knee is folded deeply.
       const armor = p.pieces.findIndex((g) => g.userData.poleyn);
       this.sew(p, armor < 0 ? p.pieces.length : armor, lower, sleeve, (_x, y) => {
+        // The projecting plate follows the point of the bending elbow.
+        // The inside lip is cut shorter so the crook can close freely.
+        const seat = leg ? 0 : 0.54 * fade(y, -0.129, -0.025);
         const d = -y / (leg ? 0.555 : 0.391);
         const rotate = fade(d, 0.256, 0.944);
         const wrap =
-          (1 - rotate) * (leg ? 0.234 : 0.43) * fade(d, 0.018, 0.224) * (1 - fade(d, 0.49, 0.78));
-        return [1 - wrap - rotate, wrap, 0, rotate];
+          (1 - rotate - seat) *
+          (leg ? 0.234 : 0.43) *
+          fade(d, 0.018, 0.224) *
+          (1 - fade(d, 0.49, 0.78));
+        return [1 - wrap - rotate - seat, wrap, seat, rotate];
       });
       if (armor >= 0)
         this.sew(p, p.pieces.length, lower, [base, joint, 0, 0], (_x, y) => {
@@ -409,7 +415,11 @@ export function bindWeave(root: T.Group) {
             bones[b.approach].rotation.x = side;
             bones[b.depart].rotation.x = -side;
             const squeeze = bend * bend;
-            hinge.scale.set(1 + 0.074 * squeeze, 1, 1 + (b.leg ? 0.052 : -0.102) * squeeze);
+            hinge.scale.set(
+              1 + (b.leg ? 0.074 : 0.026) * squeeze,
+              1,
+              1 + (b.leg ? 0.052 : -0.038) * squeeze,
+            );
           }
           const weight = b.leg
             ? T.MathUtils.clamp(-a[j + 17] / 1.14, 0, 1) * (1 - (frame.leap || 0))

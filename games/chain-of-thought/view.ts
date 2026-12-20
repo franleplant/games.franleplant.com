@@ -68,6 +68,7 @@ type Spark = {
   age: number;
   life: number;
   c: T.Color;
+  flashAge?: number;
 };
 export class View {
   width = 0;
@@ -86,6 +87,7 @@ export class View {
   private spark?: Effect;
   private cuts: { event: Effect; arc: T.Mesh; start: number; end: number }[] = [];
   private seenCut = 0;
+  private seenBackcuts = 0;
   style = 0;
   suits = new Map([[0, this.hero]]);
   outfit(n: number) {
@@ -141,6 +143,8 @@ export class View {
   opening = 1;
   close = 0;
   private shoulder = 0;
+  private front = 0;
+  private solo = 0;
   private facingFlank = false;
   follow = new T.Vector3();
   dragon?: Dragon;
@@ -256,7 +260,7 @@ export class View {
     this.ink.reset();
     this.spark = undefined;
     this.cuts.length = 0;
-    this.seenCut = 0;
+    this.seenCut = this.seenBackcuts = 0;
     this.clock = new FightClock();
     this.opening = 1;
     this.finalCut.time = 1;
@@ -265,7 +269,7 @@ export class View {
     this.bosses = new BossCamera();
     this.architectPrepared = false;
     this.close = 0;
-    this.shoulder = 0;
+    this.shoulder = this.front = this.solo = 0;
     this.hero.group.visible = true;
     this.follow.set(0, 1.03, 0);
     this.shards.chips = [];
@@ -473,6 +477,7 @@ export class View {
         life: 0.2 + Math.random() * (attack || pulse ? 0.25 : 0.53),
         age: 0,
         c: new T.Color(i % 4 ? col : 0xfff5c5),
+        flashAge: clash || attack || kind === "shatter" || kind === "finisher" ? 0 : undefined,
       });
     }
   }
@@ -482,10 +487,28 @@ export class View {
   private placeCut(f: Fight) {
     if (f.lastCut === this.seenCut) return;
     this.seenCut = f.lastCut;
+    const flank = f.backcut.landed > this.seenBackcuts;
+    this.seenBackcuts = f.backcut.landed;
     const mark = f.dash?.sky ? f.units.find((u) => u.id === f.dash?.id) : f.trail.at(-1);
     const blade = this.trail.history[0];
     if (!mark || !blade || f.storm || !this.cuts.length) return;
-    const point = cutPoint(blade, mark);
+    let point = cutPoint(blade, mark);
+    // Only a confirmed Backcut can move the flash up to the pauldron.
+    // Use the actual posed shoulder closest to the edge, on either side.
+    const rival = flank && f.rival;
+    if (rival && rival.x === mark.x && rival.z === mark.z) {
+      const edge = new T.Line3(blade.a, blade.b);
+      let best = 0.25 ** 2;
+      for (const { arm } of this.actors.get(rival.id)?.rig.arms ?? []) {
+        const shoulder = arm.getWorldPosition(vec);
+        const at = edge.closestPointToPoint(shoulder, true, new T.Vector3());
+        const gap = at.distanceToSquared(shoulder);
+        if (gap < best) {
+          point = at;
+          best = gap;
+        }
+      }
+    }
     if (!point) return;
     for (const { event, arc, start, end } of this.cuts) {
       if (event.x !== mark.x || event.z !== mark.z) continue;
@@ -503,7 +526,7 @@ export class View {
       }
     }
   }
-  fx(dt: number) {
+  fx(dt: number, real = dt) {
     this.cuts.length = 0;
     this.arcs.update(dt);
     this.sparks = this.sparks.filter((s) => s.age < s.life && s.y > 0).slice(-600);
@@ -514,7 +537,13 @@ export class View {
       s.y += s.vy * dt;
       s.z += s.vz * dt;
       s.vy -= 16 * dt;
-      const k = 1 - s.age / s.life;
+      // Keep the initial white accent. During hitstop hot metal still
+      // cools in real time so the next blade clears the previous glint.
+      let k = 1 - s.age / s.life;
+      if (s.flashAge !== undefined) {
+        s.flashAge += real;
+        k *= (1 - T.MathUtils.smoothstep(s.flashAge, 0.036, 0.121)) ** 2;
+      }
       this.points.set(
         [s.x, s.y, s.z, s.x - s.vx * 0.041, s.y - s.vy * 0.041, s.z - s.vz * 0.041],
         j,
@@ -569,7 +598,9 @@ export class View {
         cx = (Math.max(...x) + Math.min(...x)) * 0.5 * weight;
         cz = (Math.max(...z) + Math.min(...z)) * 0.5 * weight;
       }
-      this.close += (weight - this.close) * speed;
+      // Ease the return to the wider formation as reinforcements arrive.
+      const pan = speed * (weight < this.close ? 1 - 0.36 * this.solo : 1);
+      this.close += (weight - this.close) * pan;
       // In First Breath a rear approach lines both masks up on a wide
       // screen. Ease to the other shoulder as the Ronin runs past.
       const rear =
@@ -577,16 +608,30 @@ export class View {
           ? T.MathUtils.smoothstep(rival.z - h.z, 0.12, 1.57) *
             T.MathUtils.smoothstep(rival.x - h.x, -0.24, 0.46)
           : 0;
-      this.shoulder += (rear - this.shoulder) * speed;
-      this.follow.lerp(vec.set(cx, 1.03, cz), speed);
+      // When the last duelist approaches head-on, see both masks from
+      // the open shoulder. Return with the step out of the attack lane.
+      const solo = close && !f.run.duel && f.units.length === 1;
+      this.solo += ((solo ? 1 : 0) - this.solo) * speed;
+      const front = solo
+        ? T.MathUtils.smoothstep(h.z - rival.z, 1.3, 1.79) *
+          T.MathUtils.smoothstep(h.x - rival.x, -0.6, 0.25) *
+          (1 - T.MathUtils.smoothstep(h.x - rival.x, 1.37, 2.7))
+        : 0;
+      this.front += (front - this.front) * (1 - Math.exp(-8 * real));
+      this.shoulder += (rear + this.front * 1.48 - this.shoulder) * speed;
+      this.follow.lerp(vec.set(cx, 1.03, cz), pan);
     }
     const wide = clamp((this.camera.aspect - 0.62) / 0.85, 0, 1);
+    // Leave room for the sword at both edges during a portrait chain.
+    // On a wide screen use the space for a close view of the last duel.
+    const space = 5.88 * (1 - wide) * (1 - this.solo ** 2);
+    const approach = 2.52 * wide * this.solo * Math.max(0, 1 - 2 * this.finalCut.weight);
     const distance =
       this.distance -
       (reduce
         ? 0
         : this.zoom +
-          this.close * (5.34 + wide * 2.1) +
+          this.close * (5.34 + wide * 2.1 + approach - space) +
           Math.sin((this.ink.punch / 0.36) * PI) * (1.05 + this.close * wide * 1.07));
     this.aim.copy(this.follow);
     const angle = this.angle - (0.067 + 0.137 * wide) * this.close;
@@ -790,8 +835,6 @@ export class View {
       !finish && !drawing && (active || h.cut > 0.085 || (this.opening > 0.36 && this.opening < 0.54)),
     );
     if (!this.hero.group.visible) this.trail.mesh.visible = false;
-    this.placeCut(f);
-    this.fx(dt);
     this.clearFallen(dt);
     for (const [id, a] of this.actors)
       if (!f.units.some((u) => u.id === id)) {
@@ -973,6 +1016,8 @@ export class View {
       }
       if (group.visible && appear < 0.32) this.shadows.cast(rig, scale(u));
     }
+    this.placeCut(f);
+    this.fx(dt, real);
     // Warm the screen and linear reflection shaders in the first stage
     // draw, before combat starts even when the entrance is skipped.
     const hideGhost =

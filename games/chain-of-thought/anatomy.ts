@@ -181,6 +181,20 @@ function dress(p: Parts, s: number, c: Suit, part: Region, flex: boolean) {
     const silk = Math.max(0, 0.047 + 0.052 * edge + 0.69 * height * gather);
     tint.copy(base).lerp(light, silk);
     const shade = 0.86 + 0.12 * sin(a) + 0.11 * facing - 0.28 * shoulder;
+    if (arm) {
+      // Follow the diagonal pressure folds above the elbow. The high
+      // ridges catch light while the inside of the bend falls into shade.
+      const crook = 1 - smoothstep(Math.abs(d - pivot), 0.015, 0.124);
+      const lateral = smoothstep(sin(a), 0.26, 0.96);
+      const fold =
+        d - pivot + 0.031 * (sin(a + 0.26) - cos(a - 0.235)) + 0.014 * sin(2 * a + 0.19);
+      const tooth = (at: number) => 1 - smoothstep(Math.abs(fold - at), 0, 0.021);
+      const crease = tooth(-0.055) + 0.67 * tooth(-0.015);
+      tint.lerp(light, 0.19 * lateral * (tooth(-0.076) + tooth(-0.037)));
+      tint.multiplyScalar(
+        1 - 0.46 * crease * lateral - 0.38 * crook * smoothstep(facing, 0.17, 0.81),
+      );
+    }
     tint.multiplyScalar(shade).toArray(dye, i * 3);
   }
   g.computeVertexNormals();

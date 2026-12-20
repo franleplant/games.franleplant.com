@@ -6,6 +6,7 @@ import worker from "../../../arcade/worker.ts";
 const origin = "https://games.franleplant.com";
 const page = readFileSync(new URL("index.html", import.meta.url), "utf8");
 const titles = [
+  "contact",
   "masks",
   "backcut",
   "motion",

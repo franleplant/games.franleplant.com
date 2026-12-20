@@ -194,6 +194,7 @@ export const paths = [
 ];
 export type Journey = {
   duel?: boolean;
+  practice?: boolean;
   reward?: { time: number; hits: number; reversals: number; parries?: number };
   memory?: boolean;
   stage: number;
@@ -231,6 +232,7 @@ export function start(
 export function valid(data: Journey) {
   return (
     !!data &&
+    !data.practice &&
     !data.duel &&
     !data.memory &&
     (data.reward === undefined ||
@@ -926,12 +928,13 @@ export class Fight {
     this.release();
     return true;
   }
-  mark(id: number) {
+  mark(id: number, directed = true) {
     const unit = this.units.find((u) => u.id === id);
     if (!unit || !this.focus || this.marks.length >= this.capacity || this.marks.includes(id))
       return;
     if (this.storm && this.marks.includes(this.storm.head.id)) return;
     if (this.judgement?.red && unit.kind === "god") return;
+    this.formation.preview(this, unit, directed);
     this.marks.push(id);
     this.drawTime = this.marks.length === 1 && this.crossTarget === unit ? 0.0001 : 0;
     this.effect(
@@ -941,8 +944,22 @@ export class Fight {
       Number(this.marks.length === Math.min(this.capacity, this.units.length)),
     );
   }
+  // Until lock three, the stick or keys can correct the automatic second
+  // choice. A swipe across the roof instead picks the two units directly.
+  steerChime(dir: Point) {
+    if (!dir.x || !dir.z || !this.focus || this.formation.tuned) return false;
+    const chime = this.formation.chime(this);
+    if (!chime) return false;
+    const { x, z } = chime;
+    const min = Math.hypot(dir.x, dir.z) * 0.26;
+    if (x * dir.x < min || z * dir.z < min) return false;
+    this.marks.length = 1;
+    this.mark(chime.target.id);
+    return true;
+  }
   auto(dir: Point) {
     if (!this.focus || this.drawTime >= 0.14) return;
+    if (this.steerChime(dir)) return;
     if (this.storm) {
       this.storm.auto(this, dir);
       return;
@@ -981,7 +998,7 @@ export class Fight {
     const next = this.units
       .filter((u) => !this.marks.includes(u.id))
       .sort((a, b) => cost(a) - cost(b))[0];
-    if (next) this.mark(next.id);
+    if (next) this.mark(next.id, false);
   }
   private crossPath(u: Unit, target?: Point) {
     const dx = target ? target.x - u.x : this.aim.x;

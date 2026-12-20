@@ -4,7 +4,7 @@ const linkedPoints = (strike: number) => (strike >= 2 ? 100 * strike : 0);
 export const sweepBonus = linkedPoints(2) + linkedPoints(3) + linkedPoints(4);
 export function firstTrial(f: Fight) {
   const j = f.run;
-  return !j.stage && !j.duel && !j.assist && !j.endless && !j.memory;
+  return !j.stage && !j.duel && !j.assist && !j.endless && !j.memory && !j.practice;
 }
 
 // A defence earns a counter opportunity. Only contact with an objective

@@ -137,6 +137,7 @@ export class View {
   finalCut = new FinalCut();
   duel = new DuelCamera();
   bosses = new BossCamera();
+  private architectPrepared = false;
   opening = 1;
   close = 0;
   private shoulder = 0;
@@ -261,6 +262,7 @@ export class View {
     this.finalCut.played = false;
     this.duel = new DuelCamera();
     this.bosses = new BossCamera();
+    this.architectPrepared = false;
     this.close = 0;
     this.shoulder = 0;
     this.hero.group.visible = true;
@@ -818,6 +820,15 @@ export class View {
       const { group, rig, light } = a;
       group.visible =
         this.opening > 0.695 || (this.opening >= 0.49 && (u === f.boss || u === f.rival));
+      // Let the first draw settle, then compile the Architect's two canvas
+      // programs while the camera still faces the Ronin.
+      if (
+        u.kind === "god" && !group.visible && !reduce &&
+        !this.architectPrepared && this.opening > 0.06
+      ) {
+        this.renderer.compile(group, this.camera, this.roof.scene);
+        this.architectPrepared = true;
+      }
       const bound = clash?.id === u.id;
       const prediction = u === f.rival ? f.prediction : undefined;
       const lifted = f.dash?.id === u.id ? (sky?.enemyHeight ?? 0) : 0;

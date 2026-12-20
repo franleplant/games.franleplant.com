@@ -1,4 +1,7 @@
 import type { Fight, Unit } from "./combat.ts";
+import { firstTrial } from "./merit.ts";
+
+export const chimeBonus = 650;
 
 // A linked guard is shared by living members of the formation. Its threads
 // are also the preview used by touch, mouse and keyboard targeting.
@@ -10,13 +13,19 @@ export class Formation {
   }
   private learns = false;
   private first = false;
+  private pair?: { target: Unit; wounds: number };
+  chimed = false;
+  get tuned() {
+    return !!this.pair;
+  }
 
   begin(f: Fight) {
     this.members = [];
     this.bellBearer = undefined;
+    this.pair = undefined;
     if (f.run.assist || f.run.endless || f.run.duel || f.memory) return;
     const stage = f.run.stage;
-    this.first = !stage && f.wave === 2;
+    this.first = firstTrial(f) && f.wave === 2;
     this.learns = stage === 2 || stage === 3 || stage === 7;
     if (this.first) {
       this.bind(f.units);
@@ -34,6 +43,36 @@ export class Formation {
       }
     }
   }
+  // First Breath spawns its knots clockwise. Keep diagonal partners
+  // stable when enemies begin moving or the screen rotates.
+  chime(f: Fight) {
+    if (
+      !this.first ||
+      this.chimed ||
+      !f.focus ||
+      this.members.length !== 4 ||
+      f.marks.length < 1 ||
+      f.marks.length > 2 ||
+      (this.pair && this.pair.wounds !== f.damageTaken) ||
+      !this.members.every((u) => u.kind === "blade" && u.hp > 0 && f.units.includes(u))
+    )
+      return;
+    const i = this.members.findIndex((u) => u.id === f.marks[0]);
+    if (i < 0) return;
+    const from = this.members[i],
+      target = this.members[(i + 2) % 4];
+    const x = Math.sign(target.x - from.x);
+    const z = Math.sign(target.z - from.z);
+    return { target, x, z };
+  }
+  preview(f: Fight, u: Unit, directed: boolean) {
+    // Extending to a third mark retires the precision attempt for good,
+    // even if that third enemy disappears before the sword reaches it.
+    this.pair =
+      directed && f.marks.length === 1 && this.chime(f)?.target === u
+        ? { target: u, wounds: f.damageTaken }
+        : undefined;
+  }
   rings(f: Fight) {
     return (
       !!this.bell &&
@@ -45,6 +84,25 @@ export class Formation {
   // Check for actual damage on the final contact. A burst, a reversal,
   // or a mark that disappeared in flight can never claim the bell.
   finish(f: Fight, u: Unit) {
+    const pair = this.pair;
+    this.pair = undefined;
+    if (
+      pair &&
+      pair.target === u &&
+      f.strikes === 2 &&
+      pair.wounds === f.damageTaken &&
+      f.dash?.id === u.id &&
+      !f.marks.length &&
+      !this.chimed &&
+      f.wave === 2 &&
+      firstTrial(f)
+    ) {
+      this.chimed = true;
+      f.run.score += chimeBonus;
+      f.effect("spark", u);
+      f.say("Diagonal chime  +" + chimeBonus);
+      return;
+    }
     if (u !== this.bellBearer || f.strikes < 2) return;
     this.bellBearer = undefined;
     f.rifts = [];

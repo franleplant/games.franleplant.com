@@ -1,13 +1,74 @@
 import { Vector3 } from "three";
 import { chargeVisible, primaryCue } from "./rhythm.ts";
 import { origin, radius } from "./memory.ts";
+import { large as enlarged, reduced } from "./accessibility.ts";
 
 import type { View } from "./view.ts";
-import { type Fight, type Point, clamp } from "./combat.ts";
+import { type Fight, type Point, type Unit, clamp } from "./combat.ts";
 
 const tau = Math.PI * 2;
 const head = new Vector3();
 const socket = new Vector3();
+
+// Use the same projected position for painting and direct swipes. Players
+// can end a swipe on either the hanging chime or the knot underneath it.
+export function chimeAnchor(v: View, { target, x: side }: { target: Unit; x: number }) {
+  const p = v.center(target);
+  const radius = v.pixels(target);
+  const size = clamp(v.width / 810, 1, 1.35) * (enlarged ? 1.14 : 1);
+  const x = clamp(p.x + side * (radius + 13), size * 20, v.width - size * 20);
+  return { x, z: Math.max(size * 24, p.z - radius - size * 10), size, side };
+}
+
+function drawChime(v: View, spot: ReturnType<typeof chimeAnchor>, locked: boolean, time: number) {
+  const c = v.ctx;
+  const { x, z, size, side } = spot;
+  c.save();
+  c.translate(x, z);
+  c.scale(size, size);
+  if (!reduced) c.rotate(Math.sin(time * 8) * (locked ? 0.19 : 0.07));
+  c.strokeStyle = "#281308";
+  c.lineWidth = 3;
+  c.fillStyle = locked ? "#92ffe2" : "#f74421";
+  c.beginPath();
+  c.moveTo(-2, 4);
+  c.lineTo(3, 4);
+  c.lineTo(-side * 5 + 3, 16);
+  c.lineTo(-side * 9, 20);
+  c.closePath();
+  c.stroke();
+  c.fill();
+  const brass = c.createLinearGradient(-12, 0, 12, 0);
+  brass.addColorStop(0, "#d37913");
+  brass.addColorStop(0.34, "#fffec9");
+  brass.addColorStop(0.57, "#ffe379");
+  brass.addColorStop(1, "#fa9e19");
+  c.fillStyle = brass;
+  c.beginPath();
+  c.arc(0, -11, 2.5, 0, tau);
+  c.moveTo(-12, 6);
+  c.bezierCurveTo(-6, 0, -12, -9, 0, -10);
+  c.bezierCurveTo(12, -9, 6, 0, 12, 6);
+  c.quadraticCurveTo(0, 9, -12, 6);
+  c.stroke();
+  c.fill();
+  c.lineWidth = 1.5;
+  c.beginPath();
+  c.moveTo(-9, 3);
+  c.quadraticCurveTo(0, 5, 9, 3);
+  c.stroke();
+  for (const s of [-1, 1]) {
+    c.beginPath();
+    c.arc(0, -1, locked ? 18 : 15, s < 0 ? 2.74 : -0.8, s < 0 ? 3.94 : 0.4);
+    c.lineWidth = 4;
+    c.strokeStyle = "#281308";
+    c.stroke();
+    c.lineWidth = 2;
+    c.strokeStyle = locked ? "#faffeb" : "#ffe381";
+    c.stroke();
+  }
+  c.restore();
+}
 
 // Project the landing the simulation would choose for a release right now.
 // A brushstroke at boot height keeps the path off the fighter's face.
@@ -141,6 +202,9 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
   const quickAim = aiming && f.run.duel && f.marks.length <= 1 && f.focus < 0.14;
   const crowded = !!(f.boss && f.units.length > 1 && (f.focus || f.dash));
   const action = primaryCue(f);
+  const chime = !action && (!pointer || f.marks.length === 1 || f.formation.tuned)
+    ? f.formation.chime(f)
+    : undefined;
   const hero = v.screen(v.hero.group.position, 1);
   const px = v.pixels(f.hero);
   v.hero.rig.head.getWorldPosition(head);
@@ -734,8 +798,8 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
             { x: p.x + a * x, z: p.z + a * y },
             { x: p.x + a * x, z: p.z + a * y * 0.63 },
           ],
-          "#d4fcffcc",
-          1.6,
+          u === chime?.target ? "#ffde70" : "#d4fcffcc",
+          u === chime?.target ? 2.8 : 1.6,
         );
       }
     }
@@ -769,6 +833,19 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
     if (crowded && f.focus && !quickAim) {
       line(path, "#0b1a28dd", 4.8);
       line(path, "#84ffe3", 2.2);
+    } else if (chime && f.formation.tuned) {
+      // The returning diagonal often passes over the ronin. Break the
+      // stroke at the focus ring so the player can see the release pose.
+      c.save();
+      c.beginPath();
+      c.rect(0, 0, w, h);
+      c.arc(hero.x, hero.z, Math.max(18, px * 1.35), 0, tau);
+      c.clip("evenodd");
+      line(path.slice(0, 2), "#fff4c4b0", 2);
+      line(path.slice(1, 3), "#2c1209", 6);
+      line(path.slice(1, 3), "#ffaf24", 4);
+      line(path.slice(1, 3), "#fff8ba", 1.5);
+      c.restore();
     } else if (!crowded && (!quickAim || pointer)) {
       line(
         path,
@@ -863,7 +940,7 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         return;
       }
       ring(p, r, "#311915d9", 5);
-      ring(p, r, grounding ? "#87ffdc" : "#ff4927", 2.7);
+      ring(p, r, u === chime?.target ? "#ffcf50" : grounding ? "#87ffdc" : "#ff4927", 2.7);
       ring(p, r + 4, "#fff1da", 1);
       c.beginPath();
       c.arc(p.x, p.z - r, 12, 0, tau);
@@ -873,6 +950,9 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         ring(p, r + 7, "#ffb441", 2);
       label(String(i + 1 + f.strikes * Number(!!f.dash)), { x: p.x, z: p.z - r }, "white", 15);
     });
+  }
+  if (chime) {
+    drawChime(v, chimeAnchor(v, chime), f.formation.tuned, f.time);
   }
   const bell = f.formation.bell;
   if (bell) {

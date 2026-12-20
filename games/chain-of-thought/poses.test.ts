@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Group, Quaternion, Ray, Raycaster, Vector3 } from "three";
+import { Group, type Mesh, Quaternion, Ray, Raycaster, type ShaderMaterial, Vector3 } from "three";
+import { Fight, start } from "./combat.ts";
+import { SpiritFan } from "./foxfire.ts";
 import { model, type Model } from "./models.ts";
 import { motionFlow, type Motion } from "./flow.ts";
 import { pose } from "./poses.ts";
@@ -140,7 +142,51 @@ test("the Fox keeps her swords crossed while absorbing the bait", () => {
   }
 });
 
+test("the Fox's plumes lag the vault, lift at landing and reset on reduced motion", () => {
+  const fight = new Fight({ ...start(), duel: true }, { x: 9, z: 5.48 });
+  fight.secondPhase = true;
+  const rival = fight.rival!;
+  const fan = new SpiritFan();
+  const motion = (progress: number, reduce = false) => {
+    fight.fox!.leap = { from: rival, to: fight.hero, progress };
+    fan.update(fight, rival, 1 / 60, reduce);
+  };
+  motion(0);
+  const mesh = fan.root.children[0] as Mesh;
+  const sweep = (mesh.material as ShaderMaterial).uniforms.sweep.value as Vector3[];
+  for (let i = 1; i <= 9; i++) motion(0.89 * i / 36);
+  assert.ok(sweep[4].y < sweep[0].y - 0.08 && sweep[0].y < 0);
+  for (let i = 10; i <= 36; i++) motion(0.89 * i / 36);
+  assert.ok(sweep[4].y > sweep[8].y + 0.08 && sweep[8].y > 0);
+  motion(0.95, true);
+  assert.ok(sweep.every((tail) => tail.x === 0 && tail.y === 0 && tail.z === 1));
+});
+
 for (const fps of [30, 60, 120]) {
+  test(`the Fox loads the rear leg before lifting the leading foot at ${fps} Hz`, () => {
+    const fox = actor("duelist");
+    pose(fox, idle);
+    const [rear, front] = fox.legs;
+    const toe = () => rear.foot.localToWorld(new Vector3(0, -0.118, 0.25));
+    const plant = toe();
+    let loaded = false;
+    let turning = false;
+    let stepped = false;
+    for (let tick = 1; tick <= fps * 0.71; tick++) {
+      const time = tick / fps;
+      pose(fox, { ...idle, time, wind: 1 - (0.74 - time) * 0.87 });
+      assert.ok(toe().distanceTo(plant) < 0.002, "lost rear toe");
+      const { x, y } = fox.hips.position;
+      if (x < -0.06 && y < 0.91 && sole(front.foot) < 0.001) loaded = true;
+      if (loaded && fox.hips.rotation.y > -0.34 && fox.body.rotation.y < -0.6) turning = true;
+      if (sole(front.foot) > 0.05) {
+        assert.ok(turning, "stepped before unwinding the hip");
+        stepped = true;
+      }
+    }
+    assert.ok(stepped && fox.hips.position.x > 0.06 && sole(front.foot) < 0.001);
+  });
+
   test(`the Warden drives through planted boots before the cleavers bottom out at ${fps} Hz`, () => {
     const rig = model("duelist", 0, "warden");
     const phrase = new Throne("warden");

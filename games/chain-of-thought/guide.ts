@@ -36,6 +36,11 @@ export function guide(touch: boolean) {
     " on the way up and release at the high chime. A perfect dive refunds one link.</p></details>" +
     "<details><summary>Chains &amp; reversals</summary>" +
     "<p><b>Chain</b> · Drag across enemies to cut in order. Catch two blue knots in one chain to break their shared guard. Each extra target adds a link.</p>" +
+    "<p><b>Diagonal chime</b> · In the second wave of First Breath on Standard, " +
+    (touch
+      ? "swipe from any knot to the gold chime and lift there."
+      : "hold Space, steer diagonally with WASD and release on the gold chime.") +
+    " Hit those two without taking damage for 650 extra points. Finish the remaining pair with a second cut.</p>" +
     "<p><b>Reverse</b> · Leave the violet trail before the AI replays it. Or stay on it and tap " +
     dash +
     " when Reverse appears for two links.</p>" +

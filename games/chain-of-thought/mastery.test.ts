@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { Fight, advance, paths, pos, start } from "./combat.ts";
 import { interval } from "./clock.ts";
 import { sweepBonus } from "./merit.ts";
+import { chimeBonus } from "./formation.ts";
+import { Practice } from "./practice.ts";
 
 const wide = { x: 9, z: 5.48 },
   phone = { x: 3.9, z: 7.4 },
@@ -165,6 +167,123 @@ test("the four-knot sweep is earned on the fourth contact and reports existing r
     assert.equal(sweepBonus, 900);
     assert.equal(f.run.score - split.run.score, sweepBonus - 2 * 200);
   }
+});
+
+function knots(bounds = wide) {
+  const f = trial(0, 35, bounds);
+  f.units = [];
+  f.spawn();
+  return f;
+}
+
+test("both diagonals reward the second hit once and leave the other pair alive", () => {
+  for (const bounds of [wide, phone]) {
+    const neutral = knots(bounds);
+    route(neutral, 2);
+    const sweep = knots(bounds);
+    route(sweep, 4);
+    for (const entry of [0, 1, 2, 3]) {
+      for (const input of ["swipe", "keys", "stick"]) {
+        const f = knots(bounds);
+        const target = f.units[(entry + 2) % 4];
+        f.begin();
+        f.mark(f.units[entry].id);
+        const chime = f.formation.chime(f)!;
+        assert.equal(chime.target, target);
+        if (input === "swipe") f.mark(target.id);
+        else {
+          // Give the player time to steer after the second automatic mark.
+          f.auto(idle);
+          assert.equal(f.formation.tuned, false);
+          const gain = input === "keys" ? 1 : Math.SQRT1_2;
+          assert.ok(f.steerChime({ x: chime.x * gain, z: chime.z * gain }));
+        }
+        assert.deepEqual(f.marks, [f.units[entry].id, target.id]);
+        assert.equal(f.formation.tuned, true);
+        f.release();
+        until(f, () => f.strikes === 1);
+        assert.equal(f.formation.chimed, false);
+        until(f, () => !f.dash);
+        assert.equal(f.units.length, 2);
+        assert.ok(f.formation.chimed);
+        assert.match(f.message, /chime.*650/);
+        assert.equal(f.events.filter((e) => e.kind === "spark").length, 1);
+        assert.equal(f.run.score, neutral.run.score + chimeBonus);
+        f.formation.finish(f, target);
+        assert.equal(f.run.score, neutral.run.score + chimeBonus);
+        route(f, 2);
+        assert.equal(f.run.score, sweep.run.score + 150);
+        assert.equal(f.merit.swept, false);
+      }
+    }
+  }
+});
+
+test("a chime rejects incidental marks, interruption, Burst, extending or losing a target", () => {
+  for (const fault of ["adjacent", "automatic", "cancel", "hurt", "extend", "miss", "burst"]) {
+    const f = knots();
+    const [from, other, to, fourth] = f.units;
+    f.begin();
+    f.mark(from.id);
+    f.mark(fault === "adjacent" ? other.id : to.id, fault !== "automatic");
+    if (fault === "cancel") f.cancelInput();
+    else if (fault === "burst") {
+      f.run.charge = 8;
+      f.burst();
+    } else {
+      if (fault === "extend") {
+        f.mark(other.id);
+        f.mark(fourth.id);
+      }
+      f.release();
+      until(f, () => f.strikes === 1);
+      if (fault === "hurt") f.hurt(true);
+      if (fault === "miss") f.units = f.units.filter((u) => u !== to);
+      // Losing subsequent targets cannot turn a four-lock sweep into a pair.
+      if (fault === "extend") f.units = [to];
+      until(f, () => !f.dash);
+    }
+    assert.equal(f.formation.chimed, false, fault);
+    assert.equal(f.merit.swept, false, fault);
+    assert.equal(
+      f.events.some((e) => e.kind === "spark"),
+      false,
+      fault,
+    );
+  }
+});
+
+test("the diagonal route stays out of Story, training, later waves and the Choir bell", () => {
+  for (const f of [
+    trial(0, 35, wide, true),
+    new Fight(new Practice(0).setup(), phone),
+    trial(7),
+    knots(),
+  ]) {
+    f.units = [];
+    f.spawn();
+    f.begin();
+    f.mark(f.units[0].id);
+    assert.equal(f.formation.chime(f), undefined);
+    assert.equal(f.steerChime({ x: 1, z: -1 }), false);
+    if (f.run.stage === 7) assert.ok(f.formation.bell);
+    f.mark(f.units[2].id);
+    f.release();
+    until(f, () => !f.dash);
+    assert.equal(f.formation.chimed, false);
+  }
+});
+
+test("a narrow stick deflection or unrelated formation cannot arm a chime", () => {
+  const f = knots();
+  f.begin();
+  f.mark(f.units[0].id);
+  for (const dir of [idle, { x: 1, z: -0.12 }, { x: 0, z: -1 }, { x: -1, z: 1 }])
+    assert.equal(f.steerChime(dir), false);
+  f.units[2].kind = "eye";
+  assert.equal(f.formation.chime(f), undefined);
+  f.mark(f.units[2].id);
+  assert.equal(f.formation.tuned, false);
 });
 test("a timed eye deflection opens a knot, a full Burst shatters the pair, and a linked route seals the gate", () => {
   for (const action of ["deflect", "burst", "chain"]) {

@@ -7,9 +7,11 @@ const origin = "https://games.franleplant.com";
 const page = readFileSync(new URL("index.html", import.meta.url), "utf8");
 const titles = [
   "ghost-run",
+  "chime",
   "practice",
   "act-ii",
   "meteor",
+  "fox",
   "sculpt",
   "hands",
   "sovereigns",

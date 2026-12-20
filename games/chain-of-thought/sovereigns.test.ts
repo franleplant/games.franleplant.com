@@ -268,4 +268,44 @@ for (const id of ["warden", "moth"] as const) {
       assert.ok(arm.position.equals(origin));
     }
   });
+
+  test(id + " keeps both wrist sections round through guard, windup and release", () => {
+    const rig = model("duelist", 0, id);
+    const mesh = rig.root.getObjectByName(id + "-sculpt");
+    assert.ok(mesh instanceof SkinnedMesh);
+    const { skinIndex } = mesh.geometry.attributes;
+    const rings = mesh.skeleton.bones.flatMap((joint, index) => {
+      if (!joint.name.startsWith("carpus-")) return [];
+      const indices = [];
+      for (let i = 0; i < skinIndex.count; i++) if (skinIndex.getX(i) === index) indices.push(i);
+      assert.equal(indices.length, 16);
+      return [indices];
+    });
+    assert.equal(rings.length, 4);
+    const point = new Vector3(),
+      center = new Vector3();
+    for (let j = 0; j < 40; j++) {
+      pose(rig, {
+        step: 0,
+        run: 0,
+        wind: Math.min(1, j / 20),
+        attack: Math.max(0, (j - 20) / 20),
+        time: j / 60,
+        elapsed: 1 / 60,
+      });
+      rig.root.updateMatrixWorld(true);
+      for (const ring of rings) {
+        center.set(0, 0, 0);
+        for (const i of ring) center.add(mesh.getVertexPosition(i, point));
+        center.multiplyScalar(1 / ring.length);
+        for (const i of ring) {
+          const radius = mesh.getVertexPosition(i, point).distanceTo(center);
+          assert.ok(
+            radius > (id === "moth" ? 0.04 : 0.055) && radius < 0.103,
+            "collapsed or overstretched wrist section",
+          );
+        }
+      }
+    }
+  });
 }

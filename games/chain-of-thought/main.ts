@@ -21,6 +21,8 @@ import { Practice, PracticeRecord, drills, tempos, type Result, type Tempo } fro
 
 import { daySeed } from "./memory.ts";
 import { firstTrial, sweepBonus } from "./merit.ts";
+import { chimeBonus } from "./formation.ts";
+import { chimeAnchor } from "./warnings.ts";
 import grove from "./grove.jpg";
 import { photoMode } from "./photo.ts";
 import { View } from "./view.ts";
@@ -569,9 +571,9 @@ function waveAwards() {
   const awards = [];
   if (f.merit.waveBonus) awards.push("Wave bonus +" + f.merit.waveBonus.toLocaleString());
   if (firstTrial(f) && !f.run.reward) {
-    awards.push(f.merit.swept
-      ? "Four-knot sweep +" + sweepBonus
-      : "Link all 4 in wave 2 for +" + sweepBonus);
+    if (f.formation.chimed) awards.push("Diagonal chime +" + chimeBonus);
+    else if (f.merit.swept) awards.push("Four-knot sweep +" + sweepBonus);
+    else awards.push("Link all 4 in wave 2 for +" + sweepBonus);
   }
   if (f.counterBonus) awards.push("Clean counter +" + f.counterBonus.toLocaleString());
   return awards.length ? "<p><b>" + awards.join(" · ") + "</b></p>" : "";
@@ -1334,10 +1336,25 @@ function combatHint(ready: boolean, action: ReturnType<typeof primaryCue>) {
   }
   const group = !f.dash && f.groupHint(touch);
   if (group && f.formation.members.length === 4 && firstTrial(f) && !f.dash) {
-    if (!f.focus) return "Hold " + (touch ? "Cut" : "Space") + " to link all 4  ·  +" + sweepBonus;
+    if (!f.focus)
+      return touch ? "Hold Cut for 4 or swipe a diagonal" : "Hold Space for 4 or steer to the chime";
+    const chime = f.formation.chime(f);
+    if (chime && f.formation.tuned)
+      return (touch ? "Lift now" : "Release now") + "  ·  Chime +" + chimeBonus;
+    // Steering can still correct the second automatic lock. A drawn
+    // route has committed both targets by then.
+    if (chime && (strike || f.marks.length === 1)) {
+      if (drag) return "Swipe to the gold chime";
+      const aim = touch
+        ? "Slide Cut " + (chime.z < 0 ? "up" : "down") + (chime.x < 0 ? " left" : " right")
+        : "Aim " + (chime.z < 0 ? "W" : "S") + "+" + (chime.x < 0 ? "A" : "D");
+      return aim + " for chime  ·  Hold for 4";
+    }
+    if (drag && f.marks.length > 1 && f.marks.length < 4)
+      return f.marks.length + " linked  ·  Swipe through all 4 for +" + sweepBonus;
     if (f.marks.length < 4)
       return f.marks.length < 2
-        ? "Keep holding  ·  Link two blue knots"
+        ? "Link two blue knots"
         : f.marks.length + " linked  ·  Hold for 4  +" + sweepBonus;
     return "All linked  ·  " + (touch ? "Lift!" : "Release Space!") + "  +" + sweepBonus;
   }
@@ -1422,6 +1439,10 @@ function combatHint(ready: boolean, action: ReturnType<typeof primaryCue>) {
           ? "All marked"
           : "Chain full";
     return marked + "   ·   Release to cut";
+  }
+  if (f.formation.chimed && f.wave === 2 && f.units.length === 2) {
+    const reward = f.messageTime && f.message.startsWith("Diagonal chime") ? f.message + "  ·  " : "";
+    return reward + "Hold " + (touch ? "Cut" : "Space") + " for the last pair";
   }
   if (f.messageTime) return f.message;
   if (
@@ -1533,6 +1554,7 @@ cut.onpointermove = steerCut;
 cut.onpointerup = (e) => {
   if (!strike || strike === "space" || strike.id !== e.pointerId) return;
   steerCut(e);
+  f.steerChime(direction());
   const aim = strike.aim,
     target = f.drawTime ? f.crossTarget : undefined;
   strike = undefined;
@@ -1581,7 +1603,15 @@ function continueDrag(e: PointerEvent) {
   const next = pt(e);
   if (!drag.swiping && Math.hypot(next.x - drag.p.x, next.z - drag.p.z) < 6) return;
   drag.swiping = true;
-  if (!f.holdingNext && f.drawTime < 0.14) view!.sweep(f, drag.p, next);
+  if (!f.holdingNext && f.drawTime < 0.14) {
+    view!.sweep(f, drag.p, next);
+    const chime = f.marks.length === 1 && f.formation.chime(f);
+    if (chime) {
+      const spot = chimeAnchor(view!, chime);
+      if (Math.hypot(spot.x - next.x, spot.z - next.z) <= spot.size * 24)
+        f.mark(chime.target.id);
+    }
+  }
   drag.p = next;
 }
 canvas.onpointermove = continueDrag;
@@ -1683,6 +1713,7 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("keyup", (e) => {
   movement.up(e.code);
   if (controls.action(e.code) === "cut" && strike === "space") {
+    f.steerChime(direction());
     strike = undefined;
     f.release();
   }
@@ -1819,9 +1850,14 @@ function frame(now: number) {
   if (!still) dt = view!.finalCut.step(f, dt);
   if (!f.decided) elapsed += dt;
   const dir = f.focus || f.holdingNext || strike ? direction() : movement.walk;
-  if (strike && !f.airInput && !f.holdingNext && !f.drawTime && (autoTime -= dt) <= 0) {
-    f.auto(dir);
-    autoTime += 0.225;
+  if (strike && !f.airInput && !f.holdingNext && !f.drawTime) {
+    // Give an explicitly steered pair time to confirm the release.
+    // The neutral four-knot sweep keeps its normal lock cadence.
+    if (f.steerChime(dir)) autoTime = 0.48;
+    else if ((autoTime -= dt) <= 0) {
+      f.auto(dir);
+      autoTime += 0.225;
+    }
   }
   if (drag?.swiping && !f.holdingNext && f.drawTime < 0.14) view!.sweep(f, drag.p, drag.p);
   view!.clock.advance(f, dt, dir);

@@ -100,7 +100,7 @@ export class Practice {
   }
   setup() {
     if (this.index === 1 || this.index === 2) return duel(0, false);
-    return { ...start(false, false, 4223), stage: this.index === 3 ? 2 : 0 };
+    return { ...start(false, false, 4223), practice: true, stage: this.index === 3 ? 2 : 0 };
   }
   // A step is complete on contact. A buffered key can still be lost if
   // the opponent closes their guard before the blade reaches them.

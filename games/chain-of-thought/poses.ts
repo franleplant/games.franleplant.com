@@ -368,8 +368,13 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
         )) *
       intensity
     : 0;
-  const commitStep =
-    fox && !m.boss ? ease((wind - 0.66) / 0.3) * action * (1 - strike) * intensity : 0;
+  // The Fox catches her weight on the trailing leg before she lifts the
+  // leading boot. Uncoil the pelvis first, leaving the shoulder wound
+  // until the cross-guard starts to open. Either hand can lead the cut.
+  const advance = fox && !m.boss ? action * (1 - strike) * intensity : 0;
+  const sit = advance * ease((wind - 0.45) / 0.15) * (1 - ease((wind - 0.61) / 0.2));
+  const uncoil = advance * ease((wind - 0.58) / 0.18) * (1 - ease((wind - 0.76) / 0.2));
+  const commitStep = advance * ease((wind - 0.66) / 0.3);
   const braceGuard = read * (1 - ease(hit / 0.77));
   const catchHigh = braceGuard * Number(!!frame.highGuard);
   const thrust = frame.thrust
@@ -533,9 +538,10 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
     // Opening the high cross guard straightens the torso. Against the low
     // line the shoulder turns inwards and braces under the blade instead.
     hipYaw += 0.17 * braceGuard - 0.34 * catchHigh;
+    hipYaw = mix(hipYaw - 0.093 * direction * sit, 0.28, 0.39 * uncoil);
     spineYaw += 0.28 * braceGuard + 0.11 * catchHigh;
-    lean -= 0.12 * commitStep + 0.24 * catchHigh;
-    roll += 0.09 * commitStep + 0.16 * braceGuard - 0.29 * catchHigh;
+    lean -= 0.12 * commitStep + 0.24 * catchHigh + 0.068 * sit;
+    roll += 0.09 * commitStep + 0.16 * braceGuard - 0.29 * catchHigh + 0.108 * sit;
     if (leap) {
       // The Fox coils then unwinds across the roof. The Moth banks on
       // the far wing then pitches into the dive, reaching past her feet.
@@ -607,7 +613,7 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       weightShift * 0.68 -
         0.08 * sway -
         0.072 * flinch +
-        0.12 * (commitStep - warning - drawPoint),
+        0.12 * (commitStep - warning - drawPoint) - 0.079 * sit,
       stance.dt,
       attack ? 86 : 50,
       lock,
@@ -658,6 +664,7 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
   else if (hero) firebirdEyes(m.head, frame, max(prepare, cut), max(stagger, recoil));
   for (const [i, lock] of m.tails.entries()) {
     const phase = time * 5.1 - i * 0.64;
+    let pitch = 0.22 * stride + 0.33 * press - 0.17 * follow - 0.36 * stagger + 0.3 * recoil;
     if (fox && stance) {
       // The root follows the skull. The long tips lag through a turn,
       // compress during a vault and lift slightly as the body brakes.
@@ -668,16 +675,19 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
           0.85 * land +
           0.42 * recoil +
           0.2 * sin(phase) -
-          0.026 * stance.center.velocity.y,
+          0.052 * stance.center.velocity.y,
         0.52 * flinch +
           0.28 * twist * (press - low) +
           0.13 * cos(phase * 0.93) +
           T.MathUtils.clamp(stance.turn * 4 + 0.062 * stance.trunk.velocity.y, -1, 1),
-        0,
+        pitch - 0.105 * airborne + 0.142 * crouch - 0.09 * sit,
         stance.dt,
-        i === 1 ? 11 : 15,
+        i === 1 ? 10 : i === 0 ? 20 : 14,
         0,
       );
+      // The outside locks brake separately. The longer centre sweeps
+      // through last, with the same response on a turn or a landing.
+      pitch = mix(pitch, curl.z, 0.74 * intensity);
       const shape = (lock.children[0] as T.Mesh).morphTargetInfluences;
       if (shape) {
         shape[0] = curl.x;
@@ -685,12 +695,7 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       }
     }
     lock.rotation.set(
-      0.09 * sin(phase) +
-        0.22 * stride +
-        0.33 * press -
-        0.17 * follow -
-        0.36 * stagger +
-        0.3 * recoil,
+      0.09 * sin(phase) + pitch,
       0.15 * cos(phase * 0.73) - 0.31 * twist * (press - low) + 0.08 * (i - 1) * rise,
       0.055 * sin(phase * 1.19),
     );
@@ -760,6 +765,10 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
     x = mix(x, 0.105, drawLoad);
     z = mix(z, -0.154, drawLoad);
     pelvis = mix(pelvis, 0.884, drawLoad);
+    // The return already carries the free sword toward the trailing leg.
+    x -= (direction > 0 ? 0.169 : 0.072) * sit;
+    z += 0.049 * uncoil - 0.017 * sit;
+    pelvis -= 0.106 * sit;
     x += 0.102 * warning + 0.134 * drawPoint + 0.084 * commitStep - 0.052 * braceGuard;
     pelvis -= 0.158 * warning + 0.1 * drawPoint + 0.092 * thrust * reachPoint;
     pelvis += 0.11 * catchHigh - 0.095 * braceGuard - 0.082 * commitStep;
@@ -1388,6 +1397,7 @@ function solvePose(m: Model, frame: Motion, phrase?: Throne) {
       track?.catch && !blade ? 32 : attack ? 29 : dodge ? 20 : leap ? 22 : 16,
       stance && !blade ? support ** 9 : commit,
     );
+    m.boss?.clearance(target, facing, pivot, bind);
     if (stance) {
       // The clavicle slides around the rib cage ahead of elbow extension.
       // Resolve in thorax space so the rear shoulder withdraws naturally.

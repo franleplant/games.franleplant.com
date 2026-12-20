@@ -96,7 +96,55 @@ function piece(data: Surface) {
   return g;
 }
 
-// Keep Blender's pivot locations and joint weights. The native Y axes are
+// The cuff ends in a short, four-ring section of the Blender mesh. Linear
+// interpolation between a rotating fist and the elbow can fold its walls
+// together. Keep the two cuff rings on the sleeve and articulate the two
+// distal rings along the carpus, independent of the sword's axial roll.
+function carpus(bones: T.Bone[], elbow: T.Bone, hand: T.Bone, surfaces: T.BufferGeometry[]) {
+  const proximal = bones.indexOf(elbow),
+    distal = bones.indexOf(hand);
+  function ring(y: number) {
+    const bone = new T.Bone();
+    bone.name = "carpus-" + hand.name + "-" + y;
+    bone.position.y = hand.position.y + y;
+    bones.push(bone);
+    elbow.add(bone);
+    return bone;
+  }
+  const mid = ring(0.05),
+    end = ring(0);
+  for (const {
+    attributes: { skinIndex, skinWeight },
+  } of surfaces) {
+    for (let i = 0; i < skinIndex.count; i++) {
+      const a = skinIndex.getX(i),
+        b = skinIndex.getY(i);
+      if (!((a === proximal && b === distal) || (a === distal && b === proximal))) continue;
+      const w = a === distal ? skinWeight.getX(i) : skinWeight.getY(i);
+      const joint = w < 0.2 ? elbow : w < 0.6 ? mid : end;
+      skinIndex.setXY(i, bones.indexOf(joint), 0);
+      skinWeight.setXY(i, 1, 0);
+    }
+  }
+  const anchor = new T.Vector3(0, hand.position.y + 0.09, -0.003);
+  const axis = new T.Vector3(0, -1, 0),
+    span = new T.Vector3();
+  const arc = new T.Quaternion();
+  return () => {
+    span.subVectors(hand.position, anchor);
+    const length = span.length();
+    const swell = T.MathUtils.smoothstep(length, 0.095, 0.175);
+    arc.setFromUnitVectors(axis, span.normalize());
+    end.position.copy(hand.position).addScaledVector(span, -0.024 * swell);
+    end.quaternion.copy(arc);
+    end.scale.set(1 + 0.33 * swell, 1, 1 + 0.33 * swell);
+    mid.position.lerpVectors(anchor, end.position, 0.46);
+    mid.quaternion.identity().slerp(arc, 0.73);
+    mid.scale.set(1 + 0.17 * swell, 1, 1 + 0.17 * swell);
+  };
+}
+
+// Keep Blender's pivot locations and joint weights elsewhere. The native Y axes are
 // rebased at export so that the sword IK can drive either imported skeleton.
 export function sovereign(id: Sovereign) {
   const root = new T.Group(),
@@ -119,6 +167,10 @@ export function sovereign(id: Sovereign) {
   }
   marker("hilt", 0.35);
   marker("tip", 2.09, 0.12);
+  const surfaces = [piece(data.coat), piece(data.fire)];
+  const wrists = [-1, 1].map((s) =>
+    carpus(bones, bone("elbow" + s + "_0"), bone("hand" + s + "_0"), surfaces),
+  );
   root.updateMatrixWorld(true);
   const skin = new T.Skeleton(bones);
   for (const lit of [false, true]) {
@@ -160,7 +212,8 @@ export function sovereign(id: Sovereign) {
       if (min < 0.036) hem.position.addScaledVector(axis, 0.036 - min);
     };
   }
-  const arms = [-1, 1].map((s) => ({
+  const arms = [-1, 1].map((s, i) => ({
+    wrist: wrists[i],
     hemContact: train(s),
     grip: grip(bone("arm" + s + "_0"), bone("elbow" + s + "_0"), bone("hand" + s + "_0"), moth),
     s,
@@ -177,6 +230,7 @@ export function sovereign(id: Sovereign) {
     silk: bone("silk" + s),
     hem: bone("hem" + s),
     upper: bone("arm" + s + "_0"),
+    hand: bone("hand" + s + "_0"),
     leg: bone("leg" + s),
   }));
   const jaw = bone("jaw");
@@ -257,6 +311,7 @@ export function sovereign(id: Sovereign) {
       );
       row.hemContact();
       row.grip.adjust(time, dt);
+      row.wrist();
       if (moth) {
         const beat = time * (f.reduced ? 2.04 : 5.1) + s * 0.14;
         // Bank on one sail in the feint. Tuck on the way down, then snap
@@ -309,10 +364,27 @@ export function sovereign(id: Sovereign) {
         const pull = side && side !== s ? 0.12 : 1;
         const cast = bell * pull;
         const clank = force * (0.11 * wave + 0.86 * sweep + s * 0.53 * cast) + s * 0.29 * strike;
+        // The bell slings away from the returning hilt. Work in the
+        // shoulder frame so its suspension stays attached as the pad lifts.
+        const wrist = row.hand,
+          elbow = wrist.parent!;
+        axis
+          .set(0, 0, -0.24)
+          .applyQuaternion(wrist.quaternion)
+          .add(wrist.position)
+          .applyQuaternion(elbow.quaternion)
+          .add(elbow.position)
+          .applyQuaternion(row.upper.quaternion)
+          .add(row.upper.position)
+          .sub(shoulder.position)
+          .applyQuaternion(q.copy(shoulder.quaternion).invert())
+          .sub(row.bell.position);
+        const pressure = force * (1 - T.MathUtils.smoothstep(axis.length(), 0.255, 0.46));
+        const deflect = pressure * (2 * T.MathUtils.smoothstep(axis.z, -0.15, 0.15) - 1);
         row.bell.rotation.set(
-          -0.06 + 0.54 * cast + 0.21 * clank - 0.57 * drag,
+          -0.06 + 0.54 * cast + 0.21 * clank - 0.57 * drag + deflect * 0.95,
           0.13 * clank,
-          -0.18 * s * lift + clank,
+          -0.18 * s * lift + clank + s * pressure * T.MathUtils.clamp(-s * axis.x * 3.0, 0, 0.45),
         );
         row.tongue.rotation.set(
           force * (0.15 * wave - 0.48 * cast) - 0.63 * swing,
@@ -330,5 +402,50 @@ export function sovereign(id: Sovereign) {
   const release = () => {
     for (const row of arms) row.grip.release();
   };
-  return { root, id, animate, release };
+  // Reserve the volume of the cuirass under the returning pommel.
+  // The Moth sweeps forward. The Warden also moves around the bells
+  // on the backstroke. The authored bind stays fixed on the other blade.
+  const pommel = new T.Vector3(),
+    shift = new T.Vector3(),
+    forward = new T.Vector3(),
+    aim = new T.Vector3();
+  function clearance(target: T.Vector3, facing: T.Quaternion, chest: T.Quaternion, bind: number) {
+    if (bind >= 1) return;
+    q.copy(chest).invert();
+    pommel.set(0, 0, -0.26).applyQuaternion(facing).add(target).applyQuaternion(q);
+    const side = Math.abs(pommel.x);
+    const breadth = moth ? 0.67 : 0.728;
+    const height = 1 - T.MathUtils.smoothstep(Math.abs(pommel.y - 0.48), 0.32, 0.51);
+    const shell =
+      (moth ? 0.46 - 0.105 * T.MathUtils.smoothstep(side, 0.365, 0.531) : 0.45) *
+      (1 - T.MathUtils.smoothstep(side, breadth - (moth ? 0.11 : 0.127), breadth));
+    const reach = Math.max(0, shell - pommel.z);
+    if (moth) {
+      shift.set(0, 0, reach * T.MathUtils.smoothstep(pommel.z, -0.23, -0.04));
+    } else {
+      const outside =
+        T.MathUtils.smoothstep(side, 0.37, 0.569) *
+        (1 - T.MathUtils.smoothstep(pommel.z, -0.15, 0.102));
+      const ahead = T.MathUtils.smoothstep(aim.copy(target).applyQuaternion(q).z, 0.035, 0.102);
+      shift.set(
+        Math.sign(pommel.x) *
+          Math.max(outside, (1 - ahead) * T.MathUtils.smoothstep(side, 0.25, 0.44)) *
+          Math.max(0, breadth - side),
+        0,
+        reach * T.MathUtils.smoothstep(pommel.z, -0.46, -0.15) * (1 - outside) * ahead,
+      );
+    }
+    shift
+      .clampLength(0, moth ? 0.284 : 0.29)
+      .multiplyScalar(height * (1 - bind))
+      .applyQuaternion(chest);
+    if (shift.lengthSq() < 1e-10) return;
+    // Aim the edge back at the authored point to absorb the lateral
+    // part of the offset in a small wrist rotation.
+    forward.set(0, 0, 2.09).applyQuaternion(facing);
+    aim.copy(forward).sub(shift).normalize();
+    facing.premultiply(q.setFromUnitVectors(forward.normalize(), aim));
+    target.add(shift);
+  }
+  return { root, id, animate, release, clearance };
 }

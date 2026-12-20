@@ -22,6 +22,11 @@ export function guide(touch: boolean) {
     (touch ? "Slide" : "Use WASD") +
     " to steer. Release to slash through them.</span></p></div>" +
     "<details><summary>Sword combos</summary>" +
+    "<p><b>Feint</b> · On Standard, parry a lone rival and cut once. Stop moving and tap " +
+    (touch ? "Feint" : "Shift") +
+    " to spend one link and bait a real attack. Parry on gold, then tap " +
+    cut +
+    " for an eight-damage Riposte. Each rival falls for it once per phase.</p>" +
     "<p><b>Flank</b> · Strike from the side as a rival winds up. Change your finish if they predict it.</p>" +
     "<p><b>Crosscut</b> · Break guard, then hold " +
     cut +

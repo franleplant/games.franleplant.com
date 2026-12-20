@@ -121,6 +121,51 @@ test("both hands clear the hilt core through release, hook, lock and wrist roll"
     }
 });
 
+test("the thumb seats over the index and the outer fingers tighten first", () => {
+  const { mesh, adjust, indices } = hand(1);
+  const faces = mesh.geometry.index!.array;
+  const joint = (i: number) => digits[indices[i * 4]]?.name;
+  const wrapped = ["Thumb3", "Index3", "Middle3", "Ring3", "Little3"];
+  const q = new T.Vector3();
+  // A resting sword uses 0.837 opposition and a loaded cut uses the bind pose.
+  // A finger root can touch the wrap even when the fingertip floats clear.
+  for (const phase of [0.837, 0.92, 1]) {
+    adjust(phase, 0);
+    const points = Array.from({ length: leather }, (_, i) =>
+      mesh.getVertexPosition(i, new T.Vector3()),
+    );
+    const pad = points.filter((_, i) => joint(i) === "Thumb3");
+    const contact = wrapped.map((jointName) =>
+      Math.min(
+        ...points.filter((_, i) => joint(i) === jointName).map((v) => Math.hypot(v.x, v.y)),
+      ),
+    );
+    assert.ok(
+      contact.every((r) => r >= 0.034 && r <= 0.042),
+      "pad missed the wrapping",
+    );
+    assert.ok(Math.max(contact[3], contact[4]) < contact[1], "release the index first");
+    assert.ok(
+      pad.some((v) => v.x > 0.01),
+      "thumb did not cross the grip axis",
+    );
+
+    // Use index triangles rather than distance between joints. The undersides
+    // of the thumb pad and the index nearly meet while leaving room for leather.
+    let gap = Infinity;
+    const triangle = new T.Triangle();
+    for (let i = 0; i < faces.length; i += 3) {
+      const a = faces[i],
+        b = faces[i + 1],
+        c = faces[i + 2];
+      if (a >= leather || !joint(a)?.startsWith("Index")) continue;
+      triangle.set(points[a], points[b], points[c]);
+      for (const v of pad) gap = Math.min(gap, triangle.closestPointToPoint(v, q).distanceTo(v));
+    }
+    assert.ok(gap > 0.0001 && gap < 0.002, "thumb pad lost the index saddle");
+  }
+});
+
 test("the fox slipper rolls around the toe and heel used by footwork", () => {
   for (const s of [-1, 1]) {
     const p = new Parts();

@@ -229,6 +229,14 @@ export class Throne {
   get cleanOpening() {
     return this.move === "stun" && this.perfect && (this.flank || this.turns > 1);
   }
+  // An invited return is one committed blade outside the normal sequence.
+  // Do not advance the duel's phrase or consume the next bell.
+  takeBait(u: Unit) {
+    this.move = "rush";
+    this.period = u.wind;
+    this.progress = 0;
+    this.blocked = true;
+  }
   deflect(f: Fight, u: Unit) {
     if (this.nextBeat(f, u)) return true;
     this.open(f, u);

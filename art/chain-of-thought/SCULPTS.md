@@ -1,21 +1,21 @@
 # Masks and limb studies
 
-Open `masks.blend` or `limbs.blend` in Blender 5.3.1. Each file contains a selected quad mesh, a posing armature and a camera for clay inspection. The armatures let artists rotate either mask or twist individual limb studies. Enable viewport overlays to see their bones. The game binds the sculpted surfaces to its own combat rig.
+Open the studies in Blender 5.3.1. The posing armature in `masks.blend` rotates either mask. The two closed meshes in `limbs.blend` are the shared garment sculpts. For a posed fit check, open the [full combat rig](WARRIORS.md) and scrub the sword exercise.
 
-The first relative shape key stores the relief pass over a subdivided cage. The mask sculpt uses localized inflate, carve, sharpen and volume-preserving smooth passes around the brows, cheekbones and smile. The limb sculpt defines the muscle bellies and tendon insertions from both sides. Set that key to zero for the earlier surface and restore it to one for both exports. The following shape keys control the expressions or muscle contractions.
+The first relative shape key in the mask file stores the relief pass over a subdivided cage. The sculpt uses localized inflate, carve, sharpen and volume-preserving smooth passes around the brows, cheekbones and smile. Restore that key to one for both exports. The following shape keys control the expressions.
 
 ## Export states
 
-Use Object Data Properties → Shape Keys. Start from the saved armature rest position. The mask file contains 6,381 vertices and 6,064 quads in two separate shells. The limbs contain 3,400 vertices and 3,392 quads in four closed islands. Preserve the order and layout of both exports.
+Use Object Data Properties → Shape Keys. The mask file contains 6,381 vertices and 6,064 quads in two separate shells. In the limb file, **Sleeve** runs from shoulder to wrist with 2,040 vertices. **Hakama** runs from hip to ankle with 2,480 vertices. Their Load keys contract the muscle bellies, gathering the folded fabric above the elbow and knee. Preserve both names, vertex order and layout.
 
 | Scene | Keep at one | Neutral export, motion keys at zero | Flex export, motion keys at one |
 | --- | --- | --- | --- |
 | masks.blend | Bone ridges and folded edges | faces-out.obj | faces-flex.obj |
-| limbs.blend | Fascia and relief | muscles-out.obj | muscles-flex.obj |
+| limbs.blend | — | muscles-out.obj | muscles-flex.obj |
 
-The motion keys in the masks file are Kitsune • Snarl and Tengu • Frown. In the limbs file use Biceps • Guard, Flexors • Grip, Quadriceps • Push and Calf • Lift.
+The motion keys in the masks file are Kitsune • Snarl and Tengu • Frown. Select the mask mesh at the saved rest pose. For the garment exports, work on a copy. Select both meshes and choose Object → Clear → Location to undo their side-by-side spacing. Set **Load** on both objects for each export. Preserve the 40 vertices of each **Half-angle hinge** group at their exact local Z in both states, −0.419 for Sleeve and −0.585 for Hakama.
 
-Select just the mesh in Object Mode. Use File → Export → Wavefront OBJ for each state. Set scale to 1, forward to −Z and up to Y. Enable Selection Only and Apply Modifiers. Leave triangulation, UVs, normals and materials disabled. The neutral and flex exports must have identical face indices. Restore motion keys to zero before saving.
+In Object Mode, use File → Export → Wavefront OBJ for each state. Set scale to 1, forward to −Z and up to Y. Enable Selection Only and Apply Modifiers. Leave triangulation, UVs, normals and materials disabled. The neutral and flex exports must have identical face indices. Close the working copy without replacing either study.
 
 ## Pack the game data
 
@@ -24,7 +24,10 @@ From the repository root, with Node.js 24, pass the neutral OBJ first and the fl
 ```sh
 node tools/cot-masks.ts /path/to/faces-out.obj /path/to/faces-flex.obj
 node tools/cot-limbs.ts /path/to/muscles-out.obj /path/to/muscles-flex.obj
+node --test games/chain-of-thought/anatomy.test.ts
 ```
+
+The packer separates the two contraction regions at each hinge and closes them for inspection. During rig assembly, `anatomy.ts` removes these caps, welds each pair to a shared index loop and rebuilds the normal fan through both expressions. The inner crease and outer arc deform at different rates on three bending pivots. The test checks both left and right outfits for open edges.
 
 Review the affected fighters in motion and Photo mode after packing. Eye rims and the smile intentionally remain open. Check the inserts, armor clearance, and hand contact against both expression endpoints and the poses in between.
 

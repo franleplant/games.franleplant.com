@@ -163,6 +163,133 @@ test("the Fox's plumes lag the vault, lift at landing and reset on reduced motio
 });
 
 for (const fps of [30, 60, 120]) {
+  test(`the Ronin receives the edge from a grounded rear hip at ${fps} Hz`, () => {
+    const rig = actor("hero");
+    pose(rig, idle);
+    const toe = (leg: Model["legs"][number]) =>
+      leg.foot.localToWorld(new Vector3(0, -0.118, 0.25));
+    const planted = rig.legs.map(toe);
+    const steps = Math.round(0.4 * fps);
+    for (let i = 1; i <= steps; i++)
+      pose(rig, { ...idle, time: i / fps, threat: i / steps });
+    assert.ok(rig.hips.position.z < -0.14 && rig.hips.position.y < 0.99);
+    assert.ok(rig.legs[1].knee.rotation.x > rig.legs[0].knee.rotation.x + 0.3);
+    assert.ok(point(rig.tip).y > 2.4, "guard crossed the rival's waist");
+    for (const [i, leg] of rig.legs.entries())
+      assert.ok(toe(leg).distanceTo(planted[i]) < 0.001, "slid into guard");
+  });
+
+  test(`the Ronin steps in, draws back, then stamps into the cleave at ${fps} Hz`, () => {
+    const rig = actor("hero");
+    pose(rig, idle);
+    const [lead, rear] = rig.legs;
+    const toe = () => rear.foot.localToWorld(new Vector3(0, -0.118, 0.25));
+    const support = toe();
+    let clock = 0;
+    const stroke = (combo: number) => {
+      const finisher = combo === 2;
+      const direction = combo === 1 ? -1 : 1;
+      const swing = Math.round((finisher ? 0.152 : 0.115) * fps);
+      const settle = Math.round(0.15 * fps);
+      let plant = 0;
+      for (let i = 1; i <= swing + settle; i++) {
+        const attack = i <= swing ? i / swing : 0;
+        pose(rig, {
+          ...idle,
+          time: ++clock / fps,
+          combo: attack ? combo : combo + 1,
+          attack,
+          recovery: attack ? 0 : 1 - (i - swing) / (0.24 * fps),
+          direction,
+          finisher,
+          queued: !finisher && !attack,
+        });
+        assert.ok(toe().distanceTo(support) < 0.001, "rear toe skated");
+        assert.ok(lead.knee.rotation.x > 0.19, "front knee locked out");
+        if (finisher && attack >= 0.79)
+          assert.ok(sole(lead.foot) < 0.012, "the lead boot must brace before impact");
+        if (i === swing) plant = point(lead.foot).z;
+      }
+      return { plant, center: rig.hips.position.z, height: rig.hips.position.y };
+    };
+    const low = stroke(0);
+    const rising = stroke(1);
+    const heavy = stroke(2);
+    assert.ok(low.plant > rising.plant + 0.16 && heavy.plant > rising.plant + 0.24);
+    assert.ok(rising.center < -0.045 && heavy.center > rising.center + 0.31);
+    assert.ok(heavy.height < 0.87, "missed the loaded landing");
+  });
+
+  test(`the cleave descends into the hold and turns on the lead toe at ${fps} Hz`, () => {
+    const rig = actor("hero");
+    pose(rig, idle);
+    const attackSteps = Math.round(0.152 * fps);
+    const settleSteps = Math.round(0.24 * fps);
+    let tick = 0;
+    let lastPitch = Math.PI / 2;
+    for (let i = 1; i <= attackSteps; i++) {
+      const attack = i / attackSteps;
+      pose(rig, { ...idle, time: ++tick / fps, combo: 2, attack, finisher: true });
+      const blade = point(rig.tip).sub(point(rig.hilt));
+      const pitch = Math.atan2(blade.y, Math.hypot(blade.x, blade.z));
+      if (attack > 0.6) {
+        assert.ok(pitch <= lastPitch + 0.003, "edge rebounded before contact");
+        assert.ok((lastPitch - pitch) * fps < 27, "edge snapped through the shoulder");
+      }
+      lastPitch = pitch;
+    }
+    for (let i = 0; i < settleSteps; i++)
+      pose(rig, {
+        ...idle, time: ++tick / fps, combo: 3,
+        recovery: 1 - i / settleSteps, finisher: true,
+      });
+    const [lead, rear] = rig.legs;
+    const toe = () => lead.foot.localToWorld(new Vector3(0, -0.118, 0.25));
+    const anchor = toe();
+    let last = 0;
+    let lifted = false;
+    for (let i = 1; i <= fps * 0.22; i++) {
+      const turn = Math.min(1.35, 25 * i / fps);
+      rig.root.parent!.rotation.y = turn;
+      pose(rig, { ...idle, time: ++tick / fps });
+      const facing = turn + rig.root.rotation.y;
+      assert.ok((facing - last) * fps < 11, "the whole skeleton pivoted in one beat");
+      last = facing;
+      if (i / fps < 0.15)
+        assert.ok(toe().distanceTo(anchor) < 0.005, "lost the loaded toe");
+      if (sole(rear.foot) > 0.09) lifted = true;
+    }
+    assert.ok(lifted && sole(rear.foot) < 0.023 && last > 1.3, "missed the pivot step");
+  });
+
+  test(`the Fox rolls the rear heel and buckles into a cleave at ${fps} Hz`, () => {
+    const fox = actor("duelist");
+    pose(fox, idle);
+    for (let i = 1; i <= fps * 0.4; i++)
+      pose(fox, { ...idle, time: i / fps, stunned: 1 });
+    const [rear] = fox.legs;
+    const shin = point(rear.knee).sub(point(rear.foot));
+    const toe = new Vector3(0, 0, 1).applyQuaternion(rear.foot.getWorldQuaternion(new Quaternion()));
+    assert.ok(shin.angleTo(toe) > 0.95, "shin folded into boot");
+    const height = point(fox.head).y;
+    for (let i = 1; i <= fps * 0.18; i++) {
+      const t = i / fps;
+      pose(fox, {
+        ...idle,
+        time: 0.4 + t,
+        retreat: t / 0.365,
+        hit: 1 - t / 0.32,
+        powerful: true,
+        incoming: 1,
+        blocking: 0.67,
+      });
+    }
+    assert.ok(point(fox.head).y < height - 0.12, "lifted into the strike");
+    assert.ok(fox.hips.position.y < 0.88, "lost the knee bend");
+    const [weapon, free] = fox.arms;
+    assert.ok(point(weapon.hand).distanceTo(point(free.hand)) < 1.35, "arms splayed");
+  });
+
   test(`the Fox loads the rear leg before lifting the leading foot at ${fps} Hz`, () => {
     const fox = actor("duelist");
     pose(fox, idle);

@@ -887,7 +887,7 @@ export class View {
           time: clock,
           run: a.walk,
           stunned: f.fox?.reading || prediction ? 0 : Math.min(1, u.stun * 5),
-          highGuard: prediction === "Meteor",
+          highGuard: u.crossed || prediction === "Meteor",
           coveredSide: u === f.rival ? f.coveredSide : 0,
           reduced: reduce,
           judgement: u.kind === "god" ? f.judgement?.progress : undefined,
@@ -900,9 +900,12 @@ export class View {
           blocking:
             f.fox?.reading || prediction
               ? 1
-              : u.kind === "duelist" && !u.stun && !u.wind && !u.swing && !toll && !dive
-                ? 0.67
-                : 0,
+              : u.crossed
+                // Catch above the player's hat, then open both arms before gold.
+                ? T.MathUtils.smoothstep(u.wind, 0.3, 0.47)
+                : u.kind === "duelist" && !u.stun && !u.wind && !u.swing && !toll && !dive
+                  ? 0.67
+                  : 0,
           wind:
             u.breach !== undefined
               ? clamp(1 - u.breach, 0, 1)

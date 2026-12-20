@@ -1,32 +1,48 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { pack } from "./cot-sculpt.ts";
 
-// Run from the arcade root, passing the Y-up OBJ exported from Blender.
-// The four islands are modelled four times life size for brush control.
-// Undo their display spacing and restore the shoulder, elbow, hip and knee
-// pivots before quantizing. The mirrored limbs share the original indices.
+// Split the continuous Blender surfaces at the half-angle ring. The two
+// local spaces need separate muscle pivots and independent contraction keys.
+// Each closed half can also be inspected on its own before rig assembly.
 function readIslands(file: string) {
   const blocks = ["arm", "forearm", "thigh", "calf"].map((name) => ({
     name,
     vertices: [] as number[],
     indices: [] as number[],
+    ids: new Map<number, number>(),
   }));
-  const points: { block: number; index: number }[] = [];
+  const vertices: number[][] = [];
+  let base = -1;
   for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
     const [type, ...fields] = line.trim().split(/\s+/);
-    if (type === "v") {
-      const [x, y, z] = fields.map(Number);
-      const block = Math.round(x / 2.04 + 1.5);
-      const vertices = blocks[block].vertices;
-      points.push({ block, index: vertices.length / 3 });
-      vertices.push(x * 0.25 - (block - 1.5) * 0.51, y * 0.25 - 0.237, z * 0.25);
-    } else if (type === "f") {
-      const f = fields.map((v) => points[Number.parseInt(v, 10) - 1]);
-      const { block, index } = f[0];
-      if (f.some((p) => p.block !== block)) throw Error("Disconnected limb islands expected");
-      for (let i = 2; i < f.length; i++)
-        blocks[block].indices.push(index, f[i - 1].index, f[i].index);
+    if (type === "o") {
+      base = fields[0] === "Sleeve" ? 0 : fields[0] === "Hakama" ? 2 : -1;
+      if (base === -1) throw Error("Unexpected garment " + fields[0]);
+    } else if (type === "v") vertices.push(fields.map(Number));
+    else if (type === "f") {
+      const ids = fields.map((v) => Number.parseInt(v, 10) - 1);
+      const pivot = base ? 0.585 : 0.419;
+      const upper = ids.some((v) => vertices[v][1] > -pivot);
+      if (upper && ids.some((v) => vertices[v][1] < -pivot))
+        throw Error("Preserve the half-angle hinge loop at " + -pivot);
+      const b = blocks[upper ? base : base + 1];
+      const points = ids.map((id) => {
+        if (!b.ids.has(id)) {
+          const [x, y, z] = vertices[id];
+          b.ids.set(id, b.vertices.length / 3);
+          b.vertices.push(x, upper ? y : y + pivot, z);
+        }
+        return b.ids.get(id)!;
+      });
+      for (let i = 2; i < ids.length; i++) b.indices.push(points[0], points[i - 1], points[i]);
     }
+  }
+  for (const [k, b] of blocks.entries()) {
+    const seam = [...b.ids].filter(([id]) => vertices[id][1] === -(k < 2 ? 0.419 : 0.585));
+    if (seam.length < 3) throw Error("Missing hinge on " + b.name);
+    const theta = ([id]: number[]) => Math.atan2(vertices[id][0], vertices[id][2]);
+    seam.sort((a, b) => (theta(a) - theta(b)) * (k % 2 ? 1 : -1));
+    for (let i = 2; i < seam.length; i++) b.indices.push(seam[0][1], seam[i - 1][1], seam[i][1]);
   }
   return blocks;
 }

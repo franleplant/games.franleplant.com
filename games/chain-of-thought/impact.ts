@@ -16,6 +16,7 @@ type Call =
   | "RELEASE"
   | "RISE"
   | "THRUST"
+  | "RIPOSTE"
   | "PLUNGE"
   | "METEOR"
   | "WAIT"
@@ -51,7 +52,7 @@ function callout(v: View, text: Call, age: number, still: boolean, boss: boolean
   const { width: w, height: h, ctx: c } = v;
   const sky = f?.dash?.sky;
   const charging = text === "HOLD" || text === "RELEASE" || text === "WAIT" || text === "TAP";
-  const follow = text === "THRUST" || text === "RISE";
+  const follow = text === "THRUST" || text === "RISE" || (text === "RIPOSTE" && !!f);
   const escape = text === "DASH" || text === "MOVE";
   const prompt = text === "PARRY" || escape || charging || text === "FLANK" || follow;
   const base = clamp(Math.min(w * 0.069, h * 0.045), 17, 42);
@@ -65,7 +66,7 @@ function callout(v: View, text: Call, age: number, still: boolean, boss: boolean
         ? Math.max(large ? 72 : 64, h * 0.173)
         : Math.min(h * 0.305, Math.max(large ? 160 : 149, h * 0.226));
   const hot = escape || text === "FINISHER";
-  const cross = text === "CROSSCUT" || text === "FLANK" || charging;
+  const cross = text === "CROSSCUT" || text === "RIPOSTE" || text === "FLANK" || charging;
   const ink =
     sky || text === "METEOR" || text === "PLUNGE" || text === "RISE"
       ? "#b4daff"
@@ -250,6 +251,8 @@ export class Ink {
         v,
         final.event.kind === "parry"
           ? "PARRIED"
+          : final.event.riposte
+            ? "RIPOSTE"
           : final.event.size >= 5
             ? "METEOR"
             : final.event.size >= 4

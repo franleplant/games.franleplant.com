@@ -22,6 +22,7 @@ import { Practice, PracticeRecord, drills, tempos, type Result, type Tempo } fro
 import { daySeed } from "./memory.ts";
 import { firstTrial, sweepBonus } from "./merit.ts";
 import { chimeBonus } from "./formation.ts";
+import { riposteBonus } from "./feint.ts";
 import { chimeAnchor } from "./warnings.ts";
 import grove from "./grove.jpg";
 import { photoMode } from "./photo.ts";
@@ -576,6 +577,7 @@ function waveAwards() {
     else awards.push("Link all 4 in wave 2 for +" + sweepBonus);
   }
   if (f.counterBonus) awards.push("Clean counter +" + f.counterBonus.toLocaleString());
+  if (f.feint.landed) awards.push("Riposte +" + f.feint.landed * riposteBonus);
   return awards.length ? "<p><b>" + awards.join(" · ") + "</b></p>" : "";
 }
 function pause() {
@@ -622,10 +624,16 @@ function pause() {
             : f.boss && f.swordExchange
               ? "Parry the thrust on gold. Break the mirrors, then dodge the red sweep and parry the next thrust."
               : f.rival
-                ? "Flank the duelist or break her guard with a parry."
+                ? firstTrial(f) && f.wave === 3
+                  ? "The Fox catches repeated cuts. Wait for gold or sidestep into the green opening."
+                  : "Flank the duelist or break her guard with a parry."
                 : "Burst clears fire and violet replays. Dash on the white flash to reverse a replay.") +
       "</p>" +
-      (f.rival || f.boss || f.storm
+      (firstTrial(f)
+        ? "<p><b>Riposte +" + riposteBonus + ".</b> Parry, cut once and stop moving. " +
+          (touch ? "Tap Feint" : "Press Shift to feint") +
+          ", parry the return on gold and cut again.</p>"
+        : f.rival || f.boss || f.storm
         ? "<p><b>Crosscut.</b> " +
           (touch
             ? "Hold Cut when their guard breaks. Slide to steer. Lift"
@@ -707,6 +715,10 @@ function finish() {
           : f.storm
             ? (touch ? "Hold Cut and slide" : "Hold Space and aim with A or D") +
               " toward the gold orb. Finish on the head, then switch sides. Parry the beam on gold."
+            : firstTrial(f) && f.wave === 3 && f.rival
+              ? "The Fox catches repeated cuts. Stop attacking and " +
+                (touch ? "tap Parry" : "press F") +
+                " on gold. Or sidestep and cut from the green flank."
             : f.rival
               ? (touch ? "Tap Parry" : "Press F") +
                 " on the gold flash to break her guard. Then tap " +
@@ -1078,6 +1090,9 @@ function dash(keyboard = false) {
   }
   const dir = direction(),
     h = f.hero;
+  // Only consume the new action after its label has actually been shown.
+  // A held direction or a stick double-tap still performs an evade.
+  if (!dir.x && !dir.z && el("evade").classList.contains("feint") && f.feint.press(f)) return;
   if (!dir.x && !dir.z && keyboard && f.bufferRise()) return;
   if (f.dash && !f.danger) return;
   if (!dir.x && !dir.z && f.rise()) return;
@@ -1126,7 +1141,11 @@ function render(dt: number) {
   if (view!.opening < 0.8) {
     // Reuse the opening matte. No controls appear over the character study.
     const { ctx, width, height, opening } = view!;
-    const first = f.rival
+    const first = firstTrial(f)
+      ? touch
+        ? "Parry gold    /    Cut once    /    Feint"
+        : "F on gold    /    Space once    /    Shift to feint"
+      : f.rival
       ? touch
         ? "SLIDE TO MOVE     /     PARRY GOLD"
         : "WASD TO MOVE     /     F TO PARRY GOLD"
@@ -1202,14 +1221,17 @@ function render(dt: number) {
   el("evade").classList.toggle("danger", action === "DASH");
   const heading = direction();
   const rising = action === "RISE" && !heading.x && !heading.z;
+  const feint = !heading.x && !heading.z && !action && f.feint.button(f);
+  const preview = !action && !f.feint.landed && f.feint.preview(f);
   el("evade").classList.toggle("cooling", f.recovery > 0 && !primed && !rising);
   el("evade").style.setProperty("--cool", String(f.recovery / (f.mod(15) ? 0.3 : 0.6)));
-  el("evade").classList.toggle("rise", rising);
-  find("#evade span").textContent = primed ? "Reverse" : rising ? "Rise" : "Dash";
+  el("evade").classList.toggle("rise", rising || feint);
+  el("evade").classList.toggle("feint", feint);
+  find("#evade span").textContent = primed ? "Reverse" : rising ? "Rise" : feint ? "Feint" : "Dash";
   const resting = recovering(f);
   const committed = finishingCut(f);
   const opening = !!f.crossTarget && !committed && !(resting && f.rival?.punished && !j.assist);
-  const attack = (!action && opening) || action === "FLANK" || action === "THRUST";
+  const attack = (!action && opening) || action === "FLANK" || action === "THRUST" || action === "RIPOSTE";
   const fire = action === "RELEASE" || !!f.dash?.sky?.ready;
   el("hud").classList.toggle("timed", !!action || !!f.dash?.sky);
   if (touch) {
@@ -1217,9 +1239,13 @@ function render(dt: number) {
     cut.classList.toggle("fire", fire);
   }
   el("enemy").classList.toggle("exposed", opening && !f.fox?.reading && !f.prediction);
-  el("enemy").classList.toggle("trap", !!f.fox?.reading || !!f.fox?.riposte || !!f.prediction);
+  el("enemy").classList.toggle("trap", !!f.rival?.crossed || !!f.fox?.reading || !!f.fox?.riposte || !!f.prediction);
   write(
     "bossState",
+    feint ? "Feint  /  1 link" :
+    preview ? "Guard broken  /  Riposte +" + riposteBonus :
+    f.rival?.crossed ? "Fox  /  Crossed guard" :
+    f.feint.incoming ? "Return blade" :
     f.canThrust
       ? "Thrust  /  2 links"
       : f.thrusting
@@ -1324,6 +1350,8 @@ function combatHint(ready: boolean, action: ReturnType<typeof primaryCue>) {
   if (action === "RISE" && (direction().x || direction().z))
     return touch ? "Lift your thumb, then tap Rise" : "Stop moving, then Shift to launch";
   if (action || f.dash?.sky) return duelHint(f, touch) ?? "";
+  if (el("evade").classList.contains("feint"))
+    return touch ? "Cut twice or Feint, then Parry" : "Space twice or Shift to feint, then F";
   if (f.fox?.shadow) {
     const shadow = f.echoes.find((e) => e.shadow && !e.fired);
     if (!shadow) return "";

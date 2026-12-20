@@ -41,9 +41,9 @@ function loadKeys(g: T.BufferGeometry, data: string) {
 export function cuirass(p: Parts, c: Suit) {
   const panels = c.fox ? cuirasses.fox : cuirasses.ronin;
   const colors: Record<Layer, number> = {
-    Fabric: c.fox ? 0x602039 : 0x29283c,
-    Plate: c.fox ? 0xa2365f : c.shell,
-    Edge: 0xedb653,
+    Fabric: c.fox ? 0x64213d : 0x232a44,
+    Plate: c.fox ? 0x923053 : c.shell,
+    Edge: 0xb77d3e,
     Crest: c.fox ? 0xffead2 : 0xffefcb,
     Piping: c.silk,
     Lining: c.fox ? 0x251328 : 0x161b32,
@@ -61,7 +61,8 @@ export function cuirass(p: Parts, c: Suit) {
         y = position.getY(i),
         z = position.getZ(i);
       const grain = layer === "Fabric" ? 0.135 * Math.cos(16 * y + 16 * Math.abs(x) + 10 * z) : 0;
-      const sheen = layer === "Edge" ? 1.32 : layer === "Plate" ? 1.09 : 1;
+      const sheen =
+        layer === "Edge" ? 0.93 + 0.33 * smooth(y, 0.22, 0.38) : layer === "Plate" ? 1.16 : 1;
       const shade =
         layer === "Gem"
           ? 3.68

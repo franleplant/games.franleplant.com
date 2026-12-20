@@ -15,18 +15,25 @@ type Links = [number, number, number, number];
 // Pleats start under the obi and widen toward the lining at the hem.
 function cut(side: number, u: number, v: number, pad = 0, folded = true): P3 {
   const angle = u * 1.945 + 0.014 + 0.105 * v;
+  const root = 1 - T.MathUtils.smoothstep(v, 0, 0.22);
   const pleat = folded
-    ? (0.016 + 0.013 * v) * sin(21 * u + 1.15 * v + 0.44 * side) +
-      0.009 * cos(37 * u - 1.72 * v) +
-      0.007 * cos(12.9 * v - 6.1 * u)
+    ? (1 - 0.84 * root) *
+      ((0.016 + 0.013 * v) * sin(21 * u + 1.15 * v + 0.44 * side) +
+        0.009 * cos(37 * u - 1.72 * v) +
+        0.007 * cos(12.9 * v - 6.1 * u))
     : 0;
-  const r = 0.292 + (0.173 + 0.105 * sin(u * PI)) * v + pleat + pad;
+  const r = 0.292 - 0.048 * root + (0.173 + 0.105 * sin(u * PI)) * v + pleat + pad;
+  // The bias rises toward the outer seam so the nearer tail can
+  // sweep over a retreating calf without swallowing the planted heel.
   const reach =
-    0.91 - 0.42 * u + 0.09 * sin(u * PI * 1.4) + (folded ? 0.022 * cos(21 * u + 0.44 * side) : 0);
+    0.731 -
+    0.327 * u -
+    0.055 * sin(u * PI * 1.46) +
+    (folded ? 0.022 * cos(21 * u + 0.44 * side) : 0);
   return [
     side * (sin(angle) * r + 0.042 * v * v),
     0.066 - v * reach,
-    -cos(angle) * (0.23 + pleat + 0.231 * v + pad) - 0.124 * v * v,
+    -cos(angle) * (0.23 - 0.05 * root + pleat + 0.231 * v + pad) - 0.187 * v * v,
   ];
 }
 
@@ -161,7 +168,7 @@ export class LoomLeg {
       const q = d.dot(n);
       if (q < 0.225) {
         const lateral = Math.abs(n.x * d.z - n.z * d.x);
-        const contact = 1 - T.MathUtils.smoothstep(lateral, 0.085, 0.3);
+        const contact = 1 - T.MathUtils.smoothstep(lateral, 0.107, 0.355);
         p.addScaledVector(n, (0.225 - q) * contact * this.rise);
       }
     }
@@ -269,6 +276,13 @@ export class Train {
     this.lastOrigin.copy(heading);
     this.leg.update();
     this.other.update();
+    const extension = T.MathUtils.smoothstep(-this.leg.thigh.z - this.leg.calf.z, 0.12, 0.55);
+    // Each rear panel folds over the boot when the leg sweeps beneath
+    // it. The raised ankle catches the hem before it can cover the heel.
+    const ankle = up.dot(this.leg.knee) + up.dot(this.leg.calf);
+    const farAnkle = up.dot(this.other.knee) + up.dot(this.other.calf);
+    const compression = T.MathUtils.smoothstep(max(ankle, farAnkle), -1.04, -0.54);
+    const instep = min(-0.179, max(ankle, farAnkle - 0.061) + 0.232 + 0.201 * compression);
     this.lag += dt;
     const steps = reset ? 1 : Math.floor((this.lag + 1e-10) / interval);
     if (!reset) this.lag -= steps * interval;
@@ -284,7 +298,8 @@ export class Train {
           u = (i % columns) / (columns - 1);
         const t = time - (steps - 1 - n) * interval;
         const wind = sin(6.8 * t - 3.42 * v + 2.7 * u + side * 1.6) * ease;
-        const swing = a * (0.66 - 0.42 * u) + 0.06 * v * wind;
+        const loft = 0.05 + 0.091 * extension + 0.48 * compression;
+        const swing = min(0.84, a * (0.66 - 0.42 * u) + 0.06 * v * wind + loft * v);
         const p = this.points[i],
           prev = this.old[i],
           rest = this.rest[i];
@@ -325,8 +340,13 @@ export class Train {
           p.z = min(p.z, this.rest[i].z + 0.18);
           this.leg.repel(p);
           if (i % columns < 3) this.other.repel(p);
+          // Let the hem rise behind a lunging thigh, but keep the first
+          // free row below the belt. In a landing the floor takes priority.
+          if (i < 2 * columns) p.y = min(p.y, this.rest[i - columns].y - 0.062);
           const y = up.dot(p);
-          if (y < floor) p.addScaledVector(up, floor - y);
+          const clearance =
+            i >= count - columns ? max(floor, instep - 0.045 * cos((i % columns) * 1.14)) : floor;
+          if (y < clearance) p.addScaledVector(up, clearance - y);
         }
       }
       if (reset) for (let i = columns; i < count; i++) this.old[i].copy(this.points[i]);

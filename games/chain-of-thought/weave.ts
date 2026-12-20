@@ -6,7 +6,7 @@ import type { Motion } from "./flow.ts";
 import { digits, fitGlove, closeGlove } from "./tenouchi.ts";
 import { lacquered, type P3 } from "./forge.ts";
 import { core, palette } from "./engine.ts";
-import { Antagonists, tension } from "./anatomy.ts";
+import { Antagonists, tension, weldHinge } from "./anatomy.ts";
 import { thoraxWeights, Trunk } from "./trunk.ts";
 
 const { sin, cos, PI, max, min } = Math;
@@ -106,12 +106,28 @@ export class Tailor {
     const joint = this.bone(upper, leg ? -0.585 : -0.419);
     const parent = this.bone(upper.parent!);
     if (p.pieces[0].userData.tissue) {
+      // The outer elbow follows a rounded arc. Split the turn on either
+      // side of the half-angle pivot instead of stretching a sharp corner.
+      const approach = this.bone(upper, leg ? -0.585 : -0.419);
       const antagonist = this.bone(upper, leg ? -0.312 : -0.19);
       const socket = this.bone(upper, leg ? -0.096 : -0.027);
       const n = p.pieces.filter((g) => g.userData.tissue).length;
       this.sew(p, n, upper, [base, muscle, antagonist, joint], (x, y, z, ids) => {
         const d = -y / (leg ? 0.585 : 0.419);
         const forward = fade(z, -0.073, 0.08);
+        const outside = leg ? forward : 1 - forward;
+        const zone = fade(d, leg ? 0.68 : 0.615, 1);
+        if (zone > 0) {
+          const arc = 4 * zone * (1 - zone) * (0.16 + outside * 0.76);
+          ids[0] = base;
+          ids[1] = approach;
+          ids[2] = joint;
+          ids[3] = z > 0 ? muscle : antagonist;
+          const pull = (1 - arc) * (1 - zone);
+          const flex = pull * (1 - fade(d, 0.62, 0.85)) * 0.92;
+          return [pull - flex, arc, (1 - arc) * zone, flex];
+        }
+        ids[1] = muscle;
         // Regions overlap along front/back and meet at the tendons.
         // Reuse distal channels at the deltoid and gluteal attachments.
         if (d < 0.33) {
@@ -124,26 +140,32 @@ export class Tailor {
             return [1 - tie - cap, 0, tie, cap];
           }
         }
-        const contract = fade(d, 0.26, 0.51) * (1 - fade(d, 0.68, 0.915)) * 0.92;
+        const contract = fade(d, 0.26, 0.51) * (1 - fade(d, 0.62, 0.824)) * 0.92;
         const deltoid = 0.88 * (1 - fade(d, 0.102, 0.33));
-        const fold = fade(d, 0.72, 1.013) * 0.97;
         ids[2] = antagonist;
-        ids[3] = d < 0.33 ? socket : joint;
-        return [
-          1 - contract - fold - deltoid,
-          contract * forward,
-          contract * (1 - forward),
-          fold + deltoid,
-        ];
+        ids[3] = socket;
+        return [1 - contract - deltoid, contract * forward, contract * (1 - forward), deltoid];
       });
       // Pin the crown of each pauldron. Its lames open away from
       // the deltoid as the arm rises but never stretch across the elbow.
       if (!leg) {
         const shield = this.bone(upper, 0.055);
+        // Compress the leather facing against the deltoid, then transfer
+        // the rolled edge onto the rigid outer lames.
+        this.sew(p, 2, upper, [shield, base, socket, 0], (_x, y) => {
+          const hard = 0.2 + 0.72 * fade(y, -0.209, -0.019);
+          return [hard, (1 - hard) * 0.33, (1 - hard) * 0.67, 0];
+        });
         this.sew(p, p.pieces.length, upper, [shield, base, 0, 0], () => [1, 0, 0, 0]);
-        return { base, muscle, joint, antagonist, socket, shield };
+        return { base, muscle, joint, antagonist, socket, shield, approach };
       }
-      return { base, muscle, joint, antagonist, socket };
+      // The top of a split skirt is sewn to the belt. Only the hem
+      // follows a raised knee, so the lining cannot flip above the hip.
+      this.sew(p, p.pieces.length, upper, [base, parent, 0, 0], (_x, y) => {
+        const belt = fade(y, -0.285, -0.044);
+        return [1 - belt, belt, 0, 0];
+      });
+      return { base, muscle, joint, antagonist, socket, approach };
     }
     // Concentric cloth rings blend onto a half-angle pivot. Taper the
     // attachment into the pelvis or chest near the inseam / armpit.
@@ -157,28 +179,30 @@ export class Tailor {
     });
     return { base, muscle, joint };
   }
-  cuff(p: Parts, lower: T.Group, leg: boolean, joint: number, upper: number) {
+  cuff(p: Parts, lower: T.Group, leg: boolean, joint: number, _upper: number) {
     const base = this.bone(lower);
     const muscle = this.bone(lower, leg ? -0.21 : -0.15);
     if (p.pieces[0].userData.tissue) {
       const twist = this.bone(lower, leg ? -0.472 : -0.343);
+      const depart = this.bone(lower);
       const sleeve = [base, muscle, joint, twist] as Weight;
-      this.sew(p, 1, lower, sleeve, (_x, y) => {
+      this.sew(p, 1, lower, [...sleeve], (_x, y, z, ids) => {
         const d = -y / (leg ? 0.555 : 0.391);
-        const fold = 0.94 * fade(y, -0.092, 0.022);
+        const fold = fade(y, leg ? -0.179 : -0.156, 0);
+        if (fold > 0) {
+          const outside = fade(leg ? z : -z, -0.073, 0.08);
+          const arc = 4 * fold * (1 - fold) * (0.16 + outside * 0.76);
+          const pull = (1 - arc) * (1 - fold);
+          const flex = pull * 0.89 * fade(d, 0.043, 0.248);
+          ids[3] = depart;
+          return [pull - flex, flex, (1 - arc) * fold, arc];
+        }
+        ids[3] = twist;
         const rotate = fade(d, 0.256, 0.944) * (1 - fold);
         const flesh =
           (1 - fold - rotate) * 0.89 * fade(d, 0.043, 0.248) * (1 - fade(d, 0.436, 0.78));
         return [1 - fold - rotate - flesh, flesh, fold, rotate];
       });
-      // This same panel crosses the hinge with no split between the
-      // upper and lower anchors. The outside tightens before the inside.
-      if (p.pieces[0].userData.gusset)
-        this.sew(p, 1, lower, [upper, joint, base, 0], (_x, y, z) => {
-          const inside = fade(z * (leg ? -1 : 1), -0.09, 0.09);
-          const side = fade(Math.abs(y), 0, (leg ? 0.148 : 0.128) * (0.82 + 0.18 * inside));
-          return [y > 0 ? side : 0, 1 - side, y < 0 ? side : 0, 0];
-        });
       // Pronators turn the vambrace and its cords together. The riveted
       // knee wings turn with the shin while their padded seat follows
       // the kneecap upward when the knee is folded deeply.
@@ -195,7 +219,7 @@ export class Tailor {
           const slide = 0.54 * fade(y, -0.157, 0.078);
           return [1 - slide, slide, 0, 0];
         });
-      return { calf: muscle, twist };
+      return { calf: muscle, twist, depart };
     }
     this.sew(p, 1, lower, [base, muscle, joint, 0], (_x, y) => {
       const d = -y / (leg ? 0.555 : 0.391);
@@ -238,6 +262,7 @@ export class Tailor {
       // The sculpted sleeves and breeches use plain weave. Give their
       // folds the broad cloth lobe without affecting the armor atlas.
       if (name.startsWith("fibers-")) {
+        weldHinge(cloth.geometry, batch.cloth);
         silk ??= (cloth.material as T.MeshPhongMaterial).clone();
         silk.shininess = 12;
         cloth.material = silk;
@@ -263,6 +288,8 @@ type Binding = {
   socket?: number;
   shield?: number;
   twist?: number;
+  approach?: number;
+  depart?: number;
   guides?: number[];
   fingers?: number[];
   open?: boolean;
@@ -372,6 +399,13 @@ export function bindWeave(root: T.Group) {
         const swell = a[j + 9];
         if (b.antagonist !== undefined && b.socket !== undefined && b.twist !== undefined) {
           const bend = sin(Math.abs(a[j + 5]));
+          if (b.approach !== undefined && b.depart !== undefined) {
+            const side = 0.49 * a[j + 5];
+            bones[b.approach].rotation.x = side;
+            bones[b.depart].rotation.x = -side;
+            const squeeze = bend * bend;
+            hinge.scale.set(1 + 0.074 * squeeze, 1, 1 + (b.leg ? 0.052 : -0.102) * squeeze);
+          }
           const weight = b.leg
             ? T.MathUtils.clamp(-a[j + 17] / 1.14, 0, 1) * (1 - (frame.leap || 0))
             : effort;

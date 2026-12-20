@@ -12,7 +12,7 @@ export class Fox {
   round = 0;
   remaining: Beat[] = [];
   leap?: Flight;
-  retreat?: Flight;
+  retreat?: Flight & { struck: boolean };
   blocked = 0;
   private avoided = false;
   private learned = false;
@@ -29,7 +29,12 @@ export class Fox {
   }
   get height() {
     if (this.leap) return 2.26 * Math.sin(Math.PI * Math.min(1, this.leap.progress / landing));
-    if (this.retreat) return 0.51 * Math.sin(Math.PI * this.retreat.progress);
+    if (this.retreat) {
+      // A cleave sends her stumbling across the roof. Only a deliberate
+      // spring away from the player gets the full aerial silhouette.
+      const height = this.retreat.struck ? 0.082 : 0.51;
+      return height * Math.sin(Math.PI * this.retreat.progress);
+    }
     return 0;
   }
   resize(x: number, z: number) {
@@ -150,7 +155,7 @@ export class Fox {
     const to =
       choices.find((p) => dist(h, p) > 3.45 && dist(u, p) > 1.9) ??
       choices.sort((a, b) => dist(b, h) - dist(a, h))[0];
-    this.retreat = { from: pos(u), to, progress: 0 };
+    this.retreat = { from: pos(u), to, progress: 0, struck: f.combo === 3 && u.hit > 0 };
     u.delay = f.secondPhase ? 0.09 : 0.22;
   }
   reveal(f: Fight, u: Unit) {

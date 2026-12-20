@@ -730,6 +730,12 @@ export function drawWarnings(v: View, f: Fight, pointer?: Point) {
         groundArc(u, 1.15, u.face + offset - span / 2, span, "#46ffda", 0.149);
         groundArc(u, 1.18, u.face + offset - span / 2, span, "#e9fff4", 0.043);
       }
+    } else if (u.crossed && u.wind) {
+      // Her locked shoulder and the actual side-cut sector use the
+      // same 60-degree boundary as the combat test.
+      const half = Math.PI / 3;
+      groundArc(u, 1.18, u.face - half, 2 * half, parry ? "#ffdb63" : "#ff6784", 0.16);
+      groundArc(u, 1.18, u.face + half, 4 * half, "#74ffe0", f.canFlank ? 0.19 : 0.084);
     } else if (u.kind === "duelist" && f.coveredSide && !f.dash) {
       // The gap in the crossed guard is the exact sector accepted for a
       // flank strike. The red back arc covers a dash straight through.

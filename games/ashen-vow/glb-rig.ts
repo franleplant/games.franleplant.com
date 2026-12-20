@@ -123,6 +123,8 @@ function stageUniforms(enemy?: number, keeper?: number) {
     pixel: { value: 1 / 160 },
     screenPixel: { value: 0 },
     detailGain: { value: 1 },
+    inkScale: { value: 1 },
+    bounceTint: { value: new Vector3() },
     scarfPull: { value: new Vector2() },
     keyDir: { value: new Vector3(-0.46, 0.72, 0.52).normalize() },
     flash: { value: 0 },
@@ -157,10 +159,11 @@ const vertexShader = `
   #include <normal_pars_vertex>
   #include <skinning_pars_vertex>
   uniform mat4 restFrame;
-  uniform float pixel, screenPixel, outline, unitHeight, detailGain;
+  uniform float pixel, screenPixel, outline, unitHeight, detailGain, inkScale;
   uniform vec3 keyDir;
   #ifdef FLAME
-    uniform float lord, oni;
+    uniform float lord, oni, uTime;
+    varying vec2 vFire;
   #endif
   uniform vec2 scarfPull;
   varying vec3 vViewPosition, vRest;
@@ -170,11 +173,12 @@ const vertexShader = `
     #ifdef FORM
       attribute vec3 form;
     #endif
+    attribute vec4 smoothNormal;
   #endif
   #ifdef HULL
-    attribute vec4 smoothNormal;
     varying float vKey, vMane, vHead;
   #else
+    varying vec3 vCelNormal;
     uniform vec3 bladeAxis, hairAxis, drapeAxis;
     varying vec3 vRegion;
     varying vec2 vSeam;
@@ -198,6 +202,20 @@ const vertexShader = `
     vec4 eye = modelViewMatrix * vec4(transformed, 1.);
     float size = length(modelViewMatrix[1].xyz) * unitHeight;
     float px = pixel * (isOrthographic ? 1. : -eye.z);
+    #if defined(FLAME) && !defined(HULL)
+      // Bind-space distance above the curved cutting edge. The first
+      // .06 units contain the rigid hot steel. Bend only the free tongues.
+      float h = position.y - (.41 + .10*position.x*position.x);
+      vFire = vec2(position.x,h);
+      if (region.z > .5 && lord > .5) {
+        float freeTip = smoothstep(.058,.245,h);
+        float phase = position.x*16. + h*17. - uTime*12.;
+        float eddy = sin(phase + .46*sin(position.x*11. - uTime*7.));
+        float gust = sin(position.x*23. - h*8. + uTime*16. + .41*eddy);
+        vec3 bend = vec3(.029*eddy+.006*gust,.026*gust+.009*eddy,.014*gust);
+        eye.xyz += mat3(modelViewMatrix)*mat3(skinMatrix)*bend*freeTip;
+      }
+    #endif
     #ifdef FLAME
       // Thicken the two eye slits around their sloping bind-space axes
       // at play size. Leave the brow jewel and blade at authored scale.
@@ -238,15 +256,17 @@ const vertexShader = `
       vMane = step(.5,region.x);
       vHead = step(region.x,-.5);
       float contour = mix(.52,1.,weight)*(1.-.22*vKey);
-      float silhouette = clamp(1.66+.42*weight+outline*size/unit*.21-.21*vKey,1.65,2.55);
+      float silhouette = clamp(1.28+.38*weight+outline*size/unit*.1-.19*vKey,1.15,1.83);
       // Let only broad, sun-facing profiles catch the key. The smoothed
       // normal moves with the skin, including through a mirrored lunge.
       float rake = smoothstep(.49,.89,facing)*(1.-smoothstep(.44,.94,abs(outward.z)));
       float rimWidth = rake*(.48+.75*detail+.36*vHead)*(1.-.38*vMane);
       #ifdef PORCELAIN
-        silhouette = mix(silhouette,2.16+.32*detailGain,vHead);
+        silhouette = mix(silhouette,1.72,vHead);
         rimWidth *= 1.-vHead;
       #endif
+      silhouette *= inkScale;
+      rimWidth *= .8*inkScale;
       // Tighten internal lines on rivets, fingers and steeply turning faces.
       #ifdef CONTOUR
         float profile = 1.-smoothstep(.3,.86,abs(outward.z));
@@ -259,7 +279,7 @@ const vertexShader = `
           pressure = mix(pressure,profile*detail*.89,vHead);
         #endif
         if (region.z > 1.5) pressure = 1.;
-        eye.xy += dir * unit * max(.6,contour) * pressure;
+        eye.xy += dir * unit * max(.6,contour) * pressure * inkScale;
         eye.z -= max(1.5*unit,size*(.018+.04*(1.-weight)));
       #else
         // Both outer passes sit behind all painted surfaces. Only their
@@ -279,11 +299,13 @@ const vertexShader = `
         if (region.z < 1.5) vForm.xyz = pose * form / max(size,.0001);
       #endif
       #ifdef USE_SKINNING
+        vCelNormal = normalMatrix * mat3(skinMatrix) * smoothNormal.xyz;
         vRegion = region.xyz;
         vSeam = vec2(position.y,seam);
         vec3 axis = region.x > .5 ? hairAxis : region.z < -.5 ? drapeAxis : bladeAxis;
         vBlade.xyz = mat3(modelViewMatrix) * mat3(skinMatrix) * axis;
       #else
+        vCelNormal = transformedNormal;
         vRegion = vec3(0.);
         vSeam = vec2(0.);
         vBlade.xyz = mat3(modelViewMatrix) * bladeAxis;
@@ -314,13 +336,14 @@ const fragmentShader = `
   #ifdef HULL
     varying float vKey, vMane, vHead;
   #else
+    varying vec3 vCelNormal;
     varying vec3 vRegion;
     varying vec2 vSeam;
     varying vec4 vBlade;
     varying vec4 vForm;
   #endif
   uniform vec3 diffuse, emissive, keyDir, sky, sun, paving, skinRim, embers;
-  uniform vec3 lampA, lampB, lightA, lightB;
+  uniform vec3 lampA, lampB, lightA, lightB, bounceTint;
   uniform float roughness, metalness, opacity, organic, oni, lord, counter;
   #ifdef ODACHI
     uniform vec3 odachiStart, odachiSpan;
@@ -345,21 +368,18 @@ const fragmentShader = `
   #endif
   #ifdef FLAME
     uniform float uTime;
+    varying vec2 vFire;
     // Rest coordinates keep the current attached to a swinging odachi.
     // The emissive atlas supplies the authored falloff across each tongue.
     vec3 flame(vec2 p, vec3 paint) {
       float drift = p.y*58. - uTime*16.;
       float wave = sin(p.x*37. + drift + .9*sin(p.x*21.-uTime*7.));
       float curl = sin(p.x*83. - uTime*22. + 1.85*wave + drift*.51);
-      float crackle = sin(p.x*149.+drift*1.73+2.*curl);
-      // The three painted swatches decode to roughly 0, .17 and 1 in
-      // linear green. Keep even the hottest ripple inside the LDR gamut.
-      float heat = sqrt(paint.g) + .115*wave + .075*curl;
-      vec3 tip = vec3(.43+.18*wave,.003,.017);
-      vec3 fire = mix(tip,vec3(.98,.065,.002),smoothstep(.015,.28,heat));
-      fire = mix(fire,vec3(1.,.31,.006),smoothstep(.31,.58,heat));
-      vec3 core = vec3(1.,.73+.085*crackle,.055+.024*wave);
-      return mix(fire,core,smoothstep(.62,.94,heat));
+      float root = 1.-smoothstep(.05,.29,p.y);
+      float heat = .62*sqrt(paint.g) + .38*root + .16*wave + .09*curl;
+      vec3 fire = mix(vec3(.47,.002,.018),vec3(1.,.077,.003),smoothstep(.06,.42,heat));
+      fire = mix(fire,vec3(1.,.53,.013),smoothstep(.38,.74,heat));
+      return mix(fire,vec3(1.,.98,.78),smoothstep(.72,1.05,heat));
     }
   #endif
   uniform float flash, frost, bloodRim, fracture, split, dissolve;
@@ -412,6 +432,10 @@ const fragmentShader = `
     #include <color_fragment>
     #include <alphatest_fragment>
     #ifdef HULL
+      #ifdef FLAME
+        // Keep the eye sockets inked. Fire has no opaque black border.
+        if (vHead < .5) discard;
+      #endif
       vec3 ink = mix(vec3(.004,.002,.012),vec3(.042,.017,.031),vKey);
       ink = mix(ink,vec3(.014,.022,.064),vMane);
       #if defined(RIM) || defined(CONTOUR)
@@ -484,20 +508,29 @@ const fragmentShader = `
       vec3 halfDir = normalize(keyDir+view);
       float nh = dot(n,halfDir);
       float nv = abs(dot(n,view));
-      float nl = dot(n,keyDir);
+      // Smooth only diffuse lighting. Keep sharp normals for specular
+      // bands, the painted porcelain sphere and the two blade rails.
+      vec3 welded = vCelNormal / max(.0001,length(vCelNormal));
+      #ifdef DOUBLE_SIDED
+        welded *= faceDirection;
+      #endif
+      float blend = (.53+.19*small)*(1.-mask)*(1.-blade)
+        *smoothstep(-.65,.12,dot(welded,n));
+      vec3 planeNormal = normalize(mix(n,welded,blend));
+      float nl = dot(planeNormal,keyDir);
       float rim = 1.-band(nv,.25);
       vec3 cool = mix(vec3(.39,.48,.96),sky,.42);
       vec3 key = mix(vec3(1.66,1.31,1.02),sun,.32);
       vec3 amber = mix(vec3(1.,.46,.12),sun,.33);
-      float up = smoothstep(-.35,.68,n.y);
+      float up = smoothstep(-.35,.68,planeNormal.y);
       float low = 1.-smoothstep(.07,.58,-vViewPosition.y);
       float road = low * (.19+.81*smoothstep(-.26,.67,-n.y));
 
       // Four planes in linear light. Leave the midtone wide enough for
       // the front of a plate, with a narrow key across its turning edge.
-      float incidence = nl + .05*hair + .085*n.y;
+      float incidence = .89*nl + .11*planeNormal.y + .05*hair + .055;
       float terminator = .19;
-      float w = clamp(.46*fwidth(incidence),.006,.073)+.032*skin;
+      float w = .058+.035*small+min(.085,.48*fwidth(incidence))+.025*skin;
       float fill = smoothstep(-.38-w,-.38+w,incidence);
       float mid = smoothstep(terminator-w,terminator+w,incidence);
       float lit = smoothstep(.66-w,.66+w,incidence);
@@ -524,6 +557,11 @@ const fragmentShader = `
       rouge *= 1.-.23*oni*(1.-head);
       rouge += oni*head*flesh*vec3(.18,.021,.009)*(.32+.68*up)*(1.-lit);
       ink = mix(ink,rouge,skin);
+      // The Oni's fangs share the rough atlas with the recessed mouth.
+      // Keep the enamel cool and bright without lifting the sockets.
+      float enamel = oni*head*soft*smoothstep(.29,.61,base.g);
+      ink = mix(ink,base*mix(vec3(.48,.54,.72),vec3(1.1,1.,.89),mid),enamel);
+      ink += oni*head*skin*bounceTint*(.24+.37*up);
 
       float body = max(0.,vRegion.y)*(1.-mane)*(1.-blade);
       #ifdef LINEN
@@ -532,12 +570,14 @@ const fragmentShader = `
         float weave = cotton*(1.-blade)*step(.71,rough)
           *smoothstep(.002,.012,base.b-base.r);
         float pleat = band(vRegion.y,.5);
-        float plane = band(nl,.12);
-        vec3 haori = mix(vec3(.004,.006,.018),vec3(.015,.021,.052),plane)
-          + base*(.07+.16*plane);
-        vec3 hakama = mix(vec3(.033,.054,.115),vec3(.073,.118,.213),plane)
-          + base*vec3(.43,.46,.49);
+        float plane = .23*fill+.5*mid+.27*lit;
+        vec3 haori = bounceTint*(.19+.64*plane) + base*(.31+.56*plane);
+        vec3 hakama = bounceTint*(.58+1.05*plane) + base*(.44+.49*plane);
         ink = mix(ink,mix(haori,hakama,pleat),weave);
+        // Ivory wraps and dark gloves share the hand joints. Give the
+        // knuckles a slate return and keep the bindings warm.
+        float hand = step(vRegion.y,-.5)*cotton*(1.-mane);
+        ink += hand*(bounceTint*(.32+.72*plane)+base*.19*(1.-mid));
       #endif
 
       // Satin reflects along turning folds. The normals follow the posed
@@ -621,15 +661,16 @@ const fragmentShader = `
       // crescent even when an arm passes in front of the helmet.
       float armor = group*(1.-head)*step(.5,vSeam.y);
       float greave = step(2.5,vSeam.y)*(1.-smoothstep(.29,.46,vSeam.x));
-      float polish = mix(.46+.16*detail,1.,max(head,blade))
-        *(1.-armor*(.46+.21*greave));
+      float polish = mix(.56+.18*detail,1.,max(head,blade))
+        *(1.-armor*(.12+.18*greave));
       ink *= 1.-lacquer*.48*trough;
-      vec3 obsidian = vec3(.002,.003,.008)+base*(.07+.34*mid+.15*lit);
-      obsidian *= 1.-(.67-.34*armor)*trough;
+      float slate = .14+.19*fill+.32*mid+.22*lit+.15*up;
+      vec3 obsidian = bounceTint*slate + base*(.24+.45*mid+.23*lit);
+      obsidian *= 1.-.25*trough;
       ink = mix(ink,obsidian,group*lacquer);
       vec3 gloss = mix(cool,vec3(1.,.9,.72),.23);
-      float lip = stripe(slope-.125,.015+.009*small)*detail;
-      ink += lacquer*gloss*polish*max(.29*reflection,group*.43*lip);
+      float lip = stripe(slope-.125,.014+.007*small)*smoothstep(-.22,.62,nl);
+      ink += lacquer*gloss*polish*max(.23*reflection,group*.49*lip);
       // Reflect the paving after the lacquer trough so downward-facing
       // greaves retain its hue. Let the light fall off before the waist.
       vec3 bounce = mix(paving,vec3(dot(paving,vec3(.213,.715,.072))),.46);
@@ -638,6 +679,7 @@ const fragmentShader = `
         (.38+.44*group)*reflection,small);
       ink += gold*polish*max(vec3(1.,.49,.078)*max(.16*shoulder,.19*reflection),
         vec3(1.,.91,.48)*gilt);
+      ink += gold*(1.-blade)*vec3(.15,.072,.012)*(.54+.46*up);
       float streak = stripe(vRegion.y-.56-.13*grain,.085)*blade;
       // Keep a narrow white edge even when the ground bevel takes up
       // a third of the face of the cleaver.
@@ -666,7 +708,7 @@ const fragmentShader = `
       vec3 spill = lamp(lampA,lightA,n)+lamp(lampB,lightB,n);
       ink += spill*(polish*(hard-.82*lacquer*group)+.34*silk+.13*hair+.06*mask*ivory
         + cotton*(base+.045) + skin*vec3(.45,.19,.12));
-      ink *= 1.-lord*body*(.48*lacquer+.28*cotton+.16*gold);
+      ink *= 1.-lord*body*.14*cotton;
       #ifdef ODACHI
         // Keep the fire on the articulated masses, off the mane and train.
         vec3 formNormal = vForm.xyz / max(.001,length(vForm.xyz));
@@ -675,8 +717,13 @@ const fragmentShader = `
         // sky panel. Gold gets a hot edge above its darker bronze return.
         float bevelLight = (1.-band(nv,.22))*smoothstep(-.18,.54,nl)*resolve;
         float catchLight = max(bevelLight,glint*(.14+.86*skyBand));
-        ink *= 1.-group*gold*(.42*trough+.19*(1.-mid));
-        ink *= 1.-armor*(.28*gold+.12*steel+.12*greave*hard);
+        ink *= 1.-group*gold*(.18*trough+.1*(1.-mid));
+        ink *= 1.-armor*.11*greave*hard;
+        // The broad reflection follows the joint. A separate grazing
+        // catch runs across individual plate tops and gauntlet fingers.
+        float rake = stripe(dot(planeNormal,halfDir)-.81,.044+.012*small);
+        ink += group*polish*rake*smoothstep(.08,.54,nl)
+          *(lacquer*vec3(.14,.21,.32)+gold*vec3(.29,.18,.052));
         ink += group*polish*(1.-skyBand)*(.58*lacquer*vec3(.53,.69,.96)*catchLight
           + gold*vec3(1.,.79,.28)*.45*bevelLight);
         ink += fireSpill(plate,gold,steel)*hard*(1.-.31*body)*.73
@@ -694,8 +741,8 @@ const fragmentShader = `
       ink += totalEmissiveRadiance;
       #ifdef FLAME
         // The eyes share this emissive draw with the weapon and brow jewel.
-        if (blade > .5) ink = flame(vRest.xy,base)*(1.-.74*counter);
-        else if (head > .5 && -vRegion.x < .93)
+        if (blade > .5) ink = flame(vFire,base)*(1.-.52*counter);
+        else if (head > .5 && (oni > .5 || -vRegion.x < .93))
           ink = vec3(1.5,.58,.035) + vec3(.0,.51,.46)*smoothstep(.1,.72,nv);
       #endif
       ink = mix(ink,vec3(.17,.67,1.),frost*(.14+.52*rim));
@@ -754,7 +801,7 @@ function cel(
       ...(mesh.geometry.hasAttribute("form") ? { FORM: 1 } : {}),
       ...(/porcelain/i.test(title) ? { PORCELAIN: 1 } : {}),
       ...(/linen/i.test(title) && !outline ? { LINEN: 1 } : {}),
-      ...(flame && !outline ? { FLAME: 1 } : {}),
+      ...(flame ? { FLAME: 1 } : {}),
       ...(state.lord.value && !outline && !flame ? { ODACHI: 1 } : {}),
       ...(/scarf|streamer/i.test(title) ? { SCARF: 1 } : {}),
     },
@@ -982,8 +1029,8 @@ function markRegions(mesh: SkinnedMesh, key?: string) {
   if (form) geometry.setAttribute("form", new Float32BufferAttribute(form, 3));
 }
 
-// Weld coincident normals across UV islands and hard shading edges only
-// for the hull. Keep the author's normals, weights and indices untouched.
+// The hull and diffuse terminator share welded normals across UV islands.
+// Preserve authored normals for metal reflections and sharp bevels.
 function smoothNormals(geometry: BufferGeometry) {
   if (geometry.hasAttribute("smoothNormal")) return;
   const positions = geometry.getAttribute("position");
@@ -1114,8 +1161,8 @@ export async function loadGlbRig(
       );
       if (mesh instanceof SkinnedMesh) {
         mesh.frustumCulled = false;
+        smoothNormals(mesh.geometry);
         if (width > 0) {
-          smoothNormals(mesh.geometry);
           for (const pass of ["CONTOUR", "RIM", "SILHOUETTE"] as const) {
             const hull = new SkinnedMesh(
               mesh.geometry,

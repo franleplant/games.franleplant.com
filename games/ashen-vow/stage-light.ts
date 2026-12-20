@@ -1,9 +1,11 @@
 import { Vector3, type ShaderMaterial } from "three";
 import {
   anchorImpact,
+  bladeStrike,
   bloodShock,
   clamp,
   contactType,
+  debrisDelay,
   ease,
   impactFrame,
   impactWeight,
@@ -81,6 +83,22 @@ function setRgb(target: Vector3, value: number) {
     .set(value >> 16, (value >> 8) & 255, value & 255)
     .multiplyScalar(1 / 255);
 }
+// Camera-space portrait keys face into the duel. Keep these returns in
+// linear light, independent of the panorama and spell exposure.
+const portraitLight = {
+  hero: {
+    key: new Vector3(0.55, 0.69, 0.56).normalize(),
+    fill: new Vector3(0.036, 0.059, 0.127),
+  },
+  lord: {
+    key: new Vector3(-0.62, 0.64, 0.51).normalize(),
+    fill: new Vector3(0.047, 0.068, 0.132),
+  },
+  oni: {
+    key: new Vector3(-0.46, 0.58, 0.67).normalize(),
+    fill: new Vector3(0.083, 0.068, 0.104),
+  },
+};
 const fire = 0xff5515,
   katana = 0xffcf85,
   blood = 0xf21a39,
@@ -503,9 +521,15 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         gain * (power + pulse),
         ending ? 2.18 : 0.91,
       );
-      if (!guard && m.kind !== fx.evade && m.target > 0)
-        contactLamps.set(m, lamp);
+      if (m.kind !== fx.evade && m.target > 0) contactLamps.set(m, lamp);
     }
+  }
+
+  function projectedWeapon(rig: Rig): ImpactBlade {
+    return {
+      hand: project(rig.weapon.getWorldPosition(hilt)),
+      tip: project(rig.tip.getWorldPosition(point)),
+    };
   }
 
   // The scene queues opponents before the hero. Read their posed weapons
@@ -522,18 +546,23 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     if (!hero && !actor) return;
     for (const [m, lamp] of contactLamps) {
       const incoming = m.kind === fx.hit;
+      const guard = incoming && !m.damage;
       if (incoming !== hero || (!incoming && (!actor || actor.e.id !== m.id)))
         continue;
       const age = f.t - m.start;
       if (age > (m.target === 6 && !incoming ? 0.21 : 0.071)) continue;
       rig.torso.getWorldPosition(point);
       if (rig.neck) point.lerp(rig.neck.getWorldPosition(hilt), 0.5);
-      const chest = project(point);
+      // A missed steel intersection on a block belongs on the shield arc.
+      const chest = guard ? { x: 0.62, y: -0.5 } : project(point);
       let blade: ImpactBlade | undefined = incoming ? undefined : f.sockets;
+      let opposing: ImpactBlade | undefined;
       if (
         incoming &&
-        !m.contact &&
-        (m.attack === move.slash || impactWeight(m).sweep)
+        (guard ? age < debrisDelay : !m.contact) &&
+        (m.attack === move.slash ||
+          impactWeight(m).sweep ||
+          (guard && m.attack === move.slam))
       ) {
         const source = f.actors.find(({ e }) => e.id === m.id);
         const attacker =
@@ -546,13 +575,37 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
             );
           });
         const foe = attacker && posedRig(attacker);
-        if (foe)
-          blade = {
-            hand: project(foe.weapon.getWorldPosition(hilt)),
-            tip: project(foe.tip.getWorldPosition(point)),
-          };
+        if (foe) {
+          if (guard) {
+            opposing = projectedWeapon(foe);
+            blade = projectedWeapon(rig);
+          } else blade = projectedWeapon(foe);
+        }
       }
-      const hit = anchorImpact(m, chest.x, chest.y, root.scale.y * 0.13, blade);
+      // A travelling riposte can be aimed before it arrives. Only sample
+      // the opposing steel during hit-stop, never during the approach.
+      const strike = m === seal && sealHit ? sealHit : m;
+      if (
+        !incoming &&
+        blade &&
+        age >= 0 &&
+        age < debrisDelay &&
+        (root.userData.keeper === 2 || root.userData.enemy === 1) &&
+        (bladeStrike(strike.kind) || strike.kind === fx.parry)
+      ) {
+        opposing = projectedWeapon(rig);
+      }
+      const hit =
+        age < 0
+          ? chest
+          : anchorImpact(
+              strike,
+              chest.x,
+              chest.y,
+              root.scale.y * 0.13,
+              blade,
+              opposing,
+            );
       if (lamp) {
         lamp.x = hit.x;
         lamp.y = hit.y;
@@ -561,6 +614,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         m.x = hit.x / f.ratio;
         m.y = hit.y;
         if (m === seal && sealHit) {
+          m.contact = sealHit.contact;
           sealHit.x = m.x;
           sealHit.y = m.y;
         }
@@ -582,6 +636,15 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     const blend = frame && dt >= 0 && dt < 0.2 ? 1 - Math.exp(-dt * 36) : 1;
     if (reduced && u.uTime) u.uTime.value = 0;
     const rig = posedRig(shader);
+    const actor = rig?.root.userData;
+    const portrait =
+      actor?.keeper === 2
+        ? portraitLight.lord
+        : actor?.keeper === 0
+          ? portraitLight.oni
+          : actor && !actor.enemy && actor.keeper === undefined
+            ? portraitLight.hero
+            : undefined;
     if (rig) {
       if (frame && contactLamps.size) focusContacts(frame, rig);
       u.screenPixel.value = screenPixel;
@@ -591,6 +654,11 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       const pixels = height / max(screenPixel, u.pixel.value);
       const t = clamp((pixels - 190) / 190);
       u.detailGain.value = t * t * (3 - 2 * t);
+      // The final canvas lens can enlarge a capped WebGL layer. Budget
+      // ink by displayed height even when no more mesh detail resolves.
+      const close = clamp((height / screenPixel - 165) / 280);
+      u.inkScale.value = 1 - 0.33 * close * close * (3 - 2 * close);
+      if (portrait) u.bounceTint.value.copy(portrait.fill);
     }
     if (rig && rig.root.userData.enemy !== 3) {
       contacts.push(shader);
@@ -610,7 +678,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       }
     }
     const { direction, fill, key, stones } = sunlight[area];
-    u.keyDir.value.copy(direction);
+    u.keyDir.value.copy(portrait?.key ?? direction);
     u.sky.value.copy(fill);
     u.paving.value.copy(stones);
     u.sun.value.copy(key);

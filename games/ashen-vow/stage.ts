@@ -145,14 +145,24 @@ export function combatAtmosphere(c: CanvasRenderingContext2D) {
     mist.fillStyle = bank;
     mist.fillRect(left, -1.47, width, 1.44);
     function behind(x: number, y: number, size: number, bat = false) {
-      const w = size * (bat ? 1.06 : 0.81);
-      const h = size * (bat ? 0.62 : 0.84);
+      const w = size * (bat ? 1.06 : 0.78);
+      const h = size * (bat ? 0.62 : 0.91);
       mist.drawImage(brush, x - w, y - size * 0.63 - h, 2 * w, 2 * h);
     }
     for (const { e, p } of frame.actors) behind(p.x, p.y, p.size, e.kind === 3);
     behind(frame.hero.x, frame.hero.y, 1);
+    // Mix a low-resolution copy into the feathered mask. The neutral
+    // underpaint quiets saturated leaves while the downsample suppresses
+    // branches and roof lines. Preserve the original mask alpha.
+    mist.save();
+    mist.resetTransform();
+    mist.globalCompositeOperation = "source-atop";
+    mist.globalAlpha = 0.32;
+    mist.imageSmoothingQuality = "medium";
+    mist.drawImage(c.canvas, 0, 0, layer.width, layer.height);
+    mist.restore();
     c.save();
-    c.globalAlpha *= 0.29;
+    c.globalAlpha *= warm ? 0.55 : 0.51;
     c.drawImage(layer, left, top, width, height);
     c.restore();
   };

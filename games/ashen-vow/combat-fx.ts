@@ -9,7 +9,7 @@ const { sin, cos, max, min, PI } = Math;
 const tau = PI * 2;
 // Hold the contact pose for 2–3 display frames at 60 Hz. Remap the
 // remaining lifetime so debris still clears at the original cutoff.
-const debrisDelay = 2.5 / 60;
+export const debrisDelay = 2.5 / 60;
 function aftermath(age: number, duration: number) {
   return (age - debrisDelay) / (duration - debrisDelay);
 }
@@ -90,7 +90,14 @@ export type Mark = Effect & {
   pose?: Pose;
   attack?: number;
   slam?: { x: number; y: number };
-  contact?: { x: number; y: number; dx: number; dy: number };
+  contact?: {
+    x: number;
+    y: number;
+    dx: number;
+    dy: number;
+    angle?: number;
+    crossing?: number;
+  };
   before?: Pose;
   held?: Enemy;
   flight?: number;
@@ -134,7 +141,7 @@ export function impactWeight(m: Mark) {
   return { weight, slam, sweep };
 }
 
-function bladeStrike(k: number) {
+export function bladeStrike(k: number) {
   return k === fx.cut || k === fx.finish || k === fx.riposte || k === fx.dash;
 }
 
@@ -144,6 +151,33 @@ export type ImpactBlade = {
   tip: Point;
   bladeSamples?: readonly BladeSample[];
 };
+
+// Solve in screen space so foreshortening and opposing stances agree with
+// the visible edges. Reject parallel lines and intersections past a tip.
+function crossing(a: ImpactBlade, b: ImpactBlade) {
+  const sample = a.bladeSamples?.at(-1);
+  const base = sample ? project(sample.base) : a.hand;
+  const ax = a.tip.x - base.x,
+    ay = a.tip.y - base.y;
+  const bx = b.tip.x - b.hand.x,
+    by = b.tip.y - b.hand.y;
+  const dx = b.hand.x - base.x,
+    dy = b.hand.y - base.y;
+  const det = ax * by - ay * bx;
+  if (Math.abs(det) < 1e-6) return;
+  const u = (dx * by - dy * bx) / det;
+  const v = (dx * ay - dy * ax) / det;
+  if (u < 0 || u > 1 || v < 0 || v > 1) return;
+  return {
+    x: base.x + u * ax,
+    y: base.y + u * ay,
+    dx: 0,
+    dy: 0,
+    angle: Math.atan2(ay, ax),
+    crossing: Math.atan2(by, bx),
+  };
+}
+
 // Latch the nearest point on the cutting edge in chest-relative space.
 // A delayed hit can arrive after the sword has passed through the body.
 // In that case keep the wound on the near edge of the torso.
@@ -153,17 +187,19 @@ export function anchorImpact(
   y: number,
   radius: number,
   blade?: ImpactBlade,
+  opposing?: ImpactBlade,
 ) {
+  if (blade && opposing) {
+    const point = crossing(blade, opposing);
+    if (point) m.contact = point;
+  }
+  // Release debris from the last crossing when the blades separate.
+  if (m.contact?.crossing !== undefined) return m.contact;
   if (!m.contact) {
     let dx = 0,
       dy = 0;
-    if (
-      blade &&
-      (m.kind === fx.cut ||
-        m.kind === fx.finish ||
-        m.kind === fx.dash ||
-        m.kind === fx.hit)
-    ) {
+    let angle: number | undefined;
+    if (blade && (bladeStrike(m.kind) || (m.kind === fx.hit && m.damage))) {
       let { hand, tip } = blade;
       let sample: BladeSample | undefined;
       let nearest = 1 / 30;
@@ -180,16 +216,25 @@ export function anchorImpact(
       }
       const vx = tip.x - hand.x,
         vy = tip.y - hand.y;
+      if (Math.hypot(vx, vy) > 0.001) angle = Math.atan2(vy, vx);
       const u = clamp(
         ((x - hand.x) * vx + (y - hand.y) * vy) / max(1e-6, vx * vx + vy * vy),
       );
       dx = hand.x + u * vx - x;
       dy = hand.y + u * vy - y;
-      const scale = min(1, radius / max(1e-6, Math.hypot(dx, dy)));
+      // A low cut can pass through the waist well below the chest socket.
+      // Preserve that point on the edge. A distant travelling riposte
+      // lands at its aim point when the physical sword cannot reach it.
+      const distance = Math.hypot(dx, dy > 0 ? dy * 0.46 : dy);
+      const scale =
+        m.kind === fx.riposte && distance > radius
+          ? 0
+          : min(1, radius / max(1e-6, distance));
+      if (!scale) angle = undefined;
       dx *= scale;
       dy *= scale;
     }
-    m.contact = { x, y, dx, dy };
+    m.contact = { x, y, dx, dy, angle };
   }
   const hit = m.contact;
   hit.x = x + hit.dx;
@@ -206,6 +251,7 @@ export function project(p: Vector3) {
 export function contactType(m: Mark) {
   const k = m.kind;
   if (k === fx.break || m.breaksSeal) return "armor";
+  if (m.contact?.crossing !== undefined) return "steel";
   if (k === fx.riposte || k === fx.parry) return "steel";
   if (k === fx.hit && !m.damage) return "guard";
   const cause = m.cause ?? k;
@@ -1410,21 +1456,38 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     "M-.26 .042 L-.039 -.049 -.055 -.008 .063 -.02 .027 .012 " +
       ".26 -.038 -.012 .062 .002 .019 -.108 .047 -.082 .005Z",
   );
+  // Pin the brightest value to contact. Two unequal pairs of fine rays
+  // follow the blades, opening clear wedges between the fighters.
+  function contactSpark(age: number, second: number) {
+    const power = 1 - clamp((age - debrisDelay) / 0.05);
+    if (!power) return;
+    c.save();
+    c.globalAlpha *= power;
+    const reach = reduced ? 0.12 : 0.25;
+    for (const angle of [0, second]) {
+      const dx = cos(angle) * reach,
+        dy = sin(angle) * reach;
+      for (const side of [1, -0.69]) {
+        filament(0, 0, side * dx, side * dy, 0, 0.017 * power, gold);
+        filament(0, 0, side * dx, side * dy, 0, 0.007 * power, "#ffffed");
+      }
+    }
+    glow(0, 0, 0.069, gold);
+    c.fillStyle = "#fffef5";
+    c.beginPath();
+    c.arc(0, 0, 0.026 * power, 0, tau);
+    c.fill();
+    c.restore();
+  }
+
   function steel(age: number, parry: boolean) {
     if (parry && age < 0.13) {
       const t = age / 0.13;
-      const r = 0.095 + 0.125 * ease(t);
-      const w = 0.032 * (1 - t * t);
+      const r = 0.067 + 0.103 * ease(t);
+      const w = 0.014 * (1 - t * t);
       ring(0, 0, r, "#34132b", w * 1.55);
       ring(0, 0, r, gold, w);
       ring(0, 0, r - w * 0.22, "#fff9ce", w * 0.36);
-    }
-    const flash = 1 - clamp((age - 2 / 60) / 0.048);
-    if (flash > 0) {
-      const r = (parry ? 0.18 : 0.265) * flash;
-      star(0, 0, r, "#33132b");
-      star(0, 0, r * 0.9, gold);
-      star(0, 0, r * 0.72, "#fffef5");
     }
     const f = aftermath(age, 0.18);
     if (parry || reduced || f < 0 || f >= 1) return;
@@ -1459,7 +1522,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     const crack = clamp(age / (seal ? 0.047 : 0.122));
     if (crack < 1) {
       const r = 0.087 + (seal ? 0.24 : 0.116) * ease(crack);
-      const width = 0.036 * (1 - crack);
+      const width = 0.017 * (1 - crack);
       for (let i = 0; i < 5; i++) {
         const a = (tau * i) / 5 + 0.22 * crack;
         const arc = 1.15 - 0.73 * crack;
@@ -1565,7 +1628,8 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       (m.cause ?? k) === fx.tide ||
       (k === fx.hit && (m.attack === move.orb || m.attack === move.rain));
     const axis =
-      type === "magic"
+      m.contact?.angle ??
+      (type === "magic"
         ? water
           ? -0.91
           : -1.39
@@ -1573,7 +1637,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
           ? slam
             ? -2.78
             : -2.63
-          : strikeAngle(k, sweep);
+          : strikeAngle(k, sweep));
     if (k === fx.dash && grounded(m.before))
       roadBreak(x, m.before.y, age / 0.27, k);
     c.save();
@@ -1607,12 +1671,14 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       }
     }
     // A small fixed pin holds the eye at the wound while debris departs.
-    if (
-      age < 0.09 &&
-      (type === "ink" || type === "armor" || type === "magic")
-    ) {
+    if (type === "steel" || type === "armor") {
+      contactSpark(
+        age,
+        m.contact?.crossing === undefined ? 1.22 : m.contact.crossing - axis,
+      );
+    } else if (age < 0.09 && (type === "ink" || type === "magic")) {
       const r = 0.074 * (1 - ease((age - debrisDelay) / 0.05));
-      star(0, 0, r, type === "ink" ? red : type === "magic" ? aqua : gold);
+      star(0, 0, r, type === "ink" ? red : aqua);
       star(0, 0, r * 0.62, "#fff9ed");
     }
     c.restore();

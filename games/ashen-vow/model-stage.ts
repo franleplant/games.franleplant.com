@@ -280,7 +280,7 @@ export function modelStage(
   const pack: { model: Model; motion: MonsterFrame }[] = [];
   let marks: Mark[] = [];
   const risingCuts = new WeakMap<Mark, boolean>();
-  const contactPoints = new WeakMap<Mark, Point>();
+  const contactPoints = new WeakMap<Mark, Socket>();
   let roadRatio = 0;
   let drawing = false,
     frame = 0,
@@ -699,9 +699,39 @@ export function modelStage(
       );
     }
   }
+  function between(a: Socket, b: Socket, t: number): Socket {
+    return {
+      x: mix(a.x, b.x, t),
+      y: mix(a.y, b.y, t),
+      depth: mix(a.depth, b.depth, t),
+    };
+  }
+  // Both fighters are posed in separate render lanes. Close only the
+  // depth gap along the orthographic view ray at the actual steel socket.
+  // This leaves the projected feet, gameplay distances and shadows fixed.
+  function meetBlade(hero: Rig, edge: Rig, target: Socket, weight: number) {
+    const a = socket(edge.weapon),
+      b = socket(edge.tip);
+    const dx = b.x - a.x,
+      dy = b.y - a.y;
+    const u = clamp(
+      ((target.x - a.x) * dx + (target.y - a.y) * dy) /
+        max(1e-6, dx * dx + dy * dy),
+    );
+    const point = between(a, b, u);
+    const gap = Math.hypot(point.x - target.x, point.y - target.y);
+    const amount = weight * (1 - ease((gap - 0.095) / 0.16));
+    const shift =
+      (target.depth - point.depth) * amount * (edge === hero ? 1 : -1);
+    hero.root.position.y += pitch * shift;
+    hero.root.position.z += rise * shift;
+  }
   function hero(f: HeroFrame, size = duelScale, menu = false) {
     plantFeet(f);
     const m = acquire(0, 0, -1);
+    // Restore the road lane before interpolating sub-frame trail samples.
+    m.rig.root.position.y += ((0.57 - m.rig.root.position.z) * pitch) / rise;
+    m.rig.root.position.z = 0.57;
     // The simulation reports the next windup in four whole ticks.
     // Interpolate the coil on the stage clock before sampling its joints.
     if (f.windup) {
@@ -717,21 +747,23 @@ export function modelStage(
       slash = f.cut >= -0.125 && f.cut < 0.35;
     // The scene supplies the jump as a half sine. Retain its target
     // height, holding the travelling root together with the sword arm.
-    const finish =
+    // Keep the mark through recovery so the passing foot can finish
+    // drawing back even after the extra contact hold has expired.
+    const cutMark =
       !reduced &&
       !dash &&
-      f.combo === 3 &&
+      slash &&
       f.cut >= 0 &&
-      f.cut < 0.2 &&
       marks.find(
         (mark) =>
-          mark.kind === fx.finish &&
+          (mark.kind === fx.finish || mark.kind === fx.cut) &&
+          !mark.order &&
           mark.damage &&
           mark.target &&
           abs(mark.tick - (time - f.cut)) < 1e-5,
       );
-    const cutAge = finish
-      ? finisherTime(f.cut, finish.start - finish.tick)
+    const cutAge = cutMark
+      ? finisherTime(f.cut, cutMark.start - cutMark.tick, f.combo === 3)
       : f.cut;
     const flight = cutFlightTime(cutAge, f.combo === 3 || f.riposte);
     if (flight !== f.cut && f.y < 0 && !dash && !f.spell && !f.block) {
@@ -794,43 +826,88 @@ export function modelStage(
     // only the target. Always finish the tuck before touchdown.
     const dashCut = (age: number) =>
       counter ? dashCounterTime(age, at, impactDuration(counter)) : age;
-    // The returning cut launches before its damage mark arrives. Match
-    // the swing by launch time, including the sub-frame trail samples.
-    if (slash && !dash && !f.block && !f.spell && !f.y) {
-      const hit = marks.findLast(
-        (mark) =>
-          mark.kind === fx.riposte &&
-          mark.flight !== undefined &&
-          abs(time - f.cut - mark.flight) < 1e-5,
-      );
-      if (hit) {
-        f = { ...f, riposte: true };
-        const lord = models
-          .get(102)
-          ?.find((actor) => actor.id === hit.id && actor.seen === frame);
-        if (lord && f.combo !== 3 && f.attackY >= -0.93) {
-          // Use the projected breastplate, including duel scale. Freeze
-          // the intercept when struck so the blade never chases recoil.
-          let target = contactPoints.get(hit);
-          if (!target || time <= hit.start) {
-            const belt = socket(lord.rig.torso);
-            const collar = socket(lord.rig.neck ?? lord.rig.head);
-            target = {
-              x: mix(belt.x, collar.x, 0.52),
-              y: mix(belt.y, collar.y, 0.52),
-            };
-            contactPoints.set(hit, target);
-          }
-          // Distant returns travel as a projectile.
-          if (target.x < 1.58 * size)
-            f.riposteTarget = { ...target, impact: hit.start - hit.flight! };
-        }
-      }
-    }
     const duel =
       dash && !reduced
         ? models.get(102)?.find((actor) => actor.seen === frame)
         : undefined;
+    const pass = duel ? duelDashOffset(f.dash, f.x, roadRatio) : 0;
+    // Match the first victim of this swing, including a killing blow.
+    // Aim Kesa through the belt, the rising cut through the upper ribs
+    // and the airborne finisher through the lower trunk.
+    const incoming = f.block
+      ? marks.findLast(
+          (mark) =>
+            mark.kind === fx.hit &&
+            !mark.damage &&
+            impactDuration(mark) &&
+            time >= mark.start &&
+            time - mark.start < 0.087,
+        )
+      : struck;
+    const outgoing = dash
+      ? counter
+      : slash &&
+        !f.spell &&
+        !f.block &&
+        (cutMark ||
+          marks.find(
+            (mark) =>
+              mark.kind === fx.riposte &&
+              mark.flight !== undefined &&
+              abs(time - f.cut - mark.flight) < 1e-5,
+          ));
+    const hit = incoming ?? (outgoing || undefined);
+    const other =
+      hit && active.find(({ model }) => model.id === hit.id)?.model.rig;
+    let target: Socket | undefined;
+    let contactWeight = 0;
+    if (hit && other && !menu) {
+      const age = time - hit.start;
+      if (incoming && impactDuration(hit)) {
+        contactWeight = 1 - ease((age - impactDuration(hit)) / 0.054);
+        if (f.block) {
+          target = between(
+            socket(other.weapon),
+            socket(other.tip),
+            hit.attack === move.slam ? 0.35 : 0.17,
+          );
+          f = { ...f, contact: { ...target, size, weight: contactWeight } };
+        }
+      } else if (!incoming) {
+        const returning = hit.kind === fx.riposte;
+        const heavy = f.combo === 3;
+        const end = returning ? 0.06 : heavy ? 4 / 60 : 2 / 60;
+        const onset = dash ? age : cutAge - 0.036;
+        contactWeight =
+          clamp(1 + onset / (dash ? 0.026 : 0.011)) *
+          (1 - ease((age - end) / 0.036));
+        // Latch the first displayed contact, even when a display frame
+        // straddles the tick. The edge should never chase a recoil.
+        target = contactPoints.get(hit);
+        if (!target) {
+          target = between(
+            socket(other.hips),
+            socket(other.neck ?? other.head),
+            returning ? 0.74 : heavy ? 0.16 : f.combo === 2 ? 0.85 : 0.42,
+          );
+          if (age >= 0) contactPoints.set(hit, target);
+        }
+        if (returning && !dash) {
+          f = { ...f, riposte: true };
+          if (!heavy && !f.y && target.x < 1.58 * size)
+            f.riposteTarget = { ...target, impact: hit.start - hit.flight! };
+        }
+        // A late vault or a distant travelling return is a ranged hit.
+        const distance = (target.x - f.x - pass) / size;
+        contactWeight *=
+          clamp((distance - 0.23) / 0.18) * clamp((1.66 - distance) / 0.12);
+        if (
+          !f.riposteTarget &&
+          (dash ? contactWeight > 0 : target.x < 1.58 * size)
+        )
+          f = { ...f, contact: { ...target, size, weight: contactWeight } };
+      }
+    }
     const p = heroStance(
       {
         ...f,
@@ -840,6 +917,7 @@ export function modelStage(
         hitMove: struck?.attack,
         stagger,
         dashCut: dashCut(f.dash),
+        counterAge: counter ? f.dash - at : undefined,
         lowPass: !!duel,
       },
       reduced
@@ -856,7 +934,7 @@ export function modelStage(
       const height = duel.rig.height * duel.rig.root.scale.y;
       f = {
         ...f,
-        x: f.x + duelDashOffset(f.dash, f.x, roadRatio),
+        x: f.x + pass,
         y: f.y - (height - 1.07) * dashPhase(f.dash).vault,
       };
     }
@@ -943,6 +1021,16 @@ export function modelStage(
             cut,
             dash: dash ? at : -1,
             dashCut: dashCut(at),
+            counterAge: counter ? time - ago - counter.start : undefined,
+            contact: f.contact && {
+              ...f.contact,
+              weight: min(
+                f.contact.weight,
+                dash && counter
+                  ? clamp(1 + (time - ago - counter.start) / 0.026)
+                  : clamp((at - 0.025) / 0.011),
+              ),
+            },
             lowPass: !!duel,
             x: r.root.position.x,
             y: pitch * 0.57 - rise * r.root.position.y,
@@ -986,6 +1074,16 @@ export function modelStage(
       false,
       impactTremor(f.stagger, hold),
     );
+    if (other && contactWeight) {
+      if (target) meetBlade(m.rig, m.rig, target, contactWeight);
+      else if (incoming)
+        meetBlade(
+          m.rig,
+          other,
+          socket(incoming.attack === move.slam ? m.rig.offKnee : m.rig.torso),
+          contactWeight,
+        );
+    }
     footing(
       m.rig,
       f.x,

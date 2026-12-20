@@ -280,11 +280,11 @@ const releaseHold = contact + snap;
 const finisherStop = 4 / 60;
 const heavyHold = contact + finisherStop;
 
-// Boss wounds round up to the next tick. Keep the whole airborne drawing
-// until the displayed hit has had four frames, then rejoin before descent.
-export function finisherTime(age: number, impact: number) {
+// Boss wounds round up to the next tick. Keep the contact drawing for
+// two frames after the displayed hit (four for the airborne finisher).
+export function finisherTime(age: number, impact: number, heavy = true) {
   const extra = min(1 / fps, max(0, impact - contact));
-  return checkedTime(age, heavyHold, 0.2, extra);
+  return checkedTime(age, heavy ? heavyHold : releaseHold, 0.2, extra);
 }
 
 // The return hit can arrive on the pass, in the skid, or upside down.
@@ -322,16 +322,17 @@ export function recoveryPhase(age: number, phase: number) {
 // Contact ages come from the displayed wound, including travel and tick
 // rounding. A dash through empty space or a dodged cleave has no victim.
 export function impactDuration(mark?: Mark) {
-  if (!mark?.damage || !mark.target) return 0;
-  if (mark.kind === fx.finish) return finisherStop;
-  if (mark.kind === fx.riposte) return 0.06;
+  if (!mark?.target) return 0;
+  if (mark.kind === fx.finish && mark.damage) return finisherStop;
+  if (mark.kind === fx.riposte && mark.damage) return 0.06;
   if (mark.kind !== fx.hit || mark.target !== 6) return 0;
-  if (mark.keeper === 0 && mark.attack === move.slam) return 0.075;
+  if (mark.keeper === 0 && mark.attack === move.slam)
+    return mark.damage ? 0.075 : snap;
   if (
     mark.keeper === 2 &&
     (mark.attack === move.rush || mark.attack === move.feint)
   )
-    return 0.07;
+    return mark.damage ? 0.07 : snap;
   return 0;
 }
 
@@ -353,7 +354,7 @@ export function impactTremor(age: number, hold: number) {
 // Boss contacts round up to a simulation tick. Only extend the four-frame
 // counter drawing if the travelling return would land after it clears.
 export function riposteTime(age: number, impact: number) {
-  const delay = min(0.055, max(0, impact + 1 / 60 - heavyHold));
+  const delay = min(0.095, max(0, impact + 0.06 - heavyHold));
   if (age <= heavyHold || !delay) return age;
   const end = heavyHold + delay;
   if (age <= end) return heavyHold;
@@ -408,7 +409,9 @@ export function swordPhase(
   const release = contact - snap;
   const coil = spin ? 0.15 : 0.21;
   const load = spin ? -0.091 : -0.066;
-  const unwind = spin ? -0.068 : -0.033;
+  // Spend the last part of the tell on the belt and ribs. Keep the
+  // two-frame steel release independent of this earlier weight transfer.
+  const unwind = spin ? -0.077 : -0.051;
   const lead = spin ? 0.316 : 0.292;
   if (t < load) return coil * stepped((t + 0.125) / (load + 0.125), 2);
   if (t < release) {
@@ -417,7 +420,7 @@ export function swordPhase(
     return mix(
       coil,
       lead,
-      spin ? f * (0.68 + 0.32 * f) : f * (0.34 + 0.66 * f),
+      spin ? f * (0.76 + 0.24 * f) : f * (0.71 + 0.29 * f),
     );
   }
   if (t < contact) {

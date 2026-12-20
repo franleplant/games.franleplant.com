@@ -205,3 +205,60 @@ pub fn truth(v: f64) -> bool {
 pub fn scalar(obj: &J, key: &str) -> f64 {
     num(&get(obj, key))
 }
+
+/// Shared offscreen surface for atlas crops, masks and landscape passes.
+pub fn surface(w: f64, h: f64) -> Context {
+    let el = canvas();
+    put(&el, "width", w);
+    put(&el, "height", h);
+    context(&el).unchecked_into()
+}
+
+pub fn image(c: &Context) -> J {
+    c.canvas().unwrap_throw().into()
+}
+
+// These overloads accept either a decoded image or a cached canvas.
+pub fn blit(c: &Context, img: &J, x: f64, y: f64) {
+    c.draw_image_with_html_canvas_element(img.unchecked_ref(), x, y)
+        .unwrap_throw()
+}
+pub fn stretch(c: &Context, img: &J, x: f64, y: f64, w: f64, h: f64) {
+    c.draw_image_with_html_canvas_element_and_dw_and_dh(img.unchecked_ref(), x, y, w, h)
+        .unwrap_throw()
+}
+pub fn crop(c: &Context, img: &J, [sx, sy, sw, sh]: [f64; 4], [x, y, w, h]: [f64; 4]) {
+    c.draw_image_with_html_canvas_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+        img.unchecked_ref(),
+        sx,
+        sy,
+        sw,
+        sh,
+        x,
+        y,
+        w,
+        h,
+    )
+    .unwrap_throw()
+}
+pub fn stop(g: &web_sys::CanvasGradient, at: f64, color: &str) {
+    g.add_color_stop(at as f32, color).unwrap_throw()
+}
+pub fn at(a: &J, i: f64) -> J {
+    lookup(a, js(i))
+}
+
+macro_rules! record {
+    ($(($key:literal, $value:expr)),* $(,)?) => {{
+        let record = object();
+        $(put(&record,$key,$value);)*
+        record
+    }}
+}
+pub(crate) use record;
+macro_rules! call {
+    ($obj:expr,$name:literal $(,$arg:expr)* $(,)?) => {
+        method($obj,$name,&[$(js($arg)),*])
+    }
+}
+pub(crate) use call;

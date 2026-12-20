@@ -1,0 +1,3326 @@
+//! Presentation clock, combat staging and Canvas 2D composition.
+use crate::{
+    attack,
+    canvas::*,
+    combat_fx::{self, clamp, ease, mix},
+    flag, foes, fx, hero_cels, hero_motion as motion, keeper_cels, stage_camera, stage_light,
+};
+use js_sys::Array;
+const FPS: f64 = crate::FPS as f64;
+const GATE: f64 = crate::engine::GATE_DISTANCE as f64;
+const BLADE_CONTACT: f64 = 0.036;
+const TOUCHDOWN: f64 = 0.255;
+const GOLD: &str = "#ffbd37";
+const JADE: &str = "#46ffac";
+const ORANGE: &str = "#ff7b21";
+const AQUA: &str = "#25dbff";
+
+fn ground_strike(attack: f64) -> bool {
+    matches!(attack as i32, attack::SLAM | attack::WALL)
+}
+// Half-resolution atlas coordinates. Clip extended capes and blades at load.
+fn sprite(img: &J, [x, y, w, h]: [i32; 4], outline: &[i32]) -> J {
+    let c = surface((w * 2) as f64, (h * 2) as f64);
+    if !outline.is_empty() {
+        c.begin_path();
+        for pt in outline.chunks_exact(2) {
+            c.line_to((2 * (pt[0] - x)) as f64, (2 * (pt[1] - y)) as f64)
+        }
+        c.close_path();
+        c.clip();
+    }
+    blit(&c, img, (-2 * x) as f64, (-2 * y) as f64);
+    image(&c)
+}
+
+fn sheet(img: &J, cells: &[[i32; 4]]) -> Vec<J> {
+    cells.iter().map(|&r| sprite(img, r, &[])).collect()
+}
+
+fn white(img: &J) -> J {
+    let w = scalar(img, "width");
+    let h = scalar(img, "height");
+    let c = surface(w, h);
+    blit(&c, img, 0., 0.);
+    c.set_global_composite_operation("source-in").unwrap_throw();
+    c.set_fill_style_str("#fffada");
+    c.fill_rect(0., 0., w, h);
+    image(&c)
+}
+
+#[wasm_bindgen(js_name=paintedSprites)]
+pub fn painted_sprites(c: Context, images: J, skills: J) -> J {
+    let [fox, a, b, ko, stroke, demon, foot, keepers, hunt, rites] =
+        std::array::from_fn(|i| at(&images, i as f64));
+    let poses = array(&[
+        sprite(&fox, [9, 266, 184, 227], &[]),
+        sprite(&fox, [231, 263, 196, 229], &[]),
+        sprite(&fox, [457, 321, 311, 169], &[]),
+    ]);
+    let mut foes = [
+        vec![
+            sprite(&a, [23, 51, 202, 152], &[]),
+            sprite(&b, [42, 0, 170, 225], &[]),
+        ],
+        vec![
+            sprite(&a, [238, 20, 262, 180], &[]),
+            sprite(&b, [237, 41, 266, 166], &[]),
+        ],
+        vec![
+            sprite(&a, [500, 12, 264, 190], &[]),
+            sprite(
+                &b,
+                [527, 28, 222, 203],
+                &[527, 28, 749, 28, 749, 231, 668, 231, 608, 210, 527, 213],
+            ),
+        ],
+        vec![
+            sprite(
+                &a,
+                [0, 209, 218, 289],
+                &[
+                    0, 209, 218, 209, 213, 306, 205, 318, 217, 371, 218, 498, 0, 498,
+                ],
+            ),
+            sprite(
+                &b,
+                [0, 284, 272, 216],
+                &[0, 284, 214, 284, 218, 392, 272, 440, 272, 500, 0, 500],
+            ),
+        ],
+        vec![
+            sprite(
+                &a,
+                [211, 242, 248, 244],
+                &[
+                    211, 242, 459, 242, 458, 435, 406, 469, 414, 486, 219, 486, 217, 371, 207, 318,
+                    214, 306,
+                ],
+            ),
+            sprite(
+                &b,
+                [219, 273, 287, 219],
+                &[219, 273, 506, 273, 506, 492, 284, 492, 219, 383],
+            ),
+        ],
+    ];
+    let cuts = array(&sheet(
+        &stroke,
+        &[
+            [15, 71, 191, 168],
+            [249, 28, 260, 213],
+            [515, 70, 249, 173],
+            [15, 262, 188, 197],
+            [239, 264, 268, 192],
+            [508, 280, 226, 215],
+        ],
+    ));
+    let defeated = sheet(
+        &ko,
+        &[
+            [29, 40, 210, 189],
+            [261, 14, 248, 227],
+            [540, 48, 205, 172],
+            [0, 269, 254, 235],
+            [255, 259, 230, 237],
+        ],
+    );
+    for (pair, fallen) in foes.iter_mut().zip(defeated) {
+        pair.push(fallen)
+    }
+    let steps = array(&sheet(
+        &foot,
+        &[
+            [9, 21, 211, 212],
+            [255, 20, 212, 213],
+            [512, 20, 218, 210],
+            [4, 278, 216, 216],
+            [254, 254, 209, 241],
+            [506, 253, 181, 240],
+        ],
+    ));
+    foes[3].extend(sheet(
+        &demon,
+        &[
+            [23, 25, 214, 228],
+            [297, 32, 194, 224],
+            [561, 6, 188, 217],
+            [3, 303, 237, 189],
+            [241, 300, 269, 186],
+            [536, 277, 232, 214],
+        ],
+    ));
+    foes[1].extend(sheet(
+        &hunt,
+        &[[16, 48, 220, 156], [256, 42, 244, 186], [516, 24, 252, 202]],
+    ));
+    foes[0].extend(sheet(
+        &hunt,
+        &[
+            [36, 286, 195, 203],
+            [251, 288, 233, 182],
+            [493, 289, 269, 168],
+        ],
+    ));
+    foes[4].extend(sheet(
+        &rites,
+        &[[42, 54, 170, 192], [252, 0, 202, 247], [460, 55, 308, 166]],
+    ));
+    foes[3].extend(sheet(
+        &rites,
+        &[
+            [15, 255, 211, 247],
+            [238, 255, 232, 246],
+            [538, 271, 212, 230],
+        ],
+    ));
+    let flashes = array(
+        &foes
+            .each_ref()
+            .map(|row| array(&row.iter().map(white).collect::<Vec<_>>())),
+    );
+    record!(
+        ("skills", skills),
+        ("keeper", keeper_cels::keeper_sprites(c, keepers)),
+        ("poses", poses),
+        ("steps", steps),
+        ("cuts", cuts),
+        ("foes", array(&foes.map(|r| array(&r)))),
+        ("flashes", flashes)
+    )
+}
+
+#[derive(Default, Clone, Copy)]
+struct Layout {
+    w: f64,
+    h: f64,
+    floor: f64,
+    unit: f64,
+    body: f64,
+    ox: f64,
+    portrait: bool,
+    min_label_size: f64,
+}
+
+impl Layout {
+    fn new(width: f64, height: f64, pixel_ratio: f64) -> Self {
+        let dpr = 2.75f64.min(pixel_ratio).min(2160.0 / width.max(height));
+        let w = round(width * dpr);
+        let h = round(height * dpr);
+        let portrait = h > w;
+        let compact = !portrait && height <= 520.0;
+        let floor = h * if portrait {
+            0.66
+        } else if compact {
+            0.675
+        } else {
+            0.704
+        };
+        let ox = w * if portrait { 0.212 } else { 0.218 };
+        let unit = w * 0.782 / 685.0;
+        let body = if compact {
+            (h * 0.245).min(w * 0.145)
+        } else {
+            (h * 0.21).min(w * if portrait { 0.232 } else { 0.148 })
+        };
+        Self {
+            w,
+            h,
+            floor,
+            unit,
+            body,
+            ox,
+            portrait,
+            min_label_size: 12.0 * dpr / body,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Road {
+    start: f64,
+    delta: f64,
+    grip: f64,
+    running: bool,
+}
+
+impl Road {
+    fn position(travel: f64, stage: f64) -> f64 {
+        let ramp = 70.0;
+        let span = GATE - ramp;
+        let origin = (stage - 1.0) * span;
+        let remaining = GATE - travel;
+        if stage > 1.0 && travel < ramp {
+            origin + ramp / 2.0 + travel * travel / (2.0 * ramp)
+        } else if remaining < ramp {
+            origin + span + ramp / 2.0 - remaining * remaining / (2.0 * ramp)
+        } else {
+            origin + travel
+        }
+    }
+    // Integrate only the moving part of a tick. Never repay skipped travel.
+    fn sample(&self, fraction: f64) -> (f64, f64) {
+        let target = if self.running { 1.0 } else { 0.0 };
+        let ramp = 0.09 * FPS;
+        let changing = fraction.min((target - self.grip).abs() * ramp);
+        let change = if self.running { fraction } else { -fraction };
+        let grip = clamp(self.grip + change / ramp);
+        let distance = changing * (self.grip + grip) / 2.0 + (fraction - changing) * target;
+        (self.start + self.delta * distance, grip)
+    }
+
+    fn advance(&mut self, delta: f64) {
+        (self.start, self.grip) = self.sample(1.0);
+        self.delta = delta;
+    }
+
+    fn can_run(
+        busy: bool,
+        since_hurt: f64,
+        since_cut: f64,
+        travel: f64,
+        preview: bool,
+        guarding: bool,
+    ) -> bool {
+        !busy && since_hurt >= 0.135 && since_cut >= 0.368 && travel < GATE && !preview && !guarding
+    }
+}
+
+#[derive(Default, Copy, Clone)]
+struct Step {
+    x: f64,
+    lift: f64,
+}
+
+#[derive(Copy, Clone)]
+struct Approach {
+    from: Step,
+    to: Step,
+    start: f64,
+    impact: f64,
+    preview: bool,
+}
+
+struct Actor {
+    e: J,
+    p: J,
+    prev: J,
+}
+
+struct LabelBox {
+    x: f64,
+    y: f64,
+    half: f64,
+    size: f64,
+}
+
+#[wasm_bindgen]
+pub struct Scene {
+    c: Context,
+    models: J,
+    preference: J,
+    reduced: bool,
+    skeletal: bool,
+    sprites: J,
+    v: J,
+    layers: J,
+    impacts: J,
+    mist: J,
+    spirit: crate::spectral::Spirit,
+    landscape: J,
+    skies: J,
+    tree: J,
+    gate: J,
+    lamp: J,
+    elements: J,
+    cinders: J,
+    imprint: J,
+    layout: Layout,
+    direction: Cell<f64>,
+    departing: Option<(J, f64)>,
+    boss_id: f64,
+    escort: bool,
+    frozen_ticks: f64,
+    marks: Array,
+    casts: Array,
+    last_cut: f64,
+    transition: f64,
+    hurt: f64,
+    heavy_hit: f64,
+    combo: f64,
+    reach: f64,
+    attack_y: f64,
+    previous: J,
+    road: Road,
+    approach: Option<Approach>,
+}
+
+#[wasm_bindgen]
+impl Scene {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        c: Context,
+        models: J,
+        preference: J,
+        imprint: J,
+        landscape: J,
+        images: Array,
+        kit: J,
+        reduced: bool,
+    ) -> Scene {
+        let props = images.get(0);
+        let effect = images.get(1);
+        let coals = images.get(2);
+        let elements = array(&sheet(
+            &effect,
+            &[
+                [0, 4, 249, 245],
+                [250, 21, 265, 211],
+                [516, 0, 252, 254],
+                [0, 275, 254, 213],
+                [296, 256, 161, 234],
+                [484, 280, 284, 205],
+            ],
+        ));
+        let cinders = array(&sheet(
+            &coals,
+            &[
+                [0, 0, 248, 250],
+                [249, 0, 264, 250],
+                [514, 0, 254, 250],
+                [0, 296, 260, 172],
+                [262, 256, 239, 241],
+                [503, 253, 265, 245],
+            ],
+        ));
+        let v = combat_fx::canvas_art(&c, reduced);
+        let layers = crate::overlays::overlays(&c, v.clone(), reduced);
+        let mut scene = Scene {
+            mist: crate::terrain::battle_mist(c.clone()),
+            impacts: combat_fx::impact_track(reduced),
+            spirit: crate::spectral::Spirit::new(&kit),
+            c,
+            models,
+            preference,
+            reduced,
+            skeletal: false,
+            sprites: J::UNDEFINED,
+            v,
+            layers,
+            landscape,
+            skies: images.slice(3, images.length()).into(),
+            tree: sprite(
+                &props,
+                [0, 0, 640, 504],
+                &[0, 0, 640, 0, 640, 196, 322, 202, 327, 504, 0, 504],
+            ),
+            gate: sprite(&props, [322, 203, 291, 291], &[]),
+            lamp: sprite(&props, [619, 174, 148, 319], &[]),
+            elements,
+            cinders,
+            imprint,
+            layout: Layout::default(),
+            direction: Cell::new(1.0),
+            departing: None,
+            boss_id: 0.,
+            escort: false,
+            frozen_ticks: 0.,
+            marks: Array::new(),
+            casts: Array::new(),
+            last_cut: -100.,
+            transition: -100.,
+            hurt: -100.,
+            heavy_hit: -100.,
+            combo: 0.,
+            reach: 1.,
+            attack_y: 0.,
+            previous: J::UNDEFINED,
+            road: Road::default(),
+            approach: None,
+        };
+        scene.resize();
+        scene
+    }
+    pub fn resize(&mut self) {
+        let el = image(&self.c);
+        self.layout = Layout::new(
+            scalar(&el, "clientWidth"),
+            scalar(&el, "clientHeight"),
+            web_sys::window().unwrap_throw().device_pixel_ratio(),
+        );
+        put(&el, "width", self.layout.w);
+        put(&el, "height", self.layout.h)
+    }
+    pub fn renderer(&mut self, skeletal: bool, sprites: J) {
+        self.skeletal = skeletal;
+        self.sprites = sprites;
+    }
+    pub fn reset(&mut self) {
+        if self.models.is_truthy() {
+            call!(&self.models, "clear");
+        }
+        self.boss_id = 0.;
+        self.frozen_ticks = 0.;
+        self.last_cut = -100.;
+        self.transition = -100.;
+        self.departing = None;
+        self.marks = Array::new();
+        call!(&self.impacts, "reset");
+        self.casts = Array::new();
+        self.hurt = -100.;
+        self.heavy_hit = -100.;
+        self.combo = 0.;
+        self.reach = 1.;
+        self.attack_y = 0.;
+        self.approach = None;
+        self.previous = J::UNDEFINED;
+        self.road = Road::default();
+    }
+    #[wasm_bindgen(js_name=bossState)]
+    pub fn boss_state(&self, boss: &J, tick: f64) -> J {
+        foes::visible_boss(boss, &self.marks, tick / FPS).into()
+    }
+    #[wasm_bindgen(js_name=contactStop)]
+    pub fn contact_stop(&self, _s: &J) -> f64 {
+        0.
+    }
+}
+
+fn point(x: f64, y: f64) -> J {
+    record!(("x", x), ("y", y))
+}
+
+fn draw(c: &Context, img: &J, x: f64, y: f64, size: f64, dir: f64, anchor: f64) {
+    let width = (size * scalar(img, "width")) / scalar(img, "height");
+    if dir == 1.0 {
+        crate::canvas::stretch(c, img, x - anchor * width, y - size, width, size);
+    } else {
+        c.save();
+        c.translate(x, y).unwrap_throw();
+        c.scale(-1.0, 1.0).unwrap_throw();
+        crate::canvas::stretch(c, img, -anchor * width, -size, width, size);
+        c.restore();
+    }
+}
+
+impl Scene {
+    fn shadow(&self, x: f64, size: f64, y: f64, height: f64) {
+        let direction = self.direction.get();
+        let f = 1.0 / (1.0 + (height / size) * 2.0);
+        invoke(
+            &self.imprint,
+            &[
+                point(x, y),
+                point(
+                    x + direction * (size * 0.48 + height * 0.31),
+                    y - size * 0.102,
+                ),
+                js(size * 0.105 + height * 0.04),
+                js(f * 0.62),
+            ],
+        );
+        if height > size * 0.15 {
+            return;
+        }
+        for side in [-1., 1.] {
+            let foot = x + side * size * 0.115;
+            invoke(
+                &self.imprint,
+                &[
+                    point(foot - size * 0.077, y),
+                    point(foot + size * 0.086, y),
+                    js(size * 0.041),
+                    js(f * 0.72),
+                ],
+            );
+        }
+    }
+
+    fn scenery(&self, stage_index: f64, scroll: f64, t: f64, menu: bool) {
+        let Layout {
+            w,
+            h,
+            floor,
+            unit,
+            body,
+            portrait,
+            ..
+        } = self.layout;
+        let c = &self.c;
+        let v = &self.v;
+        let reduced = self.reduced;
+        let area = stage_index % scalar(&self.skies, "length");
+        self.direction.set(-stage_light::sun_side(area));
+        let index = stage_index % 3.0;
+        let bg = at(&self.skies, area);
+        if area >= 6.0 {
+            crate::landmarks::landmark(
+                c,
+                bg.unchecked_into(),
+                area,
+                w,
+                h,
+                scroll,
+                if reduced { 0. } else { t },
+                v.clone(),
+            )
+        } else {
+            let sky_h = f64::max(floor * 1.08, w * 0.5628);
+            let sky_w = (sky_h * scalar(&bg, "width")) / scalar(&bg, "height");
+            let stretch = sky_w - w;
+            let drift = if menu {
+                0.0
+            } else {
+                0.19 * sin(scroll * 0.00048)
+            };
+            let pan = if portrait { 0.37 + drift } else { 0.47 + drift };
+            crate::canvas::stretch(c, &bg, -stretch * pan, (floor - sky_h) * 0.11, sky_w, sky_h);
+        }
+        // The procession of shrine gates, trees and lamps moves independently of
+        // the distant panorama and the stone course under the runner's feet.
+        let span = f64::max(w * 1.16, h * 0.85);
+        let tree_h = f64::min(w * 0.49, h * 0.58);
+        if menu {
+            draw(c, &self.tree, w * 0.036, floor, tree_h * 1.06, 1.0, 0.22);
+            draw(c, &self.tree, w * 0.967, floor, tree_h * 0.74, -1.0, 0.22);
+        } else {
+            if area < 6.0 {
+                let offset = scroll * unit * 0.41;
+                let first = f64::floor(offset / span);
+                for j in steps_from(first - 1.0, first + 1.0, 1.0, true) {
+                    let x = j * span - offset;
+                    let variation = 0.84 + 0.135 * sin(j * 43.13);
+                    if index != 2.0 {
+                        c.set_global_alpha(if index == 1.0 { 0.45 } else { 0.77 });
+                        draw(
+                            c,
+                            &self.tree,
+                            x,
+                            floor,
+                            tree_h * variation,
+                            if truth(j % 2.0) { -1.0 } else { 1.0 },
+                            0.22,
+                        );
+                    }
+                    if j % 3.0 != 1.0 || index == 2.0 {
+                        c.set_global_alpha(0.54);
+                        draw(
+                            c,
+                            &self.gate,
+                            x + span * 0.56,
+                            floor,
+                            tree_h * 0.75 * variation,
+                            1.0,
+                            0.5,
+                        );
+                    }
+                    c.set_global_alpha(1.0);
+                }
+                let step = span * (if index == 1.0 { 0.45 } else { 0.84 });
+                for x in steps_from(-(scroll * unit * 0.78) % step, w + step, step, false) {
+                    let lx = x + 0.08 * w;
+                    let base = floor - body * 0.3;
+                    draw(c, &self.lamp, lx, base, tree_h * 0.25, 1.0, 0.5);
+                    if index == 1.0 {
+                        call!(
+                            v,
+                            "glow",
+                            lx,
+                            base - tree_h * 0.15,
+                            tree_h * (0.106 + 0.012 * sin(t * 6.0)),
+                            ORANGE
+                        );
+                    }
+                }
+            }
+        }
+        invoke(
+            &self.landscape,
+            &[
+                js(c),
+                record!(
+                    ("w", w),
+                    ("h", h),
+                    ("floor", floor),
+                    ("body", body),
+                    ("scroll", scroll * unit),
+                    ("t", t),
+                    ("stageIndex", stage_index),
+                    ("menu", menu),
+                    ("reduced", reduced)
+                ),
+            ],
+        );
+        // Floating leaves in front and distant specks behind the combat plane.
+        for j in steps_from(0.0, 32.0, 1.0, false) {
+            let r = (j * 89.7) % 1.0;
+            let k = if reduced { 0.0 } else { t };
+            let x = ((((j * 0.618 - k * (0.032 + r * 0.049) - scroll * 0.00017
+                + sin(j + k) * 0.022)
+                % 1.0)
+                + 1.0)
+                % 1.0)
+                * w;
+            let f = (j * 0.373 + k * (0.046 + r * 0.064)) % 1.0;
+            let y = (if area == 8.0 { 1.0 - f } else { f }) * floor;
+            c.save();
+            c.translate(x, y).unwrap_throw();
+            c.rotate(j + k * 2.6).unwrap_throw();
+            let s = body * (0.008 + 0.019 * r);
+            c.set_fill_style_str(if area == 7.0 {
+                if truth(j % 2.0) {
+                    "#ffd2f8"
+                } else {
+                    "#c3a0ff"
+                }
+            } else {
+                if area == 8.0 {
+                    if truth(j % 3.0) {
+                        "#ff6322"
+                    } else {
+                        "#ffeca4"
+                    }
+                } else {
+                    if index == 2.0 || area == 6.0 {
+                        "#fff"
+                    } else {
+                        if index == 1.0 {
+                            "#ffdb75"
+                        } else {
+                            if truth(j % 2.0) {
+                                "#fc4c20"
+                            } else {
+                                "#af2614"
+                            }
+                        }
+                    }
+                }
+            });
+            c.set_global_alpha((0.32 + 0.47 * r) * sin(f * PI));
+            c.begin_path();
+            if area == 6.0 && j % 4.0 == 1.0 {
+                call!(v, "star", 0.0, 0.0, s * 0.86, "#f6ffff", k * 0.68);
+            } else {
+                let flutter = s * (0.13 + 0.48 * f64::abs(sin(k * 2.4 + j)));
+                c.move_to(-s, 0.0);
+                c.quadratic_curve_to(0.39 * s, -1.35 * flutter, s, 0.0);
+                c.quadratic_curve_to(0.67 * s, 1.28 * flutter, -s, 0.0);
+                c.fill();
+            }
+            c.restore();
+        }
+    }
+    // Capture only the departing scenery. Never crossfade over a fighter or tell.
+    fn crossing(&mut self, stage: f64, scroll: f64, t: f64) {
+        let Layout {
+            w,
+            h,
+            floor,
+            body,
+            unit,
+            ..
+        } = self.layout;
+        let reduced = self.reduced;
+        let transition = self.transition;
+        let c = &self.c;
+        let v = &self.v;
+        let f = clamp((t - transition) / (if reduced { 0.35 } else { 0.69 }));
+        if f < 1.0 && self.departing.is_none() && stage > 1.0 {
+            let canvas = image(c);
+            c.save();
+            c.reset_transform().unwrap_throw();
+            self.scenery(stage - 2.0, scroll, t, false);
+            c.restore();
+            let scale = f64::min(1.0, 1200.0 / f64::max(w, h));
+            let still = surface(round(w * scale), round(h * scale));
+            stretch(
+                &still,
+                &canvas,
+                0.0,
+                0.0,
+                scalar(&image(&still), "width"),
+                scalar(&image(&still), "height"),
+            );
+            // Feather the edge exposed as the old paving travels out of view.
+            let edge = still.create_linear_gradient(
+                scalar(&image(&still), "width") * 0.9,
+                0.0,
+                scalar(&image(&still), "width"),
+                0.0,
+            );
+            stop(&edge, 0.0, "transparent");
+            stop(&edge, 1.0, "black");
+            still
+                .set_global_composite_operation("destination-out")
+                .unwrap_throw();
+            still.set_fill_style_canvas_gradient(&edge);
+            still.fill_rect(
+                0.0,
+                0.0,
+                scalar(&image(&still), "width"),
+                scalar(&image(&still), "height"),
+            );
+            self.departing = Some((image(&still), scroll));
+        }
+        self.scenery(stage - 1.0, scroll, t, false);
+        if f >= 1.0 {
+            self.departing = None;
+            return;
+        }
+        let Some((departing, old_scroll)) = &self.departing else {
+            return;
+        };
+        c.save();
+        let progress = f * f * (3.0 - 2.0 * f);
+        c.set_global_alpha(1.0 - progress);
+        crate::canvas::stretch(c, departing, (old_scroll - scroll) * unit, 0.0, w, h);
+        if !reduced {
+            // Trace the passing light with a few windborne flecks of gold leaf.
+            c.set_global_composite_operation("lighter").unwrap_throw();
+            let strength = sin(PI * progress);
+            let x = w * (1.5 - 2.0 * progress);
+            let haze = c.create_linear_gradient(x - 0.51 * w, 0.0, x + 0.51 * w, -0.25 * w);
+            stop(&haze, 0.0, "#ffc76100");
+            stop(&haze, 0.46, "#ffce78");
+            stop(&haze, 1.0, "#ffb33d00");
+            c.set_global_alpha(0.24 * strength);
+            c.set_fill_style_canvas_gradient(&haze);
+            c.fill_rect(0.0, 0.0, w, h);
+            for i in steps_from(0.0, 24.0, 1.0, false) {
+                let px = x + cos(i * 29.6) * w * 0.32;
+                let py = floor * (0.68 + 0.34 * sin(i * 4.1) - f * 0.17);
+                let r = body * (0.025 + 0.017 * cos(i));
+                c.set_global_alpha(strength * (0.68 + 0.3 * cos(i * 2.0 + f * 11.0)));
+                call!(
+                    v,
+                    "ellipse",
+                    px,
+                    py,
+                    r * 1.8,
+                    r * 0.22,
+                    "#ffd765",
+                    sin(i * 3.0 + f * 6.0) * 0.53
+                );
+                if i % 4.0 == 0.0 {
+                    call!(v, "star", px, py, r * 2.0, "#fff7ac", f * 0.76);
+                }
+            }
+        }
+        c.restore();
+    }
+
+    fn draw_links(&self, actors: &[Actor], t: f64) {
+        let reduced = self.reduced;
+        let v = &self.v;
+        for Actor { e, p, .. } in actors {
+            if !flag(e, "leader") || flag(e, "stun") {
+                continue;
+            }
+            let color = if scalar(e, "move") == attack::HOWL as f64 {
+                ORANGE
+            } else {
+                if scalar(e, "move") == attack::WALL as f64 {
+                    AQUA
+                } else {
+                    JADE
+                }
+            };
+            if !flag(e, "slot") {
+                call!(
+                    v,
+                    "glow",
+                    scalar(p, "x"),
+                    scalar(p, "y") - scalar(p, "size") * 0.5,
+                    scalar(p, "size") * 0.81,
+                    color
+                );
+                continue;
+            }
+            let Some(next) = actors.iter().find(|a| {
+                scalar(&a.e, "leader") == scalar(e, "leader")
+                    && scalar(&a.e, "slot") == scalar(e, "slot") - 1.0
+            }) else {
+                continue;
+            };
+            let a = &next.p;
+            let link = Path2d::new().unwrap_throw();
+            let y = scalar(p, "y") - scalar(p, "size") * 0.69;
+            let end = scalar(a, "y") - scalar(a, "size") * 0.69;
+            link.move_to(scalar(p, "x"), y);
+            link.quadratic_curve_to(
+                (scalar(p, "x") + scalar(a, "x")) / 2.0,
+                f64::min(y, end) - 0.41,
+                scalar(a, "x"),
+                end,
+            );
+            call!(v, "line", &link, "#160f2bba", 0.06);
+            call!(v, "line", &link, color, 0.036);
+            call!(v, "line", &link, "#ffffdb", 0.011);
+            let f = if reduced {
+                0.5
+            } else {
+                (t * 1.9 + scalar(e, "slot") * 0.17) % 1.0
+            };
+            call!(
+                v,
+                "star",
+                mix(scalar(p, "x"), scalar(a, "x"), f),
+                mix(y, end, f) - 4.0 * f * (1.0 - f) * (0.205 + f64::abs(y - end) * 0.25),
+                0.084,
+                "white"
+            );
+        }
+    }
+
+    fn actor(&self, e: &J, p: &J, t: f64, fraction: f64) {
+        let c = &self.c;
+        let v = &self.v;
+        let reduced = self.reduced;
+        let skeletal = self.skeletal;
+        let cinders = &self.cinders;
+        let elements = &self.elements;
+        let [x, y, sprite, size, anchor, frame] =
+            ["x", "y", "sprite", "size", "anchor", "frame"].map(|k| scalar(p, k));
+        let boss = scalar(e, "kind") == 6.0;
+        if !skeletal {
+            let lane = get(p, "depth")
+                .as_f64()
+                .unwrap_or(if sprite == 2.0 || sprite == 4.0 {
+                    0.0
+                } else {
+                    f64::max(-0.14, y)
+                });
+            self.shadow(x, size, lane, f64::max(0.0, lane - y));
+        }
+        if boss && sprite == 3.0 && !flag(e, "open") {
+            let pulse = if reduced {
+                1.0
+            } else {
+                1.0 + 0.045 * sin(5.0 * t)
+            };
+            let center = x + 0.13;
+            c.save();
+            c.set_global_alpha(if flag(e, "retreat") { 0.34 } else { 0.57 });
+            call!(v, "draw", at(cinders, 0.0), center, y - 0.33, 1.24 * pulse);
+            if !reduced {
+                call!(v, "draw", at(cinders, 4.0), center, y, 1.78 * pulse);
+            }
+            c.restore();
+        }
+        if flag(e, "open") && boss {
+            call!(v, "glow", x, y - size * 0.43, size * 0.69, GOLD);
+            c.save();
+            c.translate(x, 0.0).unwrap_throw();
+            c.scale(1.0, 0.21).unwrap_throw();
+            c.set_global_composite_operation("lighter").unwrap_throw();
+            c.set_global_alpha(0.49);
+            call!(v, "glow", 0.0, 0.0, 0.73, GOLD);
+            for i in steps_from(0.0, 6.0, 1.0, false) {
+                let a = (i * PI) / 3.0 + (if reduced { 0.0 } else { t * 1.8 });
+                call!(v, "ring", 0.0, 0.0, 0.59, "#ffc535", 0.044, a, 0.88);
+                call!(v, "star", 0.58 * cos(a), 0.58 * sin(a), 0.1, "#fff8c5", a);
+            }
+            c.restore();
+        }
+        let timing = scalar(e, "tell") - fraction;
+        if !skeletal {
+            let render = |px: f64, py: f64, flash: bool| {
+                if boss {
+                    invoke(
+                        &get(&self.sprites, "keeper"),
+                        &[
+                            js(self.boss_id),
+                            js(crate::number(p, "keeperCel")),
+                            js(px),
+                            js(py),
+                            js(size),
+                            js(flash),
+                        ],
+                    );
+                } else {
+                    let pair = at(
+                        &get(&self.sprites, if flash { "flashes" } else { "foes" }),
+                        sprite,
+                    );
+                    call!(v, "draw", at(&pair, frame), px, py, size, anchor);
+                }
+            };
+            let rush = scalar(e, "move") == attack::RUSH as f64
+                || scalar(e, "move") == attack::FEINT as f64;
+            let backstep = if boss {
+                foes::wave_step(e, fraction)
+            } else {
+                1.0
+            };
+            if !reduced && backstep > 0.0 && backstep < 1.0 {
+                c.save();
+                let speed = sin(PI * backstep);
+                for i in steps_from(3.0, 0.0, -1.0, false) {
+                    c.set_global_alpha((0.28 - i * 0.063) * speed);
+                    render(x - 0.13 * i * speed, y + 0.033 * i * speed, false);
+                }
+                c.restore();
+            }
+            if !reduced && flag(e, "tell") && rush && timing < 10.0 {
+                for i in steps_from(3.0, 0.0, -1.0, false) {
+                    c.set_global_alpha((0.37 - i * 0.092) * clamp((10.0 - timing) * 0.7));
+                    render(x + i * 0.22, y, false);
+                }
+                c.set_global_alpha(1.0);
+            }
+            c.save();
+            c.translate(x, y).unwrap_throw();
+            c.rotate(scalar(p, "angle")).unwrap_throw();
+            render(0.0, 0.0, false);
+            let flash = pow(clamp(1.0 - self.pain(e, t) * 10.5), 2.0);
+            if truth(flash) {
+                c.set_global_alpha(flash * (if reduced { 0.32 } else { 0.68 }));
+                render(0.0, 0.0, true);
+            }
+            c.restore();
+            if sprite == 5.0 && frame == 6.0 && (rush || backstep == 0.0) {
+                // Follow the katana from its high guard through the actual thrust.
+                let f = clamp(1.0 - timing / 2.4);
+                let tip = x - 1.11;
+                c.save();
+                c.translate(tip, y - 0.54).unwrap_throw();
+                c.rotate(0.52).unwrap_throw();
+                c.set_global_alpha(0.42 + 0.32 * f);
+                call!(v, "draw", at(cinders, 3.0), 0.0, 0.27, 0.49, 0.02);
+                c.restore();
+                call!(v, "glow", tip, y - 0.54, 0.17, ORANGE);
+            }
+        }
+        if flag(e, "leader")
+            && !flag(e, "stun")
+            && scalar(e, "move") == attack::WALL as f64
+            && !flag(e, "slot")
+            && scalar(e, "tell") > 3.0
+        {
+            // The ward travels with the captain until the club clears it.
+            let strength = clamp((timing - 3.0) / 6.0);
+            c.save();
+            c.translate(x - 0.5, y - 0.6).unwrap_throw();
+            c.scale(0.415 * strength, 1.0).unwrap_throw();
+            c.set_global_alpha(strength);
+            let sheen = c.create_linear_gradient(-0.59, 0.0, 0.59, 0.0);
+            stop(&sheen, 0.0, "#b9ffff");
+            stop(&sheen, 0.25, "#22dfffdc");
+            stop(&sheen, 0.71, "#0968de83");
+            stop(&sheen, 1.0, "#23169955");
+            c.set_fill_style_canvas_gradient(&sheen);
+            c.begin_path();
+            c.arc(0.0, 0.0, 0.59, 0.0, TAU).unwrap_throw();
+            c.fill();
+            call!(v, "ring", 0.0, 0.0, 0.59, "#15275f", 0.075);
+            call!(v, "ring", 0.0, 0.0, 0.59, AQUA, 0.042);
+            call!(v, "ring", 0.0, 0.0, 0.52, "#e5ffff", 0.016);
+            for i in steps_from(0.0, 4.0, 1.0, false) {
+                let a = (i * PI) / 2.0 + (if reduced { 0.0 } else { t * 1.9 });
+                call!(v, "ring", 0.0, 0.0, 0.41, "#83f5ff", 0.062, a, 0.96);
+                call!(v, "star", 0.59 * cos(a), 0.59 * sin(a), 0.1, "white", a);
+            }
+            call!(v, "draw", at(elements, 1.0), 0.0, 0.28, 0.56);
+            c.restore();
+        }
+        if flag(e, "soaked") {
+            for i in steps_from(0.0, 6.0, 1.0, false) {
+                let r = (t * 1.7 + i * 0.37) % 1.0;
+                call!(
+                    v,
+                    "ellipse",
+                    x + sin(i * 52.0 + scalar(e, "id")) * size * 0.34,
+                    y - r * size,
+                    0.021,
+                    0.038 * (1.0 - r * 0.62),
+                    AQUA
+                );
+            }
+        }
+        if flag(e, "open") && boss {
+            for i in steps_from(0.0, 3.0, 1.0, false) {
+                let a = t * 5.0 + (i * TAU) / 3.0;
+                call!(
+                    v,
+                    "star",
+                    x + cos(a) * 0.32,
+                    y - size + sin(a) * 0.073,
+                    0.111,
+                    "#fff1bf",
+                    a
+                );
+            }
+        }
+    }
+}
+
+#[wasm_bindgen]
+impl Scene {
+    pub fn title(&self, t: f64) {
+        self.scenery(0., 0., t, true);
+        let Layout {
+            w,
+            h,
+            portrait,
+            floor,
+            ..
+        } = self.layout;
+        let reduced = self.reduced;
+        let size = f64::min(w * 0.293, h * 0.316);
+        // Reserve the nameplate's lower edge at each CSS breakpoint, plus
+        // the entire upstroke above the bat's pivot. The sword constrains its
+        // horizontal span most on square screens.
+        let logo_bottom = if portrait {
+            if w / h < 0.75 {
+                0.15 * h + 0.304 * w
+            } else {
+                0.1 * h + 0.214 * w
+            }
+        } else {
+            0.05 * h + f64::min(0.154 * w, 0.24 * h)
+        };
+        let bat_size = f64::min(0.41 * size, w * (if w / h < 1.2 { 0.064 } else { 0.081 }));
+        let foe_size = f64::min(w * 0.37, h * 0.386);
+        let bat_height = f64::min(
+            foe_size * (if portrait { 1.01 } else { 0.48 }),
+            floor - logo_bottom - 1.98 * bat_size - 0.025 * h,
+        ) + (if reduced {
+            0.0
+        } else {
+            sin(t * 3.0) * 0.018 * foe_size
+        });
+        if self.skeletal {
+            call!(
+                &self.models,
+                "title",
+                w,
+                h,
+                floor,
+                size,
+                foe_size,
+                t,
+                bat_height,
+                bat_size
+            );
+            return;
+        }
+        let x = w * 0.268;
+        self.shadow(x, size, floor, 0.);
+        draw(
+            &self.c,
+            &at(&get(&self.sprites, "poses"), 0.),
+            x,
+            floor,
+            size,
+            1.,
+            0.65,
+        );
+        let demon = (w * 0.335).min(h * 0.383);
+        self.shadow(w * 0.765, demon, floor, 0.);
+        invoke(
+            &get(&self.sprites, "keeper"),
+            &[js(2.), js(0.), js(w * 0.765), js(floor), js(demon)],
+        );
+        let bat = at(
+            &at(&get(&self.sprites, "foes"), 2.),
+            if reduced { 0. } else { (t * 5.0).floor() % 2.0 },
+        );
+        draw(
+            &self.c,
+            &bat,
+            w * if w / h < 1.3 { 0.439 } else { 0.472 },
+            floor - bat_height,
+            bat_size,
+            1.,
+            0.5,
+        );
+    }
+}
+
+fn kind(e: &J) -> i32 {
+    scalar(e, "kind") as i32
+}
+
+fn same(a: &J, b: &J) -> bool {
+    scalar(a, "id") == scalar(b, "id")
+}
+
+fn find_enemy(s: &J, e: &J) -> J {
+    items(&get(s, "enemies"))
+        .find(|a| same(a, e))
+        .unwrap_or_default()
+}
+
+fn copy(obj: &J) -> J {
+    let result = object();
+    extend(&result, obj);
+    result
+}
+
+fn age(t: f64, m: &J) -> f64 {
+    t - scalar(m, "start")
+}
+
+impl Scene {
+    fn pain(&self, e: &J, t: f64) -> f64 {
+        self.marks
+            .iter()
+            .rev()
+            .find(|m| {
+                same(m, e)
+                    && scalar(m, "target") > 0.
+                    && flag(m, "damage")
+                    && kind(m) != fx::HIT
+                    && t >= scalar(m, "start")
+            })
+            .map_or(1., |m| age(t, &m))
+    }
+
+    fn pose(&self, e: &J, stage: f64, t: f64, fraction: f64, prev: &J) -> J {
+        let age = self.pain(e, t);
+        let incoming = foes::impact_age(e, &self.marks, t);
+        let clock = t - self.frozen_ticks / FPS;
+        let boss = kind(e) == 6;
+        let live: J = foes::enemy_pose(&record!(
+            ("e", e),
+            ("escort", self.escort),
+            ("stage", stage),
+            ("bossId", self.boss_id),
+            ("skeletal", self.skeletal || boss),
+            ("time", clock),
+            ("fraction", fraction),
+            ("ratio", self.layout.unit / self.layout.body),
+            ("prev", prev),
+            ("reduced", self.reduced),
+            ("incoming", incoming),
+            (
+                "recoil",
+                ease(age / 0.059) * (1. - ease((age - 0.063) / 0.21))
+            )
+        ))
+        .into();
+        if !self.skeletal && boss {
+            let walk = !prev.is_truthy() || scalar(prev, "x") > scalar(e, "x");
+            put(
+                &live,
+                "keeperCel",
+                keeper_cels::keeper_cel(e, clock, fraction, incoming, age, walk, self.reduced)
+                    as f64,
+            );
+            if !self.reduced
+                && flag(e, "tell")
+                && flag(e, "windup")
+                && scalar(&live, "sprite") == 3.
+            {
+                let progress = clamp(1. - (scalar(e, "tell") - fraction) / scalar(e, "windup"));
+                put(
+                    &live,
+                    "angle",
+                    scalar(&live, "angle") + 0.069 * sin(TAU * progress),
+                );
+                put(&live, "x", scalar(&live, "x") + 0.09 * sin(PI * progress));
+            }
+        }
+        if boss && !flag(e, "tell") {
+            if let Some(last) = self.marks.iter().rev().find(|m| {
+                same(m, e) && flag(m, "held") && flag(m, "before") && scalar(m, "start") <= t
+            }) {
+                return foes::recover_pose(
+                    &live,
+                    &get(&last, "before"),
+                    t - scalar(&last, "start"),
+                );
+            }
+        }
+        live
+    }
+    // The painted blade has a shorter reach than the rig. Even ground cuts
+    // need a low skip so foot registration permits horizontal root travel.
+    fn contact_step(&self, distance: f64, y: f64, line: f64) -> Step {
+        let air = y < -0.93;
+        let gap = if self.skeletal {
+            0.86
+        } else if air || line == 3. {
+            0.66
+        } else {
+            0.55
+        };
+        let x = (distance - gap).clamp(0., 1.48);
+        let edge = if self.skeletal {
+            [0., 0.66, 0.97, 0.5][line as usize]
+        } else {
+            0.61
+        };
+        let lift = if air {
+            (-y - edge).clamp(0.08, 1.12)
+        } else if line == 3. {
+            0.11
+        } else {
+            0.028 * (x / 0.17).min(1.)
+        };
+        Step { x, lift }
+    }
+
+    fn step_at(&self, t: f64, s: &J) -> Step {
+        let Some(Approach {
+            from,
+            to,
+            start,
+            impact,
+            ..
+        }) = self.approach
+        else {
+            return Step::default();
+        };
+        let drive = motion::clip_arc(t, start, impact, 0., 1., 0., 0.);
+        let mut settle = motion::clip_arc(t - impact, 0.08, 0.244, 1., 0., 0., 0.);
+        if !flag(s, "frost") && settle != 0. {
+            let fraction = t * FPS - scalar(s, "tick");
+            for e in items(&get(s, "enemies")) {
+                if flag(&e, "tell") && !(flag(&e, "leader") && flag(&e, "slot")) {
+                    settle = settle.min(motion::clip_arc(
+                        scalar(&e, "tell") - fraction,
+                        0.,
+                        2.,
+                        0.,
+                        1.,
+                        0.,
+                        0.,
+                    ));
+                }
+            }
+        }
+        Step {
+            x: mix(from.x, to.x, drive) * settle,
+            lift: mix(from.lift, to.lift, drive) * settle,
+        }
+    }
+
+    fn dash(&self, t: f64) -> Option<J> {
+        self.casts
+            .iter()
+            .rev()
+            .find(|a| kind(a) == fx::DASH && age(t, a) < 0.5)
+    }
+
+    fn spell(&self, t: f64) -> Option<J> {
+        self.casts
+            .iter()
+            .rev()
+            .find(|a| motion::spell_pose(scalar(a, "kind"), age(t, a)) >= 0.)
+    }
+
+    fn blocked(&self, t: f64) -> bool {
+        self.marks
+            .iter()
+            .rev()
+            .any(|m| kind(&m) == fx::HIT && !flag(&m, "damage") && age(t, &m) < 0.148)
+    }
+
+    fn preview(&self) -> bool {
+        self.approach.is_some_and(|a| a.preview)
+    }
+
+    fn prepare_step(
+        &mut self,
+        s: &J,
+        previous: &J,
+        tick: f64,
+        busy: bool,
+        impact: Option<f64>,
+        swing: f64,
+    ) {
+        if busy || tick == self.hurt {
+            self.approach = None
+        }
+        let enemies: Vec<_> = items(&get(s, "enemies")).collect();
+        let imminent = || {
+            let positions: Vec<_> = enemies
+                .iter()
+                .flat_map(|e| {
+                    let x = scalar(e, "x");
+                    [
+                        scalar(e, "open"),
+                        x,
+                        get(&find_enemy(previous, e), "x").as_f64().unwrap_or(x),
+                    ]
+                })
+                .collect();
+            motion::imminent_swing(scalar(s, "swing"), scalar(s, "dash"), &positions)
+        };
+        if let Some(impact) = impact.filter(|_| !busy) {
+            self.approach = Some(Approach {
+                from: self.step_at(swing, previous),
+                to: self.contact_step(
+                    self.reach * self.layout.unit / self.layout.body,
+                    self.attack_y,
+                    self.combo,
+                ),
+                start: swing,
+                impact,
+                preview: false,
+            })
+        } else if !busy && tick >= self.hurt + 0.135 && imminent() {
+            // Predict the crossing once, carrying the actual offset through release.
+            if !self.preview() {
+                let foe = enemies
+                    .iter()
+                    .reduce(|a, b| {
+                        if scalar(a, "x") < scalar(b, "x") {
+                            a
+                        } else {
+                            b
+                        }
+                    })
+                    .unwrap_throw();
+                let x = scalar(foe, "x");
+                let closing =
+                    (get(&find_enemy(previous, foe), "x").as_f64().unwrap_or(x) - x).max(1.);
+                let ticks = 1f64.max(scalar(s, "swing")).max(if flag(foe, "open") {
+                    0.
+                } else {
+                    ((x - 215.) / closing).ceil()
+                });
+                let predicted = copy(foe);
+                put(
+                    &predicted,
+                    "tell",
+                    (scalar(foe, "tell") - ticks + 1.).max(0.),
+                );
+                put(
+                    &predicted,
+                    "x",
+                    if flag(foe, "open") {
+                        x
+                    } else {
+                        (x - (ticks - 1.) * closing).min(215.)
+                    },
+                );
+                let p = self.pose(&predicted, scalar(s, "stage"), tick, 1., &J::UNDEFINED);
+                self.approach = Some(Approach {
+                    from: self.step_at(tick, previous),
+                    to: self.contact_step(
+                        scalar(&p, "x"),
+                        scalar(&p, "y") - scalar(&p, "size") * 0.54,
+                        scalar(s, "combo") % 3. + 1.,
+                    ),
+                    start: tick,
+                    impact: tick + ticks / FPS + BLADE_CONTACT,
+                    preview: true,
+                });
+            }
+        } else if self.preview() {
+            self.approach = Some(Approach {
+                from: self.step_at(tick, previous),
+                to: Step::default(),
+                start: tick,
+                impact: tick + 0.13,
+                preview: false,
+            });
+        }
+        let guarding = enemies
+            .iter()
+            .any(|e| kind(e) == 6 || scalar(e, "x") < 287. || flag(e, "open"));
+        self.road.running = Road::can_run(
+            busy,
+            tick - self.hurt,
+            tick - self.last_cut,
+            scalar(s, "travel"),
+            self.preview(),
+            guarding,
+        );
+    }
+}
+
+#[wasm_bindgen]
+impl Scene {
+    pub fn update(&mut self, s: &J, previous: &J) -> Array {
+        let Layout {
+            w, ox, unit, body, ..
+        } = self.layout;
+        let stage = scalar(s, "stage");
+        let prior_stage = scalar(previous, "stage");
+        let delta = if stage == prior_stage {
+            (Road::position(scalar(s, "travel"), stage)
+                - Road::position(scalar(previous, "travel"), prior_stage))
+            .max(0.)
+        } else {
+            0.
+        };
+        self.road.advance(delta);
+        self.previous = previous.clone();
+        self.escort = scalar(previous, "travel") == GATE;
+        self.boss_id = scalar(s, "bossId");
+        if flag(s, "frost") {
+            self.frozen_ticks += 1.
+        }
+        let tick = scalar(s, "tick") / FPS;
+        let effects: Vec<_> = items(&get(s, "effects")).collect();
+        if effects
+            .iter()
+            .any(|e| kind(e) == fx::HIT && flag(e, "damage"))
+        {
+            self.hurt = tick
+        }
+        let edge = (w - ox) / body;
+        let mut kills: Vec<_> = effects
+            .iter()
+            .filter(|e| scalar(e, "target") < 0. && kind(e) != fx::BANISH)
+            .collect();
+        kills.sort_by(|a, b| scalar(a, "x").total_cmp(&scalar(b, "x")));
+        let swing = tick.max(self.hurt + 0.135);
+        if let Some(spell) = effects
+            .iter()
+            .find(|e| matches!(kind(e),fx::DASH..=fx::BLOOM|fx::FURY..=fx::STORM))
+        {
+            let limit = edge - 0.77;
+            let mut end = limit.min(1.64);
+            let mut crest = 1.;
+            let mut lift = 0.;
+            for e in effects.iter().filter(|e| kind(e) == kind(spell)) {
+                let source = find_enemy(previous, e);
+                let (x, altitude) = if source.is_truthy() {
+                    let p = self.pose(&source, prior_stage, tick, 1., &J::UNDEFINED);
+                    (
+                        scalar(&p, "x"),
+                        -scalar(&p, "y") + scalar(&p, "size") * 0.5 - 0.7,
+                    )
+                } else {
+                    (scalar(e, "x") * unit / body, 0.)
+                };
+                end = limit.min(end.max(x + 0.38));
+                if altitude > lift {
+                    lift = altitude;
+                    crest = x
+                }
+            }
+            self.casts.push(&record!(
+                ("kind", kind(spell)),
+                ("start", tick),
+                ("end", end),
+                ("crest", crest),
+                ("lift", lift.min(0.87))
+            ));
+        }
+        let dash = self.dash(tick);
+        let delays = Array::new();
+        let batch_start = self.marks.length();
+        let mut impact = None;
+        for e in &effects {
+            let k = kind(e);
+            let target = scalar(e, "target");
+            let blade = matches!(k, fx::CUT | fx::FINISH | fx::RIPOSTE);
+            let order = if target < 0. {
+                kills.iter().position(|&a| a == e).map_or(-1., |i| i as f64)
+            } else {
+                0.
+            };
+            let source = find_enemy(previous, e);
+            let ground = ground_strike(scalar(&source, "move"));
+            if k == fx::HIT && flag(e, "damage") && ground {
+                self.heavy_hit = tick
+            }
+            let shape = if source.is_truthy() {
+                self.pose(&source, prior_stage, tick, 1., &J::UNDEFINED)
+            } else {
+                J::UNDEFINED
+            };
+            let (x, y) = if shape.is_truthy() {
+                (
+                    scalar(&shape, "x") * body / unit,
+                    scalar(&shape, "y") - scalar(&shape, "size") * 0.54,
+                )
+            } else {
+                (scalar(e, "x"), -0.5)
+            };
+            let distance = x * unit / body;
+            let prior = self.marks.iter().rev().find(|m| {
+                same(m, e) && (flag(m, "damage") || kind(m) == fx::TIDE) && kind(m) != fx::HIT
+            });
+            let mut start = if blade { swing } else { tick };
+            let mut flight = J::UNDEFINED;
+            start += match k {
+                fx::DASH if dash.is_some() => {
+                    motion::cut_time(distance, scalar(dash.as_ref().unwrap_throw(), "end"))
+                }
+                fx::SHATTER => 0.1,
+                fx::STAR => 0.082,
+                fx::TIDE | fx::PARRY => motion::tide_time(distance, edge),
+                fx::BOLT => 0.122 + (distance * 0.015).min(0.078),
+                fx::REFLECT | fx::EMBER | fx::RIPOSTE => {
+                    flight = js(start);
+                    0.046 + (distance * 0.036).min(0.164)
+                }
+                _ if blade => BLADE_CONTACT + (0.052 * order).min(0.146),
+                fx::EVADE
+                    if !ground
+                        && prior
+                            .as_ref()
+                            .is_some_and(|m| kind(m) == fx::DASH && scalar(m, "target") < 0.) =>
+                {
+                    0.06
+                }
+                _ => 0.,
+            };
+            if let Some(m) = prior
+                .filter(|_| blade || matches!(k, fx::BREAK | fx::BOLT | fx::EMBER | fx::REFLECT))
+            {
+                start = start.max(scalar(&m, "start") + if k == fx::BREAK { 0. } else { 0.033 });
+            }
+            if target.abs() == 6. && start > tick {
+                start = (start * FPS - 1e-8).ceil() / FPS
+            }
+            if blade && dash.is_none() {
+                // Surviving attackers close through release. Kills hold their contact pose.
+                let live = if target > 0. && target != 6. {
+                    find_enemy(s, e)
+                } else {
+                    J::UNDEFINED
+                };
+                let (aim, aim_y) = if live.is_truthy() {
+                    let p = self.pose(&live, stage, tick, 1., &J::UNDEFINED);
+                    (
+                        scalar(&p, "x") * body / unit,
+                        scalar(&p, "y") - scalar(&p, "size") * 0.54,
+                    )
+                } else {
+                    (x, y)
+                };
+                if impact.is_none() || aim < self.reach {
+                    impact = Some(if k == fx::RIPOSTE {
+                        start.min(swing + 0.1)
+                    } else {
+                        swing + BLADE_CONTACT
+                    });
+                    self.last_cut = swing;
+                    self.combo = scalar(s, "combo");
+                    self.reach = aim;
+                    self.attack_y = aim_y;
+                }
+            }
+            if k == fx::GATE {
+                self.transition = tick
+            }
+            delays.push(&js(start - tick));
+            let cause = if k == fx::FANG {
+                js(fx::DASH as f64
+                    + 0f64
+                        .max(scalar(s, "foxForm"))
+                        .max(scalar(previous, "foxForm")))
+            } else if flag(s, "fury") && blade {
+                js(fx::FURY)
+            } else if k == fx::ROUT {
+                self.casts
+                    .iter()
+                    .rev()
+                    .find(|a| age(tick, a) <= 0.45)
+                    .map_or(J::UNDEFINED, |c| get(&c, "kind"))
+            } else {
+                js(k)
+            };
+            let hold = target != 0.
+                && start > tick
+                && (target < 0.
+                    || flag(e, "damage")
+                    || matches!(k, fx::TIDE | fx::DASH | fx::BOLT));
+            let mark = copy(e);
+            extend(
+                &mark,
+                &record!(
+                    ("keeper", self.boss_id),
+                    ("x", if k == fx::FOX { scalar(e, "x") } else { x }),
+                    ("start", start),
+                    ("y", y),
+                    ("scroll", self.road.start),
+                    (
+                        "pose",
+                        if target < 0. {
+                            shape.clone()
+                        } else {
+                            J::UNDEFINED
+                        }
+                    ),
+                    ("attack", get(&source, "move")),
+                    ("tick", tick),
+                    ("order", order),
+                    ("flight", flight),
+                    ("cause", cause),
+                    ("held", if hold { source } else { J::UNDEFINED }),
+                    ("before", shape)
+                ),
+            );
+            self.marks.push(&mark);
+        }
+        if self.marks.length() > batch_start {
+            call!(
+                &self.impacts,
+                "queue",
+                self.marks.slice(batch_start, self.marks.length()),
+                get(s, "outcomes")
+            );
+        }
+        let busy = dash.is_some() || self.spell(tick).is_some() || self.blocked(tick);
+        self.prepare_step(s, previous, tick, busy, impact, swing);
+        delays
+    }
+}
+
+impl Scene {
+    fn runner(&self, s: &J, t: f64, visual_scroll: f64) -> J {
+        let Layout { body, unit, .. } = self.layout;
+        let c = &self.c;
+        let v = &self.v;
+        let elements = &self.elements;
+        let skeletal = self.skeletal;
+        let reduced = self.reduced;
+        let combo = self.combo;
+        let attack_y = self.attack_y;
+        let heavy_hit = self.heavy_hit;
+        let hero_running = self.road.running;
+        let stride = visual_scroll / 111.0;
+        let stride_length = 111.0 * unit / body;
+        let age = t - self.last_cut;
+        let ready = self.approach.filter(|a| a.preview);
+        let settling =
+            scalar(s, "travel") == GATE && !items(&get(s, "enemies")).any(|e| kind(&e) == 6);
+        let victory = if !reduced && settling {
+            self.marks
+                .iter()
+                .rev()
+                .find(|m| scalar(m, "target") == -6. && scalar(m, "start") <= t)
+                .map_or(J::UNDEFINED, |m| js(t - scalar(&m, "start")))
+        } else {
+            J::UNDEFINED
+        };
+        let since_hit = t - self.hurt;
+        let stagger = since_hit < 0.135;
+        let dash = self.dash(t);
+        let magic = self.spell(t);
+        let blocked = self.blocked(t);
+        let evade = self.marks.iter().rev().find(|m| {
+            kind(m) == fx::EVADE && t >= scalar(m, "start") && t - scalar(m, "start") < 0.19
+        });
+        // A slam displaces the hero on contact, then settles into normal recovery.
+        let kick = if reduced {
+            0.0
+        } else {
+            0.11 * (1.0 - ease((t - heavy_hit) / 0.12))
+        };
+        let recoil = ease(since_hit / 0.04) * (1.0 - ease((since_hit - 0.09) / 0.17));
+        let follow = ease(age / BLADE_CONTACT) * (1.0 - ease((age - 0.1) / 0.18));
+        let leap = combo == 3.0 || attack_y < -0.93;
+        let busy = stagger || dash.is_some() || blocked || magic.is_some();
+        let step = if busy {
+            Step::default()
+        } else {
+            self.step_at(t, s)
+        };
+        let jump = step.lift;
+        let mut x = step.x - 0.17 * recoil - kick;
+        let mut turn = 0.0;
+        let mut y = -jump;
+        let sprite = |name: &str, i: f64| at(&get(&self.sprites, name), i);
+        let skill = |name: &str, i: f64| {
+            let cel = at(&get(&get(&self.sprites, "skills"), name), i);
+            (
+                get(&cel, "img"),
+                scalar(&cel, "size"),
+                scalar(&cel, "anchor"),
+            )
+        };
+        let cut = |i: usize| {
+            (
+                sprite("cuts", i as f64),
+                [0.726, 0.97, 0.808, 0.852, 0.86, 0.855][i],
+                [0.59, 0.452, 0.42, 0.602, 0.42, 0.65][i],
+            )
+        };
+        let (img, size, anchor) = if stagger {
+            y = 0.;
+            (sprite("steps", 3.), 0.91, 0.54)
+        } else if let Some(dash) = &dash {
+            let phase = t - scalar(dash, "start");
+            let cast = motion::Cast::read(dash);
+            let p = motion::dash_pose(cast, phase, reduced);
+            (x, y, turn) = (p.x, p.y, p.turn);
+            if phase > 0.235 && phase < 0.364 {
+                call!(v, "glow", x, -0.36, 0.8, GOLD);
+            }
+            if !skeletal && !reduced && phase > 0.055 && phase < 0.47 {
+                c.save();
+                for i in [4., 3., 2., 1.] {
+                    let tail = motion::dash_pose(cast, phase - i * 0.014, false);
+                    let (img, size, anchor) = skill("dash", tail.frame);
+                    c.set_global_alpha(0.37 - i * 0.069);
+                    call!(v, "draw", img, tail.x, tail.y, size, anchor);
+                }
+                c.restore();
+            }
+            skill("dash", p.frame)
+        } else if blocked || magic.is_some() {
+            let frame = if blocked {
+                5.
+            } else {
+                let m = magic.as_ref().unwrap_throw();
+                motion::spell_pose(scalar(m, "kind"), t - scalar(m, "start"))
+            };
+            x = if blocked { -0.045 } else { 0. };
+            y = 0.;
+            skill("channeling", frame)
+        } else if age >= 0. && age < if leap { 0.345 } else { 0.28 } {
+            cut(hero_cels::attack_frame(age, leap, combo))
+        } else if settling {
+            (sprite("steps", 5.), 1., 0.62)
+        } else if ready.is_some() {
+            let airborne = items(&get(s, "enemies"))
+                .any(|e| scalar(&e, "x") < 240. && matches!(kind(&e), 5 | 3));
+            if airborne || scalar(s, "combo") == 2. {
+                cut(3)
+            } else {
+                (sprite("poses", 1.), 1., 0.56)
+            }
+        } else if !hero_running {
+            if !reduced {
+                turn = 0.026 * sin(t * 6.1)
+            }
+            (sprite("steps", 4.), 0.978, 0.63)
+        } else if !skeletal {
+            let beat = stride * 2. % 1.;
+            let phase = stride * hero_cels::STRIDE_LENGTH % 1.;
+            let airborne = sin(PI * clamp((beat - 0.45) / 0.55));
+            y = if reduced { 0. } else { -airborne * 0.092 };
+            if !reduced {
+                x += if beat < 0.6 {
+                    (0.5 - phase) * (stride_length / hero_cels::STRIDE_LENGTH)
+                } else {
+                    0.017 * airborne
+                }
+            }
+            skill("stride", hero_cels::stride_frame(stride))
+        } else {
+            (J::UNDEFINED, 1., 0.65)
+        };
+        if !skeletal {
+            self.shadow(x, 1.0, 0.0, f64::max(0.0, -y));
+        }
+        if flag(s, "shield") {
+            let r = 0.637;
+            let guard = c
+                .create_radial_gradient(x, y - 0.48, r * 0.45, x, y - 0.48, r)
+                .unwrap_throw();
+            stop(&guard, 0.0, "#0e876700");
+            stop(&guard, 0.82, "#23cf9b24");
+            stop(&guard, 1.0, "#94ffcc81");
+            c.set_fill_style_canvas_gradient(&guard);
+            c.begin_path();
+            c.arc(x, y - 0.48, r, 0.0, TAU).unwrap_throw();
+            c.fill();
+            call!(v, "crescent", x, y - 0.48, -0.45, r, 0.019, "#effff1");
+            call!(v, "crescent", x, y - 0.48, 2.69, r, 0.012, "#ccffd5");
+            call!(
+                v,
+                "ring",
+                x,
+                y - 0.48,
+                r * 1.043,
+                "#00a67dc4",
+                0.012,
+                if reduced { 0.0 } else { t },
+                f64::min(TAU, (TAU * scalar(s, "shield")) / 60.0)
+            );
+            for j in steps_from(0.0, 4.0, 1.0, false) {
+                let a = (if reduced { 0.0 } else { t * 2.0 }) + j * PI * 0.5;
+                call!(
+                    v,
+                    "star",
+                    x + r * cos(a),
+                    y - 0.48 + r * sin(a),
+                    0.057,
+                    "#eaffdc",
+                    a
+                );
+            }
+        }
+        if !skeletal && !busy && !settling && follow > 0.1 {
+            c.save();
+            for i in steps_from(3.0, 0.0, -1.0, false) {
+                c.set_global_alpha((0.35 - i * 0.09) * follow);
+                call!(
+                    v,
+                    "draw",
+                    &img,
+                    x - i * 0.106,
+                    y + i * jump * 0.18,
+                    size,
+                    anchor
+                );
+            }
+            c.restore();
+        }
+        if let Some(evade) = evade {
+            let a = clamp((t - scalar(&evade, "start")) / 0.19);
+            c.save();
+            c.set_global_alpha(0.57 * (1.0 - a));
+            if !skeletal {
+                call!(
+                    v,
+                    "draw",
+                    at(&get(&self.sprites, "steps"), 4.0),
+                    -0.18 * a,
+                    0.0,
+                    0.95,
+                    0.63
+                );
+            }
+            c.set_global_alpha(1.0 - a);
+            call!(
+                v,
+                "ring",
+                0.0,
+                -0.45,
+                0.29 + 0.4 * ease(a),
+                AQUA,
+                0.043 * (1.0 - a)
+            );
+            call!(
+                v,
+                "star",
+                -0.08,
+                -0.53,
+                0.316 * (1.0 - a),
+                "#e0fffa",
+                -PI / 4.0
+            );
+            c.restore();
+        }
+        if truth(num(&at(&get(s, "ranks"), 8.0))) {
+            let ex = x - 0.47;
+            let ey = y - (1.02 + 0.07 * cos(t * 4.0));
+            call!(v, "glow", ex, ey, 0.19, ORANGE);
+            c.save();
+            c.translate(ex, ey).unwrap_throw();
+            c.rotate(PI).unwrap_throw();
+            call!(v, "draw", at(elements, 5.0), 0.0, 0.095, 0.19);
+            c.restore();
+        }
+        if !skeletal {
+            c.save();
+            c.translate(x, y - size / 2.0).unwrap_throw();
+            if truth(turn) {
+                c.rotate(turn).unwrap_throw();
+            }
+            call!(v, "draw", &img, 0.0, size / 2.0, size, anchor);
+            c.restore();
+        }
+        if !skeletal && hero_running && !reduced {
+            for j in steps_from(0.0, 6.0, 1.0, false) {
+                let f = (stride * 2.0 + j * 0.16) % 1.0;
+                c.set_global_alpha((1.0 - f) * 0.6);
+                call!(
+                    v,
+                    "ellipse",
+                    -0.21 - f * stride_length * 0.5,
+                    -0.018 - f * 0.127,
+                    0.043 + f * 0.041,
+                    0.022 + f * 0.033,
+                    "#f9ca83"
+                );
+            }
+            c.set_global_alpha(1.0);
+        }
+        // A travelling spin must bypass the rig's stationary driving-toe lock.
+        let spin = skeletal && ready.is_some() && combo == 2. && age >= 0.345 && jump > 0.;
+        record!(
+            ("x", x),
+            ("y", y),
+            ("stride", stride),
+            ("pace", stride_length / 0.94),
+            (
+                "cut",
+                if spin {
+                    (t - ready.unwrap_throw().impact + BLADE_CONTACT).clamp(-0.125, 0.)
+                } else {
+                    age
+                }
+            ),
+            ("combo", if spin { 3. } else { combo }),
+            ("reach", self.reach * unit / body),
+            ("attackY", if spin { -0.6 } else { attack_y }),
+            (
+                "windup",
+                if ready.is_some() && !spin {
+                    clamp((5. - scalar(s, "swing")) / 4.)
+                } else {
+                    0.
+                }
+            ),
+            ("run", hero_running),
+            ("settle", settling),
+            ("victory", victory),
+            ("stagger", since_hit),
+            ("block", blocked),
+            ("dash", dash.map_or(-1., |m| t - scalar(&m, "start"))),
+            ("spell", magic.as_ref().map_or(0., |m| scalar(m, "kind"))),
+            ("cast", magic.map_or(0., |m| t - scalar(&m, "start"))),
+            ("fury", flag(s, "fury"))
+        )
+    }
+
+    fn rig_frame(&self, hero: &J) -> J {
+        let age = scalar(hero, "cut");
+        if !flag(hero, "y") || scalar(hero, "dash") >= 0. || age <= BLADE_CONTACT || age >= 0.24 {
+            return hero.clone();
+        }
+        let mark = self.marks.iter().find(|m| {
+            !self.reduced
+                && matches!(kind(m), fx::CUT | fx::FINISH)
+                && flag(m, "damage")
+                && !flag(m, "order")
+                && scalar(m, "tick") == self.last_cut
+        });
+        let heavy = self.combo == 3.;
+        let checked = mark.map_or(age, |m| {
+            motion::finisher_time(
+                age,
+                scalar(&m, "start") - scalar(&m, "tick"),
+                heavy,
+                motion::impact_duration_js(&m, false),
+            )
+        });
+        let flight = motion::cut_flight_time(checked, heavy);
+        let scale = sin(PI * age / TOUCHDOWN) / sin(PI * flight / TOUCHDOWN);
+        let out = copy(hero);
+        put(&out, "y", scalar(hero, "y") * scale);
+        out
+    }
+}
+
+fn painted_tip(hero: &J) -> J {
+    let leap = scalar(hero, "combo") == 3. || scalar(hero, "attackY") < -0.93;
+    let cut = scalar(hero, "cut");
+    if scalar(hero, "stagger") < 0.135
+        || flag(hero, "block")
+        || flag(hero, "spell")
+        || scalar(hero, "dash") >= 0.
+        || cut < 0.
+        || cut >= if leap { TOUCHDOWN } else { 0.15 }
+    {
+        return J::UNDEFINED;
+    }
+    let x = scalar(hero, "x");
+    let y = scalar(hero, "y");
+    if leap {
+        point(x + 0.76, y - 0.61)
+    } else {
+        point(
+            x + 0.63,
+            y - if scalar(hero, "combo") == 1. {
+                0.93
+            } else {
+                0.05
+            },
+        )
+    }
+}
+
+struct Lightning {
+    leader: Path2d,
+    branches: Path2d,
+    hairs: Path2d,
+    seed: f64,
+    shimmer: f64,
+    scale: f64,
+    direction: f64,
+}
+
+impl Lightning {
+    fn split(
+        &self,
+        path: &Path2d,
+        sx: f64,
+        sy: f64,
+        ex: f64,
+        ey: f64,
+        spread: f64,
+        depth: f64,
+        id: f64,
+    ) {
+        let Self {
+            leader,
+            branches,
+            hairs,
+            ..
+        } = self;
+        let Self {
+            seed,
+            shimmer,
+            scale,
+            direction,
+            ..
+        } = *self;
+        if !truth(depth) {
+            path.line_to(ex, ey);
+            return;
+        }
+        let q = (seed * 6.18 + id * 2.3) * 9.31;
+        let dx = sin(q * 14.7) + 0.28 * cos(shimmer + q);
+        let dy = sin(q * 8.12 + shimmer * 0.6);
+        let mx = 0.5 * (sx + ex) + dx * spread;
+        let my = 0.5 * (sy + ey) + dy * spread * 0.55;
+        self.split(path, sx, sy, mx, my, spread * 0.59, depth - 1.0, id * 2.0);
+        if path == leader && depth >= 3.0 && (depth != 3.0 || dx < 0.51) {
+            let side = if dx < 0.0 { -1.0 } else { 1.0 };
+            let bx = mx + side * (0.27 + 0.17 * sin(q)) * scale;
+            let by = my + direction * (0.49 + 0.32 * cos(q)) * scale;
+            branches.move_to(mx, my);
+            self.split(branches, mx, my, bx, by, 0.094 * scale, 3.0, id + 47.0);
+            hairs.move_to(bx, by);
+            self.split(
+                hairs,
+                bx,
+                by,
+                bx + side * 0.21 * scale,
+                by + 0.19 * direction * scale,
+                0.053 * scale,
+                3.0,
+                id + 151.0,
+            );
+        }
+        self.split(
+            path,
+            mx,
+            my,
+            ex,
+            ey,
+            spread * 0.59,
+            depth - 1.0,
+            id * 2.0 + 1.0,
+        );
+    }
+}
+
+impl Scene {
+    fn arc(&self, x: f64, y: f64, tx: f64, ty: f64, seed: f64, age: f64) {
+        let c = &self.c;
+        let v = &self.v;
+        let reduced = self.reduced;
+        let leader = Path2d::new().unwrap_throw();
+        let branches = Path2d::new().unwrap_throw();
+        let hairs = Path2d::new().unwrap_throw();
+        let shimmer = if reduced { 0.0 } else { age * 21.0 };
+        let scale = f64::min(1.0, f64::abs(y - ty) * 0.42);
+        let direction = if ty == y { 0. } else { (ty - y).signum() };
+        let bolt = Lightning {
+            leader,
+            branches,
+            hairs,
+            seed,
+            shimmer,
+            scale,
+            direction,
+        };
+        bolt.leader.move_to(x, y);
+        bolt.split(&bolt.leader, x, y, tx, ty, 0.237 * scale, 5., 1.);
+        let Lightning {
+            leader,
+            branches,
+            hairs,
+            ..
+        } = bolt;
+        c.save();
+        c.set_line_join("round");
+        c.set_line_cap("round");
+        call!(v, "line", &leader, "#250f42a1", 0.061);
+        call!(v, "line", &leader, "#9e23fc65", 0.124);
+        call!(v, "line", &branches, "#8f30ff65", 0.041);
+        call!(v, "line", &branches, "#dbadffde", 0.012);
+        call!(v, "line", &hairs, "#ffcfffaf", 0.008);
+        call!(v, "line", &leader, "#ad63ffdb", 0.036);
+        call!(v, "line", &leader, "#fffbff", 0.019);
+        c.restore();
+    }
+
+    fn strike(&self, m: &J, t: f64, unit: f64, visual_scroll: f64, tip: &J) {
+        let c = &self.c;
+        let v = &self.v;
+        let reduced = self.reduced;
+        let skeletal = self.skeletal;
+        let cinders = &self.cinders;
+        let elements = &self.elements;
+        let combo = self.combo;
+        let age = t - scalar(m, "start");
+        let k = scalar(m, "kind");
+        let x = scalar(m, "x") * unit;
+        let y = scalar(m, "y");
+        if k >= fx::FURY as f64
+            || k == fx::GATE as f64
+            || k == fx::BANISH as f64
+            || (!flag(m, "target") && k == fx::DASH as f64)
+        {
+            return;
+        }
+        let flight = scalar(m, "flight");
+        if t >= flight && age < 0.11 {
+            let f = clamp((t - scalar(m, "flight")) / (scalar(m, "start") - scalar(m, "flight")));
+            let origin = self
+                .casts
+                .iter()
+                .rev()
+                .find(|a| {
+                    kind(a) == fx::DASH
+                        && flight - scalar(a, "start") < 0.5
+                        && scalar(a, "start") <= flight
+                })
+                .map_or(J::UNDEFINED, |a| {
+                    let phase = flight - scalar(&a, "start");
+                    dash_pose(a, phase, reduced)
+                });
+            if k == fx::RIPOSTE as f64 && tip.is_truthy() && !flag(m, "launch") {
+                put(m, "launch", tip)
+            }
+            let launch = get(m, "launch");
+            let sx = get(&launch, "x")
+                .as_f64()
+                .unwrap_or(if k == fx::EMBER as f64 {
+                    -0.48
+                } else {
+                    if k == fx::REFLECT as f64 {
+                        0.62
+                    } else {
+                        get(&origin, "x").as_f64().unwrap_or(0.32)
+                    }
+                });
+            let sy = get(&launch, "y")
+                .as_f64()
+                .unwrap_or(if k == fx::EMBER as f64 {
+                    -1.04
+                } else {
+                    if origin.is_truthy() {
+                        scalar(&origin, "y") - 0.46
+                    } else {
+                        -0.47
+                    }
+                });
+            let tx = mix(sx, x, f);
+            let ty = mix(sy, y, f) - 0.11 * sin(PI * f);
+            let color = at(&combat_fx::colors(), k)
+                .as_string()
+                .unwrap_or_else(|| GOLD.to_string());
+            c.save();
+            c.set_global_alpha(clamp(1.0 - age * 9.1));
+            let beam = Path2d::new().unwrap_throw();
+            beam.move_to(
+                mix(sx, tx, f64::max(0.0, f - 0.42)),
+                mix(sy, ty, f64::max(0.0, f - 0.42)),
+            );
+            beam.quadratic_curve_to(mix(sx, tx, 0.85), ty - 0.12, tx, ty);
+            if k == fx::RIPOSTE as f64 {
+                call!(
+                    v,
+                    "filament",
+                    sx,
+                    sy,
+                    tx,
+                    ty,
+                    -0.15,
+                    0.056,
+                    &format!("{GOLD}96")
+                );
+                call!(v, "filament", sx, sy, tx, ty, -0.15, 0.016, "#fffbd9");
+                call!(v, "star", tx, ty, 0.115, "#fffbd9", -0.32);
+            } else {
+                call!(v, "line", &beam, &color, 0.047);
+                call!(v, "line", &beam, "#ffffdc", 0.015);
+                call!(v, "glow", tx, ty, 0.18, color);
+                call!(v, "star", tx, ty, 0.12, "white", f * PI);
+            }
+            c.restore();
+        }
+        if age < 0.0 {
+            return;
+        }
+        let incoming = k == fx::HIT as f64 || k == fx::EVADE as f64;
+        if tip.is_truthy()
+            && (k == fx::CUT as f64 || k == fx::FINISH as f64 || k == fx::DASH as f64)
+            && age < 0.086
+        {
+            // Use a short wash between blade and wound, fading before recovery.
+            // Dash travels several bodies per frame, so end its bridge sooner.
+            let strength = clamp(1.0 - age / (if k == fx::DASH as f64 { 0.047 } else { 0.086 }));
+            let reach = hypot(x - scalar(tip, "x"), y - scalar(tip, "y"));
+            let bend = (if combo == 2.0 { 1.0 } else { -1.0 })
+                * f64::min(0.24, reach * (if skeletal { 0.24 } else { 0.54 }));
+            c.save();
+            c.set_global_alpha(strength * (if reduced { 0.48 } else { 1.0 }));
+            call!(
+                v,
+                "filament",
+                scalar(tip, "x"),
+                scalar(tip, "y"),
+                x,
+                y,
+                bend,
+                0.068,
+                if scalar(m, "cause") == fx::FURY as f64 {
+                    "#ea396876"
+                } else {
+                    "#f8a94477"
+                }
+            );
+            call!(
+                v,
+                "filament",
+                scalar(tip, "x"),
+                scalar(tip, "y"),
+                x,
+                y,
+                bend,
+                0.017,
+                "#fffbd5"
+            );
+            call!(v, "glow", scalar(tip, "x"), scalar(tip, "y"), 0.088, GOLD);
+            c.restore();
+        }
+        if incoming && age < 0.29 && ground_strike(scalar(m, "attack")) {
+            let f = age / 0.29;
+            let source_x = get(m, "slamX").as_f64().unwrap_or(
+                0.19f64.max(x - get(&get(m, "before"), "size").as_f64().unwrap_or(1.) * 0.69),
+            );
+            let source_y = crate::number(&get(m, "slam"), "y");
+            let hue = if k == fx::EVADE as f64 {
+                AQUA
+            } else {
+                if flag(m, "damage") {
+                    ORANGE
+                } else {
+                    JADE
+                }
+            };
+            // The entire fault opens under the hero on the damage frame. Only
+            // the ejected sparks and dust travel after the club hits the road.
+            let front = -0.34;
+            let ground = f64::max(-0.06, f64::min(0.04, source_y));
+            let flash = 1.0 - ease(age / 0.11);
+            c.save();
+            c.translate((scalar(m, "scroll") - visual_scroll) * unit, 0.0)
+                .unwrap_throw();
+            c.set_global_alpha((1.0 - f) * (if reduced { 0.47 } else { 1.0 }));
+            call!(v, "glow", source_x, ground, 0.33 + 0.21 * flash, hue);
+            if !reduced && f < 0.42 {
+                let spread = 0.08 + 0.25 * ease(f * 2.4);
+                for i in steps_from(0.0, 5.0, 1.0, false) {
+                    let dx = spread * sin(i * 12.13 + 3.1);
+                    call!(
+                        v,
+                        "filament",
+                        source_x,
+                        ground,
+                        source_x + dx,
+                        ground - 0.13 - 0.058 * cos(i * 8.0),
+                        dx * 0.26,
+                        0.014,
+                        "#ffce83"
+                    );
+                }
+            }
+            let crack = Path2d::new().unwrap_throw();
+            // The Oni's club can land within a palm of the hero's foot.
+            // Split the paving on both sides even at point-blank range.
+            crack.move_to(source_x + 0.46, ground + 0.045);
+            crack.line_to(source_x + 0.31, ground + 0.012);
+            crack.line_to(source_x + 0.25, ground + 0.041);
+            crack.line_to(source_x, ground);
+            let segments = f64::max(
+                2.0,
+                f64::min(14.0, f64::ceil(f64::abs(front - source_x) * 16.0)),
+            );
+            for j in steps_from(1.0, segments, 1.0, true) {
+                let u = j / segments;
+                crack.line_to(
+                    mix(source_x, front, u),
+                    mix(ground, 0.0, u) + 0.031 * sin(j * 8.6) * sin(PI * u),
+                );
+            }
+            call!(v, "line", &crack, "#291627", 0.05 + 0.032 * flash);
+            call!(v, "line", &crack, hue, 0.025 + 0.025 * flash);
+            call!(v, "line", &crack, "#fff0af", 0.008 + 0.013 * flash);
+            call!(v, "glow", 0.0, -0.016, 0.21 + 0.12 * flash, hue);
+            call!(v, "footDust", source_x, ground, f, true);
+            call!(v, "footDust", 0.0, 0.0, f, false);
+            c.restore();
+        }
+        if k == fx::HIT as f64 && !flag(m, "damage") {
+            let f = clamp(age / 0.302);
+            if f < 1.0 {
+                c.save();
+                c.set_global_alpha(1.0 - f);
+                call!(
+                    v,
+                    "ring",
+                    0.0,
+                    -0.48,
+                    0.63,
+                    JADE,
+                    0.092 * (1.0 - f),
+                    -0.96,
+                    1.92
+                );
+                call!(
+                    v,
+                    "ring",
+                    0.0,
+                    -0.48,
+                    0.65 + 0.21 * ease(f),
+                    "#ebfffe",
+                    0.03,
+                    -0.51,
+                    1.02
+                );
+                c.restore();
+                call!(v, "burst", m, t, 0.62, -0.5);
+            }
+            return;
+        }
+        if k == fx::EVADE as f64 {
+            return;
+        }
+        if incoming
+            && age < 0.18
+            && (scalar(m, "attack") == attack::POUNCE as f64
+                || scalar(m, "attack") == attack::SLASH as f64
+                || scalar(m, "attack") == attack::RUSH as f64
+                || scalar(m, "attack") == attack::FEINT as f64
+                || scalar(m, "attack") == attack::HOWL as f64)
+        {
+            let f = age / 0.18;
+            c.save();
+            c.translate(0.21, -0.566).unwrap_throw();
+            c.rotate(if scalar(m, "attack") == attack::POUNCE as f64 {
+                -0.62
+            } else {
+                0.57
+            })
+            .unwrap_throw();
+            c.set_global_alpha(clamp(1.0 - f));
+            call!(v, "draw", at(cinders, 3.0), -0.12 * f, 0.15, 0.31);
+            c.restore();
+        } else {
+            if k == fx::BOLT as f64 && age < 0.24 {
+                c.save();
+                c.set_global_alpha(clamp(1.33 - age * 5.6));
+                self.arc(
+                    x + 0.56 * sin(scalar(m, "id") * 41.3),
+                    y - 3.7,
+                    x,
+                    y,
+                    scalar(m, "id"),
+                    age,
+                );
+                c.translate(x, y).unwrap_throw();
+                c.rotate(1.57 * sin(scalar(m, "id") * 2.73) + age * 2.0)
+                    .unwrap_throw();
+                let flare = (if scalar(m, "target") == -6.0 {
+                    0.88
+                } else {
+                    0.43
+                }) * (0.4 + 0.6 * ease(age * 18.0));
+                call!(v, "draw", at(elements, 2.0), 0.0, flare * 0.5, flare);
+                c.restore();
+            } else {
+                if k == fx::TIDE as f64 && age < 0.175 {
+                    let surge = ease(age / 0.175);
+                    c.save();
+                    c.set_global_alpha(1.0 - surge);
+                    call!(
+                        v,
+                        "filament",
+                        x - 0.23,
+                        y + 0.13,
+                        x + 0.17,
+                        y - 0.3 - surge * 0.18,
+                        0.23,
+                        0.053,
+                        "#b3fffc"
+                    );
+                    call!(v, "star", x, y, 0.14, "#ebfff9", -0.91);
+                    c.restore();
+                } else {
+                    if k == fx::BREAK as f64 && age < 0.58 {
+                        c.save();
+                        c.set_global_alpha(clamp(1.0 - age * 1.69));
+                        let r = ease(age * 2.15);
+                        for j in steps_from(0.0, 9.0, 1.0, false) {
+                            let a = (j * TAU) / 9.0 + age * 0.89;
+                            call!(
+                                v,
+                                "ring",
+                                x,
+                                y,
+                                r * 1.38,
+                                GOLD,
+                                0.11 * (1.0 - r) + 0.024,
+                                a,
+                                0.47 - 0.39 * r
+                            );
+                            call!(
+                                v,
+                                "star",
+                                x + r * 1.42 * cos(a),
+                                y + r * 1.42 * sin(a),
+                                0.12,
+                                "#fff4ab",
+                                a
+                            );
+                        }
+                        c.restore();
+                    }
+                }
+            }
+        }
+        if k != fx::BLOOM as f64 {
+            call!(
+                v,
+                "burst",
+                m,
+                t,
+                if incoming { 0.0 } else { x },
+                if incoming { -0.53 } else { y }
+            );
+        }
+    }
+}
+
+impl Scene {
+    fn collect_chip(&self, m: &J) {
+        let damage = scalar(m, "damage");
+        let incoming = kind(m) == fx::HIT;
+        if !get(m, "chipTotal").is_undefined()
+            || damage <= 0.
+            || damage > 12.
+            || scalar(m, "target") <= 0.
+            || kind(m) == fx::REFLECT
+            || incoming && ground_strike(scalar(m, "attack"))
+        {
+            return;
+        }
+        let previous = self.marks.iter().rev().find(|other| {
+            flag(other, "chipTotal")
+                && (scalar(m, "start") - scalar(other, "start")).abs() <= 0.28
+                && if incoming {
+                    kind(other) == fx::HIT
+                } else {
+                    kind(other) != fx::HIT && same(other, m)
+                }
+        });
+        put(
+            m,
+            "chipTotal",
+            damage + previous.as_ref().map_or(0., |p| scalar(p, "chipTotal")),
+        );
+        if let Some(p) = previous {
+            put(&p, "chipTotal", 0.)
+        }
+    }
+
+    fn label(
+        &self,
+        m: &J,
+        t: f64,
+        visual_scroll: f64,
+        unit: f64,
+        world: &J,
+        hud_bottom: f64,
+        occupied: &mut Vec<LabelBox>,
+        defenses: &mut Vec<f64>,
+    ) {
+        let c = &self.c;
+        let v = &self.v;
+        let reduced = self.reduced;
+        let Layout {
+            w, min_label_size, ..
+        } = self.layout;
+        let k = scalar(m, "kind");
+        let age = age(t, m);
+        let total = get(m, "chipTotal").as_f64();
+        let chip = total.is_some();
+        let life = if chip { 0.39 } else { 0.64 };
+        let target = scalar(m, "target");
+        let damage = scalar(m, "damage");
+        let tick = scalar(m, "tick");
+        if age < 0. || age >= life || total == Some(0.) || kind(m) == fx::FOX || target == -6. {
+            return;
+        }
+        let points = total.unwrap_or(damage.abs());
+        if target == 6.
+            && points == 1.
+            && self
+                .marks
+                .iter()
+                .any(|a| same(&a, m) && scalar(&a, "tick") == tick && kind(&a) == fx::BREAK)
+        {
+            return;
+        }
+        let incoming = k == fx::HIT as f64 || k == fx::EVADE as f64;
+        let text = if k == fx::PARRY as f64 {
+            "PARRY"
+        } else {
+            if k == fx::EVADE as f64 {
+                "DODGE"
+            } else {
+                if incoming && !flag(m, "damage") {
+                    "BLOCK"
+                } else {
+                    if k == fx::BLOOM as f64 && !flag(m, "damage") {
+                        "GUARD"
+                    } else {
+                        ""
+                    }
+                }
+            }
+        };
+        if text.is_empty() && !flag(m, "damage") {
+            return;
+        }
+        let mut count = 1;
+        if damage == 0. && (incoming || kind(m) == fx::PARRY) {
+            let key = tick * 32. + k;
+            if defenses.contains(&key) {
+                return;
+            }
+            defenses.push(key);
+            count += self
+                .marks
+                .iter()
+                .filter(|a| {
+                    a != m
+                        && scalar(a, "tick") == tick
+                        && kind(a) == kind(m)
+                        && !flag(a, "damage")
+                        && scalar(a, "start") <= t
+                })
+                .count();
+        }
+        let crit = damage < 0.;
+        let value = if count > 1 {
+            format!("{text} ×{count}")
+        } else if !text.is_empty() {
+            text.into()
+        } else {
+            let prefix = if incoming {
+                "−"
+            } else if kind(m) == fx::BLOOM {
+                "+"
+            } else {
+                ""
+            };
+            format!("{prefix}{points}{}", if crit { "!" } else { "" })
+        };
+        let color = if crit {
+            "#ffc328"
+        } else {
+            if k == fx::HIT as f64 && !flag(m, "damage") {
+                JADE
+            } else {
+                if k == fx::PARRY as f64 || k == fx::EVADE as f64 {
+                    "#57efff"
+                } else {
+                    if incoming {
+                        "#ff7757"
+                    } else {
+                        if k == fx::BLOOM as f64 || k == fx::REFLECT as f64 {
+                            "#62ffb9"
+                        } else {
+                            "#fff7dd"
+                        }
+                    }
+                }
+            }
+        };
+        let size = f64::max(
+            min_label_size,
+            (if crit {
+                0.193
+            } else {
+                if !text.is_empty() {
+                    0.139
+                } else {
+                    0.149
+                }
+            }) * (0.91 + 0.09 * ease(age * 18.0)),
+        );
+        let drift = (visual_scroll - scalar(m, "scroll")) * 0.23;
+        let hero = incoming || !flag(m, "target") || k == fx::PARRY as f64;
+        let half = value.chars().count() as f64 * size * 0.34 + 0.024;
+        let left = -scalar(world, "e") / scalar(world, "a") + half;
+        let right = (w - scalar(world, "e")) / scalar(world, "a") - half;
+        let ceiling = hud_bottom + size;
+        let top = if hero {
+            -1.0
+        } else {
+            scalar(m, "y") - (get(&get(m, "before"), "size").as_f64().unwrap_or(1.0)) * 0.46
+        };
+        let lift = if reduced {
+            0.0
+        } else {
+            (if chip { 0.11 } else { 0.23 }) * ease(age / life)
+        };
+        // A leaping keeper can reach the HUD. Ease the number to the opposite
+        // side of the diamond so the ceiling doesn't pin it over the face.
+        let offset = f64::min(0.55, 2.0 * f64::max(0.0, ceiling - top + 0.16));
+        let anchor = call!(
+            v,
+            "calloutAnchor",
+            if hero {
+                0.0
+            } else {
+                (scalar(m, "x") - drift) * unit + offset
+            },
+            top - (if k == fx::BLOOM as f64 { 0.4 } else { 0.16 }) - lift,
+            if hero { "hero" } else { "foe" }
+        );
+        let center = f64::max(left, f64::min(right, scalar(&anchor, "x")));
+        let mut x = center;
+        let mut y = f64::max(ceiling, scalar(&anchor, "y"));
+        // Step beside a warning before trying one higher row.
+        let overlaps = |x: f64, y: f64| {
+            occupied.iter().find(|b| {
+                (b.x - x).abs() < b.half + half && (b.y - y).abs() < (b.size + size) * 0.61
+            })
+        };
+        if let Some(obstacle) = overlaps(x, y) {
+            let gap = obstacle.half + half + 0.02;
+            let side = if center < obstacle.x { -gap } else { gap };
+            x = obstacle.x + side;
+            if x < left || x > right || overlaps(x, y).is_some() {
+                x = obstacle.x - side
+            }
+            if x < left || x > right || overlaps(x, y).is_some() {
+                x = center;
+                y -= size * 1.35;
+                if y < ceiling || overlaps(x, y).is_some() {
+                    return;
+                }
+            }
+        }
+        occupied.push(LabelBox { x, y, half, size });
+        c.save();
+        c.translate(x, y).unwrap_throw();
+        // Keep a generous nominal font size for engines that round subpixel text.
+        c.scale(0.01, 0.01).unwrap_throw();
+        c.set_text_align("center");
+        c.set_font(&format!("italic 900 {}px Barlow,sans-serif", size * 100.));
+        c.set_global_alpha(clamp((life - age) / (if chip { 0.13 } else { 0.2 })));
+        c.set_line_width(size * 19.0);
+        c.set_text_baseline("middle");
+        c.set_line_join("round");
+        c.set_stroke_style_str("#191626");
+        c.stroke_text(&value, 0.0, 0.0).unwrap_throw();
+        c.set_fill_style_str(color);
+        c.fill_text(&value, 0.0, 0.0).unwrap_throw();
+        c.restore();
+    }
+
+    fn health_bar(&self, e: &J, p: &J, occupied: &mut Vec<LabelBox>) {
+        if kind(e) == 6
+            || scalar(e, "hp") == scalar(e, "maxHp")
+            || flag(e, "tell")
+            || flag(e, "stun")
+            || flag(e, "leader")
+        {
+            return;
+        }
+        let c = &self.c;
+        let track = if scalar(p, "sprite") >= 3.0 {
+            0.58
+        } else {
+            0.45
+        };
+        let y = scalar(p, "y") - scalar(p, "size") - 0.071;
+        let x = scalar(p, "x");
+        if occupied
+            .iter()
+            .any(|b| (b.x - x).abs() < b.half + track / 2. && (b.y - y).abs() < b.size + 0.08)
+        {
+            return;
+        }
+        occupied.push(LabelBox {
+            x,
+            y,
+            half: track / 2.,
+            size: 0.074,
+        });
+        let left = scalar(p, "x") - track / 2.0;
+        let h = 0.064;
+        let pad = 0.011;
+        let fill_w = f64::max(
+            0.0,
+            ((track - pad * 2.0) * scalar(e, "hp")) / scalar(e, "maxHp"),
+        );
+        // Soft dark drop shadow beneath forged bar
+        c.set_fill_style_str("rgba(8, 5, 10, 0.68)");
+        c.fill_rect(left - 0.014, y + 0.012, track + 0.028, h + 0.012);
+        // Outer oxidized antique-bronze bevel plate
+        c.set_fill_style_str("#7a5832");
+        c.fill_rect(left - 0.012, y - 0.01, track + 0.024, h + 0.02);
+        c.set_fill_style_str("#c89d60");
+        c.fill_rect(left - 0.012, y - 0.01, track + 0.024, 0.011);
+        // Recessed obsidian trough
+        c.set_fill_style_str("#141018");
+        c.fill_rect(left, y, track, h);
+        // Forged crimson (or soaked aqua) health fill with top sheen
+        if fill_w > 0.002 {
+            c.set_fill_style_str(if flag(e, "soaked") {
+                "#1c9bc4"
+            } else {
+                "#9c1b22"
+            });
+            c.fill_rect(left + pad, y + pad, fill_w, h - pad * 2.0);
+            c.set_fill_style_str(if flag(e, "soaked") { AQUA } else { "#ea4b33" });
+            c.fill_rect(left + pad, y + pad, fill_w, (h - pad * 2.0) * 0.55);
+            c.set_fill_style_str("rgba(255, 240, 214, 0.45)");
+            c.fill_rect(left + pad, y + pad, fill_w, 0.009);
+        }
+        // Bronze end-cap rivets
+        c.set_fill_style_str("#dfbc82");
+        c.fill_rect(left - 0.008, y + h * 0.5 - 0.008, 0.014, 0.016);
+        c.fill_rect(left + track - 0.006, y + h * 0.5 - 0.008, 0.014, 0.016);
+    }
+}
+
+impl Scene {
+    fn actors(&self, s: &J, t: f64, fraction: f64, motion_fraction: f64) -> Vec<Actor> {
+        let Layout {
+            unit, w, ox, body, ..
+        } = self.layout;
+        let mut visible: Vec<_> = items(&get(s, "enemies"))
+            .filter(|e| scalar(e, "x") * unit < w - ox + body)
+            .collect();
+        visible.sort_by(|a, b| scalar(b, "x").total_cmp(&scalar(a, "x")));
+        visible
+            .into_iter()
+            .map(|e| {
+                let held = self
+                    .marks
+                    .iter()
+                    .find(|m| same(m, &e) && flag(m, "held") && scalar(m, "start") > t);
+                if let Some(m) =
+                    held.filter(|m| flag(m, "before") && !flag(&e, "leader") && !flag(&e, "tell"))
+                {
+                    let prev = get(&m, "held");
+                    let held = copy(&prev);
+                    put(&held, "tell", 0);
+                    put(&held, "shot", -1);
+                    return Actor {
+                        e: held,
+                        prev,
+                        p: get(&m, "before"),
+                    };
+                }
+                let prev = find_enemy(&self.previous, &e);
+                let p = self.pose(
+                    &e,
+                    scalar(s, "stage"),
+                    t - (fraction - motion_fraction) / FPS,
+                    motion_fraction,
+                    &prev,
+                );
+                Actor { e, p, prev }
+            })
+            .collect()
+    }
+
+    fn camera(&self, s: &J, t: f64, actors: &[Actor]) -> f64 {
+        let Layout {
+            w,
+            h,
+            body,
+            ox,
+            portrait,
+            floor,
+            ..
+        } = self.layout;
+        let shot = stage_camera::camera_move(
+            t,
+            scalar(s, "travel"),
+            &self.marks,
+            &self.casts,
+            portrait,
+            self.reduced,
+        );
+        let mut right = 0.704f64;
+        for Actor { e, p, .. } in actors {
+            if !flag(e, "tell") && kind(e) != 6 {
+                continue;
+            }
+            right =
+                right.max(0.978f64.min(
+                    (ox + body * (scalar(p, "x") + if kind(e) == 6 { 0.38 } else { 0.23 })) / w,
+                ));
+        }
+        // One directional impulse per group, even on a multi-target counter.
+        let mut impulse = 0f64;
+        for m in self.marks.iter() {
+            if scalar(&m, "target") == -6. && flag(&m, "pose") {
+                right = right.max((ox + body * (scalar(&get(&m, "pose"), "x") + 0.58)) / w);
+            }
+            let elapsed = age(t, &m);
+            if self.reduced
+                || elapsed < 0.
+                || elapsed > 0.09
+                || !flag(&m, "damage")
+                || !flag(&m, "target")
+                || matches!(kind(&m), fx::HIT | fx::BANISH)
+            {
+                continue;
+            }
+            impulse = impulse.max(
+                (if scalar(&m, "damage") < 0. {
+                    0.017
+                } else {
+                    0.009
+                }) * pow(1. - elapsed / 0.09, 2.),
+            );
+        }
+        let shake = if self.reduced {
+            0.
+        } else {
+            (0.029 * clamp(1. - (t - self.hurt) * 8.)).max(scalar(&shot, "shake") * 0.66)
+        };
+        put(
+            &shot,
+            "pan",
+            scalar(&shot, "pan") + body / w * (impulse + shake * sin(73. * t)),
+        );
+        put(
+            &shot,
+            "drop",
+            scalar(&shot, "drop") + body / h * (shake * cos(51. * t) - impulse * 0.37),
+        );
+        let lens = stage_camera::framing(&shot, ox / w, right, floor, body);
+        self.c.save();
+        self.c
+            .translate(scalar(&lens, "shift") * w, scalar(&lens, "lift"))
+            .unwrap_throw();
+        self.c
+            .scale(scalar(&lens, "zoom"), scalar(&lens, "zoom"))
+            .unwrap_throw();
+        scalar(&shot, "shade")
+    }
+
+    fn track_hits(&self, actors: &[Actor], t: f64, visual_scroll: f64, ratio: f64) {
+        for m in self.marks.iter() {
+            if scalar(&m, "start") <= t {
+                self.collect_chip(&m)
+            }
+            if let Some(x) = get(&m, "slamX").as_f64() {
+                put(
+                    &get(&m, "slam"),
+                    "x",
+                    x + (scalar(&m, "scroll") - visual_scroll) * ratio,
+                )
+            }
+            let target = scalar(&m, "target");
+            if target <= 0.
+                || age(t, &m) > if target == 6. { 0.21 } else { 0.071 }
+                || matches!(kind(&m), fx::HIT | fx::EVADE)
+            {
+                continue;
+            }
+            if let Some(Actor { p, .. }) = actors.iter().find(|a| same(&a.e, &m)) {
+                put(&m, "x", scalar(p, "x") / ratio);
+                put(&m, "y", scalar(p, "y") - scalar(p, "size") * 0.54);
+                put(&m, "scroll", visual_scroll);
+            }
+        }
+    }
+
+    fn hud(
+        &self,
+        s: &J,
+        actors: &[Actor],
+        threats: &[usize],
+        overlay: &J,
+        t: f64,
+        clock: f64,
+        fraction: f64,
+        visual_scroll: f64,
+        ratio: f64,
+    ) {
+        let Layout { h, portrait, .. } = self.layout;
+        let world: J = self.c.get_transform().unwrap_throw().into();
+        let hud_bottom = (h * if portrait {
+            0.31
+        } else if flag(s, "rule") {
+            0.3
+        } else {
+            0.22
+        } - scalar(&world, "f"))
+            / scalar(&world, "d");
+        let mut occupied = Vec::new();
+        let mut defenses = Vec::new();
+        let mut warning = J::UNDEFINED;
+        let first = threats.first().copied();
+        for &i in threats {
+            let Actor { e, p, .. } = &actors[i];
+            let boss = kind(e) == 6;
+            let [x, y, size] = ["x", "y", "size"].map(|k| scalar(p, k));
+            if Some(i) == first {
+                let offset = size + if boss { 0.51 } else { 0.22 };
+                let drop = (hud_bottom + 0.31 + offset - y).max(0.);
+                let center = x - (drop * 1.65).min(0.76);
+                if drop > 0. {
+                    warning = copy(p);
+                    put(&warning, "x", center);
+                    put(&warning, "y", y + drop);
+                }
+                occupied.push(LabelBox {
+                    x: center,
+                    y: y + drop - offset,
+                    half: if boss { 0.39 } else { 0.31 },
+                    size: if boss { 0.62 } else { 0.47 },
+                });
+            }
+            let attack = scalar(e, "move") as i32;
+            if scalar(e, "shot") < 0.
+                && matches!(
+                    attack,
+                    attack::RAIN | attack::WAVE | attack::ORB | attack::VOLLEY | attack::BARRAGE
+                )
+            {
+                occupied.push(LabelBox {
+                    x: x - 0.3 * size,
+                    y: y - 0.68 * size,
+                    half: 0.4 * size,
+                    size: 0.54 * size,
+                });
+                if attack == attack::RAIN {
+                    occupied.push(LabelBox {
+                        x: 0.,
+                        y: -2.1,
+                        half: 0.66,
+                        size: 0.44,
+                    })
+                }
+            }
+        }
+        for Actor { e, p, .. } in actors {
+            self.health_bar(e, p, &mut occupied)
+        }
+        for m in self.marks.iter().rev() {
+            self.label(
+                &m,
+                t,
+                visual_scroll,
+                ratio,
+                &world,
+                hud_bottom,
+                &mut occupied,
+                &mut defenses,
+            )
+        }
+        for Actor { e, p, .. } in actors {
+            if scalar(e, "shot") >= 0. && scalar(e, "move") < attack::SNIPE as f64 {
+                call!(&self.v, "projectile", e, p, clock, fraction, &self.cinders);
+            }
+        }
+        call!(&self.layers, "warnings", overlay);
+        for (i, Actor { e, p, .. }) in actors.iter().enumerate() {
+            if !flag(e, "tell") {
+                continue;
+            }
+            let primary = Some(i) == first;
+            if primary && warning.is_truthy() {
+                // Keep the charging orb on the real hand, displacing only its diamond.
+                call!(&self.v, "telegraph", e, p, t, fraction, false);
+                let released = copy(e);
+                put(&released, "shot", 0.);
+                call!(&self.v, "telegraph", released, &warning, t, fraction, true);
+            } else {
+                call!(&self.v, "telegraph", e, p, t, fraction, primary);
+            }
+        }
+    }
+}
+
+#[wasm_bindgen]
+impl Scene {
+    pub fn paint(&mut self, s: &J, fraction: f64, _dt: f64) {
+        self.escort = scalar(s, "travel") == GATE;
+        self.boss_id = scalar(s, "bossId");
+        let stage = scalar(s, "stage");
+        let tick = scalar(s, "tick");
+        let t = (tick + fraction) / FPS;
+        let (visual_scroll, _) = self.road.sample(fraction);
+        self.marks = self.marks.iter().filter(|m| age(t, m) < 1.).collect();
+        self.casts = self.casts.iter().filter(|m| age(t, m) < 0.8).collect();
+        let Layout {
+            w,
+            h,
+            floor,
+            body,
+            unit,
+            ox,
+            ..
+        } = self.layout;
+        let ratio = unit / body;
+        let road_scroll = visual_scroll * ratio;
+        let locked = flag(s, "frost");
+        let motion_fraction = if locked { 0. } else { fraction };
+        let clock = (tick + motion_fraction - self.frozen_ticks) / FPS;
+        let actors = self.actors(s, t, fraction, motion_fraction);
+        let shade = self.camera(s, t, &actors);
+        self.crossing(stage, visual_scroll, t);
+        let c = &self.c;
+        let models = &self.models;
+        let v = &self.v;
+        let skeletal = self.skeletal;
+        let reduced = self.reduced;
+        if shade > 0. {
+            c.set_fill_style_str("#100d22");
+            c.set_global_alpha(shade);
+            c.fill_rect(0., 0., w, h);
+            c.set_global_alpha(1.);
+        }
+        c.translate(ox, floor).unwrap_throw();
+        c.scale(body, body).unwrap_throw();
+        invoke(&self.mist, &[js(stage - 1.), js(0.), js(0.), js(1.12)]);
+        for Actor { p, .. } in &actors {
+            invoke(
+                &self.mist,
+                &[js(stage - 1.), get(p, "x"), get(p, "y"), get(p, "size")],
+            );
+        }
+        let mut threats: Vec<_> = (0..actors.len())
+            .filter(|&i| {
+                let e = &actors[i].e;
+                flag(e, "tell") && !(flag(e, "leader") && flag(e, "slot"))
+            })
+            .collect();
+        threats.sort_by(|&i, &j| {
+            let (a, b) = (&actors[i], &actors[j]);
+            (kind(&b.e) == 6)
+                .cmp(&(kind(&a.e) == 6))
+                .then_with(|| scalar(&a.e, "tell").total_cmp(&scalar(&b.e, "tell")))
+                .then_with(|| scalar(&a.p, "x").total_cmp(&scalar(&b.p, "x")))
+        });
+        if let Some(&i) = threats.first() {
+            call!(v, "ground", &actors[i].e, motion_fraction);
+        }
+        if skeletal {
+            call!(
+                models,
+                "begin",
+                w,
+                h,
+                ox,
+                floor,
+                body,
+                t,
+                (stage - 1.) % scalar(&self.skies, "length"),
+                road_scroll
+            );
+        }
+        self.draw_links(&actors, t);
+        self.track_hits(&actors, t, visual_scroll, ratio);
+        // The rig resolves its physical contact in flush. Sprites need the ink
+        // backdrop here. Both paths finish their exposure before the HUD pass.
+        let exposure = call!(&self.impacts, "sample", t);
+        let ink = if exposure.is_truthy() && !flag(&self.preference, "matches") {
+            exposure
+        } else {
+            J::UNDEFINED
+        };
+        if ink.is_truthy() {
+            c.save();
+            if !skeletal {
+                stage_light::ink_backdrop(c, ink.clone(), ratio)
+            }
+        }
+        for Actor { e, p, prev } in &actors {
+            self.actor(e, p, t, motion_fraction);
+            if !skeletal {
+                continue;
+            }
+            let weapon = call!(
+                models,
+                "foe",
+                record!(
+                    ("e", e),
+                    ("p", p),
+                    ("prev", prev),
+                    ("bossId", self.boss_id),
+                    ("time", clock),
+                    ("fraction", motion_fraction),
+                    ("incoming", foes::impact_age(e, &self.marks, t)),
+                    ("wound", self.pain(e, t)),
+                    ("reduced", reduced),
+                    ("locked", locked)
+                )
+            );
+            // Leave the fracture at the lowest club position through compression.
+            for mark in self.marks.iter() {
+                if !same(&mark, e)
+                    || t < scalar(&mark, "start")
+                    || age(t, &mark) > 0.085
+                    || !matches!(kind(&mark), fx::HIT | fx::EVADE)
+                    || !ground_strike(scalar(&mark, "attack"))
+                {
+                    continue;
+                }
+                if !flag(&mark, "slam") || scalar(&weapon, "y") > scalar(&get(&mark, "slam"), "y") {
+                    put(&mark, "slam", &weapon);
+                    put(&mark, "slamX", get(&weapon, "x"));
+                    put(&mark, "scroll", visual_scroll);
+                }
+            }
+        }
+        for m in self.marks.iter().filter(|m| flag(m, "pose")) {
+            if skeletal {
+                call!(models, "defeated", &m, clock, locked);
+            }
+            call!(
+                v,
+                "defeat",
+                m,
+                t,
+                get(&self.sprites, "foes"),
+                get(&self.sprites, "flashes"),
+                ratio,
+                at(&self.elements, 4.),
+                &self.cinders,
+                // The canvas-art closure groups its two optional arguments.
+                array(&[js(skeletal), get(&self.sprites, "keeper")])
+            );
+        }
+        let hero = self.runner(s, t, visual_scroll);
+        let sockets = if skeletal {
+            call!(models, "hero", self.rig_frame(&hero))
+        } else {
+            J::UNDEFINED
+        };
+        let overlay_actors: Array = actors
+            .iter()
+            .map(|a| record!(("e", &a.e), ("prev", &a.prev), ("p", &a.p)))
+            .collect();
+        let overlay = record!(
+            ("ink", &ink),
+            ("s", s),
+            ("t", t),
+            ("fraction", motion_fraction),
+            ("actors", overlay_actors),
+            ("marks", &self.marks),
+            ("ratio", ratio),
+            ("scroll", road_scroll),
+            ("edge", (w - ox) / body),
+            ("hero", &hero),
+            ("sockets", &sockets),
+            ("casts", &self.casts)
+        );
+        if !ink.is_truthy() {
+            call!(&self.layers, "back", &overlay);
+            self.spirit.back(c, v, &overlay, reduced);
+        }
+        if skeletal {
+            call!(models, "flush", &overlay);
+        }
+        if ink.is_truthy() {
+            c.restore();
+            stage_light::ink_contact(c, ink, ratio)
+        } else {
+            self.spirit.front(c, v, &overlay, reduced, skeletal);
+            let tip = if skeletal {
+                get(&sockets, "tip")
+            } else {
+                painted_tip(&hero)
+            };
+            for m in self.marks.iter() {
+                self.strike(&m, t, ratio, visual_scroll, &tip)
+            }
+            call!(&self.layers, "front", &overlay);
+            for m in self.marks.iter() {
+                if flag(&m, "pose") && kind(&m) != fx::BANISH && t >= scalar(&m, "start") {
+                    crate::requiem::break_seal(c, v.clone(), m.clone(), age(t, &m), reduced)
+                }
+            }
+        }
+        self.hud(
+            s,
+            &actors,
+            &threats,
+            &overlay,
+            t,
+            clock,
+            motion_fraction,
+            visual_scroll,
+            ratio,
+        );
+        c.restore();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn landscape_uses_css_height_for_mobile_breakpoint() {
+        let mobile = Layout::new(844., 390., 2.);
+        assert_eq!(mobile.floor, 780. * 0.675);
+        assert_eq!(mobile.body, 780. * 0.245);
+        assert_eq!(Layout::new(1024., 520., 1.).floor, 520. * 0.675);
+        assert_eq!(Layout::new(1024., 521., 1.).floor, 521. * 0.704);
+        assert_eq!(Layout::new(390., 844., 1.).floor, 844. * 0.66);
+    }
+    #[test]
+    fn road_ramps_over_ninety_ms_and_repaints_do_not_advance() {
+        let mut road = Road {
+            running: true,
+            delta: 10.,
+            ..Default::default()
+        };
+        assert_eq!(road.sample(0.), (0., 0.));
+        let half = road.sample(0.5);
+        assert_eq!(half, road.sample(0.5));
+        assert!((half.0 - 10. * 0.125 / (0.09 * FPS)).abs() < 1e-12);
+        for _ in 0..2 {
+            road.advance(10.)
+        }
+        assert!(road.sample(0.69).1 < 1.);
+        assert!((road.sample(0.7).0 - 13.5).abs() < 1e-12);
+        assert_eq!(road.sample(1.).1, 1.);
+        assert!((road.sample(1.).0 - 16.5).abs() < 1e-12);
+    }
+    #[test]
+    fn guard_slash_and_cast_brake_to_zero_slip() {
+        for (busy, since_cut, guarding) in
+            [(false, 1., true), (false, 0.1, false), (true, 1., false)]
+        {
+            let running = Road::can_run(busy, 1., since_cut, 1500., false, guarding);
+            assert!(!running);
+            let mut road = Road {
+                running,
+                start: 100.,
+                delta: 10.,
+                grip: 1.,
+            };
+            for _ in 0..3 {
+                road.advance(10.)
+            }
+            assert_eq!(road.grip, 0.);
+            let planted = road.start;
+            assert!((planted - 113.5).abs() < 1e-12);
+            for _ in 0..30 {
+                assert_eq!(road.sample(0.375), (planted, 0.));
+                assert_eq!(road.sample(1.), (planted, 0.));
+                road.advance(10.);
+            }
+            road.running = Road::can_run(false, 1., 1., 1500., false, false);
+            assert_eq!(road.sample(0.), (planted, 0.));
+            assert!(road.sample(1.).0 > planted && road.sample(1.).0 < planted + 2.);
+        }
+    }
+    #[test]
+    fn crossing_gate_keeps_same_stone() {
+        assert_eq!(Road::position(GATE, 1.), Road::position(0., 2.));
+    }
+}

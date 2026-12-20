@@ -103,8 +103,13 @@ mod outcome {
 
 mod canvas;
 pub mod combat_fx;
+pub mod hero_cels;
+pub mod keeper_cels;
 pub mod landmarks;
 pub mod overlays;
 pub mod requiem;
+pub mod scene;
+pub mod spectral;
 pub mod stage;
 pub mod stage_light;
+pub mod terrain;

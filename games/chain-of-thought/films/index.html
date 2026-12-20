@@ -9,7 +9,7 @@
     <meta name="theme-color" content="#111014" />
     <meta
       name="description"
-      content="Watch a five-boss Ghost Run, learn the Meteor combo and compare the original and revised Chain of Thought character models in motion."
+      content="Watch the Ronin and Fox duel side by side, learn to counter the return blade and follow a five-boss Ghost Run in Chain of Thought."
     />
     <link
       rel="icon"
@@ -47,25 +47,25 @@
             playsinline
             loop
             preload="none"
-            poster="ghost-run.jpg"
-            src="ghost-run.mp4"
+            poster="duel.jpg"
+            src="duel.mp4"
             aria-labelledby="title"
           ></video>
-          <button id="start" hidden aria-label="Watch Ghost Run">
+          <button id="start" hidden aria-label="Watch The Duel">
             <svg viewBox="0 0 48 48" aria-hidden="true">
               <path d="M16 8 41 24 16 40Z" />
             </svg>
           </button>
         </div>
         <div id="failure" role="status" hidden>
-          Playback stopped. <a id="direct" href="ghost-run.mp4">Open the MP4</a>
+          Playback stopped. <a id="direct" href="duel.mp4">Open the MP4</a>
         </div>
         <div class="caption">
           <div aria-live="polite">
-            <p id="format">Highlights</p>
-            <h2 id="title">Ghost Run</h2>
+            <p id="format">Motion · Silent</p>
+            <h2 id="title">The Duel</h2>
           </div>
-          <a href="ghost-run.mp4" id="save" download>
+          <a href="duel.mp4" id="save" download>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5" />
             </svg>
@@ -73,10 +73,48 @@
           </a>
         </div>
         <p id="description">
-          Race your best time across five bosses on one life bar. Slip a thrust
-          between parries, switch sides against Stormcoil and reverse the
-          Warden’s bells.
+          Watch the Ronin plant his foot and turn into the cut. Compare the
+          Fox’s recoil on the right with the original on the left.
         </p>
+        <div
+          data-chapters="duel"
+          role="group"
+          aria-label="Jump to a speed"
+          hidden
+        >
+          <button data-at="0">Full speed</button>
+          <button data-at="2.15">Quarter speed</button>
+        </div>
+        <div
+          data-chapters="riposte"
+          role="group"
+          aria-label="Jump to a counter"
+          hidden
+        >
+          <button data-at="0">Miss</button>
+          <button data-at="4.89">Riposte</button>
+          <button data-at="7.9">Slow replay</button>
+        </div>
+        <div
+          data-chapters="crossed"
+          role="group"
+          aria-label="Jump to a guard"
+          hidden
+        >
+          <button data-at="0">Caught</button>
+          <button data-at="3">Counter</button>
+          <button data-at="11">Slow replay</button>
+        </div>
+        <div
+          data-chapters="bodies"
+          role="group"
+          aria-label="Jump to a model"
+          hidden
+        >
+          <button data-at="0">Ronin</button>
+          <button data-at="6.8">Fox</button>
+          <button data-at="13.6">Sword hand</button>
+        </div>
         <div
           data-chapters="ghost-run"
           role="group"
@@ -129,11 +167,66 @@
         </div>
       </section>
       <nav aria-label="Choose a film">
+        <h2>Ronin &amp; Fox <span>New films</span></h2>
+        <a
+          data-film="duel"
+          href="duel.mp4"
+          aria-current="true"
+          data-summary="Watch the Ronin plant his foot and turn into the cut. Compare the Fox’s recoil on the right with the original on the left."
+        >
+          <img
+            src="duel.jpg"
+            alt=""
+            width="160"
+            height="90"
+            fetchpriority="high"
+          />
+          <span>
+            <small>Motion · Silent</small>
+            <strong>The Duel</strong>
+            <time datetime="PT11S">0:11</time>
+          </span>
+        </a>
+        <a
+          data-film="riposte"
+          href="riposte.mp4"
+          data-summary="Parry on gold, cut once and tap Shift to feint. Parry the return blade and strike again. The replay shows when to press each key."
+        >
+          <img src="riposte.jpg" alt="" width="160" height="90" />
+          <span>
+            <small>Feint guide</small>
+            <strong>Riposte</strong>
+            <time datetime="PT17S">0:17</time>
+          </span>
+        </a>
+        <a
+          data-film="crossed"
+          href="crossed.mp4"
+          data-summary="Stop cutting when the Fox crosses her blades. Press F on gold, then tap Space three times. Watch a clean S defense finish with all six hearts."
+        >
+          <img src="crossed.jpg" alt="" width="160" height="90" />
+          <span>
+            <small>Guard guide</small>
+            <strong>Crossed</strong>
+            <time datetime="PT21S">0:21</time>
+          </span>
+        </a>
+        <a
+          data-film="bodies"
+          href="bodies.mp4"
+          data-summary="Compare the in-game turntables and Blender poses. Look for folds at the knees and elbows, then see how the thumb closes over the hilt."
+        >
+          <img src="bodies.jpg" alt="" width="160" height="90" />
+          <span>
+            <small>Sculpt · Silent</small>
+            <strong>Bodies</strong>
+            <time datetime="PT24S">0:24</time>
+          </span>
+        </a>
         <h2>Combat</h2>
         <a
           data-film="ghost-run"
           href="ghost-run.mp4"
-          aria-current="true"
           data-summary="Race your best time across five bosses on one life bar. Slip a thrust between parries, switch sides against Stormcoil and reverse the Warden’s bells."
         >
           <img src="ghost-run.jpg" alt="" width="160" height="90" />

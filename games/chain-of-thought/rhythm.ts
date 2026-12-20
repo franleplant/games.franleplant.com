@@ -2,7 +2,7 @@ import type { Fight } from "./combat.ts";
 
 // Taps are quick cuts. Do not cover the sword with a timing cue for a tap.
 // The input and the audio and visual cues all sample the simulation clock.
-export const chargeVisible = (f: Fight) => f.drawTime > 0.088;
+export const chargeVisible = (f: Fight) => f.drawTime > 0.088 && !f.feint.ready(f);
 
 // Use one priority order for the button lights, the brush cue and the
 // instruction. During evade recovery the player can still walk out.
@@ -14,6 +14,7 @@ export function primaryCue(f: Fight) {
   if (f.canThrust) return "THRUST";
   if (chargeVisible(f)) return f.drawReady ? "RELEASE" : "HOLD";
   if (f.echoes.some((e) => f.canReverse(e))) return "REVERSE";
+  if (f.feint.ready(f)) return "RIPOSTE";
   if (f.canRise && f.prediction !== "Meteor") return "RISE";
 }
 
@@ -113,6 +114,14 @@ export function duelHint(f: Fight, touch: boolean): string | undefined {
     return (touch ? "Parry" : "F") + " now, then " + cut + " to thrust";
   if (cue === "PARRY")
     return (blocked ? "Blocked  ·  " : "") + (touch ? "Parry now!" : "F  /  Parry now!");
+  if (cue === "RIPOSTE") return "Tap " + cut + " now for Riposte!";
+  if (rival?.crossed) {
+    if (f.parryCooldown > rival.wind && f.parryCooldown > 0)
+      return touch ? "Blade caught  ·  Slide aside!" : "Blade caught  ·  Move aside!";
+    return "Stop cutting  ·  " + parry + " on gold";
+  }
+  if (f.feint.incoming && rival?.wind)
+    return f.parryCooldown > 0.19 ? "Early  ·  Move off the line!" : "Feint  ·  " + parry + " on gold!";
   if (dragon && (f.dash || f.buffered)) return "";
   const circuit = conductorHint(f, touch);
   if (circuit) return circuit;
@@ -172,8 +181,14 @@ export function duelHint(f: Fight, touch: boolean): string | undefined {
       if (f.focus || f.holdingNext || taps >= 3) return "";
       if (taps < 2 && rival.stun < (taps ? 0.44 : 0.75) * f.speed)
         return rival.stun > 0.14 * f.speed ? "Tap " + cut + " now!" : "";
-      if (!taps) return "Tap " + cut + " three times!";
-      if (taps === 1) return "Tap " + cut + " twice more";
+      if (!taps)
+        return f.feint.preview(f)
+          ? "Tap " + cut + " once for Feint or three times"
+          : "Tap " + cut + " three times!";
+      if (taps === 1)
+        return f.feint.preview(f) || f.feint.available(f)
+          ? "Wait for Feint or tap " + cut + " twice more"
+          : "Tap " + cut + " twice more";
       return "Tap " + cut + " to finish!";
     }
     if (f.messageTime > 0.62 && f.message.startsWith("Flanked"))
@@ -202,10 +217,10 @@ export function duelHint(f: Fight, touch: boolean): string | undefined {
   // A pre-emptive guard can still catch an incoming blade. Don't call
   // a miss until its protection has actually expired.
   if (f.parryCooldown > 0.19 && !f.parryTime && !f.dash && !f.focus)
-    return (rival.wind ? "Early" : "Missed") + "  ·  Wait for the gold flash";
+    return (rival.wind && !f.parryAfterImpact ? "Early" : "Missed") + "  ·  Wait for the gold flash";
   if (!f.fox && (f.focus || f.dash)) return;
   if (first && f.hero.hurt) return "Hit  ·  " + parry + " on the next gold flash";
-  if (first && !f.damageTaken) return parry + " on gold, then tap " + cut + " three times";
+  if (first && !f.damageTaken) return parry + " on gold, then tap " + cut + (f.run.assist ? " three times" : " once");
   if (!f.fox && !rival.wind) return parry + " on gold  ·  Tap " + cut + " to combo";
   if (f.fox?.retreat) return f.messageTime && f.crosscuts ? f.message : "";
   if (f.messageTime && f.message === "Parry again!") return "Watch for the next gold flash";

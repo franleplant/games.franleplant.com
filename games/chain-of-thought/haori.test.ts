@@ -80,3 +80,39 @@ test("the split coat follows a fixed clock and keeps its pins during a landing a
   const fast = take(120);
   for (const hz of [30, 60]) assert.ok(take(hz).distanceTo(fast) < 0.04);
 });
+
+test("a deep lunge keeps the first free row of silk tucked below the obi", () => {
+  const { train, hips, bones } = fixture();
+  const pins = bones.slice(0, 6).map((b) => b.position.clone());
+  for (const femur of hips.children.filter((o) => o instanceof Group)) {
+    femur.rotation.x = femur.position.x > 0 ? 1.34 : -1.17;
+    femur.children[0].rotation.x = 0.73;
+  }
+  for (let i = 0; i < 24; i++) {
+    train.update(1 / 60, i / 60, i === 0, false, 1.28, 0.43);
+    pins.forEach((pin, j) => {
+      assert.ok(bones[j].position.equals(pin));
+      assert.ok(bones[j + 6].position.y <= pin.y - 0.06);
+    });
+  }
+});
+
+test("a raised heel carries the embroidered hem up and releases it on landing", () => {
+  const { train, hips, bones } = fixture();
+  const rear = hips.children.find((child) => child instanceof Group && child.position.x > 0)!;
+  const hem = () => Math.min(...bones.slice(-6).map((b) => b.position.y));
+  train.update(0, 0, true, false, 0, 0);
+  const rest = hem();
+  for (let i = 1; i <= 24; i++) {
+    rear.rotation.x = (1.02 * i) / 24;
+    train.update(1 / 60, i / 60, false, false, 0, 0);
+  }
+  const raised = hem();
+  assert.ok(raised > rest + 0.17);
+  assert.ok(raised > -0.25);
+  for (let i = 1; i <= 62; i++) {
+    rear.rotation.x = 1.02 * Math.max(0, 1 - i / 24);
+    train.update(1 / 60, (24 + i) / 60, false, false, 0, 0);
+  }
+  assert.ok(hem() < raised - 0.16);
+});

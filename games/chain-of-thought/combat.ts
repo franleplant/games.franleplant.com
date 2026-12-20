@@ -16,8 +16,9 @@ import { Fox, slamRadius } from "./fox.ts";
 import { Sky } from "./sky.ts";
 import { Judgement, contactRange, sweepRadius } from "./judgement.ts";
 import { Memory, origin, radius } from "./memory.ts";
-import { Merit } from "./merit.ts";
+import { firstTrial, Merit } from "./merit.ts";
 import { Formation } from "./formation.ts";
+import { Feint, riposteBonus } from "./feint.ts";
 export type Point = { x: number; z: number };
 export type Kind = "blade" | "eye" | "guard" | "mirror" | "god" | "node" | "coil" | "duelist";
 export type Unit = Point & {
@@ -42,6 +43,7 @@ export type Unit = Point & {
   plant?: Point;
   landed?: boolean;
   punished?: boolean;
+  crossed?: boolean;
 };
 export type Echo = {
   path: Point[];
@@ -89,6 +91,7 @@ export type Effect = Point & {
     | "finisher";
   size: number;
   angle: number;
+  riposte?: boolean;
 };
 export type Bounds = { x: number; z: number };
 export const chapters = [
@@ -298,6 +301,7 @@ const TAU = Math.PI * 2;
 export class Fight {
   readonly merit = new Merit();
   readonly formation = new Formation();
+  readonly feint = new Feint();
   groupHint(touch: boolean) {
     return this.formation.hint(this, touch);
   }
@@ -320,6 +324,7 @@ export class Fight {
     cross?: { turn: number; exit: Point };
     flank?: boolean;
     thrust?: boolean;
+    riposte?: boolean;
     sky?: Sky;
   };
   trail: Point[] = [];
@@ -344,6 +349,7 @@ export class Fight {
   parries = 0;
   parryTime = 0;
   parryCooldown = 0;
+  parryAfterImpact = false;
   combo = 0;
   comboTime = 0;
   crosscuts = 0;
@@ -575,6 +581,7 @@ export class Fight {
     return !!this.dash?.cross;
   }
   get prediction() {
+    if (this.feint.ready(this) || this.dash?.riposte) return;
     if (!this.previousHeavy || this.run.assist || this.fox?.reading || !this.rival?.stun) return;
     // As soon as the player commits to a different line the blades part.
     // Don't keep announcing a ground attack after a successful launch.
@@ -652,7 +659,9 @@ export class Fight {
     this.bounds = b;
   }
   effect(kind: Effect["kind"], p: Point, size = 1, angle = 0) {
-    this.events.push({ ...pos(p), kind, size, angle });
+    const event: Effect = { ...pos(p), kind, size, angle };
+    if (kind === "finisher" && this.dash?.riposte) event.riposte = true;
+    this.events.push(event);
   }
   add(kind: Kind, point: Point) {
     const hp =
@@ -745,6 +754,16 @@ export class Fight {
         if (this.run.stage === 0 && this.wave === 2 && line === "bbbb") {
           p.x = this.bounds.x * [-0.65, -0.56, 0.56, 0.65][i];
           p.z = this.bounds.z * [0.57, -0.6, -0.6, 0.57][i];
+        }
+        // The relief pair advances in front of the returning Fox. A cut
+        // into them still leaves us facing her blades instead of landing
+        // behind her by accident. Flanking the formation is an active move.
+        if (firstTrial(this) && this.wave === 3 && line === "be" && this.rival?.wind) {
+          const u = this.rival;
+          const side = i ? 1 : -1;
+          const flank = this.limit(shift(u, 5.4, u.face + side * 0.63));
+          if (dist(u, flank) >= 2.5 && dist(this.hero, flank) >= 2)
+            Object.assign(p, flank);
         }
         if (this.wave === 1 && (line === "bebeb" || line === "ebebe")) {
           p.x = this.bounds.x * [-0.7, -0.6, 0, 0.6, 0.7][i];
@@ -867,6 +886,7 @@ export class Fight {
     return true;
   }
   cancelInput() {
+    this.feint.cancel();
     this.stagedSky = undefined;
     this.dash?.sky?.cancel();
     this.drawTime = 0;
@@ -1070,7 +1090,8 @@ export class Fight {
       this.overdraw(u);
       return;
     }
-    const cross = u && this.drawReady ? this.crossPath(u, target) : undefined;
+    const riposte = this.feint.take(this, u);
+    const cross = u && (this.drawReady || riposte) ? this.crossPath(u, target) : undefined;
     this.drawTime = 0;
     this.focus = 0;
     this.strikes = 0;
@@ -1094,7 +1115,8 @@ export class Fight {
       this.next();
       const d = this.dash!;
       d.cross = cross;
-      d.length = 0.246;
+      if (riposte) d.riposte = true;
+      d.length = riposte ? 0.22 : 0.246;
       if (u.kind !== "coil") {
         d.to = cross.exit;
         u.stun = Math.max(u.stun, d.length * this.speed + 0.04);
@@ -1174,9 +1196,11 @@ export class Fight {
     // Resolve a lit cue immediately. Releasing focus or moving during a cut
     // on the following frame must not turn a successful parry into a miss.
     const rival = this.rival;
+    // The next blade can start winding up before this guard expires.
+    this.parryAfterImpact = !!(rival?.swing && rival.landed && !rival.wind);
     const source =
       rival && this.parryable(rival) ? rival : this.units.find((u) => this.parryable(u));
-    if (source) this.perfect(source);
+    if (source) this.perfect(source, true);
     else if (this.storm?.canCounter(this)) {
       this.storm.interrupt(this);
       this.perfect();
@@ -1193,7 +1217,7 @@ export class Fight {
     }
     return true;
   }
-  private perfect(source?: Unit) {
+  private perfect(source?: Unit, onGold = false) {
     const broken = this.thrusting && source === this.opening?.rival;
     this.opening = undefined;
     this.flankSide = 0;
@@ -1227,6 +1251,7 @@ export class Fight {
         } else source.stun = 0.88;
       }
       if (source.kind === "duelist") {
+        source.crossed = false;
         this.combo = this.comboTime = 0;
         this.bindBlades(source, source.sovereign === "warden" ? 2.45 : 2.05);
         if (broken) {
@@ -1240,6 +1265,7 @@ export class Fight {
         }
         if (follow && source.wind && !this.dash && !this.buffered && !this.focus)
           this.opening = { rival: source, committed: false };
+        if (!follow) this.feint.parried(this, source, onGold);
       }
     }
     const point = source
@@ -1300,6 +1326,7 @@ export class Fight {
     if (this.recovery > 0 && !this.echoes.some((e) => this.canReverse(e))) return false;
     const dest = this.limit(pos(target));
     if (dist(dest, this.hero) < 0.28) return false;
+    this.feint.reset();
     this.opening = undefined;
     this.stagedSky = undefined;
     this.focus = 0;
@@ -1462,6 +1489,29 @@ export class Fight {
           this.throne.provoke(this, u);
         } else if (this.fox) this.fox.provoke(this, u);
         else if (!u.wind && u.swing <= 0.147) this.challenge(u, true);
+        // The returning Fox catches a direct frontal cut between both
+        // blades. She holds her reply once, never on each blocked attempt.
+        // A glance at the end of a group sweep carries through her guard.
+        if (
+          firstTrial(this) && this.wave === 3 &&
+          this.dash?.id === u.id && !this.strikes && !this.marks.length &&
+          (u.wind || u.crossed)
+        ) {
+          if (!u.crossed) {
+            u.crossed = true;
+            u.wind = 0.86;
+            u.face = angle(u, this.hero);
+            u.aim = this.limit(shift(u, this.reach(u), u.face));
+            this.clash = { id: u.id, from: pos(u), time: 0 };
+            this.effect("clash", shift(this.hero, 0.94, this.hero.face), 1, this.hero.face);
+          }
+          // A single cut can be withdrawn. Chaining the next cut before
+          // contact leaves our blade trapped through the recovery.
+          if (this.hasQueuedCut) {
+            this.parryTime = 0;
+            this.parryCooldown = Math.max(this.parryCooldown, 0.46);
+          }
+        }
         if (!this.fox?.leap && (!this.throne || u.wind)) this.say("Blocked  ·  Parry on gold");
         this.combo = this.comboTime = 0;
       }
@@ -1508,16 +1558,21 @@ export class Fight {
       this.linkedHit = this.combo === 2 && u.id === this.openingHit ? u.id : 0;
     }
     if (events & 1) {
-      if (u.kind === "duelist" && (this.fox || this.throne)) this.previousHeavy = finish;
+      if (u.kind === "duelist" && (this.fox || this.throne))
+        this.previousHeavy = this.dash?.riposte ? undefined : finish;
       if (predicted) this.effect("armor", u, 1.72, this.hero.face);
-      if (this.crosscut) this.crosscuts++;
+      if (this.dash?.riposte && u.hp < before) {
+        this.feint.landed++;
+        this.run.score += riposteBonus;
+      } else if (this.crosscut) this.crosscuts++;
       this.effect(
         "finisher",
         u,
         this.dash?.sky ? (this.dash.sky.perfect ? 5 : 4) : this.crosscut ? 3 : 2,
         this.hero.face,
       );
-      if (!u.summoned) this.say(this.crosscut ? "Crosscut  +250" : "Finisher  +250");
+      if (this.dash?.riposte) this.say("Riposte  +" + riposteBonus);
+      else if (!u.summoned) this.say(this.crosscut ? "Crosscut  +250" : "Finisher  +250");
     }
     if ((this.fox || this.throne) && u.kind === "duelist" && events & 2) {
       this.secondPhase = true;
@@ -1543,6 +1598,7 @@ export class Fight {
     // A thrust wounds through the opening between blades. It must not
     // cancel the committed return swing or reset the opponent to idle.
     if (!boss && !this.dash?.thrust) {
+      if (u.crossed) u.crossed = false;
       u.wind = 0;
       u.delay = 0.8;
     } else if (!burst && this.strikes >= 3 && !this.marks.length && u.wind > 0) {
@@ -1645,7 +1701,8 @@ export class Fight {
       if (d.thrust) this.thrusts++;
       if (!this.formation.blocks(this, u)) {
         const before = u.hp;
-        this.hit(u, d.thrust ? 2 : damage);
+        // Riposte adds four to the normal four-damage crossing cut.
+        this.hit(u, d.riposte ? 5 : d.thrust ? 2 : damage);
         if (last && u.hp < before) this.formation.finish(this, u);
       }
       this.hero.cut = 0.24;
@@ -1671,6 +1728,7 @@ export class Fight {
     if (this.dash || this.decided || this.run.charge < this.cost || this.result !== "fight")
       return;
     const n = this.run.charge;
+    this.feint.reset();
     this.opening = undefined;
     this.stagedSky = undefined;
     this.drawTime = 0;
@@ -1698,6 +1756,7 @@ export class Fight {
   }
   hurt(piercing = false) {
     if (!hurt(this, piercing)) return;
+    this.feint.reset();
     this.flankUntil = 0;
     if (this.dash) this.dash.flank = false;
     this.damageTaken++;
@@ -1868,6 +1927,7 @@ export class Fight {
     }
     if (events & 8) {
       this.opening = undefined;
+      if (u.crossed) u.crossed = false;
       if (this.throne) this.throne.miss(this, u);
       else if (this.fox) {
         if (!this.fox.next(this, u)) this.fox.recover(this, u);
@@ -1889,6 +1949,8 @@ export class Fight {
   tick(real: number, dir: Point) {
     if (this.result !== "fight") return;
     this.merit.tick(real);
+    this.feint.tick(real);
+    this.feint.resolve(this, dir);
     if (this.clash && (this.clash.time += real) >= 0.235) this.clash = undefined;
     // Charge on the player's clock. A hold started inside a 115 ms parry
     // freeze must take exactly as long as one started in open play.

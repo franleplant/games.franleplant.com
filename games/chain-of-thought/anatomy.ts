@@ -75,103 +75,154 @@ function cut(g: T.BufferGeometry, s: number, y: number, tilt: number, count: num
   return radii;
 }
 
-// A single bias-cut panel spans both bones, tucked under the upper binding
-// at one end and the leather cuff at the other. The center lies on the
-// half-angle pivot. Folds radiate away from the shortening inside elbow,
-// while the point of the ulna pulls the long fibers on the far side flat.
-function gusset(p: Parts, s: number, c: Suit, arm: boolean, flex: boolean) {
-  const dye = new T.Color(c.fox ? 0x69314c : arm ? 0x343c57 : 0x272e48);
-  const relief: number[] = [];
-  const profile = (x: number, w: number) => Math.exp(-((x / w) ** 2));
-  surface(p, 0, 32, 32, (u, v) => {
-    const a = tau * u;
-    const side = sin(a);
-    const front = (arm ? 1 : -1) * cos(a);
-    const t = v * 2 - 1;
-    const y = t * (arm ? 0.135 : 0.157);
-    const inside = smoothstep(front, -0.75, 0.92);
-    const point = profile(t + 0.037, 0.33) * smoothstep(-front, 0.36, 1);
-    const wing = t - 0.12 * side - 0.13 * cos(2 * a) + 0.23 * front;
-    const fold =
-      (1.24 * profile(wing + 0.23, 0.108) +
-        0.95 * profile(wing - 0.213, 0.128) -
-        1.32 * profile(wing, 0.105) +
-        0.48 * profile(wing - 0.45, 0.097)) *
-      (1 - t ** 4);
-    const bias = (flex ? 0.014 : 0.009) * (0.36 + 0.55 * inside) * fold;
-    const flare = smoothstep(Math.abs(t), 0.17, 0.86);
-    const r =
-      ((arm ? 0.09 : 0.104) +
-        flare * (0.017 + 0.008 * t) +
-        0.008 * profile(t - 0.26, 0.25) * side ** 2 +
-        bias -
-        smoothstep(Math.abs(t), 0.855, 1) * 0.032) *
-      (c.fox ? 0.962 : 1);
-    const depth =
-      r + (arm ? 0.01 : 0.012) * point - (flex ? 0.012 : 0.008) * profile(t, 0.34) * inside;
-    const tint =
-      (0.84 + 0.18 * side + 0.11 * point + 0.22 * fold) *
-      (1 - 0.53 * smoothstep(Math.abs(t), 0.43, 0.87));
-    relief.push(dye.r * tint, dye.g * tint, dye.b * tint);
-    return [s * (side * r + 0.004 * sin(3 * t)), y, cos(a) * depth];
+// Sculpting is continuous shoulder to wrist and hip to ankle. The export
+// closes each side of the half-angle ring so the two contraction keys can
+// be inspected separately. Remove those caps and identify the shared loop.
+function openHinge(g: T.BufferGeometry, axis: number) {
+  const pos = g.attributes.position;
+  const source = g.index!.array;
+  const hinge = new Set<number>();
+  for (let i = 0; i < pos.count; i++) {
+    if (Math.abs(pos.getY(i) - axis) > 1 / 32768) continue;
+    pos.setY(i, axis);
+    hinge.add(i);
+  }
+  const angle = (i: number) => atan2(pos.getX(i), pos.getZ(i));
+  g.userData.hinge = Array.from(hinge).sort((a, b) => angle(a) - angle(b));
+  const shell = [];
+  for (let i = 0; i < source.length; i += 3) {
+    const a = source[i],
+      b = source[i + 1],
+      c = source[i + 2];
+    if (!hinge.has(a) || !hinge.has(b) || !hinge.has(c)) shell.push(a, b, c);
+  }
+  g.setIndex(shell);
+}
+
+// Both surfaces are now in bind space. Reuse a single loop, including
+// its skin weights, through every bend and rebuild the normal fan across it.
+export function weldHinge(g: T.BufferGeometry, parts: T.BufferGeometry[]) {
+  const upper = parts[0],
+    lower = parts.at(-1)!;
+  const offset = g.attributes.position.count - lower.attributes.position.count;
+  const a = upper.userData.hinge as number[];
+  const b = lower.userData.hinge as number[];
+  if (!a?.length || a.length !== b?.length) throw Error("Mismatched garment hinge");
+  const position = g.attributes.position;
+  const map = new Map<number, number>();
+  const p = new T.Vector3(),
+    q = new T.Vector3();
+  for (let i = 0; i < a.length; i++) {
+    const j = offset + b[i];
+    if (
+      p.fromBufferAttribute(position, a[i]).distanceTo(q.fromBufferAttribute(position, j)) >
+      0.0001
+    )
+      throw Error("Disconnected garment hinge");
+    map.set(j, a[i]);
+  }
+  const indices = g.index!.array;
+  for (let i = upper.index!.count; i < indices.length; i++)
+    indices[i] = map.get(indices[i]) ?? indices[i];
+  g.computeVertexNormals();
+  const rest = g.attributes.normal.array;
+  const target = new T.BufferGeometry().setIndex(g.index);
+  const moved = position.clone() as T.BufferAttribute;
+  target.setAttribute("position", moved);
+  g.morphAttributes.position!.forEach((offset, k) => {
+    for (let i = 0; i < moved.array.length; i++)
+      moved.array[i] = position.array[i] + offset.array[i];
+    target.computeVertexNormals();
+    const delta = g.morphAttributes.normal![k].array;
+    for (let i = 0; i < delta.length; i++) delta[i] = target.attributes.normal.array[i] - rest[i];
   });
-  const panel = p.pieces.at(-1)!;
-  panel.setAttribute("color", new T.Float32BufferAttribute(relief, 3));
-  panel.userData.gusset = true;
+  target.dispose();
 }
 
 function dress(p: Parts, s: number, c: Suit, part: Region, flex: boolean) {
   const g = limbGeometry(part, s, flex);
-  const upper = part === "arm" || part === "thigh",
-    arm = part === "arm" || part === "forearm";
+  const upper = part === "arm" || part === "thigh";
+  const arm = part === "arm" || part === "forearm";
   const { position, uv } = g.attributes;
-  const length = lengths[part];
-  const base = c.fox ? 0x682852 : arm ? 0x404764 : 0x303652;
-  const shade = new T.Color(base);
-  const warm = new T.Color(c.fox ? 0xb74c64 : 0x827685);
+  const pivot = lengths[arm ? "arm" : "thigh"];
+  const length = pivot + lengths[arm ? "forearm" : "calf"];
+  const base = new T.Color(c.fox ? 0x70274e : arm ? 0x354773 : 0x243356);
+  const light = new T.Color(c.fox ? 0xc46977 : 0x7b8da9);
+  const tint = new T.Color();
   const dye = new Float32Array(position.count * 3);
+  openHinge(g, upper ? -pivot : 0);
   for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i) * s,
-      y = position.getY(i),
+    const x = position.getX(i) * s;
+    const y = position.getY(i),
       z = position.getZ(i);
-    const d = -y / length,
-      a = atan2(x, z),
-      facing = cos(a);
-    const width = upper ? 1 : arm ? 0.912 : 0.94;
-    // Gather cloth into chevrons at the flexion crease. The opposing
-    // elbow and knee each leave their long outside tendon nearly smooth.
-    const compression = 0.5 + 0.5 * facing * (arm ? 1 : -1);
-    const gather = upper ? smoothstep(d, 0.475, 0.9) : 1 - smoothstep(d, 0.01, 0.355);
-    const ridge = sin(36 * d + sin(a) * 3.6 + 2.17 * cos(a * 2));
-    // Load bunches the inner folds and pulls the outer fibers smooth.
-    const strain = flex ? 0.016 * (2 * compression - 1) : 0;
-    const fold = (0.017 + 0.035 * compression + strain) * gather * ridge;
-    // Draw the overlapping ends inside the continuous joint panel.
-    const distance = upper ? y + length : -y;
-    const inset = 0.39 + 0.61 * smoothstep(distance, 0.035, arm ? 0.118 : 0.143);
-    const scale = (width + fold) * (c.fox ? 0.955 : 1) * inset;
-    // The taut sleeve broadens at the seam and limits the biceps peak
-    // where the cloth is compressed beneath the shoulder plate.
-    const pressure = part === "arm" ? smoothstep(z, 0.127, 0.211) * 0.064 : 0;
-    position.setXYZ(i, s * x * (scale + pressure * 0.35), y, z * (scale - pressure));
-    uv.setXY(i, x * 2 + 0.5, 1 - smoothstep(d, -0.25, 1.25));
-    const light =
-      0.78 +
-      0.18 * sin(a) +
-      0.14 * facing +
-      0.16 * ridge * gather -
-      0.26 * smoothstep(d, 0.91, 1.05);
-    const edge = sin(a * 4 + 3.5 * d) ** 8;
-    const silk = 0.17 * edge * (0.5 + 0.5 * sin(d * PI)) + 0.15 * gather * max(0, ridge);
-    dye[i * 3] = (shade.r + silk * (warm.r - shade.r)) * light;
-    dye[i * 3 + 1] = (shade.g + silk * (warm.g - shade.g)) * light;
-    dye[i * 3 + 2] = (shade.b + silk * (warm.b - shade.b)) * light;
+    const d = (upper ? 0 : pivot) - y;
+    const a = atan2(x, z);
+    // Fox has a narrower, higher tuck. The ronin wears the fuller sleeve.
+    const shoulder = 1 - smoothstep(d, 0.087, 0.24);
+    const gather = smoothstep(d, 0.12, 0.32) * (1 - smoothstep(d, 0.4, 0.55));
+    const width = c.fox
+      ? 0.945 - 0.121 * gather + 0.026 * shoulder
+      : 1 - (arm ? 0.032 : 0.096) * gather;
+    const inset = arm ? 0.13 : 0.096;
+    const pull =
+      smoothstep(d, pivot + (arm ? 0.047 : 0.015), pivot + (arm ? 0.126 : 0.091)) * inset;
+    // The outside of the thigh rolls under the leather tab sewn to
+    // the waist. Retain the breadth of the seat behind it.
+    const tuck = arm ? 0 : 0.22 * (1 - smoothstep(d, 0, 0.129)) * smoothstep(z, -0.11, 0.04);
+    const scale = (width - tuck) * (1 - pull);
+    position.setXYZ(i, s * x * scale, y, z * scale);
+    uv.setXY(i, 0.5 + 1.86 * x + 0.31 * z, 1 - (d + 0.14) / (length + 0.23));
+
+    // Shade the ridges and troughs of the modeled pleats. Pigment on the
+    // same cloth follows them across the bend, with no separate floating bands.
+    const facing = cos(a);
+    const edge = sin(a * 4 - 1.37 * d) ** 8;
+    const height = (Math.hypot(x, z) - (arm ? 0.11 : 0.156)) * 5;
+    const silk = Math.max(0, 0.047 + 0.052 * edge + 0.69 * height * gather);
+    tint.copy(base).lerp(light, silk);
+    const shade = 0.86 + 0.12 * sin(a) + 0.11 * facing - 0.28 * shoulder;
+    tint.multiplyScalar(shade).toArray(dye, i * 3);
   }
   g.computeVertexNormals();
-  p.add(g, base, 0, 0, 0);
+  p.add(g, 0, 0, 0, 0);
   g.setAttribute("color", new T.BufferAttribute(dye, 3));
-  if (!upper) gusset(p, s, c, arm, flex);
-  else {
+  if (part === "thigh") {
+    // Tool the leather over the contracted thigh itself. Each meridian
+    // samples the same moving pleat and returns under it at the hem.
+    const facets = 56;
+    const rail = Array.from({ length: 16 }, (_, i) => cut(g, s, -i * 0.028, 0, facets));
+    const plate = (u: number, v: number, offset = 0): P3 => {
+      const a = -0.725 + 2.69 * u - 0.151 * v;
+      const crest = sin(PI * u);
+      const d = 0.034 + v * (0.167 + 0.13 * crest + 0.048 * u) - 0.013 * cos(a * 2);
+      const arc = (a / tau + 0.5) * facets;
+      const i = Math.floor(arc),
+        j = Math.floor(d / 0.028);
+      const along = (k: number) => T.MathUtils.lerp(rail[k][i], rail[k][i + 1], arc - i);
+      const pad = 0.013 + 0.008 * crest + 0.013 * sin(PI * v) + 0.013 * sin(PI * u) ** 8;
+      const turn = smoothstep(d, 0.021, 0.128);
+      const face = T.MathUtils.lerp(along(j), along(j + 1), d / 0.028 - j);
+      const r = face + T.MathUtils.lerp(-0.026, pad, turn) + offset;
+      return [s * sin(a) * r, -d, cos(a) * r];
+    };
+    const leather = c.fox ? 0x6a2036 : 0x263454;
+    surface(p, leather, 24, 14, (u, v) => plate(u, v));
+    // The rolled rim, cut on a bias, is lightest at the front. Its
+    // highlight runs over the crest and around both lips of the leather.
+    surface(p, 0x241527, 24, 4, (u, v) =>
+      plate(
+        u,
+        0.702 + 0.239 * v + 0.045 * cos(2 * PI * u) * (1 - v),
+        0.004 + 0.008 * sin(PI * v),
+      ),
+    );
+    surface(p, 0xe5ac58, 24, 2, (u, v) =>
+      plate(u, 0.899 + (0.035 + 0.026 * sin(PI * u)) * v, 0.011 + 0.002 * sin(v * PI)),
+    );
+    surface(p, 0x251b26, 24, 2, (u, v) => plate(u, 1, -0.052 * v));
+    for (const side of [0, 1]) surface(p, leather, 1, 14, (u, v) => plate(side, v, -0.042 * u));
+  }
+  if (upper) {
     const n = 32;
     const bind = (
       center: number,
@@ -201,21 +252,12 @@ function dress(p: Parts, s: number, c: Suit, part: Region, flex: boolean) {
         surface(p, 0x241825, n, 1, (u, v, i) => point(u, i, t, -v * (depth + 0.003)));
       if (stitch) surface(p, 0xefd495, n, 1, (u, v, i) => point(u, i, 0.16 + 0.115 * v, 0.0025));
     };
-    // One spiralled wrap above the elbow and a low, bias-bound knee.
-    if (arm) {
-      bind(-0.281, 0.042, 0.122, c.silk, 0.006, true);
-      bind(-0.308, 0.029, -0.08, c.fox ? 0x431b33 : 0x1b1f34, 0.009);
-    } else {
-      bind(-0.396, 0.052, -0.124, c.fox ? 0x702039 : 0x191b2d, 0.007, true);
-      bind(-0.428, 0.046, 0.103, c.silk, 0.011);
-      bind(-0.449, 0.024, 0.103, 0x392934, 0.014, true);
-    }
+    // Bias-bound seam where the sleeve is gathered above the hinge.
+    bind(arm ? -0.268 : -0.476, arm ? 0.026 : 0.038, arm ? -0.072 : -0.067, c.silk, 0.008, true);
   }
 }
 
-// Cut both sets of wrappings in the matching Blender pose. Author one
-// relative position and normal channel per segment so the tape follows
-// the contracting muscle while the joint weights remain in bind space.
+// Independent relative contraction keys, sharing a fixed bend loop.
 export function anatomy(p: Parts, s: number, c: Suit, part: Region) {
   const start = p.pieces.length;
   dress(p, s, c, part, false);

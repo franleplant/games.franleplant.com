@@ -32,9 +32,15 @@ export class Swordplay {
   catch = false;
   release = 0;
   finish = 0;
+  recover = 0;
   private height = 0;
   private elevation = 0;
+  private sink = 0;
   private exit = 1;
+
+  get raised() {
+    return this.height > 1.62;
+  }
 
   update(frame: Motion, dt: number, grip: Vector3, rotation: Quaternion) {
     const {
@@ -74,7 +80,10 @@ export class Swordplay {
     // and carry it through the freeze before letting the blade fall.
     // A parry can interrupt the impact hold itself. The lock has its
     // own precise contact target until a counter peels off the bind.
-    const raised = this.height > 1.62 && !this.catch && !blocking && !dodge;
+    const raised = this.raised && !this.catch && !blocking && !dodge;
+    this.sink = finisher && !this.raised && recovery && !attack
+      ? 1 - smoothstep(1 - recovery, 0, 0.17)
+      : 0;
     const approach = attack ? smoothstep(attack, 0.53, 0.94) : smoothstep(recovery, 0.53, 1);
     this.elevation = raised
       ? Math.min(0.515, Math.atan2(this.height - (finisher ? 1.54 : 1.62), 1.76)) *
@@ -105,6 +114,7 @@ export class Swordplay {
     this.finish =
       smoothstep(this.time, 0.066, 0.132) * (1 - smoothstep(this.time, 0.198, 0.435)) * amplitude;
     this.release = smoothstep(this.time, 0.169, 0.362);
+    this.recover = smoothstep(this.time, 0.125, 0.219) * (1 - smoothstep(this.time, 0.302, 0.47));
   }
 
   receive(target: Vector3, facing: Quaternion, clash: number) {
@@ -135,6 +145,29 @@ export class Swordplay {
       through.setFromEuler(angles.set(-pitch, yaw, heavy ? -0.41 : -direction * 1.12, "YXZ"));
       through.slerp(this.blade, 1 - smoothstep(attack, 0, 0.47)).slerp(facing, u * u);
       facing.slerp(through, weight * (1 - 0.08 * rise));
+    }
+    if (heavy && attack && !this.raised) {
+      // Open the shoulder while the blade is still high. Turning it
+      // edge-on to the camera at mid-descent would compress nearly half
+      // the visible arc into one beat. Keep descending into the freeze.
+      const sweep = smoothstep(attack, 0.32, 0.59) * (1 - smoothstep(attack, 0.747, 1) ** 2);
+      const drop = smoothstep(attack, 0.224, 0.862);
+      const bite = smoothstep(attack, 0.824, 1);
+      angles.setFromQuaternion(facing, "YXZ");
+      angles.y -= direction * (0.59 + 0.15 * smoothstep(attack, 0.64, 0.84)) * sweep;
+      angles.x = MathUtils.lerp(
+        angles.x, -1.31 + 1.384 * drop + 0.126 * bite, smoothstep(attack, 0.3, 0.505),
+      );
+      target.x -= direction * 0.185 * sweep;
+      target.y += 0.073 * bite;
+      target.z -= 0.16 * sweep;
+      facing.setFromEuler(angles);
+    }
+    if (this.sink) {
+      angles.setFromQuaternion(facing, "YXZ");
+      angles.x += 0.139 * this.sink;
+      target.y += 0.073 * this.sink;
+      facing.setFromEuler(angles);
     }
     if (this.elevation) {
       angles.setFromQuaternion(facing, "YXZ");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Vector3, Quaternion } from "three";
-import { Antagonists, tension, limbGeometry, anatomy } from "./anatomy.ts";
+import { Antagonists, tension, limbGeometry, anatomy, weldHinge } from "./anatomy.ts";
 import { Parts } from "./models.ts";
 
 test("the paired limb sculpts are closed, outward oriented and share their pivots", () => {
@@ -62,6 +62,65 @@ test("sculpt-fitted bindings share the same garment batch on both sides", () => 
       const g = p.mesh().geometry;
       for (const a of Object.values(g.attributes)) assert.ok(a.array.every(Number.isFinite));
     }
+});
+
+test("each sleeve and trouser leg has one watertight loop at the half-angle bone", () => {
+  for (const [upper, lower, length, count] of [
+    ["arm", "forearm", 0.419, 2040],
+    ["thigh", "calf", 0.585, 2480],
+  ] as const) {
+    for (const s of [-1, 1])
+      for (const fox of [true, false]) {
+        const suit = {
+          hero: !fox,
+          fox,
+          guard: false,
+          god: false,
+          mirror: false,
+          shell: 0,
+          silk: 0,
+          trim: 0,
+        };
+        const p = new Parts();
+        anatomy(p, s, suit, upper);
+        anatomy(p, s, suit, lower);
+        const parts = p.pieces.slice(),
+          root = parts[0],
+          end = parts.at(-1)!;
+        end.translate(0, -length, 0);
+        const g = p.mesh().geometry;
+        weldHinge(g, parts);
+        const ix = g.index!.array;
+        // Skip the leather and binding layers between the two cloth surfaces.
+        const near = ix.slice(0, root.index!.count),
+          far = ix.slice(ix.length - end.index!.count);
+        const edges = new Map<number, number>();
+        const stride = g.attributes.position.count;
+        for (const surface of [near, far]) {
+          for (let i = 0; i < surface.length; i += 3) {
+            for (let j = 0; j < 3; j++) {
+              const a = surface[i + j],
+                b = surface[i + ((j + 1) % 3)];
+              const key = Math.min(a, b) * stride + Math.max(a, b);
+              edges.set(key, (edges.get(key) ?? 0) + 1);
+            }
+          }
+        }
+        assert.equal(new Set([...near, ...far]).size, count);
+        for (const n of edges.values()) assert.equal(n, 2);
+        const shared = root.userData.hinge as number[];
+        assert.equal(shared.length, 40);
+        const v = new Vector3();
+        for (const i of shared) {
+          assert.ok(near.includes(i) && far.includes(i));
+          assert.ok(
+            Math.abs(v.fromBufferAttribute(g.attributes.normal, i).lengthSq() - 1) < 1e-5,
+          );
+          for (const key of g.morphAttributes.position!)
+            assert.equal(v.fromBufferAttribute(key, i).lengthSq(), 0);
+        }
+      }
+  }
 });
 
 test("Blender shape keys stay relative after batching and follow the corresponding limb", () => {

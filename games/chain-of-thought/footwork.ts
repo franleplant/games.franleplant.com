@@ -26,6 +26,40 @@ class Follow {
 }
 
 type Sole = { x: number; y: number; z: number; pitch: number; yaw: number };
+const shin = new Vector3(), bend = new Vector3();
+
+// A deep crouch can fold a flat shoe right through the shin. Predict
+// the bend of the two-segment leg in its pole plane. Roll the heel up
+// around the planted toe until ankle flexion is within the boot's range.
+export function rollHeel(
+  foot: Sole,
+  socket: Vector3,
+  pole: Vector3,
+  upper: number,
+  lower: number,
+) {
+  const s = sin(foot.yaw), c = cos(foot.yaw);
+  const toe = 0.25, heel = 0.118;
+  for (let i = 0; i < 3; i++) {
+    shin.set(socket.x - foot.x, socket.y - foot.y, socket.z - foot.z);
+    const d = shin.length();
+    if (d < 0.05) break;
+    shin.multiplyScalar(1 / d);
+    const projection = MathUtils.clamp((d * d + lower * lower - upper * upper) / (2 * d * lower), -1, 1);
+    bend.copy(pole).addScaledVector(shin, -pole.dot(shin)).normalize();
+    shin.multiplyScalar(projection).addScaledVector(bend, Math.sqrt(1 - projection * projection));
+    const start = foot.pitch;
+    const along = (s * shin.x + c * shin.z) * cos(start) - shin.y * sin(start);
+    if (along <= 0.5 || start >= 1.17) break;
+    const end = Math.min(1.17, start + 1.12 * (Math.PI / 3 - Math.acos(Math.min(1, along))));
+    const advance = toe * (cos(start) - cos(end)) + heel * (sin(end) - sin(start));
+    foot.x += advance * s;
+    foot.z += advance * c;
+    foot.y += toe * (sin(end) - sin(start)) + heel * (cos(end) - cos(start));
+    foot.pitch = end;
+  }
+}
+
 class Plant {
   // The contact point is stored at neutral pitch. The sole rolls around
   // the actual toe or heel without slipping its contact across the floor.
@@ -38,6 +72,7 @@ class Plant {
   turn = 0;
   private running = false;
   private gather = 0;
+  private anchored = false;
 
   solve(
     foot: Sole,
@@ -46,6 +81,7 @@ class Plant {
     dt: number,
     stepping: boolean,
     running: boolean,
+    anchor = false,
   ) {
     const dx = foot.x - this.x,
       dz = foot.z - this.z;
@@ -63,8 +99,9 @@ class Plant {
     // A foot stranded across the centre line when movement is cancelled
     // takes a short adjustment step back into guard.
     if (free || running) this.gather = 0;
-    else if (this.running && distance > 0.29) this.gather = 1;
+    else if ((this.running || this.anchored && !anchor) && distance > 0.29) this.gather = 1;
     this.running = running;
+    this.anchored = anchor;
     this.gather = max(0, this.gather - dt * 10);
     // During the first stride the planted boot is still in the wide
     // fighting stance. Ignore the narrower running track until toe-off.
@@ -80,7 +117,15 @@ class Plant {
           (dt * (stepping ? 12 : 8)) / max(0.001, distance),
           1 - Math.exp(-dt * (stepping ? 68 : 22 + 16 * follow)),
         );
-    if (k) {
+    if (anchor) {
+      // Pivot around the ball of the loaded foot. Moving just the ankle
+      // would swing the toe in a little arc across the roof.
+      const next = this.yaw + angle * (1 - Math.exp(-dt * 39));
+      this.x += 0.25 * (sin(this.yaw) - sin(next));
+      this.z += 0.25 * (cos(this.yaw) - cos(next));
+      this.yaw = next;
+      this.adjust = 0;
+    } else if (k) {
       this.x += dx * k;
       this.z += dz * k;
       this.yaw += angle * k;
@@ -109,13 +154,15 @@ export class Footwork {
   private offset = 0;
   private speed = 0;
   private launch = 0;
+  private pivotOffset = 0;
+  sweep = 0;
   turn = 0;
   swivel = 0;
   moving = false;
   lateral = 0;
   reverse = 0;
   dt = 0;
-  prepare(m: Model, dt: number, suspended: boolean, landing: boolean) {
+  prepare(m: Model, dt: number, suspended: boolean, landing: boolean, recover = 0) {
     const parent = m.root.parent;
     this.dt = this.ready ? dt : 0;
     this.ready = true;
@@ -126,7 +173,21 @@ export class Footwork {
       this.swivel = this.lateral = this.reverse = 0;
       return;
     }
-    const heading = parent.rotation.y;
+    let heading = parent.rotation.y;
+    // A finishing blow can throw the opponent across the player's
+    // centre line. Keep combat facing exact while the skeleton catches
+    // up over a single planted step. Interrupts still take priority.
+    this.sweep = 0;
+    if (recover || this.pivotOffset) {
+      const error = Math.atan2(sin(heading - this.heading), cos(heading - this.heading));
+      const speed = Math.min(10.3 * dt, Math.abs(error) * (1 - Math.exp(-dt * 24)));
+      this.pivotOffset = recover && this.dt && !suspended
+        ? (Math.sign(error) * speed - error) * smoothstep(recover, 0, 0.28)
+        : 0;
+      m.root.rotation.y = this.pivotOffset;
+      heading += this.pivotOffset;
+      this.sweep = smoothstep(Math.abs(this.pivotOffset), 0.012, 0.41);
+    }
     const x = parent.position.x - this.root.x,
       z = parent.position.z - this.root.z;
     const s = sin(heading),
@@ -137,7 +198,7 @@ export class Footwork {
     this.turn = this.dt ? yaw : 0;
     // The fastest target changes need a hop turn. Unweight the feet,
     // carry the legs behind the waist and let the outside boot land first.
-    const angular = this.dt ? smoothstep(Math.abs(yaw) / this.dt, 6, 19) : 0;
+    const angular = this.dt && !this.sweep ? smoothstep(Math.abs(yaw) / this.dt, 6, 19) : 0;
     // End a landing pivot as soon as the target is in front. Keeping
     // the turn lift through the next lunge leaves both feet in the air.
     const rate = angular > this.swivel ? 78 : landing ? 96 : 21;
@@ -155,7 +216,9 @@ export class Footwork {
     // semicircle. Replant the most twisted ankle first, keeping the other
     // sole still. Faster turns already have their own hop in the pose.
     const [left, right] = this.plants;
-    if (!this.dt || this.speed > 1 || suspended || this.swivel > 0.25) {
+    // A recovery step already owns the trailing foot. Requesting a
+    // second adjustment here pops that heel up again on slower frames.
+    if (!this.dt || recover || this.speed > 1 || suspended || this.swivel > 0.25) {
       left.adjust = right.adjust = 0;
     } else {
       for (const p of this.plants) {

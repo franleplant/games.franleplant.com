@@ -372,6 +372,10 @@ nav [aria-current] small {
   color: var(--fire);
 }
 @media (min-width: 941px) and (min-height: 551px) {
+  section {
+    position: sticky;
+    top: 16px;
+  }
   nav a span {
     flex: 1;
     grid-template-columns: 1fr auto;
@@ -422,13 +426,16 @@ nav [aria-current] small {
     margin-top: 6px;
   }
   nav a {
-    grid-column: span 4;
+    grid-column: span 5;
     flex-direction: column;
     align-items: start;
     gap: 9px;
     padding: 0 0 11px;
   }
   nav h2:nth-of-type(2) ~ a {
+    grid-column: span 4;
+  }
+  nav h2:last-of-type ~ a {
     grid-column: span 5;
   }
   nav img {

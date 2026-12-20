@@ -331,7 +331,9 @@ fn strike(p: &mut Stance, f: HeroFrame, release: f64) {
     // A linked draw already starts at the right height. Spread the
     // turn across the remaining tell and meet the same release key.
     let phase = if active(p.link) && f.cut < 0.0 {
-        sword_phase(0.0, f.fury, heavy, false) * smooth(1.0 + f.cut / 0.125)
+        let edge = sword_phase(0., f.fury, heavy, false);
+        let speed = (sword_phase(0.001, f.fury, heavy, false) - edge) / 0.001;
+        clip_arc(f.cut, -0.125, 0., 0., edge, 0., speed)
     } else {
         mix(sword_phase(cut, f.fury, heavy, f.riposte), 1.0, release)
     };
@@ -1270,10 +1272,27 @@ pub(super) fn hero_stance(
     }
     // Bend before springing out of the draw, including a preview whose
     // target has not yet been committed by the simulation.
-    if f.dash < 0. && !f.riposte && (f.y < -0.11 || f.attack_y < -0.93) {
-        let load = pulse(age, -0.125, -0.097, -0.088, -0.033);
-        p.crouch += 0.065 * load;
-        p.meta.action.sink += 0.065 * load;
+    if f.dash < 0.
+        && !f.riposte
+        && !f.block
+        && !active(f.spell)
+        && f.stagger >= 0.135
+        && (-0.125..0.034).contains(&age)
+    {
+        // The preview still carries the outgoing attack's target. Start
+        // gathering before its stage lift crosses the aerial threshold.
+        let reach = if preview {
+            0.38 + 0.62 * smooth((-fallback(f.y, 0.) - 0.025) / 0.085)
+        } else {
+            f64::from(f.attack_y < -0.93)
+        };
+        let load = pulse(age, -0.125, -0.088, -0.062, 0.006) * reach;
+        let push = pulse(age, -0.067, -0.026, -0.016, 0.034) * reach;
+        p.crouch += 0.102 * load;
+        p.meta.action.sink += 0.102 * load;
+        p.shift -= 0.033 * load;
+        p.meta.action.shift -= 0.033 * load;
+        roll_heel(&mut p, 0.48 * push);
     }
     if active(f.spell) && f.dash < 0.0 {
         cast_pose(&mut p, f.spell, f.cast);

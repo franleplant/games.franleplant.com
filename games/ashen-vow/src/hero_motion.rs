@@ -1055,18 +1055,12 @@ pub fn checked_time(age: f64, hit: f64, resume: f64, duration: f64) -> f64 {
     age - span * depth * (PI * u).sin().powi(2) / PI
 }
 
-// Round the ends of the ballistic arc over 40 ms. The middle has
-// constant downward acceleration, with zero velocity at both plants.
+// Use the full ascent to extend the legs. At the highest approach the
+// first 40 ms of this arc contribute only .048 heights, leaving room
+// for the knee extension and the transition off the planted sole.
 pub(crate) fn cut_height(age: f64) -> f64 {
     let u = clamp((age + 0.095) / 0.350);
-    let t = u.min(1. - u);
-    let ramp = 0.04 / 0.350;
-    let peak_speed = 4.0;
-    if t < ramp {
-        0.5 * peak_speed * t * t / ramp
-    } else {
-        1. - (0.5 - t).powi(2) * peak_speed / (1. - 2. * ramp)
-    }
+    (PI * u).sin().powi(2)
 }
 
 // Keep the root and tucked legs on the same drawing. Allow the heavy
@@ -1098,11 +1092,14 @@ pub fn sword_phase(age: f64, fury: bool, spin: bool, counter: bool) -> f64 {
     let heavy = spin || counter;
     let load = if spin { -0.095 } else { -0.087 };
     let coil = if spin { 0.12 } else { 0.145 };
+    // Carry the draw into the swing instead of stopping at the coil.
+    // This spreads the steep middle of the turn over more display samples.
+    let entry = 1.65;
     if age < load {
-        return coil * smooth((age + 0.125) / (load + 0.125));
+        return clip_arc(age, -0.125, load, 0., coil, 0., entry);
     }
     if age < CONTACT {
-        return clip_arc(age, load, CONTACT, coil, 0.42, 0., 1.65);
+        return clip_arc(age, load, CONTACT, coil, 0.42, entry, 1.65);
     }
     let t = recovery_time(age, fury);
     let carry = if heavy { 0.125 } else { 0.108 };
@@ -1154,6 +1151,20 @@ pub fn dash_clip_phase(t: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_keeps_intermediate_drawings_on_the_way_to_contact() {
+        for spin in [false, true] {
+            let phase = |age| sword_phase(age, false, spin, false);
+            for ms in -87..=36 {
+                let t = ms as f64 * 0.001;
+                let step = phase(t + 0.04) - phase(t);
+                assert!((0.048..0.107).contains(&step), "{spin} {ms} {step}");
+            }
+            let drawings = [-0.084, -0.044, -0.004, CONTACT].map(phase);
+            assert!(drawings[1] < 0.28 && drawings[2] > 0.31 && drawings[3] == 0.42);
+        }
+    }
 
     #[test]
     fn cut_passes_through_impact_even_with_haste() {

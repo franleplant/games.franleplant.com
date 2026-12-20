@@ -49,26 +49,35 @@ fn slam_recovery(t: f64, oni: bool) -> f64 {
     clip_arc(t, 0.15, 0.45, 0.79, 1.0, 0.93, 0.0)
 }
 
-// Each planted ankle cancels the root's retreat until its own swing.
-// On wide stages overlap the two lifts into a short back hop so the
-// boots never have to cross or stretch a leg to reach the next mark.
-fn step_back(p: &mut Stance, distance: f64, size: f64, phase: f64) -> f64 {
-    let travel = smooth(phase);
-    let stride = distance / size;
-    let span = 0.5 + 0.4 * smooth((f64::abs(stride) - 0.19) / 0.56);
-    let front = clamp(phase / span);
-    let rear = clamp(1.0 + (phase - 1.0) / span);
-    let right = stride * (travel - smooth(rear));
-    let left = stride * (travel - smooth(front));
+// Back boot reaches first. Leave a short double support interval before
+// dragging the lead boot into guard. Excess travel becomes a skid rather
+// than stretching the legs past their reach or lifting both soles.
+fn corrective_step(p: &mut Stance, phase: f64, stride: f64) {
+    let rear = clamp(phase / 0.46);
+    let front = clamp((phase - 0.52) / 0.48);
+    let stride = stride.clamp(0., 0.26);
+    let right = stride * (smooth(phase) - smooth(rear));
+    // The leading boot skids inward under the retreating hips before
+    // picking up. A wider split here would straighten the loaded knee.
+    let left = -0.43 * stride * (smooth(rear) - smooth(front));
     p.right += right * f64::cos(p.yaw);
-    p.right_z += right * f64::sin(p.yaw);
+    p.right_z += 0.3 * right * f64::sin(p.yaw);
     p.left += left * f64::cos(p.yaw);
-    p.left_z += left * f64::sin(p.yaw);
-    p.toe += 0.076 * arc(front);
-    p.heel += 0.061 * arc(rear);
-    p.left_pitch -= 0.24 * arc(front);
-    p.right_pitch -= 0.37 * arc(rear);
-    distance * (1.0 - travel)
+    p.left_z += 0.3 * left * f64::sin(p.yaw);
+    let catch = arc(rear).powi(2);
+    let drag = arc(front).powi(2);
+    p.heel += 0.074 * catch;
+    p.toe += 0.055 * drag;
+    p.right_pitch -= 0.31 * catch;
+    p.left_pitch -= 0.21 * drag;
+    p.shift += 0.036 * catch - 0.049 * drag;
+    p.crouch += 0.035 * arc(phase).powi(4);
+    p.bank += 0.085 * (catch - drag);
+}
+
+fn step_back(p: &mut Stance, distance: f64, size: f64, phase: f64) -> f64 {
+    corrective_step(p, phase, distance / size);
+    distance * (1.0 - smooth(phase))
 }
 
 // The Lord's sprite sways over the road during the tell. Release that
@@ -407,7 +416,11 @@ fn ground_slam(p: &mut Stance, m: MonsterFrame) {
             );
         }
     };
-    let exit = (t - 0.238) / 0.212;
+    let exit = if oni {
+        (t - 0.197) / 0.253
+    } else {
+        (t - 0.238) / 0.212
+    };
     let lead = 1.0 - smooth(2.0 * exit);
     if oni {
         // Straighten the trailing leg as the leading knee opens. Fold
@@ -984,7 +997,17 @@ fn monster_attack(p: &mut Stance, m: MonsterFrame) {
     } else {
         0.0
     };
-    let backstep = wave_step(e, fraction);
+    let backstep = if e.kind == 6.
+        && m.boss_id == 0.
+        && attack == attack::WAVE as f64
+        && active(e.tell)
+        && e.windup <= 32.
+        && e.x <= 270.
+    {
+        crate::foes::oni_wave_step(e.windup - left, true)
+    } else {
+        wave_step(e, fraction)
+    };
     let heavy = e.kind == 6.0 && [0.0, 2.0, 5.0, 8.0].contains(&m.boss_id);
     let duelist = e.kind == 6.0 && m.boss_id == 4.0;
     let after_hit = 1.0 - smooth((incoming - 0.078) / (if heavy { 0.23 } else { 0.176 }));
@@ -1005,7 +1028,9 @@ fn monster_attack(p: &mut Stance, m: MonsterFrame) {
                 p.left = mix(p.left, 0.231, amount);
                 p.right = mix(p.right, -0.208, amount);
                 p.crouch = mix(p.crouch, 0.137 - 0.089 * recoil, amount);
-                p.heel = mix(p.heel, 0.157 * recoil, amount);
+                if m.boss_id != 0. || e.kind != 6. {
+                    p.heel = mix(p.heel, 0.157 * recoil, amount);
+                }
                 p.blade = mix(p.blade, -0.06 + 1.33 * recoil, amount);
                 p.wind = mix(p.wind, 1.0, amount);
             }
@@ -1506,25 +1531,23 @@ fn lord_counter(p: &mut Stance, t: f64, strength: f64) {
     if p.meta.kneel.present {
         p.meta.kneel.weight *= 1.0 - weight;
     }
-    // The back heel digs in. Keep the front sole flat for the skid,
-    // then pick it up to make the correcting step under the guard.
-    let skid = pulse(t, 0.036, 0.147, 0.23, 0.335);
-    let step = f64::powi(arc((t - 0.23) / 0.105), 2);
-    let drag = pulse(t, 0.017, 0.112, 0.166, 0.245);
+    // A counter can interrupt the odachi before its kneel releases.
+    // Bring the split stance back under the shoulders on that same clock.
+    let base = lord_stance(0.);
+    p.right = mix(p.right, base.right, weight);
+    p.left = mix(p.left, base.left, weight);
+    p.right_z = mix(p.right_z, base.right_z, weight);
+    p.left_z = mix(p.left_z, base.left_z, weight);
+    p.heel *= 1. - weight;
+    p.toe *= 1. - weight;
+    p.right_pitch *= 1. - weight;
+    p.left_pitch *= 1. - weight;
     let lash = pulse(t, 0.073, 0.147, 0.172, 0.253);
     let haul = pulse(t, 0.316, 0.377, 0.386, RECOIL_DURATION);
     let settle = pulse(t, 0.288, 0.327, 0.341, 0.398);
     {
         let amount = weight;
         if amount > 0.0 {
-            p.right = mix(p.right, -0.233 - 0.048 * drag, amount);
-            p.right_z = mix(p.right_z, 0.049 + 0.024 * drag, amount);
-            p.left = mix(p.left, 0.252 - 0.301 * skid, amount);
-            p.left_z = mix(p.left_z, -0.052 + 0.055 * skid, amount);
-            p.heel = mix(p.heel, 0.0, amount);
-            p.toe = mix(p.toe, 0.119 * step, amount);
-            p.right_pitch = mix(p.right_pitch, 0.0, amount);
-            p.left_pitch = mix(p.left_pitch, 0.31 * step, amount);
             p.impact = mix(p.impact, 0.92 * settle, amount);
             p.brake = mix(
                 p.brake,
@@ -1540,7 +1563,6 @@ fn lord_counter(p: &mut Stance, t: f64, strength: f64) {
             );
         }
     };
-    roll_heel(p, 0.32 * weight * drag);
 }
 
 // Work in the defender's frame (+X faces the hero). The weapon reaches
@@ -2394,10 +2416,10 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
             }
         };
     }
-    // Carry the exposed posture through the start of the Lord's retreat.
+    // Carry the exposed posture through the first retreat step.
     // The open timer clears in one tick, before the shoulders have risen.
-    let rising = if lord && active(e.retreat) && !m.reduced {
-        1.0 - smooth((14.0 - e.retreat + fraction) / 4.0)
+    let rising = if (lord || oni) && active(e.retreat) && !m.reduced {
+        1.0 - smooth((13.0 - e.retreat + fraction) / 6.0)
     } else {
         0.0
     };
@@ -2659,6 +2681,27 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
         p.lift = 0.;
         p.roll = 0.;
         p.meta.planted_armour = true;
+    }
+    // Apply the corrective step after the armour reset. It used to zero
+    // both lifts, even while the root was moving away from a broken seal.
+    if (oni || lord) && !m.locked && !m.reduced {
+        if p.meta.recoil.present || (p.meta.planted_armour && active(e.retreat)) {
+            if p.meta.recoil.weight >= 0.99 {
+                p.meta.planted_armour = true;
+            }
+            let phase = if p.meta.recoil.present {
+                wound / RECOIL_DURATION
+            } else {
+                (13. - e.retreat + fraction) / 13.
+            };
+            corrective_step(&mut p, phase, 0.17);
+        } else if oni && active(e.tell) && e.attack == attack::WAVE as f64 {
+            let chained = e.windup <= 32. && e.x <= 270.;
+            let step = crate::foes::oni_wave_step(e.windup - e.tell + fraction, chained);
+            if step > 0. && step < 1. {
+                corrective_step(&mut p, step, 0.23);
+            }
+        }
     }
     if p.meta.action.present
         && !armoured

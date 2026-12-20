@@ -1035,8 +1035,8 @@ fn spinning_edge(r: &mut Rig, a: Action, yaw: f64) {
     let t = a.phase;
     let load = smooth(t / 0.15);
     let turn = smooth((t - 0.15) / 0.27);
-    let open = smooth((t - 0.205) / 0.215);
-    let snap = blade_snap(t, 0.245);
+    let open = smooth((t - 0.185) / 0.235);
+    let snap = blade_snap(t, 0.22);
     let cross = smooth((t - 0.42) / 0.19);
     let weight = a.weight * pulse(t, 0.0, 0.09, 0.79, 0.95);
     if !active(weight) {
@@ -1130,9 +1130,11 @@ fn katana_line(r: &mut Rig, a: Action, p: Stance) {
     if !active(weight) {
         return;
     }
-    let reach = smooth((t - 0.185) / 0.235);
-    // Start the turn with the elbow so the wrist has time to follow.
-    let snap = blade_snap(t, 0.24);
+    // Lead from the shoulder, open the elbow, then turn the edge. All
+    // three clocks meet the same damage socket even on a rising cut.
+    let shoulder = smooth((t - 0.145) / 0.275);
+    let reach = smooth((t - 0.18) / 0.24);
+    let snap = blade_snap(t, 0.215);
     let lift = a.high * reach;
     let basis = to_chest_space(r).multiply(Q::axis(Y, -yaw));
     let low = if a.intercept.present && !a.intercept.impact.is_nan() {
@@ -1158,8 +1160,8 @@ fn katana_line(r: &mut Rig, a: Action, p: Stance) {
     .apply_quaternion(basis)
     .add(r.b[ARM].position);
     let pole = V::new(
-        -0.25 - 0.51 * load * (1.0 - reach),
-        -0.47,
+        -0.25 - 0.51 * load * (1.0 - shoulder),
+        -0.47 + (if up { -0.09 } else { 0.11 }) * arc(shoulder),
         0.08 + 0.14 * load,
     )
     .apply_quaternion(basis)
@@ -2102,9 +2104,11 @@ fn apply_stance(r: &mut Rig, p: Stance, time: f64, tremor: f64) {
         let catch_step = pulse(recoil.phase, 0.65, 0.78, 0.82, 1.0);
         // Hold the belt under the first guard check. Let the breastplate
         // retreat before the legs absorb the horizontal skid.
-        let yield_hip = smooth((recoil.phase - 0.087) / 0.26);
+        let yield_hip = smooth(recoil.phase / 0.37);
         let seat = pulse(recoil.phase, 0.166, 0.349, 0.428, 0.61);
-        let drift = sample.positions[0] - 0.062 * seat + 0.03 * catch_step;
+        // The road supplies the rest of the displacement. Keep the clip's
+        // hip offset within the support polygon throughout the catch.
+        let drift = 0.105 * (sample.positions[0] / 0.105).tanh() - 0.029 * seat + 0.03 * catch_step;
         let dx = (mix(-0.042, drift, yield_hip) - transfer) * recoil.weight;
         transfer += dx;
         r.b[HIPS].position.x += dx;
@@ -2765,6 +2769,7 @@ struct Sample {
     body_y: f64,
     height: f64,
     rise_speed: f64,
+    keeper_x: f64,
     travel: V,
     linear: V,
 }
@@ -3021,31 +3026,85 @@ fn constrain(r: &mut Rig, p: Stance, time: f64, previous: Option<&Sample>) -> Sa
         r.b[i].q = limited(i, goal, previous, budget, wolf);
     }
     if p.meta.planted_armour {
-        // Spring filtering the belt and knee independently lets a boot
-        // float. Re-solve both chains against their original ankle marks.
-        for (i, x, z) in [(THIGH, p.right, p.right_z), (OFF_THIGH, p.left, p.left_z)] {
+        // Re-solve the supporting leg on the paving and the swinging
+        // boot at its authored clearance after the joint filter.
+        for (i, x, z, lift, pitch) in [
+            (THIGH, p.right, p.right_z, p.heel, p.right_pitch),
+            (OFF_THIGH, p.left, p.left_z, p.toe, p.left_pitch),
+        ] {
             let socket = r.b[i].position;
             let hip = r.local(i, V::default());
-            let mut ankle = V::new(socket.x + x, sole_height(r), socket.z + z);
+            let back = p.meta.strike.retreat / r.scale.y;
+            let mut ankle = V::new(
+                socket.x + x + back * p.yaw.cos(),
+                sole_height(r) + lift,
+                socket.z + z + back * p.yaw.sin(),
+            );
             let pole = hip.add(X);
+            // A capped knee can overshoot on a later iteration when a
+            // counter interrupts a kneel. Keep the closest sole contact.
+            let mut best = [r.b[i].q, r.b[i + 1].q, r.b[i + 2].q];
+            let mut residual = f64::INFINITY;
             for _ in 0..4 {
-                r.limb(i, r.b[HIPS].q, hip, ankle, pole.array(), ID, 1.);
+                r.limb(
+                    i,
+                    r.b[HIPS].q,
+                    hip,
+                    ankle,
+                    pole.array(),
+                    Q::axis(Z, pitch),
+                    1.,
+                );
                 for j in i..=i + 2 {
                     r.b[j].q = limited(j, coordinates(r.b[j].q), previous, dt, false);
                 }
                 // With a deeply flexed knee the ankle reaches its limit
                 // before the boot lies flat. Pivot on the actual sole.
-                let error = sole(r, i + 2).y;
+                let error = sole(r, i + 2).y - lift;
+                if error.abs() < residual {
+                    best = [r.b[i].q, r.b[i + 1].q, r.b[i + 2].q];
+                    residual = error.abs();
+                }
                 if error.abs() < 0.0002 {
                     break;
                 }
                 ankle.y -= error;
             }
+            for (joint, q) in r.b[i..=i + 2].iter_mut().zip(best) {
+                joint.q = q;
+            }
         }
     }
-    if p.meta.paving.is_some() {
+    if p.meta.paving.is_some()
+        || (p.meta.planted_armour && (p.meta.recoil.present || p.heel.max(p.toe) > 1e-5))
+    {
         let low = sole(r, FOOT).y.min(sole(r, OFF_FOOT).y);
         r.b[HIPS].position.y -= low;
+    }
+    if r.keeper == 0. || r.keeper == 2. {
+        // The stage can change the road mark while a held strike is
+        // releasing. Filter the combined world-space retreat after IK.
+        // Exclude the compensation from the next local spring sample.
+        let mut belt = r.world(HIPS, V::default());
+        if let Some(last) = previous {
+            let delta = belt.x - last.keeper_x;
+            let reset =
+                p.meta.planted_armour || (p.meta.strike.present && p.meta.action.phase >= 0.56);
+            // Ease the final few centimetres into the new stance. Keep
+            // the forward lunge free to reach its contact mark on time.
+            let limit = 3.8 * dt;
+            if delta > limit
+                || (reset && delta < -limit)
+                || (delta > 0. && last.travel.length_sq() > 1e-8)
+            {
+                let step = delta * (1. - (-dt / 0.038).exp());
+                belt.x = last.keeper_x + step.clamp(-limit, limit);
+                let local = r.unroot(belt);
+                result.travel = r.b[HIPS].position.sub(local);
+                r.b[HIPS].position = local;
+            }
+        }
+        result.keeper_x = belt.x;
     }
     grip_solve(r, p, previous, dt, tip);
     if hero {
@@ -3061,13 +3120,22 @@ fn constrain(r: &mut Rig, p: Stance, time: f64, previous: Option<&Sample>) -> Sa
             // stage travel, including any intermediate blade trail samples.
             // A planted leg can brake harder than a tuck. Reserve the
             // stopping distance at high sampling rates to avoid bouncing
-            // around a suddenly cancelled target. 5.4 * 40 ms = .216.
+            // around a suddenly cancelled target.
             let acceleration = if p.meta.paving.is_some() { 360. } else { 155. };
             let delta = result.height - last.height;
             let braking_speed = (2. * acceleration * delta.abs()).sqrt().min(5.4);
             let desired = (delta / dt).clamp(-braking_speed, braking_speed);
             let dv = acceleration * dt;
-            result.rise_speed = desired.clamp(last.rise_speed - dv, last.rise_speed + dv);
+            // A late bat target can arrive after the arc has started.
+            // Budget the entire solved ascent, including the leg extension.
+            let up = if p.meta.cut_height.is_some() {
+                3.4
+            } else {
+                5.4
+            };
+            result.rise_speed = desired
+                .clamp(last.rise_speed - dv, last.rise_speed + dv)
+                .min(up);
             result.height = last.height + result.rise_speed * dt;
         }
         r.b[HIPS].position.y = result.height - stage;
@@ -3141,6 +3209,12 @@ fn present(r: &mut Rig, p: Stance, actor: i32, time: Option<f64>, solve: impl Fn
                 last.restore(r);
                 if r.enemy.is_nan() && r.keeper.is_nan() {
                     r.b[HIPS].position.y = last.height - stage_height(r);
+                    track.displayed.belt = r.b[HIPS].position;
+                } else if r.keeper == 0. || r.keeper == 2. {
+                    let mut belt = r.world(HIPS, V::default());
+                    belt.x = last.keeper_x;
+                    r.b[HIPS].position = r.unroot(belt);
+                    track.displayed.travel = last.travel.add(last.belt).sub(r.b[HIPS].position);
                     track.displayed.belt = r.b[HIPS].position;
                 }
                 return;
@@ -3411,6 +3485,9 @@ mod tests {
                     let span = 40 / step;
                     if history.len() >= span {
                         let prev: f64 = history[history.len() - span];
+                        if p.meta.cut_height.is_some() && age < 0.12 {
+                            assert!(y - prev <= 0.14, "launch {ms} step {step} {prev} -> {y}");
+                        }
                         assert!(
                             (y - prev).abs() <= 0.22,
                             "ms {ms} step {step} {prev} -> {y}"
@@ -3419,6 +3496,55 @@ mod tests {
                     history.push(y);
                 }
                 assert!(highest - history[0] > 0.21);
+            }
+        }
+    }
+
+    #[test]
+    fn aerial_launch_loads_knees_and_bounds_the_solved_first_step() {
+        for combo in [1., 2., 3.] {
+            for preview in [false, true] {
+                let mut r = human();
+                let mut last = None;
+                let mut heights = Vec::new();
+                let mut knees = Vec::new();
+                let mut vault = f64::NAN;
+                for ms in (-165..=195).step_by(5) {
+                    let t = ms as f64 / 1000.;
+                    let mut f = cut_frame(combo, t, true);
+                    if preview && t < 0. {
+                        f.attack_y = -0.6;
+                        f.cut = 0.5;
+                        f.windup = clamp(1. + t / 0.125);
+                        f.y = -1.12 * smooth(f.windup);
+                    }
+                    let p = hero_stance(f, t, false, true, &mut vault);
+                    r.b[ROOT].position.y = -f.y / crate::stage::rise();
+                    apply_stance(&mut r, p, t, 0.);
+                    let frame = constrain(&mut r, p, t, last.as_ref());
+                    let y = r.world(HIPS, V::default()).y;
+                    if (5..=175).contains(&ms) {
+                        let prior = last.as_ref().unwrap();
+                        let moving = [HIPS, TORSO, ARM, ELBOW, HAND, KNEE]
+                            .iter()
+                            .any(|&j| prior.pose[j].angle_to(frame.pose[j]) > 1e-4);
+                        assert!(moving, "held aerial pose {combo} {preview} {ms}");
+                    }
+                    heights.push(y);
+                    knees.push(-coordinates(r.b[KNEE].q).z);
+                    if heights.len() > 8 && ms >= -55 && ms <= 120 {
+                        let rise = y - heights[heights.len() - 9];
+                        assert!(rise <= 0.14, "{combo} {preview} {ms} rise {rise}");
+                    }
+                    last = Some(frame);
+                }
+                let load = knees[10..25].iter().copied().fold(0f64, f64::max);
+                assert!(
+                    load > knees[0] + 0.08,
+                    "{combo} {preview} {load} {}",
+                    knees[0]
+                );
+                assert!(heights[48] > heights[18] + 0.18);
             }
         }
     }
@@ -3462,6 +3588,68 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn oni_reset_bounds_world_travel_through_seal_break_and_windup() {
+        for dt in [0.005f64, 0.04] {
+            let span = (0.04 / dt).round() as usize;
+            let mut r = human();
+            r.keeper = 0.;
+            r.scale = V::new(-1.48, 1.48, 1.48);
+            let mut last = None;
+            let mut history = Vec::new();
+            let mut lifts = [0f64; 2];
+            for i in 0..=(1.4 / dt) as usize {
+                let time = i as f64 * dt;
+                let ticks = ((time - 0.32) * FPS).max(0.);
+                let tell = ticks >= 14.;
+                let road = 263. + 17. * ticks.min(13.);
+                let x = 1.07
+                    + smooth((time - 0.055) / 0.26)
+                        * (0.00966 * (263. + 221. * crate::foes::retreat_progress(road, 263.))
+                            - 1.07);
+                let p = monster_stance(MonsterFrame {
+                    e: Enemy {
+                        id: 12.,
+                        kind: 6.,
+                        x: road,
+                        attack: if tell { attack::WAVE } else { attack::SLAM } as f64,
+                        windup: 48.,
+                        tell: if tell { 62. - ticks.floor() } else { 0. },
+                        open: f64::from(time < 0.32),
+                        retreat: (13. - ticks.floor()).max(0.) * f64::from(time >= 0.32),
+                        ..Default::default()
+                    },
+                    p: Pose {
+                        x,
+                        y: 0.,
+                        size: 1.48,
+                        ..Default::default()
+                    },
+                    boss_id: 0.,
+                    time,
+                    fraction: ticks.fract(),
+                    incoming: if tell { 1. } else { time },
+                    wound: 1.,
+                    ..Default::default()
+                });
+                r.b[ROOT].position.x = x;
+                r.b[ROOT].q = Q::axis(Y, -p.yaw);
+                apply_stance(&mut r, p, time, 0.);
+                last = Some(constrain(&mut r, p, time, last.as_ref()));
+                let x = r.world(HIPS, V::default()).x;
+                if history.len() >= span {
+                    let before: f64 = history[history.len() - span];
+                    assert!((x - before).abs() <= 0.153, "{time} {before} -> {x}");
+                }
+                history.push(x);
+                lifts[0] = lifts[0].max(p.heel);
+                lifts[1] = lifts[1].max(p.toe);
+            }
+            assert!(lifts.iter().all(|v| *v > 0.04));
+            assert!((history.last().unwrap() - 4.68).abs() < 0.2);
+        }
+    }
+
     #[test]
     fn oni_recovery_is_bounded_through_release() {
         let mut r = human();
@@ -3633,6 +3821,90 @@ mod tests {
             }
         }
         assert!(yaw.iter().all(|v| *v > 0.12), "{yaw:?}");
+    }
+
+    #[test]
+    fn lord_recoil_steps_back_before_the_lead_boot_reanchors() {
+        for (interrupted, stride) in [(false, 1), (true, 1), (false, 4), (true, 4)] {
+            let mut r = human();
+            r.keeper = 2.;
+            r.scale = V::new(-1.43, 1.43, 1.43);
+            let mut last = None;
+            let mut rear = 0f64;
+            let mut front = 0f64;
+            let mut reach = 0f64;
+            for i in (0..=52).step_by(stride) {
+                let t = i as f64 * 0.01;
+                let road_x = 1.46 + 1.3 * smooth(t / 0.432);
+                let p = monster_stance(MonsterFrame {
+                    e: Enemy {
+                        kind: 6.,
+                        id: 47.,
+                        x: 481.,
+                        tell: 0.,
+                        retreat: (13. - (t * FPS).floor()).max(0.),
+                        attack: if interrupted {
+                            attack::RUSH
+                        } else {
+                            attack::WAVE
+                        } as f64,
+                        windup: 32.,
+                        ..Default::default()
+                    },
+                    prev: Enemy {
+                        present: true,
+                        x: 481.,
+                        ..Default::default()
+                    },
+                    boss_id: 2.,
+                    time: t,
+                    fraction: (t * FPS).fract(),
+                    incoming: if interrupted { t + 0.19 } else { 1. },
+                    wound: t,
+                    p: Pose {
+                        x: road_x,
+                        y: 0.,
+                        size: 1.43,
+                        ..Default::default()
+                    },
+                    hit: Mark {
+                        present: true,
+                        breaks_seal: true,
+                        kind: fx::CUT as f64,
+                        damage: 1.,
+                        start: 0.,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                });
+                r.b[ROOT].position.x = road_x;
+                r.b[ROOT].q = Q::axis(Y, -p.yaw);
+                apply_stance(&mut r, p, t, 0.);
+                last = Some(constrain(&mut r, p, t, last.as_ref()));
+                let back = sole(&r, FOOT).y;
+                let lead = sole(&r, OFF_FOOT).y;
+                // The odachi's kneel yields to the counter over one 60 Hz tick.
+                if interrupted && t < 1. / 60. {
+                    continue;
+                }
+                assert!(back.min(lead).abs() < 0.012, "{t} ground {back} {lead}");
+                if t < 0.21 {
+                    assert!(lead.abs() < 0.012, "{interrupted} {stride} {t} lead {lead}");
+                    rear = rear.max(back);
+                    reach = reach.max(-0.233 - p.right);
+                } else if t < 0.43 {
+                    assert!(back.abs() < 0.012, "{t} back {back}");
+                    front = front.max(lead);
+                }
+            }
+            assert!(
+                rear > 0.04 && front > 0.02 && reach > 0.07,
+                "{rear} {front} {reach}"
+            );
+            for foot in [FOOT, OFF_FOOT] {
+                assert!(sole(&r, foot).y.abs() < 0.01);
+            }
+        }
     }
 
     #[test]

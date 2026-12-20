@@ -504,8 +504,8 @@ pub fn ink_contact(c: &Context, frame: J, ratio: f64) {
     c.begin_path();
     c.arc(0.0, 0.0, 1.0, 0.0, TAU).unwrap_throw();
     c.clip();
-    let peak = if crate::combat_fx::lord_contact(&mark) {
-        0.26 * crate::foes::smooth(progress)
+    let peak = if crate::combat_fx::keeper_contact(&mark) {
+        0.15 * crate::foes::smooth(progress)
     } else if crate::combat_fx::cold_light(scalar(&mark, "kind")) {
         crate::combat_fx::COLD_PEAK
     } else {
@@ -1146,10 +1146,11 @@ impl StageLight {
                     scalar(&p, "x") + 0.13,
                     scalar(&p, "y") - (scalar(&p, "size") * 0.86),
                     hue,
-                    gain * (if crate::flag(&e, "open") {
+                    gain * (if matches!(scalar(&s, "bossId"), 0. | 2.) {
+                        // Keep the rim steady as open switches to retreat.
+                        0.16
+                    } else if crate::flag(&e, "open") {
                         0.19
-                    } else if scalar(&s, "bossId") == 2.0 {
-                        0.26
                     } else {
                         0.41
                     }),
@@ -1186,7 +1187,9 @@ impl StageLight {
                 y,
                 hue,
                 (amount
-                    * (if scalar(&e, "kind") == 6.0 {
+                    * (if scalar(&e, "kind") == 6. && matches!(scalar(&s, "bossId"), 0. | 2.) {
+                        0.36
+                    } else if scalar(&e, "kind") == 6.0 {
                         0.92
                     } else {
                         0.54
@@ -1307,8 +1310,9 @@ impl StageLight {
             let element: J = impact_element(strike.clone());
             let cold = crate::combat_fx::cold_light(num(&element));
             let lord = crate::combat_fx::lord_contact(&m);
-            let fade = if lord && !cold {
-                0.47 * crate::combat_fx::ember_envelope(age)
+            let keeper = crate::combat_fx::keeper_contact(&m);
+            let fade = if keeper {
+                0.23 * crate::combat_fx::keeper_pulse(age)
             } else if cold {
                 crate::combat_fx::cold_contact(age) / crate::combat_fx::COLD_PEAK
             } else {
@@ -1344,8 +1348,8 @@ impl StageLight {
                 || (element.clone() == js(crate::fx::DASH as f64)))
                 || (element.clone() == js(crate::fx::TIDE as f64));
             let power = if ending {
-                let peak = if lord {
-                    0.19
+                let peak = if keeper {
+                    0.12
                 } else if cold {
                     crate::combat_fx::COLD_PEAK
                 } else {
@@ -2032,8 +2036,9 @@ impl StageLight {
             );
             if total > 0.0 {
                 method(&center, "multiplyScalar", &[js(1.0 / total)]);
-                // Snap the lit region to a fresh strike on its peak frame.
-                // Only trail the center as illumination recedes.
+                // Track the center through a keeper clash instead of
+                // snapping the whole lit region across its armour.
+                let keeper = matches!(scalar(&actor, "keeper"), 0. | 2.);
                 method(
                     &tint,
                     "multiplyScalar",
@@ -2041,20 +2046,13 @@ impl StageLight {
                         (if self.reduced { 0.68 } else { 1.15 }) / (1.0 + (0.36 * total))
                     )],
                 );
+                let previous = num(&method(&power, "lengthSq", &[]));
+                let snap = previous < 0.001
+                    || (!keeper && num(&method(&tint, "lengthSq", &[])) > previous);
                 method(
                     &pos,
                     "lerp",
-                    &[
-                        center.clone(),
-                        (if (num(&method(&tint, "lengthSq", &[]))
-                            > num(&method(&power, "lengthSq", &[])))
-                            || (num(&method(&power, "lengthSq", &[])) < 0.001)
-                        {
-                            js(1.0)
-                        } else {
-                            js(blend)
-                        }),
-                    ],
+                    &[center.clone(), js(if snap { 1. } else { blend })],
                 );
             }
             method(&power, "lerp", &[tint.clone(), js(blend)]);
@@ -2216,7 +2214,7 @@ impl StageLight {
         put(
             &get(&u, "odachiHeat"),
             "value",
-            js(0.54 * fade * flicker * (1.0 - (0.78 * quench))),
+            js(0.31 * fade * flicker * (1.0 - (0.78 * quench))),
         );
         let length: f64 = hypot(dx, dy);
         let r = num(&get(&get(&get(&rig, "root"), "scale"), "y")) * 0.16;

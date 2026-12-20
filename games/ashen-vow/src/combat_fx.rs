@@ -1432,7 +1432,7 @@ impl ReleaseSmear {
             return;
         }
         if odachi {
-            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * 0.32 * peak);
+            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * 0.16 * peak);
             band(0.0, 1.0, 0.0, 1.03, ink.clone(), js(0.56));
             band(0.025, 1.0, 0.04, 0.96, js("#bb1033"), js(0.54));
             band(0.1, 1.0, 0.08, 0.69, js("#ff5715"), js(0.6));
@@ -1441,6 +1441,11 @@ impl ReleaseSmear {
             band(0.52, 1.0, 0.17, 0.24, js("#ffc47d"), J::UNDEFINED);
             ctx(&self.c).restore();
             return;
+        }
+        if keeper {
+            // The club already carries a hot rim. Keep its broad trail
+            // translucent as it crosses the silhouette.
+            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * 0.21);
         }
         band(0.0, 1.0, 0.0, 1.0, ink.clone(), J::UNDEFINED);
         band(0.08, 0.77, 1.09, 1.29, ink.clone(), J::UNDEFINED);
@@ -1818,6 +1823,16 @@ pub(crate) fn ember_envelope(age: f64) -> f64 {
 
 pub(crate) fn lord_contact(m: &J) -> bool {
     scalar(m, "target").abs() == 6.0 && get(m, "keeper") == js(2.0)
+}
+
+pub(crate) fn keeper_contact(m: &J) -> bool {
+    scalar(m, "target").abs() == 6. && matches!(scalar(m, "keeper"), 0. | 2.)
+}
+
+// The impact drawing, debris and reflected light overlap in the same
+// small area. Ease the common exposure in over three 25 Hz samples.
+pub(crate) fn keeper_pulse(age: f64) -> f64 {
+    crate::foes::smooth(age / 0.12) * crate::foes::smooth((EMBER_DURATION - age) / 0.18)
 }
 
 pub(crate) const COLD_PEAK: f64 = 0.45;
@@ -4666,8 +4681,8 @@ impl RearImpact {
                     },
                 )
                 .unwrap_throw();
-            let gain = if lord_contact(&m) {
-                0.38 * ember_envelope(age)
+            let gain = if keeper_contact(&m) {
+                0.18 * keeper_pulse(age)
             } else {
                 clamp((1.0 - f) * 3.0)
             };
@@ -6285,7 +6300,9 @@ impl CanvasArt {
         ctx(&self.c).save();
         ctx(&self.c).set_global_alpha(
             ctx(&self.c).global_alpha()
-                * ((if self.reduced { 0.72 } else { 1.0 }) * clamp((1.0 - u) * 2.4)),
+                * (if self.reduced { 0.13 } else { 0.21 })
+                * crate::foes::smooth(u / 0.32)
+                * crate::foes::smooth((1. - u) / 0.68),
         );
         ctx(&self.c).save();
         ctx(&self.c)
@@ -6500,9 +6517,9 @@ impl CanvasArt {
         let size: f64 = (if self.reduced { 0.67 } else { 1.0 }) * (0.84 + (0.17 * weight));
         ctx(&self.c).scale(size, size).unwrap_throw();
         let cold = cold_light(k) || cold_light(scalar(&m, "cause"));
-        if lord_contact(&m) && !cold && !water && !moon && r#type != js("magic") {
-            let gain = if self.reduced { 0.22 } else { 0.36 };
-            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * gain * ember_envelope(age));
+        if keeper_contact(&m) && !cold && !water && !moon && r#type != js("magic") {
+            let gain = if self.reduced { 0.12 } else { 0.19 };
+            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * gain * keeper_pulse(age));
             self.ember_contact(age);
             ctx(&self.c).restore();
             return;
@@ -6512,7 +6529,8 @@ impl CanvasArt {
         } else {
             (if self.reduced { 0.42 } else { 0.68 }) * contact_fade(age)
         };
-        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * alpha);
+        let exposure = if keeper_contact(&m) { 0.39 } else { 1. };
+        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * alpha * exposure);
         ctx(&self.c).save();
         let signature: bool = (((k == (crate::fx::DASH as f64))
             || (get(&m, "cause") == js(crate::fx::FURY as f64)))
@@ -7075,6 +7093,9 @@ impl CanvasArt {
             // Keep the leading edge on the hit clock. Thin the trailing plume
             // where the wave overlaps either fighter at launch and contact.
             let clear: f64 = ease(f64::min(a, 1.0 - a) / 0.31);
+            if scalar(&e, "kind") == 6. {
+                ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (0.32 + 0.21 * clear));
+            }
             self.glow(x + 0.31, -0.21, 0.43, orange(), J::UNDEFINED);
             ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (0.63 + (0.29 * clear)));
             self.draw(lookup(&cinders, js(1.0)), x, 0.0, size, js(0.0));
@@ -7511,6 +7532,19 @@ mod tests {
             bound += weight * max_step;
         }
         assert!(bound < 0.1, "crest luminance step {bound}");
+    }
+
+    #[test]
+    fn keeper_exposure_has_one_gradual_peak() {
+        assert_eq!(keeper_pulse(0.), 0.);
+        assert_eq!(keeper_pulse(0.12), 1.);
+        assert_eq!(keeper_pulse(EMBER_DURATION), 0.);
+        for ms in 0..300 {
+            let t = ms as f64 / 1000.;
+            let delta = keeper_pulse(t + 0.001) - keeper_pulse(t);
+            assert!(if ms < 120 { delta >= 0. } else { delta <= 0. });
+            assert!((keeper_pulse(t + 0.04) - keeper_pulse(t)).abs() < 0.49);
+        }
     }
 
     #[test]

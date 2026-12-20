@@ -190,7 +190,9 @@ pub fn visible_boss(boss: &JsValue, marks: &Array, t: f64) -> Object {
 
 #[wasm_bindgen(js_name=recoverPose)]
 pub fn recover_pose(p: &JsValue, before: &JsValue, age: f64) -> JsValue {
-    let f = smooth((age - 0.042) / 0.23);
+    // Keep the delayed hit registered, but start yielding immediately on
+    // contact. Holding another 42 ms here bunches up the retreat ticks.
+    let f = smooth(age / 0.272);
     if f >= 1. {
         return p.clone();
     }
@@ -319,6 +321,31 @@ pub fn enemy_pose(m: &JsValue) -> Object {
     obj
 }
 
+// Ease into and out of the engine's 17-unit retreat ticks. The thirteenth
+// step is the last one on a seal break. Leave the optional fourteenth and
+// the subsequent walk in road coordinates.
+pub(crate) fn retreat_progress(x: f64, mark: f64) -> f64 {
+    let u = clamp((x - mark) / (13. * 17.));
+    let ramp = 0.18;
+    let end = u.min(1. - u);
+    let travel = if end < ramp {
+        end * end / (2. * ramp)
+    } else {
+        end - ramp * 0.5
+    } / (1. - ramp);
+    if u < 0.5 {
+        travel
+    } else {
+        1. - travel
+    }
+}
+
+pub(crate) fn oni_wave_step(elapsed: f64, chained: bool) -> f64 {
+    // Keep the slam planted through compression. Walk back as the club
+    // clears the stone, with no separate hop at the end of the chain.
+    clamp((elapsed - if chained { 4.35 } else { 0. }) / 15.)
+}
+
 fn pose(e: Enemy, m: Motion) -> Pose {
     let Motion {
         boss_id,
@@ -376,7 +403,19 @@ fn pose(e: Enemy, m: Motion) -> Pose {
         pulse(beat(phase * 2.))
     };
     let retreat = clamp((e.retreat - fraction) / if boss { 18. } else { 11. });
-    let position = mix(from, e.x, fraction) * ratio;
+    let road = mix(from, e.x, fraction);
+    let position = if armoured
+        && matches!(boss_id, 0 | 2)
+        && !tell
+        && (e.retreat > 0. || from < e.x)
+        && matches!(e.attack, SLAM | RUSH | FEINT)
+    {
+        let mark = if e.attack == SLAM { 263. } else { 260. };
+        let span = 13. * 17.;
+        (mark + span * retreat_progress(road, mark) + (road - mark - span).max(0.)) * ratio
+    } else {
+        road * ratio
+    };
     let rest = position.max(if boss {
         1.46
     } else if air {
@@ -446,7 +485,12 @@ fn pose(e: Enemy, m: Motion) -> Pose {
         1.
     };
     let backstep = e.wave_step(fraction);
-    if boss && wave {
+    if boss && wave && skeletal && boss_id == 0 && tell {
+        let chained = e.windup <= 32. && e.x <= 270.;
+        let step = oni_wave_step(e.windup - left, chained);
+        let start = if chained { 1.07 } else { rest };
+        x = mix(start, rest.max(2.86), smooth(step));
+    } else if boss && wave {
         if backstep < 1. {
             let start = match (skeletal, sprite) {
                 (true, 5) => 1.28,
@@ -925,6 +969,42 @@ mod tests {
         assert!((p.y + 0.43).abs() < 1e-12);
         assert!((p.x - 0.62).abs() < 1e-12);
     }
+    #[test]
+    fn oni_wave_reset_transfers_weight_before_leaving_the_slam_mark() {
+        for ratio in [0.00514, 0.00966, 0.011] {
+            let sample = |ms: i32| {
+                let ticks = ms as f64 * 0.001 * crate::FPS as f64;
+                pose(
+                    Enemy {
+                        kind: 6,
+                        x: 263.,
+                        attack: WAVE,
+                        windup: 32.,
+                        tell: 32. - ticks.floor(),
+                        shot: -1.,
+                        ..Default::default()
+                    },
+                    Motion {
+                        ratio,
+                        fraction: ticks.fract(),
+                        incoming: 1.,
+                        boss_id: 0,
+                        skeletal: true,
+                        ..Default::default()
+                    },
+                )
+            };
+            assert_eq!(sample(140).x, 1.07);
+            for ms in 0..650 {
+                let a = sample(ms);
+                let b = sample(ms + 40);
+                assert_eq!((a.y, b.y), (0., 0.));
+                assert!((0. ..=0.22).contains(&(b.x - a.x)), "{ratio} {ms}");
+            }
+            assert!((sample(690).x - (263. * ratio).max(2.86)).abs() < 1e-9);
+        }
+    }
+
     #[test]
     fn chained_wave_holds_thrust_then_opens_the_lane() {
         let mut e = Enemy {

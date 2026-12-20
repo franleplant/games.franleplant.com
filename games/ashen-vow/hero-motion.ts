@@ -290,16 +290,27 @@ export function spellPose(kind: number, age: number) {
 }
 
 const contact = 0.036;
-const releaseHold = contact + snap;
-
-const finisherStop = 4 / 60;
+// Seconds on the presentation clock. Keep the release speed independent
+// of the time spent on the contact drawing.
+const lightStop = 0.04;
+const finisherStop = 0.08;
+const counterStop = 0.1;
+const signatureStop = 0.135;
+const releaseHold = contact + lightStop;
 const heavyHold = contact + finisherStop;
 
-// Boss wounds round up to the next tick. Keep the contact drawing for
-// two frames after the displayed hit (four for the airborne finisher).
-export function finisherTime(age: number, impact: number, heavy = true) {
-  const extra = min(1 / fps, max(0, impact - contact));
-  return checkedTime(age, heavy ? heavyHold : releaseHold, 0.2, extra);
+// The clip already checks at contact. Add only the tick rounding and
+// the difference in weight for a critical or signature hit.
+export function finisherTime(
+  age: number,
+  impact: number,
+  heavy = true,
+  hold = heavy ? finisherStop : lightStop,
+) {
+  const extra =
+    min(1 / fps, max(0, impact - contact)) +
+    max(0, hold - (heavy ? finisherStop : lightStop));
+  return checkedTime(age, heavy ? heavyHold : releaseHold, 0.24, extra);
 }
 
 // The return hit can arrive on the pass, in the skid, or upside down.
@@ -317,7 +328,8 @@ export function dashCounterTime(age: number, at: number, hold: number) {
   const resume = skid || vault ? returnEnd : max(landing, at + hold + 0.068);
   if (age <= enter || age >= resume) return age;
   if (age < at) return mix(enter, key, smooth((age - enter) / (at - enter)));
-  return mix(key, resume, smooth((age - at - hold) / (resume - at - hold)));
+  const stop = min(hold, resume - at - 0.034);
+  return mix(key, resume, smooth((age - at - stop) / (resume - at - stop)));
 }
 
 // The light cut gathers the lead sandal under the hip. The finisher
@@ -334,21 +346,50 @@ export function recoveryPhase(age: number, phase: number) {
   };
 }
 
-// Contact ages come from the displayed wound, including travel and tick
-// rounding. A dash through empty space or a dodged cleave has no victim.
-export function impactDuration(mark?: Mark) {
+export function signatureImpact(mark: Mark) {
+  const cause = mark.cause ?? mark.kind;
+  return (
+    mark.breaksSeal ||
+    mark.kind === fx.break ||
+    cause === fx.fury ||
+    cause === fx.frost ||
+    cause === fx.storm ||
+    cause === fx.shatter ||
+    cause === fx.star
+  );
+}
+
+// The engine emits Riposte for both a travelling dash return and a
+// standing counter. A missed dash or cast has no recipient.
+export function impactDuration(mark?: Mark, dashReturn = false) {
   if (!mark?.target) return 0;
-  if (mark.kind === fx.finish && mark.damage) return finisherStop;
-  if (mark.kind === fx.riposte && mark.damage) return 0.06;
-  if (mark.kind !== fx.hit || mark.target !== 6) return 0;
-  if (mark.keeper === 0 && mark.attack === move.slam)
-    return mark.damage ? 0.075 : snap;
+  const { kind, damage, attack } = mark;
+  if (signatureImpact(mark)) return signatureStop;
   if (
-    mark.keeper === 2 &&
-    (mark.attack === move.rush || mark.attack === move.feint)
+    mark.parried ||
+    kind === fx.parry ||
+    kind === fx.reflect ||
+    (kind === fx.hit && !damage)
   )
-    return mark.damage ? 0.07 : snap;
-  return 0;
+    return counterStop;
+  if (kind === fx.riposte) return dashReturn ? finisherStop : counterStop;
+  if (kind === fx.hit)
+    return attack === move.slam ||
+      attack === move.wall ||
+      attack === move.rush ||
+      attack === move.feint ||
+      attack === move.blink
+      ? finisherStop
+      : lightStop;
+  if (
+    damage < 0 ||
+    kind === fx.finish ||
+    kind === fx.dash ||
+    kind === fx.tide ||
+    kind === fx.bolt
+  )
+    return finisherStop;
+  return damage || kind === fx.cut ? lightStop : 0;
 }
 
 // Show the first recoil drawing immediately. Recover the borrowed time
@@ -359,30 +400,17 @@ export function reactionTime(age: number, hold: number, end: number) {
   return checkedTime(max(check, age), check, end, hold - check);
 }
 
-// The Lord meets a counter on the contact drawing. Spend the hit-stop
-// turning out of the bind, then catch up before the correcting step.
-export function clashReactionTime(age: number, hold: number, end: number) {
-  if (!hold || age < 0 || age >= end) return age;
-  const travel = min(hold, 2 / 60);
-  if (age < hold) return travel * (1 - (1 - age / hold) ** 2);
-  return checkedTime(age, travel, end, hold - travel);
-}
-
-// One stage unit is a standing hero (~1.75 m). A damped 23 Hz impulse
-// moves the struck belt by at most 1.75 mm, with both soles still in IK.
+// A damped 23 Hz impulse at the struck belt. Keep the soles in IK.
 export function impactTremor(age: number, hold: number) {
   if (age < 0 || age >= hold) return 0;
-  return -0.001 * Math.cos(46 * PI * age) * (1 - smooth(age / hold));
+  const amplitude = 0.001 + 0.003 * clamp(hold / signatureStop);
+  return -amplitude * Math.cos(46 * PI * age) * (1 - smooth(age / hold));
 }
 
-// Boss contacts round up to a simulation tick. Only extend the four-frame
-// counter drawing if the travelling return would land after it clears.
-export function riposteTime(age: number, impact: number) {
-  const delay = min(0.095, max(0, impact + 0.06 - heavyHold));
-  if (age <= heavyHold || !delay) return age;
-  const end = heavyHold + delay;
-  if (age <= end) return heavyHold;
-  return age - delay * (1 - smooth((age - end) / (0.24 - end)));
+// Leave room to recover from a late intercept before the next tell.
+export function riposteTime(age: number, impact: number, hold = counterStop) {
+  const delay = min(0.24 - heavyHold, max(0, impact + hold - heavyHold));
+  return checkedTime(age, heavyHold, 0.29, delay);
 }
 // Expose the first part of each drawing, then traverse the breakdown.
 // Anchor the spacing to each interval so neither end can miss its key.
@@ -415,7 +443,7 @@ export function checkedTime(
 export function cutFlightTime(age: number, heavy = false) {
   return heavy
     ? checkedTime(age, contact, 0.185, finisherStop)
-    : checkedTime(age, contact, 0.1275);
+    : checkedTime(age, contact, 0.1275, lightStop);
 }
 
 // The damage socket is fixed at 36 ms. Start the hip turn before the
@@ -426,9 +454,10 @@ export function swordPhase(
   spin = false,
   counter = false,
 ) {
-  // Insert two more drawings before haste, paying them back entirely in
-  // follow-through. No input, damage, or combo clock reads this time.
-  const pose = spin || counter ? checkedTime(age, releaseHold, 0.19) : age;
+  const pose =
+    spin || counter
+      ? checkedTime(age, releaseHold, 0.19, finisherStop - lightStop)
+      : age;
   const t = pose + max(0, pose - releaseHold) * (fury ? 0.43 : 0);
   const release = contact - snap;
   const coil = spin ? 0.15 : 0.21;
@@ -453,7 +482,7 @@ export function swordPhase(
   }
   // The edge runs ahead of the weight. Brake first at the elbow, then
   // let the hips settle over the front foot before rising into guard.
-  // The light cut's two-frame check is shared by all three lines.
+  // All three lines share the initial check.
   if (t < releaseHold) return 0.42;
   const carry = spin ? 0.12 : 0.107;
   if (t < carry) {

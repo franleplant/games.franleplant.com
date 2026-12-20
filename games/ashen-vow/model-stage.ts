@@ -51,7 +51,6 @@ import {
   impactDuration,
   impactTremor,
   reactionTime,
-  clashReactionTime,
 } from "./hero-motion.ts";
 import { groundLane, waveStep } from "./foes.ts";
 import { spiritRig } from "./spectral.ts";
@@ -287,9 +286,35 @@ export function modelStage(
     v: 0,
     pressure: 0,
   }));
-  const pack: { model: Model; motion: MonsterFrame }[] = [];
+  const pack: { model: Model; motion: MonsterFrame; tremor: number }[] = [];
   let marks: Mark[] = [];
   const risingCuts = new WeakMap<Mark, boolean>();
+  const dashReturns = new WeakSet<Mark>();
+  // Parry and seal break share the wound's socket. Resolve them here
+  // before the lighting pass annotates the mark, including on a KO.
+  function contactHold(mark?: Mark) {
+    if (!mark || reduced) return 0;
+    if (mark.kind === fx.hit) return impactDuration(mark);
+    const paired = marks.findLast(
+      (a) =>
+        (a.kind === fx.break || a.kind === fx.parry) &&
+        a.id === mark.id &&
+        a.tick === mark.tick &&
+        a.start === mark.start,
+    );
+    return max(
+      impactDuration(mark, dashReturns.has(mark)),
+      impactDuration(paired),
+    );
+  }
+  function meleeContact(mark: Mark) {
+    return (
+      mark.target === 6 &&
+      ((mark.keeper === 0 && mark.attack === move.slam) ||
+        (mark.keeper === 2 &&
+          (mark.attack === move.rush || mark.attack === move.feint)))
+    );
+  }
   const contactPoints = new WeakMap<Mark, Socket>();
   let roadRatio = 0;
   let boss: MonsterFrame | undefined;
@@ -717,7 +742,7 @@ export function modelStage(
   // have been queued. Use that sample for both biped and wolf contacts.
   function plantFeet(f: HeroFrame) {
     const scroll = f.stride * f.pace * 0.94;
-    for (const { model, motion } of pack) {
+    for (const { model, motion, tremor } of pack) {
       const { e, prev, time: clock } = motion;
       const wolf = e.kind === 2;
       const moving =
@@ -777,6 +802,7 @@ export function modelStage(
         0,
         cutPitch.engine,
         e.id,
+        tremor / model.rig.root.scale.y,
       );
       footing(
         model.rig,
@@ -875,11 +901,23 @@ export function modelStage(
           abs(mark.tick - (time - f.cut)) < 1e-5,
       );
     const cutAge = cutMark
-      ? finisherTime(f.cut, cutMark.start - cutMark.tick, f.combo === 3)
+      ? finisherTime(
+          f.cut,
+          cutMark.start - cutMark.tick,
+          f.combo === 3,
+          contactHold(cutMark),
+        )
       : f.cut;
     const flight = cutFlightTime(cutAge, f.combo === 3 || f.riposte);
-    if (flight !== f.cut && f.y < 0 && !dash && !f.spell && !f.block) {
-      const height = sin((PI * flight) / 0.255) / sin((PI * f.cut) / 0.255);
+    if (
+      flight !== f.cut &&
+      !dash &&
+      !f.spell &&
+      !f.block &&
+      f.stagger >= 0.135
+    ) {
+      const height =
+        f.y < 0 ? sin((PI * flight) / 0.255) / sin((PI * f.cut) / 0.255) : 1;
       const follow = (age: number) =>
         ease(age / 0.05) * (1 - ease((age - 0.1) / 0.18));
       f = {
@@ -889,9 +927,18 @@ export function modelStage(
       };
     }
     // Let the knee finish unloading after the block indicator clears.
+    const block =
+      f.block &&
+      marks.findLast(
+        (mark) =>
+          mark.kind === fx.hit &&
+          !mark.damage &&
+          time >= mark.start &&
+          time - mark.start < 0.148,
+      );
     if (f.block) {
-      if (m.blockStart === undefined || time - m.blockStart >= 0.148)
-        m.blockStart = time;
+      if (block) m.blockStart = block.start;
+      else m.blockStart ??= time;
     } else if (m.blockStart !== undefined && time - m.blockStart >= 0.221)
       m.blockStart = undefined;
     if (f.run && !reduced) m.lastRun = time;
@@ -908,8 +955,11 @@ export function modelStage(
       m.lastRun = undefined;
     const stopAge =
       !f.run && m.lastRun !== undefined ? time - m.lastRun : undefined;
+    const blockHold = block ? contactHold(block) : 0;
     const blockAge =
-      m.blockStart === undefined ? undefined : time - m.blockStart;
+      m.blockStart === undefined
+        ? undefined
+        : reactionTime(time - m.blockStart, blockHold, 0.148);
     const struck =
       f.stagger < 0.27
         ? marks.findLast(
@@ -919,7 +969,7 @@ export function modelStage(
               abs(time - mark.start - f.stagger) < 1e-5,
           )
         : undefined;
-    const hold = reduced ? 0 : impactDuration(struck);
+    const hold = contactHold(struck);
     const stagger = reactionTime(f.stagger, hold, 0.135);
     // Dash can counter halfway across the road. Check the attack clip
     // on arrival of the return hit and leave travel and landing live.
@@ -934,10 +984,11 @@ export function modelStage(
           mark.damage,
       );
     const at = counter ? counter.start - (time - f.dash) : 1;
+    const counterHold = counter ? contactHold(counter) : 0;
     // A return arriving after the vault has already unfolded checks
     // only the target. Always finish the tuck before touchdown.
     const dashCut = (age: number) =>
-      counter ? dashCounterTime(age, at, impactDuration(counter)) : age;
+      counter ? dashCounterTime(age, at, counterHold) : age;
     const duel =
       dash && !reduced
         ? models.get(102)?.find((actor) => actor.seen === frame)
@@ -946,16 +997,7 @@ export function modelStage(
     // Match the first victim of this swing, including a killing blow.
     // Aim Kesa through the belt, the rising cut through the upper ribs
     // and the airborne finisher through the lower trunk.
-    const incoming = f.block
-      ? marks.findLast(
-          (mark) =>
-            mark.kind === fx.hit &&
-            !mark.damage &&
-            impactDuration(mark) &&
-            time >= mark.start &&
-            time - mark.start < 0.087,
-        )
-      : struck;
+    const incoming = block || struck;
     const outgoing = dash
       ? counter
       : slash &&
@@ -975,8 +1017,8 @@ export function modelStage(
     let contactWeight = 0;
     if (hit && other && !menu) {
       const age = time - hit.start;
-      if (incoming && impactDuration(hit)) {
-        contactWeight = 1 - ease((age - impactDuration(hit)) / 0.054);
+      if (incoming && meleeContact(hit)) {
+        contactWeight = 1 - ease((age - contactHold(hit)) / 0.054);
         if (f.block) {
           const grip = socket(other.weapon);
           const tip = socket(other.tip);
@@ -1001,7 +1043,7 @@ export function modelStage(
       } else if (!incoming) {
         const returning = hit.kind === fx.riposte;
         const heavy = f.combo === 3;
-        const end = returning ? 0.06 : heavy ? 4 / 60 : 2 / 60;
+        const end = contactHold(hit);
         const onset = dash ? age : cutAge - 0.036;
         contactWeight =
           clamp(1 + onset / (dash ? 0.026 : 0.011)) *
@@ -1028,7 +1070,11 @@ export function modelStage(
         if (returning && !dash) {
           f = { ...f, riposte: true };
           if (!heavy && !f.y && target.x < 1.58 * size)
-            f.riposteTarget = { ...target, impact: hit.start - hit.flight! };
+            f.riposteTarget = {
+              ...target,
+              impact: hit.start - hit.flight!,
+              hold: end,
+            };
         }
         // A late vault or a distant travelling return is a ranged hit.
         const distance = (target.x - f.x - pass) / size;
@@ -1205,7 +1251,9 @@ export function modelStage(
       clamp(1 - f.stagger * 15) * 0.27,
       0,
       false,
-      impactTremor(f.stagger, hold),
+      block
+        ? impactTremor(time - block.start, blockHold)
+        : impactTremor(f.stagger, hold),
     );
     if (other && contactWeight) {
       if (target) meetBlade(m.rig, m.rig, target, contactWeight);
@@ -1403,17 +1451,16 @@ export function modelStage(
     const reactionEnd = recoilDuration + (lord ? lordSettleDuration : 0);
     // The seal can absorb all damage from a cut or Tide. Animate the
     // contact without starting a damage flash.
-    const guarded = lord
-      ? marks.findLast(
-          (a) =>
-            a.id === e.id &&
-            a.target > 0 &&
-            (a.kind === fx.tide || bladeStrike(a.kind)) &&
-            !a.damage &&
-            time >= a.start &&
-            time - a.start < min(motion.wound, reactionEnd),
-        )
-      : undefined;
+    const guarded = marks.findLast(
+      (a) =>
+        a.id === e.id &&
+        a.target > 0 &&
+        (a.kind === fx.parry ||
+          (lord && (a.kind === fx.tide || bladeStrike(a.kind)))) &&
+        !a.damage &&
+        time >= a.start &&
+        time - a.start < min(motion.wound, reactionEnd),
+    );
     const wound = guarded ? time - guarded.start : motion.wound;
     const lunge =
       lord && !locked
@@ -1451,11 +1498,9 @@ export function modelStage(
       e.kind === 6 &&
       waveStep(e, motion.fraction) < 1 &&
       (motion.prev?.move === move.slam || !!m.slamChain);
-    const hold = reduced || locked ? 0 : impactDuration(mark);
-    const reaction =
-      lord && mark && bladeStrike(mark.kind)
-        ? clashReactionTime(wound, hold, 0.246)
-        : reactionTime(wound, hold, 0.246);
+    const hold = contactHold(mark);
+    const reaction = reactionTime(wound, hold, 0.29);
+    const tremor = impactTremor(wound, hold);
     // A chained wave replaces the preceding melee move on the hit tick.
     // Match the attacker by id even when incoming now refers to the wave.
     const blow =
@@ -1466,7 +1511,7 @@ export function modelStage(
               a.kind === fx.hit &&
               time >= a.start &&
               time - a.start < 0.31 &&
-              impactDuration(a) > 0,
+              meleeContact(a),
           )
         : undefined;
     const chainedBlow = blow && e.move === move.wave && e.tell;
@@ -1487,10 +1532,13 @@ export function modelStage(
     const delay = elapsed - poseAge;
     // On a counter the interrupted attack still supplies the base of the
     // recoil. Hold that base with the wound until the armour starts moving.
-    const recoilDelay = hold && wound <= motion.incoming ? wound - reaction : 0;
-    const q = monsterStance({
+    // Winter Seal has already stopped locomotion. Only the wound clock
+    // advances there, so a shatter can check without rewinding the gait.
+    const recoilDelay =
+      !locked && hold && wound <= motion.incoming ? wound - reaction : 0;
+    const poseMotion = {
       ...motion,
-      time: clock - (hold ? wound - reaction : delay),
+      time: locked ? clock : clock - (hold ? wound - reaction : delay),
       wound: reaction,
       // A short cut may have just two ticks of warning. Scale the
       // gather to that interval so it starts from the current pose.
@@ -1499,7 +1547,7 @@ export function modelStage(
         : undefined,
       landed: blow?.attack,
       clashAge: lord && blow ? elapsed : undefined,
-      incoming: chainedBlow ? motion.incoming : poseAge - recoilDelay,
+      incoming: chainedBlow ? motion.incoming : max(0, poseAge - recoilDelay),
       fraction: chainedBlow
         ? poseAge * fps - (e.windup - e.tell)
         : motion.fraction,
@@ -1507,7 +1555,8 @@ export function modelStage(
       risingCut: mark && risingCuts.get(mark),
       combo: m.combo,
       slamChain: m.slamChain,
-    });
+    };
+    const q = monsterStance(poseMotion);
     // Apply Tide after sampling the road stride. Keep its displacement
     // out of the simulation and the next stride's distance clock.
     const x = p.x + q.knockback * p.size;
@@ -1566,10 +1615,10 @@ export function modelStage(
       clamp(1 - motion.wound * 10.5) ** 2 * 0.88,
       0,
       locked,
-      impactTremor(wound, hold),
+      tremor,
     );
     if (e.kind === 2) {
-      pack.push({ model: m, motion });
+      pack.push({ model: m, motion: poseMotion, tremor });
       return socket(m.rig.head);
     }
     if (e.kind === 7 && !e.stun && !e.retreat) {
@@ -1582,7 +1631,7 @@ export function modelStage(
       m.rig,
       e.kind,
       bossId,
-      clock,
+      poseMotion.time,
       e.tell - motion.fraction,
       !!e.tell,
       0,
@@ -1600,7 +1649,7 @@ export function modelStage(
       motion.incoming >= (odachi ? 0.52 : 0.31) &&
       (!motion.prev || motion.prev.x > e.x)
     ) {
-      pack.push({ model: m, motion });
+      pack.push({ model: m, motion: poseMotion, tremor });
     } else {
       m.gait = undefined;
       footing(
@@ -1643,8 +1692,8 @@ export function modelStage(
     const rig = m.rig;
     const start = m.fall?.base ?? m.stance ?? heroStance(idle, time);
     const age = time - mark.start;
-    const hold = reduced || locked ? 0 : impactDuration(mark);
-    const fallAge = checkedTime(age, 0, 0.24, hold);
+    const hold = contactHold(mark);
+    const fallAge = checkedTime(age, 0, 0.36, hold);
     const impact = defeatStance(
       mark,
       start,
@@ -1720,16 +1769,17 @@ export function modelStage(
         clamp((fallAge - 0.074) / 0.223),
         cutPitch.engine,
         m.id,
+        impactTremor(age, hold) / rig.root.scale.y,
       );
     else
       creature(
         rig,
         -mark.target,
         mark.keeper ?? 0,
-        time,
+        mark.start + fallAge,
         0,
         false,
-        clamp(age * 5),
+        clamp(fallAge * 5),
         reduced ? 0 : mark.id,
       );
     footing(
@@ -2008,9 +2058,20 @@ export function modelStage(
     // Both regular sword lines emit fx.cut. Remember the hero's combo
     // on issue, before delayed contacts or another swing change it.
     if (overlay)
-      for (const mark of overlay.marks)
+      for (const mark of overlay.marks) {
         if (mark.kind === fx.cut && !risingCuts.has(mark))
           risingCuts.set(mark, overlay.s.combo === 2);
+        if (
+          mark.kind === fx.riposte &&
+          overlay.casts.some(
+            (cast) =>
+              cast.kind === fx.dash &&
+              mark.tick >= cast.start &&
+              mark.tick - cast.start < 15 / fps - 1e-6,
+          )
+        )
+          dashReturns.add(mark);
+      }
     marks = overlay?.marks ?? [];
     spirit(overlay);
     const tip = drawing ? sword.path.at(-1) : undefined;

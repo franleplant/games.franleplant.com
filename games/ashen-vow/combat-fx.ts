@@ -2,9 +2,9 @@ import { CatmullRomCurve3, Quaternion, Vector3 } from "three";
 import type { BladeSample } from "./model-stage.ts";
 import type { Rig } from "./model-kit.ts";
 import type { OverlayFrame } from "./overlays.ts";
-import { dustBank, pitch, rise, roadDebris } from "./stage.ts";
+import { dustBank, pitch, rise, roadDebris, terracePrint } from "./stage.ts";
 import type { keeperSprites } from "./keeper-cels.ts";
-import { fx, move, type Enemy, type Effect } from "./sim.ts";
+import { fps, fx, move, type Enemy, type Effect } from "./sim.ts";
 
 const { sin, cos, max, min, PI } = Math;
 const tau = PI * 2;
@@ -1492,6 +1492,268 @@ export function tideCrest(c: Gfx, reduced: boolean) {
       y: -(0.49 - 0.26 * crash) * height,
       power: (reduced ? 0.54 : 1) * phase(age, 0.025, 0.091) * (1 - scatter),
     };
+  };
+}
+
+// The scene retires casts at .8s and tracks live wounds on moving actors.
+// Stamp once in road coordinates so neither can move or erase a print.
+export function battlefield(
+  c: Gfx,
+  reduced: boolean,
+  dashPass: (f: OverlayFrame, cast: OverlayFrame["casts"][number]) => number,
+  bounce: (kind: number, x: number, power: number, radius: number) => void,
+) {
+  const prints = new Map<number, Sprite>();
+  const slots = Array.from({ length: 16 }, () => ({
+    kind: 0,
+    start: 0,
+    end: 0,
+    x: 0,
+    y: 0,
+    radius: 0,
+    seed: 0,
+  }));
+  const leaves = roadDebris(c);
+  const dust = dustBank();
+  const rock = new Path2D(
+    "M-1 .24L-.73 -.62L.38 -.83L1 -.14L.58 .53L-.36 .68Z",
+  );
+  const facet = new Path2D("M-1 .24L-.73 -.62L.38 -.83L.18 -.15Z");
+  const prism = new Path2D("M-.027 0L-.021 -.061L0 -.11L.024 -.035L.017 0Z");
+  const glint = new Path2D(
+    "M-.04 0L-.006 -.007L0 -.047L.007 -.007L.04 0L.006 .006L0 .047L-.006 .006Z",
+  );
+  let seen = new WeakSet<object>();
+  let stage = 0,
+    time = 0,
+    scroll = 0,
+    sealEnd = 0;
+
+  function stamp(
+    kind: number,
+    start: number,
+    life: number,
+    x: number,
+    y: number,
+    radius: number,
+    seed = 0,
+  ) {
+    if (start + life <= time) return;
+    let slot = slots[0];
+    for (const s of slots) {
+      if (s.end <= time) {
+        slot = s;
+        break;
+      }
+      if (s.end < slot.end) slot = s;
+    }
+    slot.kind = kind;
+    slot.x = scroll + x;
+    slot.y = y;
+    slot.start = start;
+    slot.end = start + life;
+    slot.radius = radius;
+    slot.seed = seed;
+  }
+
+  function collect(f: OverlayFrame) {
+    for (const a of f.casts) {
+      if (seen.has(a)) continue;
+      const age = time - a.start;
+      if (age < (a.kind === fx.dash ? 0.246 : 0.15)) continue;
+      seen.add(a);
+      if (a.kind === fx.dash) {
+        const half = (a.end + dashPass(f, a)) / 2;
+        stamp(fx.dash, a.start + 0.246, 0.94, half, 0.05, half + 0.18);
+      } else if (a.kind === fx.bloom) {
+        stamp(fx.bloom, a.start + 0.15, 1.15, 0, 0.045, 1.08);
+      } else if (a.kind === fx.fury || a.kind === fx.frost) {
+        stamp(a.kind, a.start + 0.15, 1.1, 0.57, 0.04, 1.42);
+      } else if (
+        a.kind === fx.storm &&
+        !f.marks.some((m) => m.tick === a.start && m.kind === fx.star)
+      ) {
+        stamp(fx.star, a.start + 0.15, 1.1, 0.76, 0, 0.85);
+      }
+    }
+    // Leave a final imprint as the multi-second signature field collapses,
+    // even if there was no enemy left to shatter or cut.
+    const remaining = f.s.frost || f.s.fury || f.s.storm;
+    if (remaining && remaining <= 7 && sealEnd !== f.s.tick + remaining) {
+      sealEnd = f.s.tick + remaining;
+      const kind = f.s.frost ? fx.frost : f.s.fury ? fx.fury : fx.star;
+      stamp(
+        kind,
+        (sealEnd - 7) / fps,
+        1.04,
+        0.54,
+        0.04,
+        kind === fx.star ? 0.75 : 1.24,
+      );
+    }
+    for (const m of f.marks) {
+      if (!m.target || time < m.start || seen.has(m)) continue;
+      const slam =
+        (m.kind === fx.hit || m.kind === fx.evade) && m.attack === move.slam;
+      // Give the club its compression frames to find the lowest socket.
+      if (slam && time - m.start < 0.085) continue;
+      seen.add(m);
+      const x = m.x * f.ratio;
+      const y = m.before?.depth ?? 0;
+      if (slam) {
+        stamp(
+          fx.hit,
+          m.start,
+          1.2,
+          m.slam?.x ?? 0.19,
+          max(-0.06, min(0.04, m.slam?.y ?? 0)),
+          m.target === 6 ? 1.27 : 0.83,
+          m.id,
+        );
+      } else if (m.kind === fx.tide) {
+        stamp(fx.tide, m.start, 1.04, x, y, 1.06, m.id);
+      } else if (m.kind === fx.bolt) {
+        stamp(fx.bolt, m.start, 0.94, x, y, m.held?.soaked ? 1.1 : 0.83, m.id);
+      } else if (m.kind === fx.shatter || m.kind === fx.star) {
+        stamp(
+          m.kind === fx.star ? fx.star : fx.frost,
+          m.start,
+          1.08,
+          x,
+          y,
+          0.84,
+          m.id,
+        );
+      } else if (m.cause === fx.fury && m.damage && bladeStrike(m.kind)) {
+        stamp(fx.fury, m.start, 0.92, x - 0.18, y, 0.9, m.id);
+      }
+    }
+  }
+
+  function ejecta(age: number, seed: number, slam: boolean) {
+    const front = ease(age / 0.71);
+    for (let i = 0; i < 12; i++) {
+      const a = i * 2.4 + seed;
+      const dx = cos(a),
+        dy = pitch * sin(a);
+      if (age < 0.78 && i % 2 === 0) {
+        c.save();
+        c.globalAlpha *= 0.48 * (1 - age / 0.78);
+        c.translate(dx * front * 0.77, dy * front * 0.77);
+        c.scale(
+          (dx > 0 ? 1 : -1) * (0.14 + 0.28 * front),
+          0.19 * sin((PI * age) / 0.78),
+        );
+        c.fillStyle = i % 4 ? "#ffe0ae" : "#c38b6f";
+        c.fill(dust);
+        c.restore();
+      }
+      c.save();
+      const u = age / (0.37 + 0.09 * cos(7 * a));
+      if (slam) {
+        // Three parabolic hops. Halving flight time quarters the apex.
+        const hop = u < 1 ? u : u < 1.5 ? u - 1 : u - 1.5;
+        const span = u < 1 ? 1 : u < 1.5 ? 0.5 : 0.25;
+        const h = max(0, hop * (span - hop)) * (1.18 + 0.6 * sin(3 * a));
+        const travel =
+          min(1, u) +
+          0.48 * min(0.5, max(0, u - 1)) +
+          0.21 * min(0.25, max(0, u - 1.5));
+        const r = (0.14 + 0.69 * travel) * (1 + 0.26 * sin(a * 7));
+        const size = 0.046 + 0.019 * sin(a * 5);
+        c.translate(dx * r, dy * r);
+        c.fillStyle = "#180d22aa";
+        c.fillRect(-size, 0, 2 * size, 0.021);
+        c.translate(0, -h - size * 0.5);
+        c.rotate(a + min(1.75, u) * 4);
+        c.scale(size, size);
+        printCel(c, rock, "#665263", "#24142a", 0.21);
+        c.fillStyle = "#ffc78d";
+        c.fill(facet);
+      } else {
+        const rise = u * 0.5;
+        c.globalAlpha *= clamp(3 * (1 - rise));
+        c.translate(dx * (0.27 + 0.32 * front), dy * 0.45 - rise * 0.79);
+        c.rotate(0.33 * dx);
+        c.fillStyle = i % 3 ? "#ffad19" : "#fff3a2";
+        c.fillRect(-0.008, 0, 0.016, 0.034);
+      }
+      c.restore();
+    }
+  }
+
+  function shimmer(kind: number, age: number, seed: number) {
+    for (let i = 0; i < 10; i++) {
+      const a = i * 2.4 + seed;
+      const ice = kind === fx.frost;
+      c.save();
+      const r = 0.62 + 0.18 * cos(7 * a);
+      c.translate(r * cos(a), pitch * r * sin(a));
+      if (ice) {
+        c.rotate(cos(a) * 0.69);
+        c.scale(1, 0.76 + 0.42 * sin(a));
+        printCel(c, prism, "#79dbff", "#dfffff", 0.012);
+        c.fillStyle = "#3085cf";
+        c.beginPath();
+        c.moveTo(0, -0.11);
+        c.lineTo(0.024, -0.035);
+        c.lineTo(0.004, 0);
+        c.fill();
+        c.translate(0, -0.09);
+      } else if (kind === fx.tide) c.scale(2.7, 0.31);
+      c.globalAlpha *= reduced ? 0.54 : (0.5 + 0.5 * sin(a + age * 13)) ** 3;
+      c.fillStyle = "#fff";
+      c.fill(glint);
+      c.restore();
+    }
+  }
+
+  return (f: OverlayFrame | undefined, road: number) => {
+    if (!f && !stage) return;
+    if (!f || f.s.stage !== stage || f.t < time) {
+      for (const slot of slots) slot.end = 0;
+      // Across gates the previous road's events can still be in the scene.
+      if (!f || f.t < time) seen = new WeakSet();
+      sealEnd = 0;
+      stage = f?.s.stage ?? 0;
+      if (!f) return;
+    }
+    time = f.t;
+    scroll = road;
+    collect(f);
+    for (const { kind, start, end, x, y, radius, seed } of slots) {
+      if (time >= end || time < start) continue;
+      const age = time - start;
+      const alpha = ease(age / 0.086) * ease((end - time) / 0.52);
+      const center = x - scroll;
+      if (center - radius > f.edge || center + radius < -2) continue;
+      let tile = prints.get(kind);
+      if (!tile) {
+        tile = terracePrint(kind);
+        prints.set(kind, tile);
+      }
+      if (kind === fx.tide || kind === fx.bloom || kind === fx.fury)
+        bounce(kind, center, alpha * (kind === fx.fury ? 0.62 : 0.38), radius);
+      c.save();
+      c.translate(center, y);
+      c.globalAlpha *= alpha * (reduced ? 0.69 : 1);
+      const spread =
+        !reduced && kind === fx.frost ? 0.21 + 0.79 * ease(age / 0.49) : 1;
+      c.scale(radius * spread, kind === fx.dash ? 1 : radius * spread);
+      c.drawImage(tile, -256 / 224, -72 / 224, 512 / 224, 144 / 224);
+      if (kind === fx.frost || kind === fx.tide || kind === fx.bolt)
+        shimmer(kind, age, seed);
+      if (!reduced) {
+        if (kind === fx.hit || kind === fx.star)
+          ejecta(age, seed, kind === fx.hit);
+        if (kind === fx.dash) {
+          c.translate(-0.75, 0);
+          c.scale(0.91, 0.68);
+          leaves(clamp(age / 0.74), 1, seed);
+        }
+      }
+      c.restore();
+    }
   };
 }
 

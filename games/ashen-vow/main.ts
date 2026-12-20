@@ -564,6 +564,7 @@ function updateStreak(previous: typeof s) {
 
 // Share one narrow slot. A single Bolt can both overload and break a seal.
 const reaction = el("streak").querySelector<HTMLElement>(".reaction")!;
+const reactionLabel = reaction.querySelector("span")!;
 const reactions = {
   blink: "Blink Reset!",
   overload: "Overload!",
@@ -591,7 +592,7 @@ function updateReactions(delays: number[]) {
     pendingReactions.delete(next);
     reactionAt = s.tick;
     reaction.dataset.kind = next;
-    reaction.textContent = reactions[next];
+    reactionLabel.textContent = reactions[next];
     if (!reducedMotion.matches)
       reaction.animate(
         {
@@ -600,8 +601,8 @@ function updateReactions(delays: number[]) {
         },
         { duration: 200, easing: "ease-out" },
       );
-  } else if (age >= fps * 1.35 && reaction.textContent)
-    reaction.textContent = "";
+  } else if (age >= fps * 1.35 && reactionLabel.textContent)
+    reactionLabel.textContent = "";
 }
 
 function roman(n: number) {
@@ -1067,7 +1068,7 @@ function start(restore = false, challenge?: Trial) {
   chainKills = lastKill = streakUntil = 0;
   streak.hidden = true;
   pendingReactions.clear();
-  reaction.textContent = "";
+  reactionLabel.textContent = "";
   reactionAt = -Infinity;
   sealAt = -1;
   opening = cancelUntil = cancelAt = 0;

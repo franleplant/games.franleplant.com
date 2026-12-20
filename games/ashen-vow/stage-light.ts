@@ -1,6 +1,7 @@
 import { Vector3, type ShaderMaterial } from "three";
 import {
   anchorImpact,
+  battlefield,
   bladeStrike,
   blinkPrint,
   bloodShock,
@@ -37,7 +38,12 @@ import type { Rig } from "./model-kit.ts";
 import type { BladeSample } from "./model-stage.ts";
 import { groundLane } from "./foes.ts";
 import { soleHeight, type HeroFrame } from "./rig-motion.ts";
-import { dashPose, duelDashOffset, waveFront } from "./hero-motion.ts";
+import {
+  dashPose,
+  duelDashOffset,
+  waveFront,
+  type Cast,
+} from "./hero-motion.ts";
 import { fps, fx, move } from "./sim.ts";
 
 const { max, min, sin, cos, abs, PI } = Math;
@@ -225,6 +231,15 @@ function roadPower(lamp: Lamp) {
 }
 type Point = { x: number; y: number };
 
+// The landing burst and the ink track share the Lord's extended pass.
+function dashPass(f: OverlayFrame, a: Cast) {
+  const duel =
+    f.s.bossId === 2 &&
+    (f.actors.some(({ e }) => e.kind === 6) ||
+      f.marks.some((m) => m.target === -6 && m.start >= a.start));
+  return duel ? duelDashOffset(0.246, a.end, f.ratio) : 0;
+}
+
 // The painted light enters from the left in the pass, snow and dusk valleys.
 export function sunSide(area: number) {
   return area === 0 || area === 2 || area === 4 ? -1 : 1;
@@ -234,6 +249,14 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const glints = new Map<number, HTMLCanvasElement>();
   const lamps: Lamp[] = [];
   const impact = rearImpact(c);
+  const terrace = battlefield(
+    c,
+    reduced,
+    dashPass,
+    (kind, x, power, radius) => {
+      add(x, 0, swatch[kind], power, radius, kind);
+    },
+  );
   const breaker = tideCrest(c, reduced);
   const castInk = castPrints(c, reduced);
   const blink = blinkPrint(c);
@@ -395,6 +418,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     eclipse = 0;
     heroX = f?.s.fury ? f.hero.x : undefined;
     if (!f) {
+      terrace(undefined, 0);
       if (tip) add(tip.x, tip.y, fire, 0.63, 1.13);
       return;
     }
@@ -410,6 +434,8 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       s.fury ? "#460019" : s.frost ? "#061937" : "#31102a",
       eclipse * (s.fury ? 0.29 : 0.12) * (reduced ? 0.45 : 1),
     );
+    const { stride = 0, pace = 0 }: Partial<HeroFrame> = hero;
+    terrace(f, stride * pace * 0.94);
     if (s.fury) {
       bloodMoon(f);
       add(hero.x - 0.36, hero.y - 1.24, blood, 0.73 * eclipse, 1.66, fx.fury);
@@ -1216,12 +1242,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         for (const a of frame.casts) {
           if (a.kind !== fx.dash) continue;
           const age = t - a.start;
-          // Mirror the Lord's extended passing step and the return plant.
-          const duel =
-            frame.s.bossId === 2 &&
-            (actors.some(({ e }) => e.kind === 6) ||
-              marks.some((m) => m.target === -6 && m.start >= a.start));
-          const pass = duel ? duelDashOffset(0.246, a.end, ratio) : 0;
+          const pass = dashPass(frame, a);
           impact.landing(age - 0.246, a.end + pass + 0.074, 1);
           impact.landing(age - 0.465, 0, -1);
         }

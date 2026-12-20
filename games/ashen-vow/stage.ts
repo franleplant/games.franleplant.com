@@ -153,6 +153,10 @@ export function combatAtmosphere(c: CanvasRenderingContext2D) {
   const amber = halo("#695e73", "#b38b6e");
   const blue = halo("#5b6781", "#8793ad");
   const snow = halo("#405478", "#80a3c5");
+  // Darken the snow behind the mane, then lift the value behind the
+  // cuirass. A cooler pocket separates the Oni from the red maples.
+  const lord = halo("#303955", "#95aec7");
+  const oni = halo("#46536c", "#9b97a0");
   // Lay a thin bank across the lane to quiet fine branches between actors.
   // The denser pockets share its buffer so clustered enemies can't stack fog.
   const layer = document.createElement("canvas");
@@ -180,25 +184,32 @@ export function combatAtmosphere(c: CanvasRenderingContext2D) {
     bank.addColorStop(1, dye + "00");
     mist.fillStyle = bank;
     mist.fillRect(left, -1.47, width, 1.44);
-    function behind(x: number, y: number, size: number, bat = false) {
+    function behind(x: number, y: number, size: number, kind = 0) {
+      const bat = kind === 3;
+      const keeper = kind === 6 ? frame.s.bossId : -1;
+      const tint = keeper === 2 ? lord : keeper === 0 ? oni : brush;
       const w = size * (bat ? 1.06 : 0.78);
-      const h = size * (bat ? 0.62 : 0.91);
-      mist.drawImage(brush, x - w, y - size * 0.63 - h, 2 * w, 2 * h);
+      const h = size * (bat ? 0.62 : 0.83);
+      // Let sky show through above a leaping fighter. Keep the bank
+      // grounded as the pocket follows the pose.
+      mist.globalAlpha = 1 - 0.42 * Math.min(1, Math.max(0, -y / size));
+      mist.drawImage(tint, x - w, y - size * 0.58 - h, 2 * w, 2 * h);
     }
-    for (const { e, p } of frame.actors) behind(p.x, p.y, p.size, e.kind === 3);
+    for (const { e, p } of frame.actors) behind(p.x, p.y, p.size, e.kind);
     behind(frame.hero.x, frame.hero.y, 1);
+    mist.globalAlpha = 1;
     // Mix a low-resolution copy into the feathered mask. The neutral
     // underpaint quiets saturated leaves while the downsample suppresses
     // branches and roof lines. Preserve the original mask alpha.
     mist.save();
     mist.resetTransform();
     mist.globalCompositeOperation = "source-atop";
-    mist.globalAlpha = 0.32;
+    mist.globalAlpha = 0.26;
     mist.imageSmoothingQuality = "medium";
     mist.drawImage(c.canvas, 0, 0, layer.width, layer.height);
     mist.restore();
     c.save();
-    c.globalAlpha *= warm ? 0.55 : 0.51;
+    c.globalAlpha *= warm ? 0.59 : 0.56;
     c.drawImage(layer, left, top, width, height);
     c.restore();
   };

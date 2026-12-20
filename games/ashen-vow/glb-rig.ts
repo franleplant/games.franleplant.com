@@ -493,6 +493,13 @@ const fragmentShader = `
       // ties. Use the drape joints as well as the hero's red silk swatch.
       float silk = cloth*float(vRegion.z < -.5 || (rough < .64 && base.r > base.b*2.));
       float cotton = cloth-silk;
+      // The atlas also contains red bindings. Only matte flesh transmits
+      // the hot edge. COLOR_0 stores baked cavities before texture tint.
+      float muscle = oni*skin*flesh*smoothstep(.76,.89,rough);
+      float cavity = 0.;
+      #if defined(USE_COLOR_ALPHA) || defined(USE_COLOR)
+        cavity = 1.-vColor.r;
+      #endif
 
       // Reconstruct the visible hemisphere per fragment from the posed
       // brow center. The muzzle and inset paint share the same projected
@@ -530,8 +537,11 @@ const fragmentShader = `
       // Four planes in linear light. Leave the midtone wide enough for
       // the front of a plate, with a narrow key across its turning edge.
       float incidence = .89*nl + .11*planeNormal.y + .05*hair + .055;
-      float terminator = .19;
-      float w = .052+.032*small+min(.085,.48*fwidth(incidence));
+      float terminator = .19+muscle*(.14+.34*cavity);
+      float plateFinish = hard*(1.-blade);
+      float sharp = max(muscle,plateFinish);
+      float w = mix(.052+.032*small,.009+.009*small,sharp)
+        + min(.095,.5*fwidth(incidence));
       float fill = smoothstep(-.38-w,-.38+w,incidence);
       float mid = smoothstep(terminator-w,terminator+w,incidence);
       float lit = smoothstep(.66-w,.66+w,incidence);
@@ -544,14 +554,16 @@ const fragmentShader = `
       // cut. Keep a narrow hot line inside a broader crimson penumbra.
       float cut = incidence-terminator;
       float scatter = (1.-mid)*smoothstep(-.26-w,-.04,cut);
-      float ember = stripe(cut+.038,.048+.012*small);
+      float ember = stripe(cut+.038,.048+.012*small+.023*muscle);
       float ochre = smoothstep(.045,.27,base.g/max(.01,base.r));
       vec3 plum = mix(vec3(.041,.004,.042),vec3(.175,.012,.058),fill);
+      plum = mix(plum,vec3(.026,.002,.038)+vec3(.087,.004,.031)*fill,muscle);
       vec3 coral = mix(vec3(.72,.061,.037),vec3(1.09,.19,.083),lit);
       coral = mix(coral,mix(vec3(.68,.18,.069),vec3(1.1,.39,.15),lit),ochre);
       vec3 rouge = mix(plum,coral,mid)*(.38+.76*base.r)
-        + base*vec3(.18,.45,.28)
-        + vec3(.25,.028,.006)*scatter + vec3(.31,.083,.012)*ember;
+        + base*vec3(.18,.45,.28)*(1.-.48*muscle*(1.-mid))
+        + (vec3(.25,.028,.006)+vec3(.19,.023,.002)*muscle)*scatter
+        + (vec3(.31,.083,.012)+vec3(.23,.109,.009)*muscle)*ember;
       // Keep the Oni's cheek and muzzle red under a backlight. The
       // dark painted sockets, fangs and emissive eyes retain their inks.
       rouge *= 1.-.23*oni*(1.-head);
@@ -575,7 +587,15 @@ const fragmentShader = `
           *smoothstep(.002,.012,base.b-base.r);
         float pleat = band(vRegion.y,.5);
         vec3 haori = bounceTint*(.19+.64*plane) + base*(.31+.56*plane);
-        vec3 hakama = bounceTint*(.58+1.05*plane) + base*(.44+.49*plane);
+        // Bias the cut into occluded valleys so the broad face of each
+        // fold stays indigo as the knees turn through the key.
+        float crease = .82*nl+.18*planeNormal.y-.38*cavity;
+        float openFold = band(crease,.29);
+        float ridge = band(crease,.68);
+        vec3 indigo = base*vec3(.14,.16,.32)+bounceTint*vec3(.24,.22,.36);
+        vec3 midFold = base*vec3(.79,.69,.73)+bounceTint*1.04+.015*key;
+        vec3 hakama = mix(indigo,midFold,openFold)
+          + ridge*(base*vec3(.44,.42,.38)+.038*key);
         ink = mix(ink,mix(haori,hakama,pleat),weave);
         // Ivory wraps and dark gloves share the hand joints. Give the
         // knuckles a slate return and keep the bindings warm.
@@ -599,38 +619,42 @@ const fragmentShader = `
       // normals shade the mass but cannot split or displace the ribbon.
       float along = dot(halfDir,axis);
       float halo = vRegion.x-1.41 + .105*along + .51*vRegion.y*vRegion.y;
-      float taper = smoothstep(-.29,.14,vRegion.y);
+      float taper = smoothstep(-.29,.14,vRegion.y+.11*lord);
       float ribbon = mix(.024,.074,taper)+.011*small;
-      vec3 pearl = mix(vec3(.93,.91,.89),sky,.16);
       float sheen = stripe(halo,ribbon)*mane*(.25+.75*taper);
       float filament = stripe(halo+.37*ribbon,.34*ribbon)*mane*taper;
+      float wedge = maneShadow(vRegion.xy,along)*mane;
       #ifdef ODACHI
-        // Shade the locks as one mass. The shared root-to-tip coordinate
-        // bends the anisotropic reflection continuously across UV seams.
-        float flow = .57*nl + .43*vRegion.y + .09;
-        float feather = .13 + min(.12,.5*fwidth(flow));
-        vec3 lavender = vec3(.18,.235,.39);
-        vec3 mist = vec3(.57,.61,.76);
-        vec3 white = vec3(.92,.91,.97);
-        vec3 locks = mix(lavender,mist,smoothstep(-.2-feather,-.2+feather,flow));
-        locks = mix(locks,white,smoothstep(.33-feather,.33+feather,flow));
-        locks *= .83+.17*base;
-        vec3 ash = .78*locks;
+        // Keep both steps at play size. The bind-space cuts bias the
+        // terminator across locks without painting over their relief.
+        float flow = (.55-.18*small)*nl+.18*planeNormal.y
+          + (.58+.29*small)*vRegion.y-.84*cavity-.35*wedge;
+        vec3 slateLock = vec3(.085,.12,.24);
+        vec3 lavender = vec3(.37,.38,.60);
+        vec3 locks = mix(slateLock,lavender,band(flow,-.19));
+        locks = mix(locks,vec3(.76,.78,.90),band(flow,.24));
+        vec3 ash = locks*(.79+.21*base);
+        // Project the posed fiber onto each lock. Its half-vector response
+        // modulates the common arc, keeping a connected pearl filament.
+        vec3 fiber = axis-planeNormal*dot(axis,planeNormal);
+        float tilt = dot(halfDir,fiber)/max(length(fiber),.001);
+        float lobe = 1.-smoothstep(.12,.83,abs(tilt));
+        float crest = (.58+.41*lobe)*sheen*(1.-.38*wedge)*(1.-cavity);
+        ash = mix(ash,vec3(.94,.99,1.13),crest);
+        ash += filament*vec3(.44,.34,.22)*(.43+.57*lobe)*(1.-.46*wedge);
       #else
+        vec3 pearl = mix(vec3(.93,.91,.89),sky,.16);
         vec3 ash = base*(vec3(.09,.12,.28)+.14*fill+.26*mid+.18*lit);
         ash += .018*up*cool;
+        vec3 shadowDye = mix(vec3(.23,.32,.49),vec3(.32,.31,.46),oni);
+        ash = mix(ash,ash*shadowDye+.012*cool,wedge);
+        float under = mane*(1.-band(vRegion.y+.24*(vRegion.x-1.5),-.09));
+        vec3 crown = base*vec3(.49,.53,.69);
+        vec3 mass = mix(crown,crown*shadowDye+.014*cool,under);
+        ash = mix(mass,ash,detail);
+        float crest = (.56*sheen+.43*filament)*(1.-mix(under,.64*wedge,detail));
+        ash = mix(ash,mix(vec3(.20,.27,.46),pearl,pale),crest);
       #endif
-      float wedge = maneShadow(vRegion.xy,along)*mane;
-      vec3 shadowDye = mix(vec3(.23,.32,.49),vec3(.32,.31,.46),oni);
-      ash = mix(ash,ash*shadowDye+.012*cool,wedge);
-      // At play size use a single swept underside across disconnected
-      // locks. The same cut and crown highlight cross every normal seam.
-      float under = mane*(1.-band(vRegion.y+.24*(vRegion.x-1.5),-.09));
-      vec3 crown = mix(base*vec3(.49,.53,.69),vec3(.55,.59,.74),lord);
-      vec3 mass = mix(crown,crown*shadowDye+.014*cool,under);
-      ash = mix(mass,ash,detail);
-      float crest = (.56*sheen+.43*filament)*(1.-mix(under,.64*wedge,detail));
-      ash = mix(ash,mix(vec3(.20,.27,.46),pearl,max(pale,lord)),crest);
       ink = mix(ink,ash,hair);
       float ivory = smoothstep(.28,.70,base.g);
       // Keep a single cool cheek below a warm brow, even on snow. Give
@@ -669,20 +693,24 @@ const fragmentShader = `
       float greave = step(2.5,vSeam.y)*(1.-smoothstep(.29,.46,vSeam.x));
       float polish = mix(.56+.18*detail,1.,max(head,blade))
         *(1.-armor*(.12+.18*greave));
-      float slate = .09+.13*fill+.31*mid+.19*lit+.16*up;
+      float slate = .09+.10*fill+.40*mid+.23*lit+.12*up;
       vec3 obsidian = bounceTint*slate + base*(.19+.38*mid+.25*lit);
       ink = mix(ink,obsidian,group*lacquer);
       float plateMetal = (lacquer+steel)*(1.-blade);
-      ink *= 1.-plateMetal*.51*trough;
-      ink += plateMetal*cool*(.012+.056*up)*(.36+.64*fill);
+      ink *= 1.-plateMetal*.56*trough;
+      // Below the cut, replace the bright reflection with a slate return.
+      // Keep the sky stripe and its narrow lip on the same side of the cut.
+      vec3 returnLight = mix(vec3(.012,.022,.049),cool*(.012+.048*up),mid);
+      ink += plateMetal*returnLight*(.46+.54*fill);
       vec3 gloss = mix(cool,vec3(1.,.9,.72),.23);
-      float lip = mix(stripe(horizon-.24,.052),stripe(slope-.125,.016+.009*small),group)
-        *smoothstep(-.33,.51,nl);
-      float strip = max(.21*reflection,.65*lip)*(1.-.38*rough);
+      float shadowPlate = plateFinish*(1.-mid);
+      float lip = mix(stripe(horizon-.24,.043),stripe(slope-.125,.014+.008*small),group)
+        *mix(smoothstep(-.33,.51,nl),.08+.92*mid,plateFinish);
+      float strip = max(.25*reflection*(1.-.83*shadowPlate),.84*lip)*(1.-.38*rough);
       ink += lacquer*gloss*polish*strip;
       // Separate bronze undersides from hot trim, even on the thin
       // tasset rails where a mirror glint alone disappears at play size.
-      vec3 bronze = mix(vec3(.25,.09,.024),vec3(.71,.31,.045),fill);
+      vec3 bronze = mix(vec3(.21,.066,.018),vec3(.62,.24,.036),fill);
       vec3 honey = mix(vec3(1.04,.81,.46),vec3(1.31,1.17,.83),lit);
       ink = mix(ink,base*mix(bronze,honey,mid),gold);
       // Reflect the paving after the lacquer trough so downward-facing
@@ -692,7 +720,7 @@ const fragmentShader = `
       float gilt = max(lip,mix(max(glint,.71*reflection*band(nh,.83)),
         (.38+.44*group)*reflection,small));
       ink += gold*polish*max(vec3(1.,.49,.078)*max(.16*shoulder,.19*reflection),
-        vec3(1.,.94,.64)*gilt);
+        vec3(1.,.94,.64)*gilt*(1.-.72*shadowPlate));
       ink += gold*(1.-blade)*vec3(.13,.056,.007)*(.36+.64*up);
       float streak = stripe(vRegion.y-.56-.13*grain,.085)*blade;
       // Keep a narrow white edge even when the ground bevel takes up
@@ -736,7 +764,7 @@ const fragmentShader = `
         // The broad reflection follows the joint. A separate grazing
         // catch runs across individual plate tops and gauntlet fingers.
         float rake = stripe(dot(planeNormal,halfDir)-.81,.044+.012*small);
-        ink += group*polish*rake*smoothstep(.08,.54,nl)
+        ink += group*polish*rake*mid*(1.-skyBand)
           *(lacquer*vec3(.14,.21,.32)+gold*vec3(.29,.18,.052));
         ink += group*polish*(1.-skyBand)*(.58*lacquer*vec3(.53,.69,.96)*catchLight
           + gold*vec3(1.,.79,.28)*.45*bevelLight);

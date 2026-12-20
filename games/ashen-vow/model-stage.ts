@@ -18,7 +18,7 @@ import {
   getLoadedGlbRig,
   preloadGlbModels,
 } from "./glb-rig.ts";
-import { clamp, ease, mix, type Mark } from "./combat-fx.ts";
+import { bladeStrike, clamp, ease, mix, type Mark } from "./combat-fx.ts";
 import {
   applyStance,
   createCutPitch,
@@ -1238,12 +1238,39 @@ export function modelStage(
         ...motion,
         p: { ...motion.p, size: motion.p.size * keeperScale(motion.bossId) },
       };
-    const { e, p, time: clock, bossId, wound, locked } = motion;
+    const { e, p, time: clock, bossId, locked } = motion;
     const m = acquire(e.kind, bossId, e.id);
+    const lord = e.kind === 6 && bossId === 2;
+    // The seal can absorb all damage from a cut or Tide. Animate the
+    // contact without starting a damage flash.
+    const guarded = lord
+      ? marks.findLast(
+          (a) =>
+            a.id === e.id &&
+            a.target > 0 &&
+            (a.kind === fx.tide || bladeStrike(a.kind)) &&
+            !a.damage &&
+            time >= a.start &&
+            time - a.start < min(motion.wound, recoilDuration),
+        )
+      : undefined;
+    const wound = guarded ? time - guarded.start : motion.wound;
+    const lunge =
+      lord && !locked
+        ? marks.find(
+            (a) =>
+              a.id === e.id &&
+              a.target === 6 &&
+              bladeStrike(a.kind) &&
+              a.start > time &&
+              a.start - time < 0.14,
+          )
+        : undefined;
     // Wounds are scheduled ahead of their visual contact. Match by
     // timestamp so a later hit can never change the current reaction.
     const mark =
-      wound < recoilDuration
+      guarded ??
+      (wound < recoilDuration
         ? marks.findLast(
             (a) =>
               a.id === e.id &&
@@ -1252,7 +1279,7 @@ export function modelStage(
               a.kind !== fx.hit &&
               abs(time - a.start - wound) < 1e-5,
           )
-        : undefined;
+        : undefined);
     // A chain value belongs to the counter system and clears on impact.
     // Count visual windups per actor so the clip survives that transition.
     if (e.tell > (m.tell ?? 0)) m.combo = ((m.combo ?? 0) % 3) + 1;
@@ -1294,6 +1321,11 @@ export function modelStage(
       ...motion,
       time: clock - (hold ? wound - reaction : delay),
       wound: reaction,
+      // A short cut may have just two ticks of warning. Scale the
+      // gather to that interval so it starts from the current pose.
+      approach: lunge
+        ? clamp((lunge.start - time) / min(0.14, lunge.start - lunge.tick))
+        : undefined,
       landed: blow?.attack,
       incoming: chainedBlow ? motion.incoming : poseAge - recoilDelay,
       fraction: chainedBlow
@@ -1334,7 +1366,9 @@ export function modelStage(
       locked ||
         odachi ||
         slam ||
+        lunge ||
         wound < 0.29 ||
+        (lord && mark?.kind === fx.tide) ||
         mark?.breaksSeal ||
         mark?.kind === fx.riposte
         ? 0
@@ -1354,7 +1388,7 @@ export function modelStage(
       p.size,
       true,
       clock,
-      clamp(1 - wound * 10.5) ** 2 * 0.88,
+      clamp(1 - motion.wound * 10.5) ** 2 * 0.88,
       0,
       locked,
       impactTremor(wound, hold),

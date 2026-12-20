@@ -91,6 +91,16 @@
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
 }
+html,
+body,
+#stage,
+canvas {
+  width: 100vw;
+  height: 100vh;
+  width: 100dvw;
+  height: 100dvh;
+  overflow: hidden;
+}
 body {
   margin: 0;
   background: #151114;
@@ -100,18 +110,19 @@ body {
     sans-serif;
   user-select: none;
   -webkit-user-select: none;
-  overflow: hidden;
   overscroll-behavior: none;
 }
-main,
+#stage,
 section,
 canvas {
   position: absolute;
   inset: 0;
+  touch-action: manipulation;
+}
+section {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  touch-action: manipulation;
 }
 h1,
 h2,
@@ -510,7 +521,7 @@ h1 {
     font-size: clamp(11px, 3.35vw, 13px);
   }
 }
-@media (max-width: 440px), (orientation: landscape) and (max-width: 640px) {
+@media (max-width: 440px), (orientation: landscape) and (max-width: 720px) {
   .extras svg {
     display: none;
   }
@@ -977,13 +988,14 @@ h2 {
     left: max(28.5%, 50% - 33vh);
   }
   .start {
+    inset-inline: var(--side);
     flex-direction: row;
-    gap: 12px;
+    gap: 20px;
   }
   #begin {
-    width: min(35vw, 205px);
+    width: clamp(152px, 32%, 205px);
     height: 50px;
-    font-size: clamp(13px, 3vw, 17px);
+    font-size: clamp(13px, calc(var(--usable) / 36), 17px);
   }
   #record {
     display: none;
@@ -2733,11 +2745,23 @@ kbd {
   :root {
     --top: max(7px, env(safe-area-inset-top));
     --bottom: max(5px, env(safe-area-inset-bottom));
+    --side: max(
+      14px,
+      env(safe-area-inset-left) + 8px,
+      env(safe-area-inset-right) + 8px
+    );
+    --usable: calc(100vw - 2 * var(--side));
+  }
+  dialog {
+    inset: var(--top) var(--side) var(--bottom);
+    max-width: var(--usable);
+    max-height: calc(100dvh - var(--top) - var(--bottom));
   }
   #hud {
     --avatar: 41px;
     --type: 11px;
-    --plate: min(44vw, 345px);
+    /* Leave room on each side for the streak and the overhanging boss portrait. */
+    --plate: max(190px, min(44vw, 345px, var(--usable) - 310px));
   }
   .seals .track {
     height: 9px;
@@ -2746,7 +2770,8 @@ kbd {
   .route {
     gap: 3px;
   }
-  .route {
+  .route,
+  .boss .route {
     padding-block: 5px 8px;
   }
   .route .track svg {
@@ -2771,21 +2796,17 @@ kbd {
     font-size: 13px;
   }
   .ink {
-    min-width: 41px;
-    min-height: 41px;
+    min-width: 44px;
+    min-height: 44px;
   }
   #streak {
-    font-size: clamp(11px, 2vw, 17px);
+    font-family: Barlow, sans-serif;
+    font-weight: 900;
+    font-size: clamp(11px, (var(--usable) - var(--plate)) / 26, 17px);
   }
   .reaction {
     font-size: 10px;
     padding: 0.26em 0.9em;
-  }
-}
-@media (orientation: landscape) and (max-width: 640px) {
-  #streak {
-    font-family: Barlow, sans-serif;
-    font-weight: 900;
   }
 }
 @media (max-width: 840px), (max-height: 600px) {
@@ -3195,6 +3216,48 @@ dialog h2,
   }
 }
 
+@media (orientation: landscape) and (max-height: 520px) and (min-width: 521px) {
+  #dock {
+    /* Allow for both 144%-wide bezels, seven skills and their divider. */
+    --orb: clamp(54px, min(10vw, 15vh), 63px);
+    --cell: min(56px, (var(--usable) - 2.88 * var(--orb)) / 7.23);
+    --size: min(42px, var(--cell) * 0.79);
+    --space: 3px;
+    row-gap: 3px;
+    padding-block: 4px;
+  }
+  #trialRoster button {
+    height: clamp(54px, 20vh, 94px);
+    height: clamp(54px, 20dvh, 94px);
+  }
+  #trialDetails .trialTip {
+    min-height: 0;
+  }
+  #panel[data-page="upgrade"] .paper {
+    gap: 4px;
+  }
+  .choice {
+    gap: 6px;
+    padding-block: 9px;
+  }
+  .choice .perk {
+    width: 40px;
+  }
+}
+@media (orientation: landscape) and (max-height: 360px) and (min-width: 560px) {
+  .choice {
+    flex-direction: row;
+    align-items: center;
+    text-align: left;
+    gap: 10px;
+  }
+  .choice .perk {
+    width: 32px;
+  }
+  #trials {
+    --gutter: 5px;
+  }
+}
 @media (max-height: 550px) and (max-width: 530px) {
   .start {
     flex-direction: column;

@@ -192,20 +192,22 @@ export function enemyPose({
   const attack = committed && tell ? clamp(1 - left / windup) ** 1.62 : 0;
   const impact = committed ? 1 - ease((incoming - 0.055) / 0.26) : 0;
   const contact = max(attack, impact);
-  const target = skeletal
-    ? boss
+  // Register the imp's edge, wolf's muzzle, bat's leading wing and ogre's
+  // haft against the front of the guard. Captains have a longer stride.
+  const cleave = captain ? 0.84 : e.kind === 4 ? 0.78 : 0.71;
+  const target =
+    boss && skeletal
       ? rush
         ? 1.28
         : 1.07
-      : [0.56, 0.47, 0.23, captain ? 0.84 : 0.71, 1.28, 1.19][sprite]
-    : [
-        0.58,
-        0.49,
-        0.277,
-        boss ? (rush ? 0.96 : 0.87) : captain ? 0.86 : 0.71,
-        1.28,
-        1.14,
-      ][sprite];
+      : [
+          0.62,
+          captain ? 0.74 : 0.62,
+          0.62,
+          boss ? (rush ? 0.96 : 0.87) : cleave,
+          1.28,
+          skeletal ? 1.19 : 1.14,
+        ][sprite];
   let x =
     mix(rest, target, contact) + recoil * (boss ? 0.078 : 0.15) * (1 - contact);
   let y = -leap - step * (sprite === 3 ? 0.037 : 0.072);
@@ -294,7 +296,7 @@ export function enemyPose({
     }
     case 2:
       frame = contact > 0.16 ? 0 : Number(phase > 0.5);
-      y = mix(y, -0.33, contact);
+      y = mix(y, -0.43, contact);
       angle = -0.43 * contact;
       break;
     case 3:

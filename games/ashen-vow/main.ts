@@ -146,7 +146,8 @@ function liquid(id: "life" | "energy", ratio: number) {
 const seals = document.querySelectorAll<HTMLElement>(".seals i");
 const cueKey = el("duel").querySelector("kbd")!;
 // Start with the primary pointer, then follow actual input on hybrid devices.
-let touch = matchMedia("(pointer: coarse)").matches;
+const coarsePointer = matchMedia("(pointer: coarse)");
+let touch = coarsePointer.matches;
 function setTouch(value: boolean) {
   touch = value;
   document.documentElement.classList.toggle("touch", touch);
@@ -870,7 +871,30 @@ function dialog(
   if (ok) btn("ok").focus({ preventScroll: true });
   saved.save();
 }
+let landscapeLocked = false;
+async function preferLandscape() {
+  if (!coarsePointer.matches || landscapeLocked) return;
+  try {
+    const orientation = window.screen.orientation as ScreenOrientation & {
+      lock?: (mode: "landscape") => Promise<void>;
+    };
+    if (!orientation?.lock) return;
+    await orientation.lock("landscape");
+    if (screen === "title") orientation.unlock();
+    else landscapeLocked = true;
+  } catch {
+    // Some browsers require fullscreen or disallow orientation locks.
+  }
+}
 function showTitle() {
+  if (landscapeLocked) {
+    landscapeLocked = false;
+    try {
+      window.screen.orientation.unlock();
+    } catch {
+      // The document may no longer be active.
+    }
+  }
   trial = undefined;
   screen = "title";
   sound.enable(false);
@@ -1055,6 +1079,7 @@ function resume() {
   saved.save();
 }
 function start(restore = false, challenge?: Trial) {
+  if (!restore) void preferLandscape();
   trial = challenge;
   el("hud").classList.toggle("trial", !!trial);
   el("skills").inert = false;
@@ -1247,11 +1272,22 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", () => {
   if (screen === "playing") pause();
 });
-window.addEventListener("resize", () => {
-  if (!view) return;
-  view.resize();
-  if (!el("hud").hidden) view.paint(s, 0, 0);
-});
+// Coalesce viewport events into the game frame. Mobile browser chrome can
+// finish moving after the orientation event and the first layout pass.
+let resizePending = false;
+let rotationTimer: number;
+function requestResize() {
+  resizePending = true;
+}
+function onRotation() {
+  requestResize();
+  clearTimeout(rotationTimer);
+  rotationTimer = window.setTimeout(requestResize, 250);
+}
+window.addEventListener("resize", requestResize);
+window.visualViewport?.addEventListener("resize", requestResize);
+window.addEventListener("orientationchange", onRotation);
+window.screen.orientation?.addEventListener?.("change", onRotation);
 function tick() {
   const previous = s;
   const skill = nextCast();
@@ -1329,6 +1365,11 @@ function tick() {
   if (!s.hp) finish();
 }
 function frame(ms: number) {
+  if (resizePending) {
+    resizePending = false;
+    view.resize();
+    if (screen !== "playing" && !el("hud").hidden) view.paint(s, 0, 0);
+  }
   const dt = last ? Math.min(0.13, (ms - last) / 1000) : 0;
   last = ms;
   if (screen === "playing") {

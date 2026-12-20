@@ -20,7 +20,11 @@ import {
 import stepAtlas from "./footwork.webp";
 import { heroCels } from "./hero-cels.ts";
 import {
+  clipArc,
+  cutFlightTime,
   cutTime,
+  finisherTime,
+  impactDuration,
   imminentSwing,
   tideTime,
   spellPose,
@@ -72,6 +76,8 @@ import {
 const { cos, sin, PI, min, max, abs } = Math;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const tau = PI * 2;
+const bladeContact = 0.036;
+const touchdown = 0.255;
 const groundStrike = (attack?: number) =>
   attack === move.slam || attack === move.wall;
 type SceneMark = Mark & { chipTotal?: number };
@@ -392,6 +398,17 @@ export async function scene(
     reach = 1,
     attackY = 0;
   let previousFrame: State | undefined;
+  type Step = { x: number; lift: number };
+  const planted: Step = { x: 0, lift: 0 };
+  let approach:
+    | {
+        from: Step;
+        to: Step;
+        start: number;
+        impact: number;
+        preview: boolean;
+      }
+    | undefined;
   let departing: HTMLCanvasElement | undefined;
   function resize() {
     const dpr = min(
@@ -402,10 +419,13 @@ export async function scene(
     w = canvas.width = Math.round(canvas.clientWidth * dpr);
     h = canvas.height = Math.round(canvas.clientHeight * dpr);
     portrait = h > w;
-    floor = h * (portrait ? 0.66 : 0.704);
+    const compact = !portrait && canvas.clientHeight <= 520;
+    floor = h * (portrait ? 0.66 : compact ? 0.675 : 0.704);
     ox = w * (portrait ? 0.212 : 0.218);
     unit = (w * 0.782) / 685;
-    body = min(h * 0.21, w * (portrait ? 0.232 : 0.148));
+    body = compact
+      ? min(h * 0.245, w * 0.145)
+      : min(h * 0.21, w * (portrait ? 0.232 : 0.148));
     minLabelSize = (12 * dpr) / body;
   }
   resize();
@@ -421,6 +441,7 @@ export async function scene(
     combo = 0;
     reach = 1;
     attackY = 0;
+    approach = undefined;
     previousFrame = undefined;
   }
   function draw(
@@ -841,10 +862,45 @@ export async function scene(
       }
     }
   }
+  function contactStep(targetDist: number, y: number, line: number): Step {
+    // The painted point is shorter. Put the torso inside the cutting edge
+    // and stop short of passing a foe already pressed against the guard.
+    const air = y < -0.93;
+    const gap = skeletal ? 0.86 : air || line === 3 ? 0.66 : 0.55;
+    const x = min(1.48, max(0, targetDist - gap));
+    // Even a ground cut needs a low skip. With both sandals planted the
+    // rig cancels horizontal root travel to keep the soles fixed.
+    const edgeHeight = skeletal ? [0, 0.66, 0.97, 0.5][line] : 0.61;
+    const lift = air
+      ? min(1.12, max(0.08, -y - edgeHeight))
+      : line === 3
+        ? 0.11
+        : 0.028 * min(1, x / 0.17);
+    return { x, lift };
+  }
+  function stepAt(t: number, s: State): Step {
+    if (!approach) return planted;
+    const { start, impact, from, to } = approach;
+    const drive = clipArc(t, start, impact, 0, 1);
+    let settle = clipArc(t - impact, 0.08, 0.244, 1, 0);
+    // Yield the lane over the final two ticks of an incoming blow so
+    // the reaction can start at the guard without snapping back to it.
+    if (!s.frost && settle) {
+      const fraction = t * fps - s.tick;
+      for (const e of s.enemies) {
+        if (e.tell && !(e.leader && e.slot))
+          settle = min(settle, clipArc(e.tell - fraction, 0, 2, 0, 1));
+      }
+    }
+    return {
+      x: mix(from.x, to.x, drive) * settle,
+      lift: mix(from.lift, to.lift, drive) * settle,
+    };
+  }
   function runner(s: State, t: number, scroll: number): HeroFrame {
     const advance = scroll / 141 + t * 0.48;
     const age = t - lastCut;
-    const ready = imminentSwing(s, previousFrame?.enemies);
+    const ready = approach?.preview ? approach : undefined;
     const settling =
       s.travel === gateDistance && !s.enemies.some((e) => e.kind === 6);
     const victory =
@@ -865,13 +921,11 @@ export async function scene(
     // A slam displaces the hero on contact, then settles into normal recovery.
     const kick = reduced ? 0 : 0.11 * (1 - ease((t - heavyHit) / 0.12));
     const recoil = ease(sinceHit / 0.04) * (1 - ease((sinceHit - 0.09) / 0.17));
-    const follow = ease(age / 0.05) * (1 - ease((age - 0.1) / 0.18));
+    const follow = ease(age / bladeContact) * (1 - ease((age - 0.1) / 0.18));
     const leap = combo === 3 || attackY < -0.93;
-    const touchdown = 0.255;
-    const jump = leap
-      ? sin(PI * clamp(age / touchdown)) * (attackY < -0.93 ? 0.49 : 0.22)
-      : 0;
-    let x = 0.17 * follow - 0.17 * recoil - kick,
+    const step = stagger || dash || blocked || magic ? planted : stepAt(t, s);
+    const jump = step.lift;
+    let x = step.x - 0.17 * recoil - kick,
       turn = 0;
     let y = -jump;
     let img: HTMLCanvasElement | undefined,
@@ -928,7 +982,6 @@ export async function scene(
         img = sprites?.cuts[3];
         size = cutSize[3];
         anchor = cutAnchor[3];
-        y = -0.053 * (1 - s.swing / 5);
       } else {
         img = sprites?.poses[1];
         anchor = 0.56;
@@ -1047,16 +1100,19 @@ export async function scene(
       }
       c.globalAlpha = 1;
     }
+    // Sample the spin's lead-in directly. The stationary windup in the
+    // model stage pins the driving toe, which would undo a travelling step.
+    const spin = skeletal && ready && combo === 2 && age >= 0.345 && jump > 0;
     return {
       x,
       y,
       stride: scroll / 111,
       pace: (111 * unit) / body / 0.94,
-      cut: age,
-      combo,
+      cut: spin ? max(-0.125, min(0, t - ready.impact + bladeContact)) : age,
+      combo: spin ? 3 : combo,
       reach: (reach * unit) / body,
-      attackY,
-      windup: ready ? clamp((5 - s.swing) / 4) : 0,
+      attackY: spin ? -0.6 : attackY,
+      windup: ready && !spin ? clamp((5 - s.swing) / 4) : 0,
       run: running,
       settle: settling,
       victory: victory ? t - victory.start : undefined,
@@ -1067,6 +1123,34 @@ export async function scene(
       cast: magic ? t - magic.start : 0,
       fury: !!s.fury,
     };
+  }
+
+  // The stage retimes a half-sine jump during hit stop. Our step has
+  // already reached its apex, so keep the blade level with the flyer.
+  function rigFrame(hero: HeroFrame): HeroFrame {
+    const age = hero.cut;
+    if (!hero.y || hero.dash >= 0 || age <= bladeContact || age >= 0.24)
+      return hero;
+    const mark =
+      !reduced &&
+      marks.find(
+        (m) =>
+          (m.kind === fx.cut || m.kind === fx.finish) &&
+          m.damage &&
+          !m.order &&
+          m.tick === lastCut,
+      );
+    const checked = mark
+      ? finisherTime(
+          age,
+          mark.start - mark.tick,
+          combo === 3,
+          impactDuration(mark),
+        )
+      : age;
+    const flight = cutFlightTime(checked, combo === 3);
+    const scale = sin((PI * age) / touchdown) / sin((PI * flight) / touchdown);
+    return { ...hero, y: hero.y * scale };
   }
 
   // Incoming hits land on the simulation tick. Outgoing wounds and their
@@ -1118,6 +1202,7 @@ export async function scene(
       (c) => c.kind === fx.dash && tick - c.start < 0.5,
     );
     const delays: number[] = [];
+    let impact: number | undefined;
     for (const e of s.effects) {
       const k = e.kind;
       const blade = k === fx.cut || k === fx.finish || k === fx.riposte;
@@ -1146,7 +1231,7 @@ export async function scene(
       else if (k === fx.reflect || k === fx.ember || k === fx.riposte) {
         flight = start;
         start += 0.046 + min(0.164, distance * 0.036);
-      } else if (blade) start += 0.036 + min(0.146, 0.052 * order);
+      } else if (blade) start += bladeContact + min(0.146, 0.052 * order);
       else if (
         k === fx.evade &&
         !groundStrike(source?.move) &&
@@ -1167,14 +1252,25 @@ export async function scene(
       if (abs(e.target) === 6 && start > tick)
         start = Math.ceil(start * fps - 1e-8) / fps;
       if (blade && !dash) {
-        if (swing !== lastCut) {
-          reach = 0;
-          attackY = 0;
+        // A surviving attacker keeps closing during the release. A kill
+        // stays on its held pose. Aim both axes at the closest victim,
+        // leaving the extended finisher and Fury hits to the trail.
+        const live =
+          e.target > 0 &&
+          e.target !== 6 &&
+          s.enemies.find((foe) => foe.id === e.id);
+        const p = live && pose(live, s.stage, tick, 1);
+        const aim = p ? (p.x * body) / unit : x;
+        if (impact === undefined || aim < reach) {
+          // A standing counter can start immediately after a stagger,
+          // without a windup. Use the travel time of its returning edge.
+          impact =
+            k === fx.riposte ? min(start, swing + 0.1) : swing + bladeContact;
+          lastCut = swing;
+          combo = s.combo;
+          reach = aim;
+          attackY = p ? p.y - p.size * 0.54 : y;
         }
-        lastCut = swing;
-        combo = s.combo;
-        reach = max(reach, k === fx.riposte ? min(173, x) : x);
-        attackY = min(attackY, y);
       }
       if (k === fx.gate) transition = tick;
       delays.push(start - tick);
@@ -1211,6 +1307,61 @@ export async function scene(
             : undefined,
         before: shape,
       });
+    }
+    const busy =
+      dash ||
+      casts.some((c) => spellPose(c.kind, tick - c.start) >= 0) ||
+      marks.some(
+        (m) => m.kind === fx.hit && !m.damage && tick - m.start < 0.148,
+      );
+    if (busy || tick === hurt) approach = undefined;
+    if (!busy && impact !== undefined) {
+      const targetDist = (reach * unit) / body;
+      approach = {
+        from: stepAt(swing, previous),
+        to: contactStep(targetDist, attackY, combo),
+        start: swing,
+        impact,
+        preview: false,
+      };
+    } else if (
+      !busy &&
+      tick >= hurt + 0.135 &&
+      imminentSwing(s, previous.enemies)
+    ) {
+      // A ready sword can have zero cooldown for several approach ticks.
+      // Estimate the crossing once, then carry the actual offset into release.
+      if (!approach?.preview) {
+        const foe = s.enemies.reduce((a, b) => (a.x < b.x ? a : b));
+        const last = previous.enemies.find((e) => e.id === foe.id);
+        const closing = max(1, (last?.x ?? foe.x) - foe.x);
+        const ticks = max(
+          1,
+          s.swing,
+          foe.open ? 0 : Math.ceil((foe.x - 215) / closing),
+        );
+        const predicted = {
+          ...foe,
+          tell: max(0, foe.tell - ticks + 1),
+          x: foe.open ? foe.x : min(215, foe.x - (ticks - 1) * closing),
+        };
+        const p = pose(predicted, s.stage, tick, 1);
+        approach = {
+          from: stepAt(tick, previous),
+          to: contactStep(p.x, p.y - p.size * 0.54, (s.combo % 3) + 1),
+          start: tick,
+          impact: tick + ticks / fps + bladeContact,
+          preview: true,
+        };
+      }
+    } else if (approach?.preview) {
+      approach = {
+        from: stepAt(tick, previous),
+        to: planted,
+        start: tick,
+        impact: tick + 0.13,
+        preview: false,
+      };
     }
     return delays;
   }
@@ -1923,7 +2074,7 @@ export async function scene(
         );
       }
     const hero = runner(s, t, scroll);
-    const sockets = skeletal ? models!.hero(hero) : undefined;
+    const sockets = skeletal ? models!.hero(rigFrame(hero)) : undefined;
     const overlay = {
       s,
       t,

@@ -1638,12 +1638,14 @@ export async function scene(
     // A leaping keeper can reach the HUD. Ease the number to the opposite
     // side of the diamond so the ceiling doesn't pin it over the face.
     const offset = min(0.55, 2 * max(0, ceiling - top + 0.16));
-    const center = max(
-      left,
-      min(right, hero ? 0 : (m.x - drift) * unit + offset),
+    const anchor = v.calloutAnchor(
+      hero ? 0 : (m.x - drift) * unit + offset,
+      top - (k === fx.bloom ? 0.4 : 0.16) - lift,
+      hero ? "hero" : "foe",
     );
+    const center = max(left, min(right, anchor.x));
     let x = center;
-    let y = max(ceiling, top - (k === fx.bloom ? 0.4 : 0.16) - lift);
+    let y = max(ceiling, anchor.y);
     // Step beside a warning instead of stacking numbers above its diamond.
     // Allow one more row near the hit, giving the newest contacts priority.
     const overlaps = (b: LabelBox) =>

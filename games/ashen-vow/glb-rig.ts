@@ -146,6 +146,7 @@ function stageUniforms(enemy?: number, keeper?: number) {
     lampB: { value: new Vector3() },
     lightA: { value: new Vector3() },
     lightB: { value: new Vector3() },
+    tide: { value: new Vector3() },
     embers: { value: new Vector3(1, 0.46, 0.11) },
     fracture: { value: 0 },
     split: { value: 0 },
@@ -343,7 +344,7 @@ const fragmentShader = `
     varying vec4 vForm;
   #endif
   uniform vec3 diffuse, emissive, keyDir, sky, sun, paving, skinRim, embers;
-  uniform vec3 lampA, lampB, lightA, lightB, bounceTint;
+  uniform vec3 lampA, lampB, lightA, lightB, bounceTint, tide;
   uniform float roughness, metalness, opacity, organic, oni, lord, counter;
   #ifdef ODACHI
     uniform vec3 odachiStart, odachiSpan;
@@ -490,7 +491,7 @@ const fragmentShader = `
       float cloth = soft-skin;
       // The Lord's embroidered train has higher roughness than his armor
       // ties. Use the drape joints as well as the hero's red silk swatch.
-      float silk = cloth*float(vRegion.z < -.5 || (rough < .58 && base.r > base.b*2.));
+      float silk = cloth*float(vRegion.z < -.5 || (rough < .64 && base.r > base.b*2.));
       float cotton = cloth-silk;
 
       // Reconstruct the visible hemisphere per fragment from the posed
@@ -514,7 +515,7 @@ const fragmentShader = `
       #ifdef DOUBLE_SIDED
         welded *= faceDirection;
       #endif
-      float blend = (.53+.19*small)*(1.-mask)*(1.-blade)
+      float blend = (.53+.19*small+.24*skin+.13*cloth)*(1.-mask)*(1.-blade)
         *smoothstep(-.65,.12,dot(welded,n));
       vec3 planeNormal = normalize(mix(n,welded,blend));
       float nl = dot(planeNormal,keyDir);
@@ -530,28 +531,27 @@ const fragmentShader = `
       // the front of a plate, with a narrow key across its turning edge.
       float incidence = .89*nl + .11*planeNormal.y + .05*hair + .055;
       float terminator = .19;
-      float w = .058+.035*small+min(.085,.48*fwidth(incidence))+.025*skin;
+      float w = .052+.032*small+min(.085,.48*fwidth(incidence));
       float fill = smoothstep(-.38-w,-.38+w,incidence);
       float mid = smoothstep(terminator-w,terminator+w,incidence);
       float lit = smoothstep(.66-w,.66+w,incidence);
       vec3 shade = mix(vec3(.145,.135,.27),vec3(.39,.37,.56),fill)*cool;
       shade += .045*cool*up;
-      shade = mix(shade,mix(vec3(.32,.13,.05),vec3(.67,.39,.13),fill),gold);
       vec3 light = mix(mix(shade,vec3(.91,.81,.78),mid),key,lit);
-      // Lift dark dyes without turning the mask apertures or gold grey.
       vec3 lift = cool*(.005+.009*fill+.023*mid+.043*lit);
-      // Keep dyed surfaces on their local hue from shadow through key.
-      // Stage chroma remains strongest in glints and the directional rim.
-      float value = dot(light,vec3(.213,.715,.072));
-      light = mix(light,vec3(value),.66*cloth+.36*gold);
-      vec3 ink = base*light + lift*(.12*cloth+.63*lacquer);
-      // Color the shadow independently of the red albedo. A diffuse
-      // transmission lobe sits just inside the unlit side of the cut.
-      float scatter = 1.-smoothstep(.01,.31,abs(nl-terminator+.09));
-      vec3 plum = mix(vec3(.045,.003,.029),vec3(.21,.009,.037),fill);
-      vec3 coral = mix(vec3(.78,.064,.037),vec3(1.16,.215,.108),lit);
+      vec3 ink = base*light + lift*.63*lacquer;
+      // Sample transmission against the same signed distance as the cel
+      // cut. Keep a narrow hot line inside a broader crimson penumbra.
+      float cut = incidence-terminator;
+      float scatter = (1.-mid)*smoothstep(-.26-w,-.04,cut);
+      float ember = stripe(cut+.038,.048+.012*small);
+      float ochre = smoothstep(.045,.27,base.g/max(.01,base.r));
+      vec3 plum = mix(vec3(.041,.004,.042),vec3(.175,.012,.058),fill);
+      vec3 coral = mix(vec3(.72,.061,.037),vec3(1.09,.19,.083),lit);
+      coral = mix(coral,mix(vec3(.68,.18,.069),vec3(1.1,.39,.15),lit),ochre);
       vec3 rouge = mix(plum,coral,mid)*(.38+.76*base.r)
-        + base*vec3(.18,.45,.28) + vec3(.23,.029,.004)*scatter;
+        + base*vec3(.18,.45,.28)
+        + vec3(.25,.028,.006)*scatter + vec3(.31,.083,.012)*ember;
       // Keep the Oni's cheek and muzzle red under a backlight. The
       // dark painted sockets, fangs and emissive eyes retain their inks.
       rouge *= 1.-.23*oni*(1.-head);
@@ -563,6 +563,10 @@ const fragmentShader = `
       ink = mix(ink,base*mix(vec3(.48,.54,.72),vec3(1.1,1.,.89),mid),enamel);
       ink += oni*head*skin*bounceTint*(.24+.37*up);
 
+      // Two broad dye values across the sleeves, pleats and train.
+      float plane = smoothstep(.08-w,.08+w,.78*nl+.22*planeNormal.y);
+      vec3 dye = mix(vec3(.32,.34,.52),vec3(1.04,.96,.94),plane);
+      ink = mix(ink,base*dye+.004*cool,cloth);
       float body = max(0.,vRegion.y)*(1.-mane)*(1.-blade);
       #ifdef LINEN
         // Both sleeves and pleats contain pale blue thread. Separate the
@@ -570,14 +574,13 @@ const fragmentShader = `
         float weave = cotton*(1.-blade)*step(.71,rough)
           *smoothstep(.002,.012,base.b-base.r);
         float pleat = band(vRegion.y,.5);
-        float plane = .23*fill+.5*mid+.27*lit;
         vec3 haori = bounceTint*(.19+.64*plane) + base*(.31+.56*plane);
         vec3 hakama = bounceTint*(.58+1.05*plane) + base*(.44+.49*plane);
         ink = mix(ink,mix(haori,hakama,pleat),weave);
         // Ivory wraps and dark gloves share the hand joints. Give the
         // knuckles a slate return and keep the bindings warm.
         float hand = step(vRegion.y,-.5)*cotton*(1.-mane);
-        ink += hand*(bounceTint*(.32+.72*plane)+base*.19*(1.-mid));
+        ink += hand*(bounceTint*(.32+.72*plane)+base*.19*(1.-plane));
       #endif
 
       // Satin reflects along turning folds. The normals follow the posed
@@ -587,58 +590,61 @@ const fragmentShader = `
       vec3 across = cross(n,axis);
       float grain = dot(halfDir,across)/max(length(across),.0001);
       float fold = stripe(grain-.08,.205)*smoothstep(-.42,.51,nl);
-      ink += silk*(base*.67+vec3(.19,.056,.048))*(fold+.22*rim);
+      ink += silk*(base*.32+vec3(.074,.017,.014))*fold;
+      float velvet = 1.-smoothstep(.03,.53,abs(dot(planeNormal,view)));
+      ink += cloth*velvet*smoothstep(-.08,.74,nl)
+        *(.085*cool+.26*base+.046*sun);
 
       // A continuous ribbon in the common mane frame. Individual strand
       // normals shade the mass but cannot split or displace the ribbon.
       float along = dot(halfDir,axis);
-      float halo = vRegion.x-1.41 + .076*along + .36*vRegion.y*vRegion.y;
+      float halo = vRegion.x-1.41 + .105*along + .51*vRegion.y*vRegion.y;
       float taper = smoothstep(-.29,.14,vRegion.y);
-      float ribbon = mix(.031,.079,taper)+.015*small;
+      float ribbon = mix(.024,.074,taper)+.011*small;
       vec3 pearl = mix(vec3(.93,.91,.89),sky,.16);
+      float sheen = stripe(halo,ribbon)*mane*(.25+.75*taper);
+      float filament = stripe(halo+.37*ribbon,.34*ribbon)*mane*taper;
       #ifdef ODACHI
         // Shade the locks as one mass. The shared root-to-tip coordinate
         // bends the anisotropic reflection continuously across UV seams.
         float flow = .57*nl + .43*vRegion.y + .09;
         float feather = .13 + min(.12,.5*fwidth(flow));
-        vec3 lavender = vec3(.30,.31,.52);
+        vec3 lavender = vec3(.18,.235,.39);
         vec3 mist = vec3(.57,.61,.76);
         vec3 white = vec3(.92,.91,.97);
         vec3 locks = mix(lavender,mist,smoothstep(-.2-feather,-.2+feather,flow));
         locks = mix(locks,white,smoothstep(.33-feather,.33+feather,flow));
         locks *= .83+.17*base;
-        float sheen = stripe(halo,ribbon)*mane;
-        vec3 ash = mix(.78*locks,pearl,.8*sheen);
+        vec3 ash = .78*locks;
       #else
-        float sheen = stripe(halo,ribbon)*mane;
-        float stepLight = stripe(halo+.32*ribbon,.41*ribbon)*mane*taper;
         vec3 ash = base*(vec3(.09,.12,.28)+.14*fill+.26*mid+.18*lit);
         ash += .018*up*cool;
-        ash = mix(ash,mix(vec3(.21,.24,.47),pearl,pale),sheen*.53+.37*stepLight);
       #endif
       float wedge = maneShadow(vRegion.xy,along)*mane;
-      vec3 shadowDye = mix(vec3(.27,.31,.52),vec3(.36,.29,.43),oni);
+      vec3 shadowDye = mix(vec3(.23,.32,.49),vec3(.32,.31,.46),oni);
       ash = mix(ash,ash*shadowDye+.012*cool,wedge);
       // At play size use a single swept underside across disconnected
       // locks. The same cut and crown highlight cross every normal seam.
       float under = mane*(1.-band(vRegion.y+.24*(vRegion.x-1.5),-.09));
       vec3 crown = mix(base*vec3(.49,.53,.69),vec3(.55,.59,.74),lord);
       vec3 mass = mix(crown,crown*shadowDye+.014*cool,under);
-      float crest = sheen*(1.-under);
-      mass = mix(mass,mix(crown*1.4,pearl,max(pale,lord)),.73*crest);
       ash = mix(mass,ash,detail);
+      float crest = (.56*sheen+.43*filament)*(1.-mix(under,.64*wedge,detail));
+      ash = mix(ash,mix(vec3(.20,.27,.46),pearl,max(pale,lord)),crest);
       ink = mix(ink,ash,hair);
       float ivory = smoothstep(.28,.70,base.g);
       // Keep a single cool cheek below a warm brow, even on snow. Give
       // the inset ivory a dark return where the mask crosses the mane.
-      float faceLight = band(nl+.19*n.y,.25);
-      vec3 glaze = base*mix(vec3(.38,.47,.72),vec3(1.12,1.02,.87),faceLight);
-      glaze += ivory*(.048*(1.-faceLight)+.065*band(nh,.91)*faceLight);
+      float faceLight = smoothstep(-.33,.76,nl+.19*n.y);
+      vec3 glaze = base*mix(vec3(.35,.43,.66),vec3(1.07,1.,.89),faceLight);
+      glaze += ivory*(.13*cool*(1.-nv)+.14*smoothstep(.84,.994,nh));
       // Recover vermilion coverage where the markings filter into ivory.
       float paint = smoothstep(.07,.39,base.r-max(base.g,base.b))*small*mask;
       glaze = mix(glaze,vec3(.74,.009,.018)*(.72+.28*faceLight),paint);
       ivory *= 1.-paint;
-      glaze *= .62+.38*band(nv,.21);
+      glaze *= .67+.33*smoothstep(.04,.38,nv);
+      // Keep filtered ink dark without outlining individual polygons.
+      glaze *= mix(.30,1.,smoothstep(.014,.13,max(base.r,base.g)));
       ink = mix(ink,glaze,mask);
 
       // Broad sky and horizon reflections describe the plate curvature.
@@ -663,30 +669,38 @@ const fragmentShader = `
       float greave = step(2.5,vSeam.y)*(1.-smoothstep(.29,.46,vSeam.x));
       float polish = mix(.56+.18*detail,1.,max(head,blade))
         *(1.-armor*(.12+.18*greave));
-      ink *= 1.-lacquer*.48*trough;
-      float slate = .14+.19*fill+.32*mid+.22*lit+.15*up;
-      vec3 obsidian = bounceTint*slate + base*(.24+.45*mid+.23*lit);
-      obsidian *= 1.-.25*trough;
+      float slate = .09+.13*fill+.31*mid+.19*lit+.16*up;
+      vec3 obsidian = bounceTint*slate + base*(.19+.38*mid+.25*lit);
       ink = mix(ink,obsidian,group*lacquer);
+      float plateMetal = (lacquer+steel)*(1.-blade);
+      ink *= 1.-plateMetal*.51*trough;
+      ink += plateMetal*cool*(.012+.056*up)*(.36+.64*fill);
       vec3 gloss = mix(cool,vec3(1.,.9,.72),.23);
-      float lip = stripe(slope-.125,.014+.007*small)*smoothstep(-.22,.62,nl);
-      ink += lacquer*gloss*polish*max(.23*reflection,group*.49*lip);
+      float lip = mix(stripe(horizon-.24,.052),stripe(slope-.125,.016+.009*small),group)
+        *smoothstep(-.33,.51,nl);
+      float strip = max(.21*reflection,.65*lip)*(1.-.38*rough);
+      ink += lacquer*gloss*polish*strip;
+      // Separate bronze undersides from hot trim, even on the thin
+      // tasset rails where a mirror glint alone disappears at play size.
+      vec3 bronze = mix(vec3(.25,.09,.024),vec3(.71,.31,.045),fill);
+      vec3 honey = mix(vec3(1.04,.81,.46),vec3(1.31,1.17,.83),lit);
+      ink = mix(ink,base*mix(bronze,honey,mid),gold);
       // Reflect the paving after the lacquer trough so downward-facing
       // greaves retain its hue. Let the light fall off before the waist.
       vec3 bounce = mix(paving,vec3(dot(paving,vec3(.213,.715,.072))),.46);
       ink += road*bounce*(.003+.105*base+.003*cotton+.005*lacquer)*(1.-blade)*(1.-head);
-      float gilt = mix(max(glint,.71*reflection*band(nh,.83)),
-        (.38+.44*group)*reflection,small);
+      float gilt = max(lip,mix(max(glint,.71*reflection*band(nh,.83)),
+        (.38+.44*group)*reflection,small));
       ink += gold*polish*max(vec3(1.,.49,.078)*max(.16*shoulder,.19*reflection),
-        vec3(1.,.91,.48)*gilt);
-      ink += gold*(1.-blade)*vec3(.15,.072,.012)*(.54+.46*up);
+        vec3(1.,.94,.64)*gilt);
+      ink += gold*(1.-blade)*vec3(.13,.056,.007)*(.36+.64*up);
       float streak = stripe(vRegion.y-.56-.13*grain,.085)*blade;
       // Keep a narrow white edge even when the ground bevel takes up
       // a third of the face of the cleaver.
       float bevel = max(smoothstep(.64,.88,base.g),smoothstep(.2,.31,vBlade.w));
       float razor = bevel*(1.-band(vRegion.y,.12))*blade;
       ink += steel*vec3(.66,.84,1.)*(.71*streak+.28*bevel*blade+.99*razor+
-        .07*blade+polish*max(.61*glint,max(.12*shoulder,.33*reflection)));
+        .07*blade+polish*max(.61*glint,max(.12*shoulder,1.38*strip)));
       // Integrate the two polished rails over the pixel footprint. Leave
       // a blue temper line between them, even on the sunlit side.
       float spine = stripe(vRegion.y-.87,.105+.064*small);
@@ -701,8 +715,8 @@ const fragmentShader = `
       float edge = smoothstep(.38,.83,nl)*(1.-band(nv,.19));
       float hardRim = hard*polish*(.19+.31*resolve)*(1.-group)*(1.-reflection);
       float hairRim = hair*(1.-.82*lord)*detail;
-      ink += edge*amber*(.24*hairRim+.68*hardRim+.08*mask*ivory+.44*silk);
-      ink += rim*(.16*cool*smoothstep(.21,.82,-nl)*(silk+hardRim+hairRim)
+      ink += edge*amber*(.24*hairRim+.68*hardRim+.08*mask*ivory);
+      ink += rim*(.16*cool*smoothstep(.21,.82,-nl)*(hardRim+hairRim)
         + bloodRim*vec3(.85,.018,.036));
       ink += .054*skin*skinRim*up*(1.-mid);
       vec3 spill = lamp(lampA,lightA,n)+lamp(lampB,lightB,n);
@@ -738,6 +752,17 @@ const fragmentShader = `
       // Keep the tabi and metal fittings in the shadow of the greaves.
       float boot = step(2.5,vSeam.y)*(1.-smoothstep(.045,.145,vSeam.x));
       ink *= 1.-boot*(.47*hard+.54*cloth);
+      // The moving lip is independent of hit flashes. Light only the
+      // facing planes and grazing edges within reach of the water.
+      if (tide.z > 0.) {
+        vec2 d = tide.xy + vViewPosition.xy;
+        float reach = max(0.,1.-dot(d,d)*.64);
+        float facing = dot(planeNormal,normalize(vec3(d,.18)));
+        float wash = smoothstep(.06,.77,facing)*reach*reach*tide.z;
+        float response = .18*cloth+.14*hair+.12*skin+.08*mask*ivory
+          + hard*(.23+.23*reflection);
+        ink += vec3(.022,.87,1.)*wash*response*(.54+1.56*(1.-nv));
+      }
       ink += totalEmissiveRadiance;
       #ifdef FLAME
         // The eyes share this emissive draw with the weapon and brow jewel.

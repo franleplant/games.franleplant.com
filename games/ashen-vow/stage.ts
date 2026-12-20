@@ -9,6 +9,42 @@ export function snowStage(area: number) {
 export const pitch = Math.sin((14 * Math.PI) / 180);
 export const rise = Math.cos((14 * Math.PI) / 180);
 
+// Bake a long, diffuse wake and broken reflections of the white lip.
+// The caller screens these onto the paving before the sole shadows.
+export function tideReflection(c: CanvasRenderingContext2D) {
+  const tile = document.createElement("canvas");
+  tile.width = 384;
+  tile.height = 96;
+  const g = tile.getContext("2d")!;
+  g.translate(240, 43);
+  g.scale(144, 43);
+  const pool = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+  pool.addColorStop(0, "#60fffee6");
+  pool.addColorStop(0.28, "#13e6ff86");
+  pool.addColorStop(1, "#075aff00");
+  g.fillStyle = pool;
+  g.fillRect(-1, -1, 2, 2);
+  g.save();
+  g.scale(1.35, 0.31);
+  g.translate(-0.3, 0);
+  g.fillRect(-1, -1, 2, 2);
+  g.restore();
+  g.fillStyle = "#baffff";
+  for (let i = 0; i < 17; i++) {
+    const y = (i - 7) * 0.096;
+    const x = 0.12 * Math.sin(i * 17) - 0.17 * y * y;
+    g.globalAlpha = 0.91 * (1 - Math.abs(y)) ** 2;
+    g.fillRect(x - 0.11, y, 0.17 + 0.12 * Math.cos(i * 7), 0.032);
+    g.fillRect(x - 0.38, y, 0.15 + 0.12 * Math.sin(i * 4), 0.025);
+  }
+  return (x: number, power: number) => {
+    c.save();
+    c.globalAlpha = 0.62 * power;
+    c.drawImage(tile, x - 1.25, -0.17, 2, 0.38);
+    c.restore();
+  };
+}
+
 // The soft shadow is already on the road. Fill the articulated umbra
 // once so crossed limbs and the sword never double-darken a paving seam.
 export function castShadow(

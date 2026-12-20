@@ -866,12 +866,25 @@ export function modelStage(
       if (incoming && impactDuration(hit)) {
         contactWeight = 1 - ease((age - impactDuration(hit)) / 0.054);
         if (f.block) {
+          const grip = socket(other.weapon);
+          const tip = socket(other.tip);
+          // At duel scale the Lord's hilt can already be over the lead
+          // knee. Catch the strong of the blade in front of the mask.
+          const cross = (grip.x - 0.24 * size) / max(0.01, grip.x - tip.x);
           target = between(
-            socket(other.weapon),
-            socket(other.tip),
-            hit.attack === move.slam ? 0.35 : 0.17,
+            grip,
+            tip,
+            hit.attack === move.slam ? 0.33 : max(0.082, min(0.19, cross)),
           );
-          f = { ...f, contact: { ...target, size, weight: contactWeight } };
+          f = {
+            ...f,
+            contact: {
+              ...target,
+              size,
+              weight: contactWeight,
+              overhead: hit.attack === move.slam,
+            },
+          };
         }
       } else if (!incoming) {
         const returning = hit.kind === fx.riposte;
@@ -890,6 +903,14 @@ export function modelStage(
             socket(other.neck ?? other.head),
             returning ? 0.74 : heavy ? 0.16 : f.combo === 2 ? 0.85 : 0.42,
           );
+          // At the end of the stride the point bites the facing plate.
+          // Ease from a deep cut to the surface before either arm locks.
+          if (
+            !dash &&
+            (hit.keeper === 0 || hit.keeper === 2) &&
+            abs(hit.target) === 6
+          )
+            target.x -= min(0.105 * size, max(0, target.x - 1.28 * size));
           if (age >= 0) contactPoints.set(hit, target);
         }
         if (returning && !dash) {

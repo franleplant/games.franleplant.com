@@ -28,6 +28,8 @@ const entries: Record<string, string> = {
   ui: "src/ui.css",
   styles: "arcade/styles.css",
   guides: "arcade/guides.css",
+  films: "games/chain-of-thought/films/player.ts",
+  "film-styles": "games/chain-of-thought/films/styles.css",
   help: "arcade/help.css",
 };
 for (const { slug } of games) {
@@ -113,6 +115,21 @@ for (const game of games) {
     `${slug}/main.js`,
     game,
   );
+}
+// The film library is independent of the game bundle. Only the chosen movie streams.
+const films = "chain-of-thought/films";
+mkdirSync(`site/${films}`, { recursive: true });
+writeFileSync(
+  `site/${films}/index.html`,
+  read(`games/${films}/index.html`)
+    .replace("<!--style-->", () => "<style>" + asset("film-styles.css") + "</style>")
+    .replace("<!--script-->", () => "<script>" + asset("films.js") + "</script>") +
+    "\n<!--\n" + credits(["@fontsource/barlow"]).replaceAll("--", "- -") + "\n-->",
+);
+for (const file of globSync(`games/${films}/*.{jpg,mp4}`).sort()) {
+  const path = `/${films}/${basename(file)}`;
+  copyFileSync(file, "site" + path);
+  if (file.endsWith(".mp4")) videoHeaders.push(`${path}\n  X-Media-Length: ${statSync(file).size}\n`);
 }
 mkdirSync("site/daily", { recursive: true });
 page(

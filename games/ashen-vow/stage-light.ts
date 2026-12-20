@@ -26,6 +26,7 @@ import {
   pitch,
   rise,
   snowStage,
+  tideReflection,
 } from "./stage.ts";
 import type { Rig } from "./model-kit.ts";
 import type { BladeSample } from "./model-stage.ts";
@@ -199,6 +200,8 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
   const lamps: Lamp[] = [];
   const impact = rearImpact(c);
   const breaker = tideCrest(c, reduced);
+  const reflectTide = tideReflection(c);
+  let tide: Lamp | undefined;
   const katanaStroke = releaseSmear(c);
   const keeperStroke = releaseSmear(c);
   const atmosphere = combatAtmosphere(c);
@@ -333,6 +336,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     counterStrength =
       counter && f ? 1 - ease((f.t - counter.start - 0.055) / 0.17) : 0;
     lamps.length = 0;
+    tide = undefined;
     contacts.length = 0;
     heroRig = undefined;
     area = f ? (f.s.stage - 1) % lanterns.length : 0;
@@ -373,30 +377,32 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     }
     for (const a of f.casts) {
       const age = t - a.start;
-      if (a.kind === fx.tide)
-        breaker(
+      if (a.kind === fx.tide) {
+        const front = breaker(
           age,
           waveFront(age, f.edge),
           a.lift,
           waveFront(1, f.edge) - waveFront(0, f.edge),
         );
+        if (front && front.power > (tide?.power ?? 0.025))
+          tide = { ...front, rgb: 0x22f6ff, radius: 1.25 };
+        continue;
+      }
       if (age < 0 || age > 0.42) continue;
       const color = swatch[a.kind];
       if (!color) continue;
       const power = ease(age * 16) * clamp(1.5 - age * 4);
-      if (a.kind === fx.tide) {
-        add(max(0, waveFront(age, f.edge)) - 0.24, -0.48, ice, power, 1.64);
-      } else {
-        const source = a.kind === fx.bloom ? f.sockets?.palm : f.sockets?.tip;
-        add(
-          source?.x ?? hero.x + 0.17,
-          source?.y ?? hero.y - (a.kind === fx.bolt ? 1.12 : 0.57),
-          color,
-          power,
-          1.25,
-        );
-      }
+      const source = a.kind === fx.bloom ? f.sockets?.palm : f.sockets?.tip;
+      add(
+        source?.x ?? hero.x + 0.17,
+        source?.y ?? hero.y - (a.kind === fx.bolt ? 1.12 : 0.57),
+        color,
+        power,
+        1.25,
+      );
     }
+    // Keep a regular lamp for procedural rigs while the GLBs load.
+    if (tide) lamps.push(tide);
     for (const { e, p } of f.actors) {
       if (e.kind === 2) add(p.x + 0.2, p.y - 0.47, fire, 0.35, 0.84);
       if (e.kind === 6) {
@@ -648,6 +654,9 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
     if (rig) {
       if (frame && contactLamps.size) focusContacts(frame, rig);
       u.screenPixel.value = screenPixel;
+      // Canvas Y points down. The orthographic shader uses view-space Y.
+      if (tide) u.tide.value.set(tide.x, -tide.y, tide.power);
+      else u.tide.value.set(0, 0, 0);
       // Use projected standing height so a crouch cannot pop the ink.
       // Respect both the final camera push and the WebGL resolution cap.
       const height = rig.root.scale.y * rig.height * rise;
@@ -695,6 +704,7 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
       tint.set(0, 0, 0);
       let total = 0;
       for (const l of lamps) {
+        if (rig && l === tide) continue;
         const dx = l.x - x,
           dy = l.y - y;
         const inv = 1 / (l.radius * l.radius);
@@ -1043,7 +1053,10 @@ export function stageLight(c: CanvasRenderingContext2D, reduced: boolean) {
         }
     }
     c.globalCompositeOperation = "screen";
-    for (const { x, y, power, rgb, radius } of lamps) {
+    if (tide) reflectTide(tide.x, tide.power);
+    for (const lamp of lamps) {
+      if (lamp === tide) continue;
+      const { x, y, power, rgb, radius } = lamp;
       const k = power * clamp(1 - abs(y) / (radius * 1.26));
       if (k < 0.02) continue;
       let image = glints.get(rgb);

@@ -691,6 +691,24 @@ export function tideCrest(c: Gfx, reduced: boolean) {
     "M-.508 -.74 C-.42 -.997 -.192 -1.067 -.1 -.946 " +
       "Q-.24 -1.002 -.34 -.888 L-.279 -.906 Q-.399 -.872 -.508 -.74Z",
   );
+  // The web of foam thins into little blue pockets, stretched along the
+  // curl. Keep the lip at x=0 so the white edge arrives on the damage tick.
+  const lace = new Path2D(
+    "M-.624 -.709 Q-.583 -.77 -.546 -.73 Q-.601 -.747 -.624 -.709Z " +
+      "M-.557 -.844 Q-.482 -.891 -.48 -.847 Q-.497 -.819 -.557 -.844Z " +
+      "M-.44 -.945 Q-.381 -1.014 -.302 -.984 Q-.396 -.976 -.44 -.945Z " +
+      "M-.238 -1.016 Q-.163 -1.049 -.12 -.981 Q-.193 -1.022 -.238 -1.016Z " +
+      "M-.321 -.819 C-.333 -.858 -.254 -.883 -.219 -.852 Q-.274 -.857 -.321 -.819Z " +
+      "M-.523 -.623 Q-.522 -.689 -.481 -.697 Q-.493 -.652 -.523 -.623Z",
+  );
+  const front = new Path2D(
+    "M0 -.54 Q-.31 -.302 0 0 L-.178 -.028 -.118 -.046 " +
+      "Q-.254 -.131 -.24 -.277 L-.206 -.232 Q-.234 -.417 0 -.54Z",
+  );
+  const lip = new Path2D(
+    "M0 -.54 Q-.292 -.308 0 0 Q-.132 -.055 -.159 -.207 L-.17 -.159 " +
+      "Q-.222 -.319 -.141 -.401 L-.166 -.332 Q-.13 -.456 0 -.54Z",
+  );
   const drop = new Path2D("M-.044 0 Q.018 -.039 .018 0 Q.016 .026 -.044 0Z");
   const finger = new Path2D(
     "M0 -.034 Q.14 -.055 .145 .082 Q.12 .052 .094 .058 " +
@@ -736,6 +754,8 @@ export function tideCrest(c: Gfx, reduced: boolean) {
     print(shadow, "#142960eb", 0.017);
     print(current, "#008fa9");
     print(light, "#54e9e2");
+    print(front, "#21dedf", 0.016);
+    print(lip, "#f1fffb");
     c.save();
     c.globalAlpha *= phase(age, 0.055, 0.108);
     c.translate(-0.46, -0.83);
@@ -744,6 +764,30 @@ export function tideCrest(c: Gfx, reduced: boolean) {
     c.translate(0.46, 0.83);
     print(cap, "#fffef3", 0.014);
     print(hook, "#53dadd");
+    print(lace, "#169db8");
+    // Shed paired beads throughout the rise. The small bead lags its
+    // parent, and both follow the cap's rotation as the lip turns over.
+    if (!reduced) {
+      for (let i = 0; i < 9; i++) {
+        const u = (age - 0.074 - 0.017 * i) / (0.097 + 0.021 * sin(i * 7));
+        if (u <= 0 || u >= 1) continue;
+        const dx = 0.13 + 0.14 * cos(i * 5);
+        const h = 0.66 + 0.23 * sin(i * 9);
+        const size = (0.54 + 0.21 * cos(i * 11)) * sin(PI * u);
+        c.save();
+        c.translate(
+          -0.14 - 0.14 * (i % 3) + dx * u,
+          -1.016 - h * u * (1 - u) + 0.19 * u * u,
+        );
+        c.rotate(Math.atan2(h * (2 * u - 1) + 0.38 * u, dx));
+        c.scale(size, size);
+        print(drop, "#fffef4", 0.017);
+        c.translate(-0.083, 0.026 * sin(i));
+        c.scale(0.47, 0.58);
+        print(drop, "#acffff", 0.019);
+        c.restore();
+      }
+    }
     c.restore();
     // Stagger the white fingers so the crest folds over itself. The
     // falling prongs separate into spray instead of recycling at the lip.
@@ -753,11 +797,11 @@ export function tideCrest(c: Gfx, reduced: boolean) {
         if (!fall) continue;
         c.save();
         c.translate(
-          -0.085 - i * 0.108 + 0.16 * fall,
-          -0.86 + i * 0.039 + 0.56 * fall * fall,
+          -0.085 - i * 0.108 + (0.16 + 0.053 * sin(i * 5)) * fall,
+          -0.86 + i * 0.039 + (0.53 + 0.09 * cos(i * 4)) * fall * fall,
         );
         c.rotate(0.44 + 0.81 * fall - 0.29 * i);
-        c.scale(1.65 * fall, fall * (1.62 - 0.61 * fall));
+        c.scale((1.5 + 0.32 * cos(i * 3)) * fall, fall * (1.62 - 0.61 * fall));
         print(finger, i === 1 ? "#b9fafa" : "#fffef3", 0.014);
         c.restore();
       }
@@ -823,6 +867,11 @@ export function tideCrest(c: Gfx, reduced: boolean) {
       }
     }
     c.restore();
+    return {
+      x: max(0.05, x) - 0.14 * height,
+      y: -(0.49 - 0.26 * crash) * height,
+      power: (reduced ? 0.54 : 1) * phase(age, 0.025, 0.091) * (1 - scatter),
+    };
   };
 }
 
@@ -943,6 +992,20 @@ export function rearImpact(c: Gfx) {
 }
 
 export function canvasArt(c: Gfx, reduced: boolean) {
+  // Bias callouts away from the crossed blades before the scene applies
+  // its HUD ceiling and occupied boxes. Keep offsets fixed through hit-stop.
+  function calloutAnchor(
+    x: number,
+    y: number,
+    role: "hero" | "foe" | "warning",
+  ) {
+    if (role === "hero") return { x: x - 0.23, y: y - 0.14 };
+    if (role === "foe") return { x: x + 0.19, y: y - 0.12 };
+    // Stay within the warning reservation, including the chain wings.
+    const view = c.getTransform();
+    const room = (c.canvas.width - view.e) / view.a - x - 0.28;
+    return { x: x + min(0.095, max(0, room)), y: y - 0.036 };
+  }
   function draw(img: Source, x: number, y: number, size: number, anchor = 0.5) {
     const width = (size * img.width) / img.height;
     c.drawImage(img, x - anchor * width, y - size, width, size);
@@ -1894,8 +1957,11 @@ export function canvasArt(c: Gfx, reduced: boolean) {
       return;
     }
     const r = boss ? 0.15 : e.leader ? 0.135 : 0.113;
-    const x = p.x,
-      y = p.y - p.size - r * (e.chain ? 1.83 : 1.57) - (boss ? 0.25 : 0);
+    const { x, y } = calloutAnchor(
+      p.x,
+      p.y - p.size - r * (e.chain ? 1.83 : 1.57) - (boss ? 0.25 : 0),
+      "warning",
+    );
     const size = r * (reduced ? 1 : 1 + 0.125 * ease((f - 0.64) * 4));
     c.globalAlpha = 1;
     c.translate(x, y);
@@ -2007,6 +2073,7 @@ export function canvasArt(c: Gfx, reduced: boolean) {
     star,
     defeat,
     burst,
+    calloutAnchor,
     telegraph,
     ground,
     projectile,

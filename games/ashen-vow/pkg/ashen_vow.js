@@ -438,40 +438,6 @@ export class Model {
         wasm.__wbg_model_free(ptr, 0);
     }
     /**
-     * @param {Float32Array} positions
-     * @param {Float32Array} normals
-     * @param {Float32Array} colors
-     * @param {Float32Array} surfaces
-     * @param {Uint8Array} joints
-     * @param {Float32Array} weights
-     * @param {Uint32Array} triangles
-     * @param {Uint32Array} contour
-     * @param {Uint8Array} palette
-     * @param {boolean} outline
-     * @param {boolean} mantle
-     */
-    append_part(positions, normals, colors, surfaces, joints, weights, triangles, contour, palette, outline, mantle) {
-        const ptr0 = passArrayF32ToWasm0(positions, wasm.__wbindgen_export);
-        const len0 = WASM_VECTOR_LEN;
-        const ptr1 = passArrayF32ToWasm0(normals, wasm.__wbindgen_export);
-        const len1 = WASM_VECTOR_LEN;
-        const ptr2 = passArrayF32ToWasm0(colors, wasm.__wbindgen_export);
-        const len2 = WASM_VECTOR_LEN;
-        const ptr3 = passArrayF32ToWasm0(surfaces, wasm.__wbindgen_export);
-        const len3 = WASM_VECTOR_LEN;
-        const ptr4 = passArray8ToWasm0(joints, wasm.__wbindgen_export);
-        const len4 = WASM_VECTOR_LEN;
-        const ptr5 = passArrayF32ToWasm0(weights, wasm.__wbindgen_export);
-        const len5 = WASM_VECTOR_LEN;
-        const ptr6 = passArray32ToWasm0(triangles, wasm.__wbindgen_export);
-        const len6 = WASM_VECTOR_LEN;
-        const ptr7 = passArray32ToWasm0(contour, wasm.__wbindgen_export);
-        const len7 = WASM_VECTOR_LEN;
-        const ptr8 = passArray8ToWasm0(palette, wasm.__wbindgen_export);
-        const len8 = WASM_VECTOR_LEN;
-        wasm.model_append_part(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6, ptr7, len7, ptr8, len8, outline, mantle);
-    }
-    /**
      * @returns {Float64Array}
      */
     controls() {
@@ -536,12 +502,20 @@ export class Model {
         }
     }
     /**
-     * @param {Float64Array} matrices
+     * @returns {Float64Array}
      */
-    finish_pieces(matrices) {
-        const ptr0 = passArrayF64ToWasm0(matrices, wasm.__wbindgen_export);
-        const len0 = WASM_VECTOR_LEN;
-        wasm.model_finish_pieces(this.__wbg_ptr, ptr0, len0);
+    fittings() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.model_fittings(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export5(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
     }
     /**
      * @param {boolean} road
@@ -626,16 +600,6 @@ export class Model {
         }
     }
     /**
-     * @param {Float32Array} bind
-     * @returns {Model}
-     */
-    static legacy(bind) {
-        const ptr0 = passArrayF32ToWasm0(bind, wasm.__wbindgen_export);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.model_legacy(ptr0, len0);
-        return Model.__wrap(ret);
-    }
-    /**
      * @param {number | null} [enemy]
      * @returns {Float64Array}
      */
@@ -688,72 +652,6 @@ export class Model {
         }
     }
     /**
-     * @returns {Uint8Array}
-     */
-    palette() {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-            wasm.model_palette(retptr, this.__wbg_ptr);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var v1 = getArrayU8FromWasm0(r0, r1).slice();
-            wasm.__wbindgen_export5(r0, r1 * 1, 1);
-            return v1;
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-        }
-    }
-    /**
-     * @param {number} id
-     * @param {number} color
-     * @param {Float64Array} at
-     * @param {Float64Array} radii
-     * @param {number} gloss
-     * @param {boolean} ink
-     * @param {number | null} [material]
-     */
-    piece_orb(id, color, at, radii, gloss, ink, material) {
-        const ptr0 = passArrayF64ToWasm0(at, wasm.__wbindgen_export);
-        const len0 = WASM_VECTOR_LEN;
-        const ptr1 = passArrayF64ToWasm0(radii, wasm.__wbindgen_export);
-        const len1 = WASM_VECTOR_LEN;
-        wasm.model_piece_orb(this.__wbg_ptr, id, color, ptr0, len0, ptr1, len1, gloss, ink, isLikeNone(material) ? 0xFFFFFF : material);
-    }
-    /**
-     * @param {number} id
-     * @param {number} color
-     * @param {Float64Array} path
-     * @param {number} thickness
-     * @param {number} gloss
-     * @param {boolean} ink
-     * @param {number} bevel
-     * @param {number | null} [material]
-     */
-    piece_plate(id, color, path, thickness, gloss, ink, bevel, material) {
-        const ptr0 = passArrayF64ToWasm0(path, wasm.__wbindgen_export);
-        const len0 = WASM_VECTOR_LEN;
-        wasm.model_piece_plate(this.__wbg_ptr, id, color, ptr0, len0, thickness, gloss, ink, bevel, isLikeNone(material) ? 0xFFFFFF : material);
-    }
-    /**
-     * @param {number} id
-     * @param {number} color
-     * @param {Float64Array} path
-     * @param {number} sides
-     * @param {number} gloss
-     * @param {boolean} ink
-     * @param {number | null | undefined} material
-     * @param {boolean} crease
-     * @param {number | null | undefined} secondary
-     * @param {Float64Array} weights
-     */
-    piece_sweep(id, color, path, sides, gloss, ink, material, crease, secondary, weights) {
-        const ptr0 = passArrayF64ToWasm0(path, wasm.__wbindgen_export);
-        const len0 = WASM_VECTOR_LEN;
-        const ptr1 = passArrayF64ToWasm0(weights, wasm.__wbindgen_export);
-        const len1 = WASM_VECTOR_LEN;
-        wasm.model_piece_sweep(this.__wbg_ptr, id, color, ptr0, len0, sides, gloss, ink, isLikeNone(material) ? 0xFFFFFF : material, crease, isLikeNone(secondary) ? 0xFFFFFF : secondary, ptr1, len1);
-    }
-    /**
      * @returns {Float32Array}
      */
     positions() {
@@ -775,15 +673,6 @@ export class Model {
     radius() {
         const ret = wasm.model_radius(this.__wbg_ptr);
         return ret;
-    }
-    /**
-     * @param {string} name
-     * @param {number} parent
-     */
-    secondary(name, parent) {
-        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_export, wasm.__wbindgen_export2);
-        const len0 = WASM_VECTOR_LEN;
-        wasm.model_secondary(this.__wbg_ptr, ptr0, len0, parent);
     }
     /**
      * @returns {Uint8Array}
@@ -816,6 +705,13 @@ export class Model {
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
+    }
+    /**
+     * @returns {number}
+     */
+    tip_parent() {
+        const ret = wasm.model_tip_parent(this.__wbg_ptr);
+        return ret;
     }
     /**
      * @returns {Float32Array}
@@ -2203,6 +2099,14 @@ export function bloodShock(c, x, y, radius, strength) {
 }
 
 /**
+ * @returns {number}
+ */
+export function bowDraw() {
+    const ret = wasm.bowDraw();
+    return ret;
+}
+
+/**
  * @param {CanvasRenderingContext2D} c
  * @param {any} v
  * @param {any} m
@@ -2413,6 +2317,24 @@ export function combatColors() {
 export function contactType(m) {
     const ret = wasm.contactType(addHeapObject(m));
     return takeObject(ret);
+}
+
+/**
+ * @param {number} kind
+ * @returns {Model}
+ */
+export function createEnemy(kind) {
+    const ret = wasm.createEnemy(kind);
+    return Model.__wrap(ret);
+}
+
+/**
+ * @param {number} id
+ * @returns {Model}
+ */
+export function createKeeper(id) {
+    const ret = wasm.createKeeper(id);
+    return Model.__wrap(ret);
 }
 
 /**
@@ -3193,26 +3115,6 @@ export function medalName(id) {
 export function mix(a, b, t) {
     const ret = wasm.mix(a, b, t);
     return ret;
-}
-
-/**
- * @param {Float64Array} keys
- * @returns {Float64Array}
- */
-export function modelFlow(keys) {
-    try {
-        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-        const ptr0 = passArrayF64ToWasm0(keys, wasm.__wbindgen_export);
-        const len0 = WASM_VECTOR_LEN;
-        wasm.modelFlow(retptr, ptr0, len0);
-        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-        var v2 = getArrayF64FromWasm0(r0, r1).slice();
-        wasm.__wbindgen_export5(r0, r1 * 8, 8);
-        return v2;
-    } finally {
-        wasm.__wbindgen_add_to_stack_pointer(16);
-    }
 }
 
 /**
@@ -5817,13 +5719,6 @@ function makeMutClosure(arg0, arg1, f) {
 function passArray32ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 4, 4) >>> 0;
     getUint32ArrayMemory0().set(arg, ptr / 4);
-    WASM_VECTOR_LEN = arg.length;
-    return ptr;
-}
-
-function passArray8ToWasm0(arg, malloc) {
-    const ptr = malloc(arg.length * 1, 1) >>> 0;
-    getUint8ArrayMemory0().set(arg, ptr / 1);
     WASM_VECTOR_LEN = arg.length;
     return ptr;
 }

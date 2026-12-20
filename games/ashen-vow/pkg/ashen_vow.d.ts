@@ -91,31 +91,25 @@ export class Model {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
-    append_part(positions: Float32Array, normals: Float32Array, colors: Float32Array, surfaces: Float32Array, joints: Uint8Array, weights: Float32Array, triangles: Uint32Array, contour: Uint32Array, palette: Uint8Array, outline: boolean, mantle: boolean): void;
     controls(): Float64Array;
     cover(): Float32Array;
     dye(): Float32Array;
     fiber(): Float32Array;
-    finish_pieces(matrices: Float64Array): void;
+    fittings(): Float64Array;
     fragment_shader(road: boolean): string;
     has_uv(): boolean;
     hierarchy(): Uint8Array;
     indices(): Uint32Array;
     is_spirit(): boolean;
     joints(): Uint8Array;
-    static legacy(bind: Float32Array): Model;
     lighting(enemy?: number | null): Float64Array;
     names(): string;
     normals(): Float32Array;
-    palette(): Uint8Array;
-    piece_orb(id: number, color: number, at: Float64Array, radii: Float64Array, gloss: number, ink: boolean, material?: number | null): void;
-    piece_plate(id: number, color: number, path: Float64Array, thickness: number, gloss: number, ink: boolean, bevel: number, material?: number | null): void;
-    piece_sweep(id: number, color: number, path: Float64Array, sides: number, gloss: number, ink: boolean, material: number | null | undefined, crease: boolean, secondary: number | null | undefined, weights: Float64Array): void;
     positions(): Float32Array;
     radius(): number;
-    secondary(name: string, parent: number): void;
     surfaces(): Uint8Array;
     tip(): Float64Array;
+    tip_parent(): number;
     tuft(): Float32Array;
     uv(): Float32Array;
     vertex_shader(): string;
@@ -274,6 +268,8 @@ export function blinkPrint(c: CanvasRenderingContext2D): any;
 
 export function bloodShock(c: CanvasRenderingContext2D, x: number, y: number, radius: number, strength: number): void;
 
+export function bowDraw(): number;
+
 export function breakSeal(c: CanvasRenderingContext2D, v: any, m: any, age: number, reduced: boolean): void;
 
 export function buildHero(): Model;
@@ -311,6 +307,10 @@ export function combatAtmosphere(c: CanvasRenderingContext2D): any;
 export function combatColors(): any;
 
 export function contactType(m: any): any;
+
+export function createEnemy(kind: number): Model;
+
+export function createKeeper(id: number): Model;
 
 export function createRig(): number | undefined;
 
@@ -427,8 +427,6 @@ export function lordStance(time: number): MotionPose;
 export function medalName(id: number): string | undefined;
 
 export function mix(a: number, b: number, t: number): number;
-
-export function modelFlow(keys: Float64Array): Float64Array;
 
 export function monsterStance(frame: any): MotionPose;
 
@@ -576,10 +574,10 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly sdf_begin: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => number;
     readonly sdf_extract: () => number;
-    readonly sdf_ellipsoid: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => number;
-    readonly sdf_box: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => number;
-    readonly sdf_capsule: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => number;
     readonly smooth_normals_and_ao: () => void;
+    readonly sdf_box: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => number;
+    readonly sdf_ellipsoid: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => number;
+    readonly sdf_capsule: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => number;
     readonly __wbg_attempt_free: (a: number, b: number) => void;
     readonly __wbg_cue_free: (a: number, b: number) => void;
     readonly __wbg_drape_free: (a: number, b: number) => void;
@@ -709,6 +707,7 @@ export interface InitOutput {
     readonly bladeStrike: (a: number) => number;
     readonly blinkPrint: (a: number) => number;
     readonly bloodShock: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly bowDraw: () => number;
     readonly breakSeal: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly buildHero: () => number;
     readonly buildKitsune: () => number;
@@ -726,6 +725,8 @@ export interface InitOutput {
     readonly clipArc: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
     readonly combatAtmosphere: (a: number) => number;
     readonly contactType: (a: number) => number;
+    readonly createEnemy: (a: number) => number;
+    readonly createKeeper: (a: number) => number;
     readonly createRig: () => number;
     readonly cutFlightTime: (a: number, b: number) => number;
     readonly cutLink: (a: number, b: number, c: number) => void;
@@ -795,32 +796,25 @@ export interface InitOutput {
     readonly medalName: (a: number, b: number) => void;
     readonly mesh_buffer: (a: number) => number;
     readonly mix: (a: number, b: number, c: number) => number;
-    readonly modelFlow: (a: number, b: number, c: number) => void;
-    readonly model_append_part: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number) => void;
     readonly model_controls: (a: number, b: number) => void;
     readonly model_cover: (a: number, b: number) => void;
     readonly model_dye: (a: number, b: number) => void;
     readonly model_fiber: (a: number, b: number) => void;
-    readonly model_finish_pieces: (a: number, b: number, c: number) => void;
+    readonly model_fittings: (a: number, b: number) => void;
     readonly model_fragment_shader: (a: number, b: number, c: number) => void;
     readonly model_has_uv: (a: number) => number;
     readonly model_hierarchy: (a: number, b: number) => void;
     readonly model_indices: (a: number, b: number) => void;
     readonly model_is_spirit: (a: number) => number;
     readonly model_joints: (a: number, b: number) => void;
-    readonly model_legacy: (a: number, b: number) => number;
     readonly model_lighting: (a: number, b: number, c: number) => void;
     readonly model_names: (a: number, b: number) => void;
     readonly model_normals: (a: number, b: number) => void;
-    readonly model_palette: (a: number, b: number) => void;
-    readonly model_piece_orb: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
-    readonly model_piece_plate: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
-    readonly model_piece_sweep: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
     readonly model_positions: (a: number, b: number) => void;
     readonly model_radius: (a: number) => number;
-    readonly model_secondary: (a: number, b: number, c: number, d: number) => void;
     readonly model_surfaces: (a: number, b: number) => void;
     readonly model_tip: (a: number, b: number) => void;
+    readonly model_tip_parent: (a: number) => number;
     readonly model_tuft: (a: number, b: number) => void;
     readonly model_uv: (a: number, b: number) => void;
     readonly model_vertex_shader: (a: number, b: number) => void;

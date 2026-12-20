@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Quaternion, Vector3 } from "three";
 import { createHero } from "./hero-model.ts";
-import { appendWasmMesh, finishRig, makeRig, materials } from "./model-kit.ts";
+import { materials } from "./model-kit.ts";
 import { applyStance, createCutPitch, heroStance } from "./rig-motion.ts";
 import {
   bone,
@@ -543,8 +543,6 @@ test("Surface Nets weld a carved shoulder to its tapered arm in under 50 ms", (t
   assert.ok(
     posed.geometry.getAttribute("position").array.every(Number.isFinite),
   );
-  const actor = makeRig({ heroic: e.bind });
-  finishRig(appendWasmMesh(actor, mesh));
   e.beginMesh();
   assert.throws(() => posed.update(), /Expired/);
 });

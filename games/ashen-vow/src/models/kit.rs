@@ -85,6 +85,10 @@ pub struct Joint {
     pub name: String,
     pub parent: i16,
     pub at: Point,
+    pub scale: f64,
+    pub bind_yaw: f64,
+    pub ember: u8,
+    pub wing: i8,
     pub flex: Option<Point>,
     pub fold: Option<u8>,
     pub yaw: f64,
@@ -105,6 +109,7 @@ pub struct Skeleton {
     pub palette: Vec<u8>,
     pub heroic: bool,
     pub tip: Point,
+    pub tip_parent: u8,
 }
 const HEROIC: [u8; 19] = [
     0, 20, 1, 21, 2, 14, 15, 16, 17, 18, 19, 6, 7, 8, 11, 12, 13, 9, 10,
@@ -114,6 +119,7 @@ impl Skeleton {
         let mut r = Self {
             bones: vec![],
             palette: vec![],
+            tip_parent: 9,
             tip: [0.57, 0.025, 0.],
             heroic,
         };
@@ -182,6 +188,10 @@ impl Skeleton {
             name: name.into(),
             parent,
             at,
+            scale: 1.,
+            bind_yaw: 0.,
+            ember: 0,
+            wing: 0,
             flex: None,
             fold: None,
             yaw: 0.,
@@ -1451,8 +1461,16 @@ impl Model {
     pub fn tip(&self) -> Vec<f64> {
         self.rig.tip.to_vec()
     }
-    pub fn palette(&self) -> Vec<u8> {
-        self.rig.palette.clone()
+    pub fn tip_parent(&self) -> u8 {
+        self.rig.tip_parent
+    }
+    // Uniform bind scale, bind yaw, ember phase and wing side.
+    pub fn fittings(&self) -> Vec<f64> {
+        self.rig
+            .bones
+            .iter()
+            .flat_map(|b| [b.scale, b.bind_yaw, b.ember as f64, b.wing as f64])
+            .collect()
     }
     // Each control has 12 doubles: parent, bind XYZ, flex XYZ, fold target,
     // post-bind yaw and post-bind translation XYZ.
@@ -1540,155 +1558,15 @@ impl Model {
         }
         FRAGMENT.replace("ROAD_LINE", if road { "1." } else { "0." })
     }
-
-    // Compatibility bridge for the actors still authored in TypeScript.
-    pub fn legacy(bind: &[f32]) -> Model {
-        let mut m = Self::new(!bind.is_empty());
-        if !bind.is_empty() {
-            m.rig.bind(
-                &bind
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .copied()
-                    .map(wide)
-                    .collect::<Vec<_>>(),
-            );
-        }
-        m
-    }
-    pub fn secondary(&mut self, name: &str, parent: u8) {
-        self.rig.joint(name, parent as i16, [0.; 3]);
-    }
-    pub fn piece_sweep(
-        &mut self,
-        id: u8,
-        color: u32,
-        path: &[f64],
-        sides: usize,
-        gloss: f64,
-        ink: bool,
-        material: Option<u8>,
-        crease: bool,
-        secondary: Option<u8>,
-        weights: &[f64],
-    ) {
-        self.sweep(
-            id,
-            path.as_chunks::<5>().0,
-            sides,
-            Paint {
-                color,
-                gloss,
-                ink,
-                material,
-                crease,
-                blend: secondary.map(|b| (b, weights)),
-            },
-        );
-    }
-    pub fn piece_plate(
-        &mut self,
-        id: u8,
-        color: u32,
-        path: &[f64],
-        thickness: f64,
-        gloss: f64,
-        ink: bool,
-        bevel: f64,
-        material: Option<u8>,
-    ) {
-        self.plate(
-            id,
-            path.as_chunks::<3>().0.to_vec(),
-            thickness,
-            bevel,
-            Paint {
-                color,
-                gloss,
-                ink,
-                material,
-                ..Default::default()
-            },
-        );
-    }
-    pub fn piece_orb(
-        &mut self,
-        id: u8,
-        color: u32,
-        at: &[f64],
-        radii: &[f64],
-        gloss: f64,
-        ink: bool,
-        material: Option<u8>,
-    ) {
-        self.orb(
-            id,
-            at.try_into().unwrap(),
-            radii.try_into().unwrap(),
-            Paint {
-                color,
-                gloss,
-                ink,
-                material,
-                ..Default::default()
-            },
-        );
-    }
-    pub fn append_part(
-        &mut self,
-        positions: &[f32],
-        normals: &[f32],
-        colors: &[f32],
-        surfaces: &[f32],
-        joints: &[u8],
-        weights: &[f32],
-        triangles: Vec<u32>,
-        contour: Vec<u32>,
-        palette: &[u8],
-        outline: bool,
-        mantle: bool,
-    ) {
-        let vertices = positions
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .enumerate()
-            .map(|(i, &pos)| Sample {
-                pos,
-                normal: normals.as_chunks::<3>().0[i],
-                color: colors.as_chunks::<3>().0[i],
-                surface: surfaces.as_chunks::<3>().0[i],
-                joints: joints.as_chunks::<4>().0[i],
-                weights: weights.as_chunks::<4>().0[i],
-            })
-            .collect();
-        self.mesh.part(
-            Part {
-                vertices,
-                triangles,
-                contours: (!contour.is_empty()).then_some(contour),
-            },
-            &self.rig,
-            palette,
-            outline,
-            mantle,
-        );
-    }
-    pub fn finish_pieces(&mut self, matrices: &[f64]) {
-        self.assemble(matrices)
-    }
 }
 
-#[wasm_bindgen(js_name=modelFlow)]
-pub fn model_flow(keys: &[f64]) -> Vec<f64> {
-    flow(keys.as_chunks::<5>().0).into_flattened()
-}
+pub type Brush = FieldBrush<1000>;
 
-/// SDF brushes use the same thousandths of a height as the loft controls.
+/// Brush coordinates use UNITS per grid unit. Most fields use normalized
+/// height, while keeper fields are sculpted directly in millimetres.
 /// Rotation is intrinsic XYZ in radians. The bone pair runs along the brush.
 #[derive(Clone, Copy)]
-pub struct Brush {
+pub struct FieldBrush<const UNITS: u32> {
     pub op: u32,
     pub k: f64,
     pub color: u32,
@@ -1696,14 +1574,15 @@ pub struct Brush {
     pub a: u8,
     pub b: u8,
 }
-fn mm(p: Point) -> [f32; 3] {
-    f32s(p.map(|v| v / 1000.))
-}
-impl Brush {
+impl<const UNITS: u32> FieldBrush<UNITS> {
+    fn point(p: Point) -> [f32; 3] {
+        f32s(p.map(|v| v / UNITS as f64))
+    }
+
     pub fn new(a: u8, color: u32, material: u8, k: f64) -> Self {
         Self {
             op: 0,
-            k: k / 1000.,
+            k: k / UNITS as f64,
             color,
             material,
             a,
@@ -1726,8 +1605,8 @@ impl Brush {
         Self { b, ..self }
     }
     pub fn stroke(self, start: Point, end: Point, ra: f64, rb: f64) {
-        let [x, y, z] = mm(start);
-        let [u, v, w] = mm(end);
+        let [x, y, z] = Self::point(start);
+        let [u, v, w] = Self::point(end);
         assert!(sdf::sdf_capsule(
             x,
             y,
@@ -1735,8 +1614,8 @@ impl Brush {
             u,
             v,
             w,
-            (ra / 1000.) as f32,
-            (rb / 1000.) as f32,
+            (ra / UNITS as f64) as f32,
+            (rb / UNITS as f64) as f32,
             self.op,
             self.k as f32,
             self.color,
@@ -1746,8 +1625,8 @@ impl Brush {
         ));
     }
     pub fn oval(self, at: Point, radii: Point, rotation: Point) {
-        let [x, y, z] = mm(at);
-        let [a, b, c] = mm(radii);
+        let [x, y, z] = Self::point(at);
+        let [a, b, c] = Self::point(radii);
         let [u, v, w] = f32s(rotation);
         assert!(sdf::sdf_ellipsoid(
             x,
@@ -1768,8 +1647,8 @@ impl Brush {
         ));
     }
     pub fn block(self, at: Point, half: Point, radius: f64, rotation: Point) {
-        let [x, y, z] = mm(at);
-        let [a, b, c] = mm(half);
+        let [x, y, z] = Self::point(at);
+        let [a, b, c] = Self::point(half);
         let [u, v, w] = f32s(rotation);
         assert!(sdf::sdf_box(
             x,
@@ -1778,7 +1657,7 @@ impl Brush {
             a,
             b,
             c,
-            (radius / 1000.) as f32,
+            (radius / UNITS as f64) as f32,
             u,
             v,
             w,
@@ -1861,5 +1740,17 @@ impl Geometry {
         }
         self.has_uv = true;
         self.append(vertices, &faces);
+    }
+}
+
+pub(super) fn smooth(t: f64) -> f64 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+impl Sample {
+    pub(super) fn hinge(&mut self, a: u8, b: u8, w: f64) {
+        self.joints = [a, b, 0, 0];
+        self.weights = [(1. - w) as f32, w as f32, 0., 0.];
     }
 }

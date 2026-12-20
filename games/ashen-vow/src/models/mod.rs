@@ -1,6 +1,8 @@
 //! Procedural actors. Geometry and rig controls are complete before export.
 #![allow(clippy::approx_constant)]
+pub mod enemies;
 pub mod hero;
+pub mod keepers;
 pub mod kit;
 pub mod kitsune;
 
@@ -13,7 +15,20 @@ mod tests {
         assert_eq!(indices.len(), count);
         assert!(indices.iter().all(|&v| (v as usize) < n));
         assert_eq!(m.rig.bones.len(), bones);
+        assert_eq!(m.rig.bones.iter().filter(|b| b.parent == -1).count(), 1);
+        assert!(m
+            .controls()
+            .iter()
+            .chain(&m.fittings())
+            .all(|v| v.is_finite()));
+        assert!((m.rig.tip_parent as usize) < bones);
+        assert!(m.tip().iter().all(|n| n.is_finite()));
+        assert_eq!(m.positions().len(), 3 * n);
+        assert_eq!(m.normals().len(), 3 * n);
+        assert_eq!(m.weights().len(), 4 * n);
+        assert_eq!(m.joints().len(), 4 * n);
         for node in &m.rig.bones {
+            assert!(node.scale > 0.);
             assert!(node.at.iter().all(|v| v.is_finite()));
             let mut parent = node.parent;
             for _ in 0..bones {
@@ -41,6 +56,79 @@ mod tests {
         }
     }
     #[test]
+    fn road_enemies() {
+        for (kind, vertices, indices, bones) in [
+            (1, 7640, 29160, 25),
+            (2, 8411, 29766, 26),
+            (3, 8521, 29694, 23),
+            (4, 7898, 29646, 25),
+            (5, 8897, 23568, 25),
+            (7, 8648, 22362, 25),
+            (8, 10599, 25206, 25),
+            (9, 8622, 25248, 25),
+        ] {
+            let m = enemies::build(kind);
+            let joints = m.joints();
+            for slot in [
+                kit::bone::HEAD,
+                kit::bone::CHEST,
+                kit::bone::ARM,
+                kit::bone::OFF_ARM,
+            ] {
+                assert!(joints
+                    .chunks_exact(4)
+                    .any(|j| j[0] == m.rig.palette[slot as usize]));
+            }
+            check(m, vertices, indices, bones);
+        }
+    }
+
+    #[test]
+    fn gatekeepers() {
+        for (id, (vertices, indices, bones)) in [
+            (164426, 933762, 42),
+            (20823, 104172, 67),
+            (164343, 929724, 60),
+            (25676, 130038, 61),
+            (49681, 258822, 55),
+            (25670, 136728, 52),
+            (8660, 45378, 27),
+            (43178, 226092, 56),
+            (17240, 93648, 22),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let m = keepers::build(id as u32);
+            if id == 6 {
+                assert_eq!(m.rig.tip_parent, 2);
+                assert_eq!(m.rig.bones.iter().filter(|b| b.wing != 0).count(), 2);
+            }
+            check(m, vertices, indices, bones);
+        }
+    }
+
+    #[test]
+    fn bow_string_and_arrow_meet_at_the_draw() {
+        let m = enemies::build(7);
+        let draw = enemies::bow_draw();
+        assert_eq!(draw, 0.25);
+        let nock = [-draw, 0.44, m.rig.bones[6].at[2]];
+        let weapon = m.rig.palette[kit::bone::WEAPON as usize];
+        let near = m
+            .positions()
+            .chunks_exact(3)
+            .zip(m.joints().chunks_exact(4))
+            .filter(|(v, j)| {
+                j[0] == weapon && kit::length(kit::sub(kit::wide([v[0], v[1], v[2]]), nock)) < 0.007
+            })
+            .count();
+        // Two string ends and the shaft each have a ten-sided ring.
+        assert!(near >= 30);
+        assert_eq!(m.rig.bones[10].at, [0.378, 0.037, -0.017]);
+    }
+
+    #[test]
     fn hero_mesh() {
         let m = hero::build();
         assert_eq!(m.rig.bones[26].name, "swordPalm");
@@ -67,6 +155,9 @@ mod tests {
             .vertices
             .iter()
             .all(|v| v.pos.iter().chain(&v.normal).all(|x| x.is_finite())));
+        let mut model = kit::Model::new(true);
+        model.append(p);
+        assert!(!model.mesh.is_empty());
     }
 }
 

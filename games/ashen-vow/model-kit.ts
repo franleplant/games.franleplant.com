@@ -12,7 +12,7 @@ import {
   Vector3,
 } from "three";
 import { type Clip, type RigEngine } from "./wasm-rig.ts";
-import { ensureWasm, Model, modelFlow } from "./wasm.ts";
+import type { Model } from "./wasm.ts";
 // The Wasm pose buffer also accepts two looping distance clips beyond
 // the combat Clip union. They supply their own sole targets. Translate
 // the root 0.94 heights per sprint cycle or 1.04 per stomp cycle.
@@ -25,8 +25,6 @@ export function poseLocomotion(
   handle.pose(clip as Clip, phase);
 }
 
-export type Point = [number, number, number];
-export type Section = [number, number, number, number, number?];
 export const materials = {
   cloth: 0,
   skin: 1,
@@ -42,14 +40,6 @@ export const materials = {
   membrane: 11,
   leather: 12,
 } as const;
-export type Material = keyof typeof materials;
-export type SweepOptions = {
-  material?: Material;
-  // Secondary influence per section, in [0,1]. Both bones share bind space.
-  blend?: { bone: Bone; weights: readonly number[] };
-  creaseCaps?: boolean;
-};
-
 type Joint =
   | "hips"
   | "torso"
@@ -78,9 +68,13 @@ export type Rig = Record<Joint, Bone> & {
   height: number;
 };
 
-function skeleton(model: Model) {
+type ActorTags = { enemy?: number; keeper?: number };
+
+function skeleton(model: Model, tags: ActorTags) {
   const root = new Group();
-  const controls = model.controls();
+  Object.assign(root.userData, tags);
+  const controls = model.controls(),
+    fittings = model.fittings();
   const bones = model
     .names()
     .split("\n")
@@ -93,7 +87,11 @@ function skeleton(model: Model) {
       fold = controls[k + 7];
     (bones[parent] ?? root).add(b);
     b.position.fromArray(controls, k + 1);
+    b.scale.setScalar(fittings[4 * i]);
+    if (fittings[4 * i + 1]) b.rotation.y = fittings[4 * i + 1];
+    if (fittings[4 * i + 2]) b.userData.ember = fittings[4 * i + 2];
     if (controls[k + 4]) b.userData.flex = Array.from(controls.subarray(k + 4, k + 7));
+    if (fittings[4 * i + 3]) b.userData.wing = fittings[4 * i + 3];
     if (fold >= 0)
       b.updateMatrix = function () {
         const q = bones[fold].quaternion;
@@ -105,7 +103,7 @@ function skeleton(model: Model) {
   if (!rig.tip) {
     rig.tip = new Object3D();
     rig.tip.position.fromArray(model.tip());
-    rig.weapon.add(rig.tip);
+    bones[model.tip_parent()].add(rig.tip);
   }
   return { rig, bones, controls, model };
 }
@@ -191,141 +189,6 @@ function attach({ model, bones, rig, controls }: Assembly) {
     model.free();
   }
 }
-export function bindModel(model: Model) {
-  return attach(skeleton(model));
-}
-
-// Compatibility API for the remaining TypeScript enemy and keeper recipes.
-const skins = new WeakMap<Bone, Assembly>();
-export function makeRig(proportions?: { heroic: RigEngine["bind"] }) {
-  ensureWasm();
-  const bind = proportions?.heroic;
-  if (bind && (bind.length !== 57 || !bind.every(Number.isFinite)))
-    throw new RangeError("Invalid heroic bind pose");
-  const a = skeleton(Model.legacy(bind ?? new Float32Array()));
-  for (const b of a.bones) skins.set(b, a);
-  return a.rig;
-}
-export function secondaryJoint(parent: Bone, name: string, at: Point) {
-  const a = skins.get(parent);
-  if (!a || a.bones.length >= 256) throw new Error("Invalid rig or bone count");
-  const b = new Bone();
-  b.name = name;
-  b.position.set(...at);
-  parent.add(b);
-  a.model.secondary(name, a.bones.indexOf(parent));
-  a.bones.push(b);
-  skins.set(b, a);
-  return b;
-}
-export function appendWasmMesh(
-  r: Rig,
-  g: BufferGeometry,
-  bindings: Readonly<Record<number, Bone>> = {},
-) {
-  const a = skins.get(r.hips);
-  if (!a) throw new Error("Expected an unfinished rig");
-  const palette = Array.from(a.model.palette());
-  for (const [id, node] of Object.entries(bindings)) palette[Number(id)] = a.bones.indexOf(node);
-  const attr = (key: string) => g.getAttribute(key).array;
-  const floats = (key: string) => attr(key) as Float32Array;
-  const index = g.index!.array;
-  const skin = attr("skinIndex");
-  a.model.append_part(
-    floats("position"),
-    floats("normal"),
-    floats("color"),
-    floats("ao_gloss_mat"),
-    skin instanceof Uint8Array ? skin : new Uint8Array(skin),
-    floats("skinWeight"),
-    index instanceof Uint32Array ? index : new Uint32Array(index),
-    (g.getAttribute("contourIndex")?.array as Uint32Array) ?? new Uint32Array(),
-    Uint8Array.from(palette),
-    r.root.userData.enemy === undefined,
-    bindings[0] === r.scarf && r.root.userData.keeper !== undefined,
-  );
-  return r;
-}
-
-export function flow(sections: Section[]): Section[] {
-  ensureWasm();
-  const data = modelFlow(new Float64Array(sections.flatMap(([x, y, z, w, h = w]) => [x, y, z, w, h])));
-  return Array.from({ length: data.length / 5 }, (_, i) =>
-    i % 2 ? (Array.from(data.subarray(i * 5, i * 5 + 5)) as Section) : sections[i / 2],
-  );
-}
-export function sweep(
-  b: Bone,
-  rgb: number,
-  sections: Section[],
-  sides = 8,
-  gloss = 0,
-  ink = true,
-  options?: SweepOptions,
-) {
-  const { model, bones } = skins.get(b)!;
-  const path = new Float64Array(sections.flatMap(([x, y, z, w, h = NaN]) => [x, y, z, w, h]));
-  const blend = options?.blend;
-  if (blend && !bones.includes(blend.bone)) throw new Error("Blend bones must belong to the same rig");
-  model.piece_sweep(
-    bones.indexOf(b),
-    rgb,
-    path,
-    sides,
-    gloss,
-    ink,
-    options?.material && materials[options.material],
-    !!options?.creaseCaps,
-    blend && bones.indexOf(blend.bone),
-    new Float64Array(blend?.weights ?? []),
-  );
-}
-export function orb(
-  b: Bone,
-  rgb: number,
-  at: Point,
-  radii: Point,
-  gloss = 0,
-  ink = true,
-  material?: Material,
-) {
-  const { model, bones } = skins.get(b)!;
-  model.piece_orb(
-    bones.indexOf(b),
-    rgb,
-    new Float64Array(at),
-    new Float64Array(radii),
-    gloss,
-    ink,
-    material && materials[material],
-  );
-}
-export function plate(
-  b: Bone,
-  rgb: number,
-  points: Point[],
-  thickness = 0.003,
-  gloss = 0,
-  ink = false,
-  bevel = 0,
-  material?: Material,
-) {
-  const { model, bones } = skins.get(b)!;
-  model.piece_plate(
-    bones.indexOf(b),
-    rgb,
-    new Float64Array(points.flat()),
-    thickness,
-    gloss,
-    ink,
-    bevel,
-    material && materials[material],
-  );
-}
-export function finishRig(r: Rig) {
-  const a = skins.get(r.hips)!;
-  r.root.updateMatrixWorld(true);
-  a.model.finish_pieces(new Float64Array(a.bones.flatMap((b) => b.matrixWorld.elements)));
-  for (const b of a.bones) skins.delete(b);
-  return attach(a).rig;
+export function bindModel(model: Model, tags: ActorTags = {}) {
+  return attach(skeleton(model, tags));
 }

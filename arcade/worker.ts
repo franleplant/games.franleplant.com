@@ -19,11 +19,13 @@ const increment = `INSERT INTO plays VALUES (date('now'), ?, ?, ?, 1)
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (
-      url.pathname === "/fusefall/how-to-play.mp4" ||
-      (url.pathname.startsWith("/chain-of-thought/films/") && url.pathname.endsWith(".mp4"))
-    ) {
+    if (url.pathname === "/fusefall/how-to-play.mp4") {
       return videoResponse(request, await env.ASSETS.fetch(request));
+    }
+    if (url.pathname.startsWith("/chain-of-thought/films/") && url.pathname.endsWith(".mp4")) {
+      const cache = (globalThis.caches as CacheStorage & { default?: Cache })?.default;
+      const reload = () => env.ASSETS.fetch(request);
+      return videoResponse(request, await reload(), cache && { cache, reload });
     }
     if (url.pathname === "/daily/feed.xml" && ["GET", "HEAD"].includes(request.method)) {
       return new Response(request.method === "HEAD" ? null : dailyFeed(), {

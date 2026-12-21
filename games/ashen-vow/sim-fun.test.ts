@@ -36,18 +36,20 @@ test("Overload splashes dry arrivals and refunds both Dash and Tide in a duel", 
   );
 
   g.startTrial(0);
-  for (let i = 0; i < 65; i++) g.advance();
-  g.advance(0);
+  // Parry the slam in its last half second, then chain into the opening.
+  while (g.read().enemies[0]?.tell !== 15) g.advance();
   g.advance(1);
-  assert.equal(g.read().outcomes, outcome.conduit | outcome.resonance);
+  assert.equal(g.read().outcomes, outcome.conduit | outcome.clean);
+  g.advance(0);
+  assert.equal(g.read().outcomes, outcome.resonance);
+  assert.ok(g.read().effects.some((e) => e.kind === fx.break));
   g.advance(2);
   const detonation = g.read();
   assert.equal(detonation.outcomes, outcome.overload);
   assert.deepEqual(
     [...detonation.cooldown],
-    [60 - 2 - 24, 90 - 1 - 36, 102, 0],
+    [60 - 1 - 24, 90 / 2 - 2 - 36, 102, 0],
   );
-  assert.ok(detonation.effects.some((e) => e.kind === fx.break));
 });
 
 test("a Bloom block shocks the pack, adds charge and refunds other spells once", () => {

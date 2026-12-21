@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { bossNames, battle, type Enemy } from "./sim.ts";
+import { bossNames, battle, canCast, type Enemy } from "./sim.ts";
+import { encounter, promptFor } from "./prompts.ts";
 import {
   keeperCells,
   keeperCel,
@@ -33,8 +34,13 @@ test("Canvas keepers animate real trial windups, contact, openings and collapse"
     game.startTrial(id);
     const frames = new Set<number>();
     let prev: Enemy | undefined;
-    for (let tick = 0; tick < 360; tick++) {
-      game.advance();
+    for (let tick = 0; tick < 720; tick++) {
+      // A keeper only opens up to the right counter, and its blows only land
+      // without one. Follow the cues first, then stand still.
+      if (tick === 360) game.startTrial(id);
+      const s = game.read();
+      const { slot = -1 } = promptFor(s, encounter(s.enemies));
+      game.advance(tick < 360 && canCast(s, slot) ? slot : -1);
       const e = game.read().enemies.find((e) => e.kind === 6);
       if (!e) continue;
       const walk = !prev || prev.x > e.x;

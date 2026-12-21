@@ -10,79 +10,90 @@ const bytes = readFileSync(new URL("engine.wasm", import.meta.url));
 // its key (1–7). Retaps use the same keys as their corresponding spell.
 const routes: [number, number][][] = [
   [
-    [63, 6],
-    [72, 2],
-    [180, 4],
-    [243, 4],
-    [279, 1],
-    [297, 1],
-    [315, 2],
-  ],
-  [
-    [65, 6],
-    [75, 2],
-    [185, 4],
-    [215, 4],
-    [275, 1],
-    [297, 2],
-  ],
-  [
-    [61, 5],
-    [69, 2],
-    [77, 3],
-    [149, 1],
-    [173, 4],
-    [237, 1],
-  ],
-  [
-    [61, 2],
-    [69, 2],
-    [77, 3],
-    [117, 6],
-    [237, 4],
+    [102, 2],
+    [110, 3],
+    [178, 4],
+    [253, 1],
     [285, 4],
-    [301, 1],
   ],
   [
-    [85, 1],
-    [101, 1],
-    [165, 1],
-    [173, 1],
-    [197, 6],
-    [205, 2],
+    [98, 4],
+    [113, 3],
+    [169, 1],
+    [199, 1],
+    [244, 4],
+    [276, 1],
   ],
   [
-    [65, 4],
-    [115, 4],
+    [87, 1],
+    [102, 3],
+    [148, 4],
+    [217, 1],
+    [249, 4],
+    [264, 3],
+  ],
+  [
+    [94, 2],
+    [102, 3],
+    [158, 4],
+    [190, 1],
+    [205, 3],
+    [269, 2],
+    [286, 4],
+    [301, 3],
+  ],
+  [
+    [82, 1],
+    [97, 3],
+    [142, 4],
+    [174, 1],
+    [189, 3],
+    [232, 1],
+    [264, 4],
+    [279, 3],
+  ],
+  [
+    [91, 4],
+    [106, 3],
+    [169, 2],
+    [186, 4],
+    [201, 3],
+    [266, 1],
+    [298, 4],
+    [313, 3],
+  ],
+  [
+    [94, 2],
+    [110, 4],
     [125, 3],
-    [155, 6],
-    [275, 2],
-    [285, 2],
-    [295, 1],
+    [190, 1],
+    [221, 4],
+    [236, 3],
+    [296, 4],
+    [327, 1],
+    [342, 3],
   ],
   [
-    [61, 2],
-    [77, 3],
-    [125, 4],
-    [189, 6],
+    [86, 1],
+    [117, 4],
+    [132, 3],
+    [174, 4],
     [205, 1],
+    [220, 3],
+    [272, 4],
+    [303, 1],
+    [318, 3],
   ],
   [
-    [95, 1],
-    [105, 3],
-    [135, 4],
-    [175, 1],
-    [205, 6],
-    [215, 2],
-  ],
-  [
-    [61, 4],
-    [109, 4],
-    [117, 3],
-    [165, 1],
-    [181, 1],
-    [213, 6],
-    [221, 2],
+    [88, 4],
+    [119, 1],
+    [134, 3],
+    [172, 1],
+    [203, 4],
+    [218, 3],
+    [270, 2],
+    [286, 4],
+    [301, 3],
   ],
 ];
 
@@ -152,10 +163,10 @@ test("Every trial punishes idle play. Retry resets all damage and road progress 
 });
 
 test("Gold requires both speed and no hits. Blocks and healed damage are distinguished", () => {
-  assert.equal(award(8, 240, 0), 3);
-  assert.equal(award(8, 241, 0), 2);
-  assert.equal(award(8, 240, 1), 2);
-  assert.equal(award(8, 241, 1), 1);
+  assert.equal(award(8, 360, 0), 3);
+  assert.equal(award(8, 361, 0), 2);
+  assert.equal(award(8, 360, 1), 2);
+  assert.equal(award(8, 361, 1), 1);
   const run = attempt(8);
   const blocked = { kind: fx.hit, damage: 0, id: 0, target: 6, x: 234 };
   run.step({ effects: [blocked], hp: 80, tick: 45, travel: gate });
@@ -191,7 +202,7 @@ test("Personal records preserve best time and medal independently, even if local
   const reopened = trialRecords(store);
   assert.deepEqual(reopened.get(1), { time: 250, medal: 3 });
   assert.equal(reopened.get(2), undefined);
-  data.set("ash:trial:1:1", '{"time": -14,"medal":11}');
+  data.set("ash:trial:2:1", '{"time": -14,"medal":11}');
   assert.deepEqual(reopened.get(1), { time: 250, medal: 3 });
   const broken = trialRecords({
     getItem: () => {
@@ -203,4 +214,20 @@ test("Personal records preserve best time and medal independently, even if local
   });
   broken.record(1, { time: 310, medal: 1 });
   assert.deepEqual(broken.get(1), { time: 310, medal: 1 });
+});
+
+test("Medals won under the earlier rules stay on disk and never count as current ones", () => {
+  const old = '{"time":240,"medal":3}';
+  const data = new Map([["ash:trial:1:2", old]]);
+  const records = trialRecords({
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      data.set(k, v);
+    },
+  });
+  assert.equal(records.get(2), undefined);
+  records.record(2, { time: 330, medal: 1 });
+  assert.deepEqual(records.get(2), { time: 330, medal: 1 });
+  assert.equal(data.get("ash:trial:1:2"), old);
+  assert.ok(data.has("ash:trial:2:2"));
 });

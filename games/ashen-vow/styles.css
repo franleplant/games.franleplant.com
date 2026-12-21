@@ -584,8 +584,8 @@ nav {
   align-items: center;
   gap: 0.6em;
   min-height: 1.5em;
-  font-size: clamp(13px, 1.95dvh, 19px);
-  letter-spacing: 0.085em;
+  font-size: clamp(14px, 2.7dvh, 28px);
+  letter-spacing: 0.06em;
   font-weight: 800;
   text-align: center;
   text-wrap: balance;
@@ -600,7 +600,19 @@ nav {
 #duel.waiting {
   --phase: var(--gold);
 }
-#duel:is(.opening, .go),
+#duel.answered {
+  --phase: var(--answer);
+}
+#duel.go #phase {
+  color: #fffbea;
+  text-shadow:
+    0 0 12px var(--phase),
+    0 0 3px var(--phase);
+}
+#duel.go #clock {
+  height: 4px;
+}
+#duel.opening,
 #cue {
   --phase: var(--jade);
   color: var(--jade);
@@ -665,7 +677,7 @@ nav {
   transform: rotate(-4deg);
 }
 .reaction {
-  font-size: clamp(12px, 1.4vw, 21px);
+  font-size: clamp(13px, 1.75vw, 27px);
   color: var(--gold);
   letter-spacing: 0.075em;
   font-weight: 800;
@@ -673,9 +685,16 @@ nav {
 .reaction::before {
   background: #070d18cc;
 }
-.reaction[data-kind="resonance"],
-.reaction[data-kind="overload"] {
-  color: var(--jade);
+.reaction:is([data-kind="early"], [data-kind="wrong"]) {
+  color: #ff9a86;
+}
+/* Readiness must never lag behind the half-second counter window. */
+#core .spell,
+#core .spell .icon {
+  transition: none;
+}
+#core .spell.reeling {
+  filter: saturate(0.25) brightness(0.6);
 }
 .reaction:has(span:empty) {
   display: none;
@@ -1863,7 +1882,7 @@ h2,
   text-wrap: balance;
   font-size: clamp(15px, 2.3dvh, 20px);
 }
-#autoLabel {
+:is(#autoLabel, #promptsLabel) {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2300,7 +2319,7 @@ h2,
   }
   #panel,
   #sub,
-  #autoLabel {
+  :is(#autoLabel, #promptsLabel) {
     font-size: 13px;
   }
   #roster {
@@ -2327,7 +2346,7 @@ h2,
   .choice em {
     margin: 0.45em 0;
   }
-  #autoLabel {
+  :is(#autoLabel, #promptsLabel) {
     min-height: 32px;
   }
 }
@@ -2602,7 +2621,7 @@ h2,
   #training .mastery {
     flex-basis: 100%;
   }
-  #autoLabel {
+  :is(#autoLabel, #promptsLabel) {
     font-size: 13px;
   }
   #roster {

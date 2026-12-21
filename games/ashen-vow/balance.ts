@@ -119,6 +119,9 @@ function read(data: Int32Array<ArrayBuffer>): State {
     foxTails: data[47],
     outcomes: data[outcomeOffset],
     coreCast: data[outcomeOffset + 1],
+    rattled: data[outcomeOffset + 2],
+    lastSkill: data[outcomeOffset + 3],
+    guard: data[outcomeOffset + 4],
     enemies,
     effects,
   };

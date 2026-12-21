@@ -2,7 +2,7 @@
 //! immutable sim.ts frames, including the renderer's delayed impact snapshots.
 use crate::{
     audio,
-    engine::GATE_DISTANCE as GATE,
+    engine::{answer_slot, GATE_DISTANCE as GATE},
     field, flag, fx,
     herald::{portrait, Entrance, Herald},
     mastery::{run_xp, Mastery},
@@ -186,10 +186,10 @@ const SIGNATURE: [i32; 3] = [150, 90, 120];
 const BLOOM:&str="Your first block or reflection triggers a shockwave, +18 Signature charge and a 35% cooldown refund on Dash, Tide and Bolt.";
 fn description(i: usize) -> String {
     match i {
-        0=>"Blink-slash through foes. Kill or dodge to refund 60% of Dash’s cooldown once per cast. Dodge in the last 0.5s to heal 8%.",
-        1=>"A Hokusai wave soaks foes and breaks shield walls. Hit 2+ foes or interrupt an attack to refund 50% of Bolt’s cooldown.",
+        0=>"Blink-slash through foes. Kill or dodge to refund 60% of Dash’s cooldown once per cast. Dodge in the last 0.5s to heal 8%. Answers lunges, dives and Skyfall.",
+        1=>"A Hokusai wave soaks foes and breaks shield walls. Answers slams, snares and blizzards. Hit 2+ foes or interrupt an attack to refund 50% of Bolt’s cooldown.",
         2=>"Chain lightning hits the strongest foe and all soaked foes. Soaked hits trigger Overload for splash damage and a 40% cooldown refund on Dash and Tide.",
-        3=>return format!("Heal and reflect shots. {BLOOM}"),
+        3=>return format!("Heal, then heal again when it stops a hit. Answers orbs, waves, volleys and bells. {BLOOM}"),
         4=>"Slash twice as fast across the road. Each swing heals up to 1% of max HP.",
         5=>"Freeze enemies and interrupt a winding-up boss. Shatter soaked foes, then use Tide to shatter again.",
         _=>"Rain stars every 0.5s. Soak two targets each second for Bolt."
@@ -327,6 +327,9 @@ impl Dom {
     }
     fn auto(&self) -> &HtmlInputElement {
         self.el("auto").unchecked_ref()
+    }
+    fn prompts(&self) -> &HtmlInputElement {
+        self.el("prompts").unchecked_ref()
     }
     fn write(&self, id: &str, value: impl ToString) {
         text(self.el(id), value)
@@ -497,6 +500,7 @@ struct Frame {
     fox_ticks: i32,
     combo: i32,
     outcomes: i32,
+    rattled: i32,
 }
 impl Frame {
     fn read(sim: &Battle) -> Self {
@@ -527,6 +531,7 @@ impl Frame {
             fox_ticks: n("foxTicks"),
             combo: n("foxCombo"),
             outcomes: n("outcomes"),
+            rattled: n("rattled"),
             raw,
         }
     }
@@ -542,6 +547,54 @@ impl Frame {
     fn signature(&self) -> Option<usize> {
         self.active.iter().position(|&t| t > 0)
     }
+}
+
+// Presses up to 0.4 s before a skill returns wait for it instead of failing.
+const BUFFER: i32 = 12;
+// Clean answers to one move before the HUD stops naming the counter.
+const LEARNED: u8 = 3;
+
+// How well the player knows each move. The prompt names a counter until it
+// has landed a few times, steps back, and returns after a mistake. Slot zero
+// tracks the punish that breaks a seal.
+#[derive(Clone, PartialEq, Debug)]
+struct Lessons([u8; 24]);
+impl Default for Lessons {
+    fn default() -> Self {
+        Self([0; 24])
+    }
+}
+impl Lessons {
+    fn decode(entry: &str) -> Self {
+        let mut book = Self::default();
+        for (slot, c) in book.0.iter_mut().zip(entry.chars()) {
+            *slot = c.to_digit(10).unwrap_or(0).min(LEARNED as u32) as u8;
+        }
+        book
+    }
+    fn encode(&self) -> String {
+        self.0.iter().map(|n| n.to_string()).collect()
+    }
+    fn known(&self, id: usize) -> bool {
+        self.0.get(id).is_some_and(|&n| n >= LEARNED)
+    }
+    fn mark(&mut self, id: usize, good: bool) {
+        if let Some(n) = self.0.get_mut(id) {
+            *n = if good {
+                (*n + 1).min(LEARNED)
+            } else {
+                n.saturating_sub(1)
+            };
+        }
+    }
+}
+
+// Praise marks a real stretch of play: kills in a row without being hurt.
+fn streak_call(before: i32, now: i32) -> Option<String> {
+    [(100, "Legendary"), (50, "Unstoppable"), (25, "Untouched")]
+        .into_iter()
+        .find(|&(n, _)| before < n && now >= n)
+        .map(|(n, name)| format!("{name} ×{n}"))
 }
 
 // Engine cooldowns decrement before a cast. Leave a buffered Bolt behind
@@ -568,7 +621,8 @@ fn dequeue(
 #[derive(Default)]
 struct Feedback {
     chain: i32,
-    last_kill: i32,
+    /// Hits taken since this keeper arrived.
+    gate_hits: i32,
     streak_until: i32,
     pending: Vec<&'static str>,
     reaction_at: Option<i32>,
@@ -597,7 +651,7 @@ impl Feedback {
         let index = self
             .pending
             .iter()
-            .position(|&k| k == "resonance")
+            .position(|&k| k == "seal")
             .unwrap_or(0);
         self.reaction_at = Some(tick);
         Some(self.pending.remove(index))
@@ -636,6 +690,7 @@ struct App {
     s: Frame,
     queue: Vec<usize>,
     feedback: Feedback,
+    lessons: Lessons,
     book: Mastery,
     selected: usize,
     records: TrialRecords,
@@ -661,6 +716,11 @@ impl App {
                 "road:auto",
                 if self.dom.auto().checked() { "1" } else { "0" },
             );
+            let _ = s.set_item(
+                "ash:prompts",
+                if self.dom.prompts().checked() { "1" } else { "0" },
+            );
+            let _ = s.set_item("ash:lessons:1", &self.lessons.encode());
         }
     }
     fn label(&self) {
@@ -740,7 +800,10 @@ impl App {
                 return self.refuse(i, &reason);
             }
         } else {
-            if s.cooldown[i] > 5 {
+            if s.rattled > BUFFER {
+                return self.refuse(i, "Off balance");
+            }
+            if s.cooldown[i] > BUFFER {
                 return self.refuse(i, "Wait");
             }
             if matches!(i, 1 | 2)
@@ -754,9 +817,11 @@ impl App {
     }
     fn next_cast(&mut self) -> Option<usize> {
         let s = &self.s;
-        dequeue(&mut self.queue, &s.cooldown, |i| {
+        // Recovering from a misjudged skill delays every core skill alike.
+        let wait: Vec<i32> = s.cooldown.iter().map(|&n| n.max(s.rattled)).collect();
+        dequeue(&mut self.queue, &wait, |i| {
             self.bridge.can_cast(&s.raw, i)
-                || (s.cooldown.get(i) == Some(&1)
+                || (wait.get(i) == Some(&1)
                     && (matches!(i, 0 | 3)
                         || s.enemies.iter().any(|e| self.bridge.can_target(&e, i))))
         })
@@ -768,23 +833,19 @@ impl App {
     fn feedback(&mut self, prev: &Frame, delays: &[f64]) {
         let (s, f, d) = (&self.s, &mut self.feedback, &self.dom);
         let kills = s.kills - prev.kills;
-        if kills > 0 {
-            if s.tick - f.last_kill > FPS * 7 / 2 {
-                f.chain = 0
-            }
-            f.chain += kills;
-            f.last_kill = s.tick;
+        let hurt = s
+            .effects
+            .iter()
+            .any(|e| int(&e, "kind") == fx::HIT && int(&e, "damage") > 0);
+        let before = f.chain;
+        f.chain = if hurt { 0 } else { before + kills };
+        if s.travel < GATE {
+            f.gate_hits = 0
+        } else if hurt {
+            f.gate_hits += 1
         }
-        let call = if kills > 0 && f.chain >= 4 {
-            Some(format!(
-                "{} ×{}!",
-                if f.chain >= 10 {
-                    "Unstoppable"
-                } else {
-                    "Massacre"
-                },
-                f.chain
-            ))
+        let call = if let Some(call) = streak_call(before, f.chain) {
+            Some(call)
         } else if s.has(fx::FOX) && s.combo == 0 {
             Some("Nine Tails!".into())
         } else {
@@ -804,15 +865,18 @@ impl App {
         } else if s.tick >= f.streak_until {
             d.hide("chain", true)
         }
-        for (mask, key) in [
-            (outcome::RESONANCE, "resonance"),
-            (outcome::DASH_RESET, "blink"),
-            (outcome::OVERLOAD, "overload"),
-            (outcome::BLOSSOM, "blossom"),
-        ] {
-            if s.outcomes & mask != 0 {
-                f.push(key)
-            }
+        // Routine refunds and combos show on the skill bar. The banner is for
+        // broken seals, and for telling the player why a counter failed.
+        if s.outcomes & outcome::MISREAD != 0 {
+            let lead = prev.keeper().or_else(|| s.keeper());
+            let early = s.rattled > 0
+                && lead.is_some_and(|e| {
+                    answer_slot(int(&e, "move"), int(&e, "chain"))
+                        == Some(int(&s.raw, "coreCast") as usize)
+                });
+            f.pending.clear();
+            f.reaction_at = None;
+            f.push(if early { "early" } else { "wrong" });
         }
         let impact = |i: usize| s.tick + (delays[i] * FPS as f64).round() as i32;
         if let Some(i) = s
@@ -913,26 +977,78 @@ impl App {
                 format!("{} · {}", medal(t.medal), seconds(t.time as f64)),
             );
         } else {
-            d.write("writ", "+30 Mastery XP  ·  +25% HP")
+            d.write(
+                "writ",
+                if f.gate_hits == 0 {
+                    "Flawless duel  ·  +30 Mastery XP"
+                } else {
+                    "+30 Mastery XP  ·  +25% HP"
+                },
+            )
         }
     }
     fn duel(&mut self, lead: &J, cue: &Cue, broken: bool) {
         let (s, d, f) = (&self.s, &self.dom, &mut self.feedback);
         let boss = lead.is_truthy();
         let defeated = !boss && s.travel == GATE;
-        d.hide("duel", !boss && !defeated);
+        // Single heavy blows on the first roads use the same panel, so the
+        // player learns one language for packs and keepers.
+        let road = !boss
+            && !defeated
+            && cue.slot.is_some()
+            && matches!(cue.action.as_deref(), Some("Dodge" | "Parry" | "Guard"))
+            && (s.stage <= 3 || d.prompts().checked());
+        d.hide("duel", !boss && !defeated && !road);
+        if road {
+            let slot = cue.slot.unwrap();
+            css(d.el("duel"), "--answer", ACCENTS[slot]);
+            for (class, on) in [
+                ("opening", false),
+                ("warning", true),
+                ("chain", false),
+                ("waiting", false),
+                ("answered", true),
+                ("go", true),
+            ] {
+                d.class("duel", class, on)
+            }
+            d.write(
+                "key",
+                if self.touch {
+                    String::new()
+                } else {
+                    (slot + 1).to_string()
+                },
+            );
+            d.write("phase", "Incoming");
+            d.write("tip", &cue.message);
+            d.fill("clock", 0.);
+            return;
+        }
         if !boss && !defeated {
             return;
         }
         let open = if boss { int(lead, "open") } else { 0 };
         let tell = boss && flag(lead, "tell");
         let chain = boss && flag(lead, "chain");
+        let answer = if tell {
+            answer_slot(int(lead, "move"), int(lead, "chain"))
+        } else {
+            None
+        };
+        // The color of the warning is the color of the skill that answers it.
+        css(
+            d.el("duel"),
+            "--answer",
+            answer.map_or("", |i| ACCENTS[i]),
+        );
         for (class, on) in [
             ("opening", open > 0 || defeated),
             ("warning", tell),
             ("chain", chain),
             ("waiting", cue.wait.unwrap_or(false)),
-            ("go", cue.slot == Some(0) && tell),
+            ("answered", answer.is_some()),
+            ("go", tell && int(lead, "tell") <= FPS / 2),
         ] {
             d.class("duel", class, on)
         }
@@ -1011,6 +1127,18 @@ impl App {
         }
         let value = self.bridge.prompt(&self.s.raw, lead);
         let slot = get(&value, "slot").as_f64().map(|i| i as usize);
+        if !self.dom.prompts().checked() && lead.is_truthy() {
+            let tell = flag(lead, "tell");
+            let known = if tell {
+                self.lessons.known(int(lead, "move") as usize)
+            } else {
+                flag(lead, "open") && self.lessons.known(0)
+            };
+            // Leave the reading to the player. Status lines still show.
+            if known && (slot.is_some() || get(&value, "wait").is_truthy()) {
+                return Cue::default();
+            }
+        }
         if self.s.fox() && slot == Some(self.s.fox_slot as usize) {
             return Cue {
                 message: fox_name.into(),
@@ -1137,7 +1265,7 @@ impl App {
                     .join(" · "),
             )
         }
-        d.hide("cue", gate || lead.is_truthy());
+        d.hide("cue", gate || !d.el("duel").hidden());
         if s.fox() {
             let prefix = ["Perfect dodge", "Parry", "Bolt", "Counter"][s.fox_slot as usize];
             let input = if self.touch {
@@ -1222,7 +1350,8 @@ impl App {
             toggle(el, "fox", fox);
             toggle(el, "nine", fox && s.combo == 2);
             let cd = s.cooldown[i];
-            let inactive = cd == 0 && !available;
+            let inactive = cd == 0 && !available && s.rattled == 0;
+            toggle(el, "reeling", s.rattled > 0);
             toggle(el, "cool", !fox && cd != 0);
             toggle(el, "ready", !fox && available);
             toggle(el, "dormant", !fox && inactive);
@@ -1424,6 +1553,11 @@ impl App {
             .records
             .get(id)
             .map(personal_best)
+            .or_else(|| {
+                self.records
+                    .legacy(id)
+                    .map(|r| format!("Earlier rules: {} · {}", seconds(r.time), medal(r.medal)))
+            })
             .unwrap_or_else(|| "Fixed gear · Full charge".into());
         detail.set_inner_html(&format!(
             r#"
@@ -1547,6 +1681,7 @@ impl App {
             "autoLabel",
             self.trial.is_some() || !matches!(page, Pause | Learn | Upgrade),
         );
+        d.hide("promptsLabel", !matches!(page, Pause | Learn | Guide));
         d.hide("ok", ok.is_empty());
         d.write("ok", ok);
         d.write("cancel", cancel);
@@ -1616,9 +1751,9 @@ impl App {
         let paused = self.page == Pause;
         let trial = self.trial.is_some();
         let intro = if trial {
-            "Break three seals. Follow each warning to counter, then strike during the opening. Your first signature is ready."
+            "Each warning has one right skill. Use it in the last half second, then strike the opening. Break three seals to win. Your first signature is ready."
         } else {
-            "Your hero runs and attacks automatically. Follow the prompts to scatter packs for +4 XP. Match ×2 to cancel both hits and break one seal per opening."
+            "Your hero runs and attacks automatically. The skills are yours. Save them for warnings, because each keeper strike has one right answer. Scatter a formation for +4 XP."
         };
         self.dialog(
             if paused { Guide } else { Learn },
@@ -1659,7 +1794,9 @@ impl App {
                         1.
                     };
                 format!(
-                    "Heal {heal}%. Reflect shots, barrages and Skyfall for {}s. {BLOOM}",
+                    "Heal {}% on the cast and {}% more when it stops a hit. Reflects orbs, waves, volleys and barrages. Guards for {}s. {BLOOM}",
+                    heal / 2.,
+                    heal / 2.,
                     2 + ranks[3]
                 )
             } else {
@@ -1675,6 +1812,10 @@ impl App {
             format!(r#"<div class="chapter"><strong>{title}</strong>{copy}</div>"#)
         };
         let mut html: String = (0..4).map(row).collect();
+        html += &chapter(
+            "Read the keeper",
+            "Dash through lunges and Skyfall, break slams and frost with Tide and reflect anything thrown with Bloom. Wait for the last half second. The right counter refunds half its cooldown and opens the keeper. Too early or the wrong skill leaves you off balance for a second, with only signatures to save you. On later seals a countered keeper strikes once more and needs a different skill.",
+        );
         html += &chapter(
             "Chain your skills",
             "Pair two different core skills within 2.6s for Resonance Surge. The pulse hits nearby foes, cuts active cooldowns by 0.35s and grants 6 Signature charge. Parry with Tide, then cast Bolt within 0.6s for Overload. Tide then Dash breaks a dark ritual. Bolt scatters Crossfire in its last 0.8s.",
@@ -1706,7 +1847,7 @@ impl App {
         }
         html += &chapter(
             "Gate Trials",
-            "Choose a keeper from the title screen for a timed duel with fixed gear. Win for bronze. Finish on time or without taking a hit for silver. Do both for gold. Trials save medals and times separately from road progress.",
+            "Choose a keeper from the title screen for a timed duel with fixed gear. Win for bronze. Finish on time or without taking a hit for silver. Do both for gold. Medals from the earlier combat rules are kept separately. Trials save medals and times separately from road progress.",
         );
         let controls = if self.touch {
             "Tap a skill to cast. Pause is at the top right."
@@ -1919,6 +2060,7 @@ impl App {
             .map(|v| v.as_f64().unwrap_or_default())
             .collect();
         self.feedback(&prev, &delays);
+        self.learn(&prev);
         audio::score(&self.s.raw, Some(delays));
         if let Some(t) = &mut self.trial {
             let s = &self.s;
@@ -2023,6 +2165,34 @@ impl App {
         self.hud();
         if self.s.hp == 0 {
             self.finish()
+        }
+    }
+    fn learn(&mut self, prev: &Frame) {
+        let s = &self.s;
+        let lead = self.bridge.encounter(&prev.enemies);
+        if !lead.is_truthy() || !flag(&lead, "tell") {
+            if s.has(fx::BREAK) {
+                self.lessons.mark(0, true)
+            }
+            return;
+        }
+        let id = int(&lead, "id");
+        let event = |kind: i32| {
+            s.effects
+                .iter()
+                .any(|e| int(&e, "kind") == kind && int(&e, "id") == id && int(&e, "damage") >= 0)
+        };
+        let landed = s.effects.iter().any(|e| {
+            int(&e, "kind") == fx::HIT && int(&e, "id") == id && int(&e, "damage") > 0
+        });
+        let known = self.lessons.clone();
+        if landed || s.outcomes & outcome::MISREAD != 0 {
+            self.lessons.mark(int(&lead, "move") as usize, false)
+        } else if s.outcomes & outcome::CLEAN != 0 || (flag(&lead, "leader") && event(fx::ROUT)) {
+            self.lessons.mark(int(&lead, "move") as usize, true)
+        }
+        if known != self.lessons {
+            self.store()
         }
     }
     fn frame(&mut self, ms: f64) {
@@ -2267,6 +2437,7 @@ impl App {
             }
         });
         listen(d.el("auto"), "change", false, |a, _| a.store());
+        listen(d.el("prompts"), "change", false, |a, _| a.store());
         listen(d.el("actions"), "click", false, |a, e| {
             let index = e
                 .target()
@@ -2346,6 +2517,12 @@ pub fn start_app(sim: Battle, view: Renderer, count_play: Function, bridge: AppB
     build_tree(&doc, &book, &base);
     let dom = Dom::new(doc);
     dom.auto().set_checked(setting("road:auto"));
+    dom.prompts().set_checked(setting("ash:prompts"));
+    let lessons = storage
+        .as_ref()
+        .and_then(|s| s.get_item("ash:lessons:1").ok().flatten())
+        .map(|entry| Lessons::decode(&entry))
+        .unwrap_or_default();
     let mut names: Vec<String> = (0..4)
         .map(|i| talent_details(&book, i, false).unwrap().name)
         .collect();
@@ -2416,6 +2593,7 @@ pub fn start_app(sim: Battle, view: Renderer, count_play: Function, bridge: AppB
         s,
         queue: Vec::new(),
         feedback: Feedback::default(),
+        lessons,
         book,
         selected: 0,
         records,
@@ -2496,16 +2674,37 @@ mod tests {
         assert!(q.is_empty());
     }
     #[test]
-    fn resonance_takes_priority_once() {
+    fn a_broken_seal_outranks_other_calls_once() {
         let mut f = Feedback::default();
-        for key in ["seal", "blink", "resonance", "seal"] {
+        for key in ["early", "wrong", "seal", "early"] {
             f.push(key)
         }
-        assert_eq!(f.reaction(1), Some("resonance"));
+        assert_eq!(f.reaction(1), Some("seal"));
         assert_eq!(f.reaction(17), None);
-        assert_eq!(f.reaction(18), Some("seal"));
-        assert_eq!(f.reaction(35), Some("blink"));
+        assert_eq!(f.reaction(18), Some("early"));
+        assert_eq!(f.reaction(35), Some("wrong"));
         assert_eq!(f.reaction(52), None);
+    }
+    #[test]
+    fn praise_waits_for_long_unhurt_streaks() {
+        assert_eq!(streak_call(3, 5), None);
+        assert_eq!(streak_call(24, 26).unwrap(), "Untouched ×25");
+        assert_eq!(streak_call(26, 27), None);
+        assert_eq!(streak_call(99, 101).unwrap(), "Legendary ×100");
+    }
+    #[test]
+    fn prompts_fade_after_three_answers_and_return_after_a_mistake() {
+        let mut book = Lessons::default();
+        for _ in 0..4 {
+            assert!(!book.known(6) || book.0[6] == LEARNED);
+            book.mark(6, true);
+        }
+        assert!(book.known(6) && !book.known(5));
+        assert_eq!(Lessons::decode(&book.encode()), book);
+        book.mark(6, false);
+        assert!(!book.known(6));
+        assert!(!Lessons::decode("junk").known(1));
+        book.mark(99, true);
     }
     #[test]
     fn cooldown_rounds_up_to_tenths() {

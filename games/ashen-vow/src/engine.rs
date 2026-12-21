@@ -4,6 +4,8 @@ include!("../engine.rs");
 
 #[path = "balance.rs"]
 pub mod balance;
+#[path = "decisions.rs"]
+pub mod decisions;
 #[path = "prompts.rs"]
 pub mod prompts;
 #[path = "trials.rs"]
@@ -11,6 +13,12 @@ pub mod trials;
 
 use wasm_bindgen::prelude::*;
 pub const GATE_DISTANCE: i32 = GATE;
+
+/// Core slot (0–3) that answers a move, or none for a ritual.
+pub(crate) fn answer_slot(attack: i32, chain: i32) -> Option<usize> {
+    let answer = if chain != 0 { chain } else { Foe::counter_to(attack) };
+    (answer as usize).checked_sub(1)
+}
 
 impl Run {
     fn enemies(&self) -> impl Iterator<Item = &Foe> + Clone {
@@ -30,6 +38,7 @@ impl Run {
             4..=6 => self.charge == 100 && self.fury == 0 && self.frost == 0 && self.storm == 0,
             0..=3 => {
                 self.cooldown[skill] == 0
+                    && self.rattled == 0
                     && (matches!(skill, 0 | 3)
                         || self.enemies().any(|f| Self::targetable(f, skill)))
             }

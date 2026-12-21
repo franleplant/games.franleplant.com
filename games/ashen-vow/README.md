@@ -1,6 +1,6 @@
 # Ashen Vow
 
-[Play Ashen Vow](https://games.franleplant.com/ashen-vow/) as a fox-masked swordsman on an endless mountain road. You run and swing automatically. Every third cut reaches farther and critical hits deal double damage. Watch the attack countdown and the highlighted skill. At a gate, counter the keeper and strike during the opening to break a seal.
+[Play Ashen Vow](https://games.franleplant.com/ashen-vow/) as a fox-masked swordsman on an endless mountain road. You run and swing automatically. Every third cut reaches farther and critical hits deal double damage. The four skills are your decisions. Save them for the warnings that need them. At a gate, answer each strike with its own counter and punish the opening to break a seal.
 
 ## Controls
 
@@ -8,18 +8,42 @@ Tap or click a skill, or press its number. **P** or **Escape** pauses and resume
 
 | Key | Skill | Base cooldown | When to use it |
 | --- | --- | --- | --- |
-| 1 | Dash | 5s | Cut through a pack. Dodge in the last half-second before a hit to heal 8% of maximum health and refund half the cooldown. |
-| 2 | Tide | 8s | Stun ordinary foes and soak enemies for four seconds. Each parry takes two seconds off Bolt’s remaining cooldown. |
-| 3 | Bolt | 9s | Strike the foe with the most health in range and every soaked target. A soaked primary target takes double damage. |
-| 4 | Bloom | 13s | Restore 40% of maximum health, block hits and reflect projectiles for two seconds. |
+| 1 | Dash | 2s | Cut through a pack. Dodge in the last half-second before a hit to heal 8% of maximum health and refund 60% of the cooldown. |
+| 2 | Tide | 3s | Stun ordinary foes and soak enemies for four seconds. Hitting two foes or interrupting an attack refunds half of Bolt’s cooldown. |
+| 3 | Bolt | 3.4s | Strike the foe with the most health in range and every soaked target. A soaked primary target takes double damage. |
+| 4 | Bloom | 4.5s | Restore 20% of maximum health on the cast and 20% more when it stops a hit. Block hits and reflect projectiles for two seconds. |
+
+A skill pressed in the last 0.4 seconds of its cooldown fires as soon as it is ready.
+
+## One answer per strike
+
+Every keeper warning has one right skill, and it only works in the **last half-second**.
+
+| Answer | Strikes |
+| --- | --- |
+| Dash | Rush, Feint, Blink strike and Skyfall |
+| Tide | Slam, Briar snare and Blizzard |
+| Bloom | Spirit orb, Fire wave, Volley, Death knell and Eclipse |
+| Follows your last skill | Mirror dance |
+
+- **Right skill, right time.** You take no damage, half the skill’s cooldown comes back, the signature meter gains 8 and the keeper opens up for a punish.
+- **Too early or the wrong skill.** You are **off balance** for just under a second and cannot use core skills. Signatures still work. Reacting to an escort that is about to strike is never a mistake.
+- **The wrong guard.** An active Dash or shield that doesn’t match lets 40% of the blow through and breaks the shield.
+- **No answer.** The strike lands in full and the keeper gives no opening.
+
+A keeper’s first three strikes show its stances in order. After that it mixes them and varies the length of each warning, so watch the countdown. A countered keeper on its last seal strikes once more with a move that needs another skill. From gate 4 this covers the last two seals and from gate 7 all three.
+
+### Prompts
+
+The panel at the top names the skill and counts down to its window. After three clean answers to a move, the panel shows only the move’s name. One mistake brings the full prompt back. On roads 1–3 it also warns of heavy blows from road foes. Turn on **Always show counters** in How to play or Pause to keep every prompt.
 
 ## Gate Trials
 
 Choose **Gate Trials** on the title screen to duel any of the nine keepers immediately. Tap a portrait or use the arrow keys, then press **Fight** or **Enter**. Every attempt starts with a fixed character for that gate and a full signature meter. Road upgrades and skill tree bonuses stay on the road.
 
-The timer starts when the keeper enters and stops at the final blow. Break three seals for **bronze**. Beat or match the displayed time or finish without taking damage for **silver**. Do both for **gold**. A blocked hit keeps your clean streak. Healing does not erase a hit.
+The timer starts when the keeper enters and stops at the final blow. Break three seals for **bronze**. Beat or match the displayed time or finish without taking damage for **silver**. Do both for **gold**. A blocked hit keeps your clean streak. Healing does not erase a hit. The gold times are 11, 11, 10, 12, 11, 12, 13, 12 and 12 seconds from the first gate to the ninth.
 
-Choose **Retry** for the same duel or **Choose keeper** for a different one. The gallery saves your best medal and fastest time separately in this browser. Trials award no Mastery XP and create no road checkpoint. Reloading ends the attempt.
+Choose **Retry** for the same duel or **Choose keeper** for a different one. The gallery saves your best medal and fastest time separately in this browser. Records from the earlier combat rules stay in their own save and appear as **Earlier rules** without counting toward current medals. Trials award no Mastery XP and create no road checkpoint. Reloading ends the attempt.
 
 ## Call the Fox Spirit
 
@@ -64,12 +88,12 @@ Imps slash up close. Wolves and bats pounce from farther out. Ogres leap into a 
 
 ### Scatter a formation
 
-A captain and three allies share a countdown. The right counter scatters all four for **4 bonus run XP** plus the kills. Other attacks can chip away at their health. If the formation attacks, the whole group becomes exposed to automatic ripostes.
+A captain and three allies share a countdown. The right counter scatters all four for **4 bonus run XP** plus the kills. Other attacks can chip away at their health. A formation that lands takes a large bite out of your health. Any guard other than the listed one lets 40% through. Afterwards the whole group is exposed to automatic ripostes.
 
 | Warning | When to counter |
 | --- | --- |
 | Pack leap | Wait for **Dash now** and cut through the leaping pack. |
-| Shield wall | Use **Tide** during the windup to knock the ogre through its followers. |
+| Shield wall | Use **Tide** in the last 0.8 seconds to knock the ogre through its followers. |
 | Lantern barrage | Have **Bloom** active at impact, or soak the group with **Tide** and cast **Bolt** before impact. |
 | Crossfire | From road 5, wait for the archers to fire. Cast **Bolt** in the last 0.8 seconds. |
 | Dark ritual | From road 7, use **Tide** then **Dash** while the captain is soaked, or cast **any signature** during the warning. An uninterrupted ritual summons a witch and a wolf even if you block the hit. |
@@ -78,17 +102,17 @@ The first road teaches Pack leap, Shield wall and Lantern barrage in order. Late
 
 ## Break three seals at each gate
 
-Guarded keepers take reduced damage and keep the last point of each seal. Break one seal per opening. Try **Tide** during the Red Oni’s first slam, then tap **Bolt** within 0.6 seconds to strike before your automatic counter. Each cleared gate restores 25% of maximum health.
+Guarded keepers take reduced damage and keep the last point of each seal. Break one seal per opening. Answer the Red Oni’s first slam with **Tide** as the countdown ends, then tap **Bolt** within 0.6 seconds. Your automatic counter only opens the wound, so each seal needs a deliberate punish. Each cleared gate restores 25% of maximum health.
 
-When **×2** appears, counter the first hit with the highlighted skill to cancel both. A different defense can stop the first hit and leave a second warning. **Winter Seal** can interrupt the entire sequence during the windup.
+When **×2** appears, counter the first hit with the highlighted skill to cancel both. A different defense softens the first hit and leaves a second warning. **Winter Seal** can interrupt the entire sequence during the windup.
 
 | First gate | Keeper | What to watch for |
 | --- | --- | --- |
-| 1 | Red Oni | Slam, Fire wave and Rush. Use **Tide** for the first visit’s ×2. |
-| 2 | River Spirit | Spirit orb summons bats. Volley fires quickly and Skyfall drops from overhead. Use **Bloom** for ×2. |
-| 3 | Ashen Lord | Rush, Feint and Fire wave. Wait out the false approach during Feint, then **Dash** on the final lunge. Dash cancels ×2 here. |
-| 4 | Thorn Matron | **Briar snare** calls a wolf. Taking damage delays Dash by up to 1.2 seconds. Interrupt with **Tide** before the follow-up Slam. |
-| 5 | Dusk Ronin | **Blink strike** starts with a retreat into the air. **Dash** as the keeper dives back in or face a Feint. |
+| 1 | Red Oni | Slam, Fire wave and Rush. One for each of **Tide**, **Bloom** and **Dash**. |
+| 2 | River Spirit | Spirit orb summons bats. Reflect it and the quick Volley with **Bloom**. **Dash** out from under Skyfall. |
+| 3 | Ashen Lord | Rush, Fire wave and Feint. Wait out the false approach during Feint, then **Dash** on the final lunge. |
+| 4 | Thorn Matron | **Briar snare** calls a wolf. Taking damage delays Dash by up to 1.2 seconds. Break it with **Tide** before the follow-up Volley. |
+| 5 | Dusk Ronin | **Blink strike** starts with a retreat into the air. **Dash** as the keeper dives back in or face a Slam. |
 | 6 | Bell Keeper | **Death knell** sends out rings. Reflect with **Bloom** to stop the follow-up Skyfall. Taking damage calls a monk and a bat. |
 | 7 | Frost Wyrm | **Blizzard** rains ice and adds up to 0.8 seconds to running core cooldowns on a damaging hit. Use **Tide** to prevent the follow-up orb. |
 | 8 | Twin Mask | **Mirror dance** responds to your last core skill and calls an ally. After Dash, counter with **Dash**. After Tide, use **Tide**. After Bolt or Bloom, use **Bloom**. |
@@ -126,7 +150,7 @@ Honed steel, Spirit arts and Foxfire each reach rank 100. Once fewer than three 
 
 WebGL 2 renders the hero, enemies and keepers as live 3D models over the painted scenery. Browsers without WebGL 2 use the 2D sprite renderer with the same combat rules.
 
-Reload in the same browser to resume at a paused checkpoint. **Journal version 6** records Fox Spirit calls separately from regular casts. Version 5 runs resume and convert to version 6 at the next save. Runs saved in version 4 or earlier cannot resume. Mastery, talent choices and best distance carry over in separate saves. Clearing site data removes local progress.
+Reload in the same browser to resume at a paused checkpoint. **Journal version 7** follows the current combat rules. A run saved under earlier rules would replay into a different fight, so it cannot resume. Mastery, talent choices and best distance carry over in separate saves. Clearing site data removes local progress.
 
 Checkpoint replay supports up to 24 hours of active game time in one run. Time spent paused doesn’t count.
 
@@ -143,9 +167,15 @@ npm run build
 npm run serve
 ```
 
-The balance command accepts a seed count and a time limit in minutes, defaulting to 24 and 60. It compares 14 play styles. Use `idle`, `auto` and `casual` for low-input play. Compare `spam`, `timed` and `trained` to isolate timing and talents. Compare `optimized` and `pair` to test all four skills against Dash and Bloom alone. The `patient` and `counters` policies read enemy warnings. The `signature` and `expert` policies spend shared charge on top of the counters and optimized strategies. Compare `hunter` with `expert` for timed spirit calls and `mash` with `spam` for immediate follow-ups.
+`src/decisions.rs` guards the difficulty. Its players see only what the HUD shows. **Idle** never acts, **Blind** and **Mash** press skills without reading, **Novice** is slow and often wrong, **Human** reacts in about 300 ms with some mistakes and **Expert** reads everything. The tests fail if blind play beats a keeper too often, if reading stops paying off or if a first warning leaves under 450 ms to react. Print the full table for all nine keepers and roads 1–10 with:
 
-Rust advances combat at 30 ticks per second. The renderer in `src/webgl/` shares target contact times with Web Audio. The browser loader fetches GLBs and decodes their embedded images. The Rust parser expects the shipped single-skin triangle meshes with embedded buffers, material atlases and named controls. The stage uses procedural models until the imports are ready. Checkpoints replay the seed, starting talents and input journal up to the saved tick. Bump the journal version in `sim.ts` whenever rule changes invalidate replays.
+```sh
+cargo test --release --lib report --manifest-path games/ashen-vow/Cargo.toml -- --ignored --nocapture
+```
+
+The balance command accepts a seed count and a time limit in minutes, defaulting to 24 and 60. It compares 15 play styles. Use `idle`, `auto` and `casual` for low-input play. Compare `spam`, `timed` and `trained` to isolate timing and talents. Compare `optimized` and `pair` to test all four skills against Dash and Bloom alone. The `patient` and `counters` policies read enemy warnings. The `signature` and `expert` policies spend shared charge on top of the counters and optimized strategies. Compare `hunter` with `expert` for timed spirit calls and `mash` with `spam` for immediate follow-ups.
+
+Rust advances combat at 30 ticks per second. The renderer in `src/webgl/` shares target contact times with Web Audio. The browser loader fetches GLBs and decodes their embedded images. The Rust parser expects the shipped single-skin triangle meshes with embedded buffers, material atlases and named controls. The stage uses procedural models until the imports are ready. Checkpoints replay the seed, starting talents and input journal up to the saved tick. Bump the journal version in `sim.ts` whenever rule changes invalidate replays, and `RULES` in `src/trials.rs` whenever they make old medals unfair. Never delete the earlier keys.
 
 ### Sculpting a joint
 

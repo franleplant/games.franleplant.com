@@ -21,6 +21,7 @@ const deferred = new Map<number, string>([
   [104, "ronin"],
   [107, "twin"],
   [108, "sun"],
+  [5, "monk"],
 ]);
 type Loaded = { model: wasm.GlbModel; images: ImageBitmap[]; rig?: Rig };
 const loaded = new Map<string, Loaded>();

@@ -674,6 +674,10 @@ mod tests {
         check("twin", 107, 26)
     }
     #[test]
+    fn sun() {
+        check("sun", 108, 22)
+    }
+    #[test]
     fn follower_rows_survive_the_import() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/models/wyrm.glb");
         let asset = parse(&std::fs::read(path).unwrap(), 106).unwrap();

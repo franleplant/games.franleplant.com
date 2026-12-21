@@ -686,6 +686,10 @@ mod tests {
         check("archer", 7, 25)
     }
     #[test]
+    fn knight() {
+        check("knight", 8, 25)
+    }
+    #[test]
     fn follower_rows_survive_the_import() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/models/wyrm.glb");
         let asset = parse(&std::fs::read(path).unwrap(), 106).unwrap();

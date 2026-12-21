@@ -601,34 +601,6 @@ impl Overlays {
         }
         ctx(&self.c).restore();
     }
-    fn drain(&self, f: J, m: J, age: f64) {
-        // Let the white blade contact finish first. Only the moving segment
-        // of the return path is visible, never a persistent caster tether.
-        if self.reduced || (age < 0.091) {
-            return;
-        }
-        let a: f64 = crate::combat_fx::clamp((age - 0.091) / 0.248);
-        ctx(&self.c).save();
-        ctx(&self.c).set_global_alpha(
-            ctx(&self.c).global_alpha()
-                * (crate::combat_fx::clamp(5.0 * a) * crate::combat_fx::clamp(7.0 * (1.0 - a))),
-        );
-        method(
-            &self.v,
-            "returnLight",
-            &[
-                js(scalar(&m, "x") * scalar(&f, "ratio")),
-                get(&m, "y"),
-                get(&get(&f, "hero"), "x"),
-                js(scalar(&get(&f, "hero"), "y") - 0.58),
-                js(a),
-                js(0.26 + (0.035 * (scalar(&m, "id") % 5.0))),
-                crimson(),
-                js(0.143),
-            ],
-        );
-        ctx(&self.c).restore();
-    }
     // The seal forms around the feet and grows up from the ground. The
     // ice survives on every dry enemy until the simulation releases time.
     fn winter(&self, f: J, age: f64, clock: f64) {
@@ -789,20 +761,7 @@ impl Overlays {
     // A jagged filament is built from a fixed event seed, so pausing mid-
     // pulse never redraws it with a different branch or destination.
     fn bolt(&self, x: f64, y: f64, tx: f64, ty: f64, seed: f64, width: f64) {
-        let p = js(Path2d::new().unwrap_throw());
-        as_path(&p).move_to(x, y);
-        for i in 1..9 {
-            let i = f64::from(i);
-            let a: f64 = i / 9.0;
-            as_path(&p).line_to(
-                crate::combat_fx::mix(x, tx, a) + (0.084 * sin(seed + (i * 13.8))),
-                crate::combat_fx::mix(y, ty, a) + (0.118 * sin(seed + (i * 22.7))),
-            );
-        }
-        as_path(&p).line_to(tx, ty);
-        invoke(&self.line, &[p.clone(), js("#1a113c9b"), js(width * 3.2)]);
-        invoke(&self.line, &[p.clone(), js("#8a6aff"), js(width * 2.24)]);
-        invoke(&self.line, &[p.clone(), js("#d8fcff"), js(width)]);
+        crate::strike_fx::bolt(ctx(&self.c), (x, y), (tx, ty), seed, width * 6., crate::strike_fx::STORM);
     }
     fn comet(&self, x: f64, y: f64, dir: f64, r: f64, length: f64, phase: f64) {
         let angle: f64 = ((-PI) * 0.5) + (0.5 * dir);
@@ -905,7 +864,7 @@ impl Overlays {
         let ty: f64 = y - ((2.4 * field) * field);
         let tx: f64 = x + (((dir * 1.31) * field) * field);
         ctx(&self.c).save();
-        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * 0.56 * (1.0 - a));
+        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * 0.9 * (1.0 - a));
         if !previous.is_truthy() {
             if (!self.reduced) && (age < 0.23) {
                 let core: f64 = 1.0 - crate::combat_fx::clamp(age / 0.23);
@@ -1811,9 +1770,6 @@ impl Overlays {
             ctx(&self.c).restore();
         }
         let mut previous: J = J::UNDEFINED;
-        let mut swing: f64 = -1.0;
-        let fury_start: f64 =
-            ((scalar(&s, "tick") + scalar(&s, "fury")) - 150.0) / (crate::FPS as f64);
         for i in steps_from(scalar(&marks, "length") - 1.0, 0.0, -1.0, true) {
             let m: J = lookup(&marks, js(i));
             let age: f64 = t - scalar(&m, "start");
@@ -1842,19 +1798,6 @@ impl Overlays {
                 previous = m.clone();
             } else if scalar(&m, "kind") == (crate::fx::SHATTER as f64) {
                 self.shatter(f.clone(), m.clone(), age);
-            } else {
-                if (((((crate::flag(&s, "fury") && (scalar(&m, "tick") >= fury_start))
-                    && (age >= 0.0))
-                    && (age < 0.34))
-                    && (scalar(&m, "tick") != swing))
-                    && crate::flag(&m, "damage"))
-                    && (((scalar(&m, "kind") == (crate::fx::CUT as f64))
-                        || (scalar(&m, "kind") == (crate::fx::FINISH as f64)))
-                        || (scalar(&m, "kind") == (crate::fx::RIPOSTE as f64)))
-                {
-                    self.drain(f.clone(), m.clone(), age);
-                    swing = scalar(&m, "tick");
-                }
             }
             if ((((scalar(&m, "kind") == (crate::fx::HIT as f64)) && (age >= 0.0)) && (age < 0.23))
                 && crate::flag(&m, "attack"))

@@ -2,7 +2,6 @@ import * as wasm from "./wasm.ts";
 import type { Vector3 } from "three";
 import "./art-vector.ts";
 import type { BladeSample } from "./model-stage.ts";
-import type { Rig } from "./model-kit.ts";
 import type { OverlayFrame } from "./overlays.ts";
 import type { keeperSprites } from "./keeper-cels.ts";
 import { type Enemy, type Effect } from "./sim.ts";
@@ -152,20 +151,6 @@ export function impactTrack(reduced: boolean): {
 }
 export function bloodShock(c: Gfx, x: number, y: number, radius: number, strength: number): void {
   return wasm.bloodShock(c, x, y, radius, strength);
-}
-type Stroke = "kesa" | "rising" | "spin" | "dash" | "counter" | "odachi" | "slam";
-export function releaseSmear(c: Gfx): {
-  draw: (
-    rig: Rig | undefined,
-    kind: Stroke,
-    time: number,
-    age: number,
-    scroll: number,
-    samples?: readonly BladeSample[],
-  ) => void;
-  reset: () => void;
-} {
-  return wasm.releaseSmear(c);
 }
 export function castPrints(
   c: Gfx,

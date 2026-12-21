@@ -789,11 +789,11 @@ const FRAGMENT: &str = r#"
       ink = mix(ink,vec3(.17,.67,1.),frost*(.14+.52*rim));
       // Let the gold lamp define contact. Keep dark lacquer between the
       // lit planes instead of bleaching the entire body on a riposte.
-      float hit = mix(.17+.67*rim,.018+.23*rim,counter);
+      float hit = mix(.66+.34*rim,.3+.4*rim,counter);
       // Preserve the dark plate under the flare, especially on greaves
       // far below the wound. Let the local lamp supply the bright accent.
-      hit *= 1.-armor*(.58+.21*greave);
-      ink = mix(ink,vec3(1.,.86,.69),flash*hit*(1.-.72*head));
+      hit *= 1.-armor*(.3+.2*greave);
+      ink = mix(ink,vec3(1.,.86,.69),flash*hit*(1.-.35*head));
     #endif
     if (dissolve > 0.) {
       // Compress even emissive paint and white hair into the same range

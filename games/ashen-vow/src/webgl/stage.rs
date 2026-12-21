@@ -564,9 +564,6 @@ impl ModelStage {
                 }
             }
         }
-        for a in &mut self.active {
-            a.trail.paint(&self.c, self.time, self.frame);
-        }
         let g = &self.gpu;
         self.c
             .draw_image_with_html_canvas_element_and_dw_and_dh(
@@ -577,6 +574,10 @@ impl ModelStage {
                 g.top - g.bottom,
             )
             .unwrap_throw();
+        // The crescent is a drawing over the cel, like the ink outline.
+        for a in &mut self.active {
+            a.trail.paint(&self.c, self.time);
+        }
     }
 }
 
@@ -922,7 +923,7 @@ impl ModelStage {
         };
         let pose_age =
             if blow.is_truthy() && !(boss == 0 && n(&blow, "attack") == attack::SLAM as f64) {
-                checked_time(
+                hit_stop(
                     elapsed,
                     0.,
                     if chained_blow { 0.15 } else { 0.29 },
@@ -1030,6 +1031,15 @@ impl ModelStage {
         );
         let depth = lane(&p, &e);
         let z = depth / pitch() - if k == 6 { 0.02 } else { 0.06 };
+        // One full flash in any third of a second. Cuts that land inside it
+        // only tint, so a flurry stays under three flashes a second.
+        let recent = mark.is_truthy()
+            && self
+                .find(|v| {
+                    let gap = n(&mark, "start") - n(v, "start");
+                    same(v) && flag(v, "damage") && kind(v) != fx::HIT && gap > 1e-5 && gap < 0.34
+                })
+                .is_truthy();
         self.place(
             &mut a,
             q,
@@ -1038,7 +1048,10 @@ impl ModelStage {
             z,
             size,
             clock,
-            clamp(1. - n(&m, "wound") * 10.5).powi(2) * 0.88,
+            // Hold the flash with the stop, then let it go in two drawings.
+            clamp(1. - (n(&m, "wound") - 0.55 * hold) / 0.055)
+                * if k == 6 { 0.4 } else { 0.7 }
+                * if recent { 0.2 } else { 1. },
             0.,
             locked,
             tremor,
@@ -1125,7 +1138,7 @@ impl ModelStage {
         }
         let mut a = self.acquire(if k == 6 { 100 + keeper } else { k }, id);
         let hold = self.hold(&m);
-        let fall = checked_time(age, 0., 0.36, hold);
+        let fall = hit_stop(age, 0., 0.36, hold);
         if a.fall.is_none() {
             a.fall = Some((
                 a.pose.take().unwrap_or_else(|| {
@@ -1562,7 +1575,7 @@ impl ModelStage {
             && !block
             && stagger >= 0.135
             && cut >= -0.018
-            && cut <= 0.036 + EXPOSURE;
+            && cut_age <= FOLLOW;
         let victory = n(&f, "victory");
         let salute = victory > 0.521 && victory < 0.712;
         let style = if dash {
@@ -1709,7 +1722,7 @@ impl ModelStage {
             }
         }
         self.footing(&mut a, y, false, 0., 0., !menu);
-        if self.drawing && (dash || salute || cut <= 0.036) {
+        if self.drawing && (dash || salute || cut_age <= FOLLOW) {
             a.trail
                 .record(&a.r, style, time - age, fury, time, time, self.frame);
         } else if menu || block || spell || stagger < 0.135 {

@@ -593,8 +593,6 @@ struct StageLight {
     plates: J,
     reflect_tide: J,
     tide: RefCell<J>,
-    katana_stroke: J,
-    keeper_stroke: J,
     atmosphere: J,
     contacts: J,
     hero_rig: RefCell<J>,
@@ -2057,8 +2055,6 @@ impl StageLight {
             }
             method(&power, "lerp", &[tint.clone(), js(blend)]);
         }
-        // Matched across rig and painted paths. Preserve material colors.
-        put(&get(&u, "flash"), "value", 0.0);
     }
     // The odachi bows away from the guard-to-tip chord. Trace the foot
     // of its free tongues in the weapon's own frame, including blade roll.
@@ -2241,187 +2237,6 @@ impl StageLight {
                 r * 2.0,
             )
             .unwrap_throw();
-        ctx(&self.c).restore();
-    }
-    // Use the motion clock carried by the runner. Damage can be delayed
-    // several ticks, especially for a travelling counter or a multi-kill.
-    fn release(&self, f: J, scroll: f64) {
-        let hero = get(&f, "hero");
-        if (((!crate::flag(&f, "sockets")) || crate::flag(&hero, "block"))
-            || crate::flag(&hero, "spell"))
-            || ({
-                let lhs = get(&hero, "stagger");
-                if lhs.is_undefined() || lhs.is_null() {
-                    1.0
-                } else {
-                    num(&lhs)
-                }
-            } < 0.135)
-        {
-            method(&self.katana_stroke, "reset", &[]);
-            return;
-        }
-        let rig: J = self.hero_rig.borrow().clone();
-        let sockets = get(&f, "sockets");
-        if (!rig.is_truthy()) && (!crate::flag(&sockets, "bladeSamples")) {
-            method(&self.katana_stroke, "reset", &[]);
-            return;
-        }
-        let dash: f64 = {
-            let lhs = get(&hero, "dash");
-            if lhs.is_undefined() || lhs.is_null() {
-                -1.0
-            } else {
-                num(&lhs)
-            }
-        };
-        if dash >= 0.0 {
-            method(
-                &self.katana_stroke,
-                "draw",
-                &[
-                    rig.clone(),
-                    js("dash"),
-                    get(&f, "t"),
-                    js(dash - 0.056),
-                    js(scroll),
-                    get(&sockets, "bladeSamples"),
-                ],
-            );
-            return;
-        }
-        let cut: f64 = {
-            let lhs = get(&hero, "cut");
-            if lhs.is_undefined() || lhs.is_null() {
-                f64::INFINITY
-            } else {
-                num(&lhs)
-            }
-        };
-        let returning: bool = items(&get(&f, "marks")).any(|item| {
-            let m: J = item;
-            ((scalar(&m, "kind") == (crate::fx::RIPOSTE as f64))
-                && (get(&m, "flight") != J::UNDEFINED))
-                && (((scalar(&f, "t") - cut) - scalar(&m, "flight")).abs() < 0.001)
-        });
-        let stroke: J = if returning {
-            js("counter")
-        } else if get(&hero, "combo") == js(3.0) {
-            js("spin")
-        } else {
-            if get(&hero, "combo") == js(2.0) {
-                js("rising")
-            } else {
-                js("kesa")
-            }
-        };
-        method(
-            &self.katana_stroke,
-            "draw",
-            &[
-                rig.clone(),
-                stroke.clone(),
-                get(&f, "t"),
-                js(cut - 0.036),
-                js(scroll),
-                get(&sockets, "bladeSamples"),
-            ],
-        );
-    }
-    fn cleave(&self, f: J, scroll: f64) {
-        let lord = scalar(&get(&f, "s"), "bossId") == 2.0;
-        if (get(&get(&f, "s"), "frost")).is_truthy()
-            || ((!lord) && (scalar(&get(&f, "s"), "bossId") != 0.0))
-        {
-            method(&self.keeper_stroke, "reset", &[]);
-            return;
-        }
-        let boss: J = items(&get(&f, "actors"))
-            .find(|item| {
-                let a: J = item.clone();
-                scalar(&get(&a, "e"), "kind") == 6.0
-            })
-            .unwrap_or(J::UNDEFINED);
-        if !boss.is_truthy() {
-            method(&self.keeper_stroke, "reset", &[]);
-            return;
-        }
-        let source = boss.clone();
-        let e = get(&source, "e");
-        let landed: J = items(&get(&f, "marks"))
-            .rev()
-            .find(|item| {
-                let m: J = item.clone();
-                ((((scalar(&m, "id") == scalar(&e, "id")) && (scalar(&m, "target") == 6.0))
-                    && ((scalar(&m, "kind") == (crate::fx::HIT as f64))
-                        || (scalar(&m, "kind") == (crate::fx::EVADE as f64))))
-                    && (scalar(&f, "t") >= scalar(&m, "start")))
-                    && ((scalar(&f, "t") - scalar(&m, "start"))
-                        < if lord {
-                            crate::combat_fx::EMBER_DURATION
-                        } else {
-                            0.04
-                        })
-            })
-            .unwrap_or(J::UNDEFINED);
-        let attack: f64 = {
-            let lhs = get(&landed, "attack");
-            if lhs.is_undefined() || lhs.is_null() {
-                scalar(&e, "move")
-            } else {
-                num(&lhs)
-            }
-        };
-        let wave: bool =
-            (lord && (attack == (crate::attack::WAVE as f64))) && (!landed.is_truthy());
-        if if lord {
-            !((wave || (attack == (crate::attack::RUSH as f64)))
-                || (attack == (crate::attack::FEINT as f64)))
-        } else {
-            attack != (crate::attack::SLAM as f64)
-        } {
-            method(&self.keeper_stroke, "reset", &[]);
-            return;
-        }
-        if (!landed.is_truthy()) && (!crate::flag(&e, "tell")) {
-            method(&self.keeper_stroke, "reset", &[]);
-            return;
-        }
-        // The travelling wave leaves the odachi 21 ticks before damage.
-        let age: f64 = if landed.is_truthy() {
-            scalar(&f, "t") - scalar(&landed, "start")
-        } else {
-            ((scalar(&f, "fraction") - scalar(&e, "tell")) + (if wave { 21.0 } else { 0.0 }))
-                / (crate::FPS as f64)
-        };
-        let rig: J = items(&js(items(&self.contacts)
-            .enumerate()
-            .map(|(_index, item)| posed_rig(item))
-            .collect::<js_sys::Array>()))
-        .find(|item| {
-            let r: J = item.clone();
-            (get(&get(&get(&r, "root"), "userData"), "keeper") == get(&get(&f, "s"), "bossId"))
-                && (num(&get(&get(&get(&r, "root"), "position"), "x"))
-                    == scalar(&get(&boss, "p"), "x"))
-        })
-        .unwrap_or(J::UNDEFINED);
-        if !rig.is_truthy() {
-            method(&self.keeper_stroke, "reset", &[]);
-            return;
-        }
-        ctx(&self.c).save();
-        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * self.sweep_gain.get());
-        method(
-            &self.keeper_stroke,
-            "draw",
-            &[
-                rig.clone(),
-                (if lord { js("odachi") } else { js("slam") }),
-                get(&f, "t"),
-                js(age),
-                js(scroll),
-            ],
-        );
         ctx(&self.c).restore();
     }
     // The long cast shadow already follows the sun. Project only the low
@@ -3127,16 +2942,6 @@ impl StageLight {
             let shader: J = entry;
             self.plant(shader.clone());
         }
-        if (self.frame.borrow().clone()).is_truthy() && (!self.reduced) {
-            self.cleave(
-                self.frame.borrow().clone(),
-                num(&get(&self.frame.borrow().clone(), "scroll")),
-            );
-            self.release(
-                self.frame.borrow().clone(),
-                num(&get(&self.frame.borrow().clone(), "scroll")),
-            );
-        }
     }
     fn reset(&self, shader: J) {
         (method(&self.previous, "delete", std::slice::from_ref(&shader))).is_truthy();
@@ -3151,12 +2956,6 @@ impl StageLight {
                 let ankle: J = entry;
                 (method(&self.steps, "delete", std::slice::from_ref(&ankle))).is_truthy();
             }
-        }
-        let actor = get(&get(&rig, "root"), "userData");
-        if get(&actor, "keeper") != J::UNDEFINED {
-            method(&self.keeper_stroke, "reset", &[]);
-        } else if actor.is_truthy() && (!crate::flag(&actor, "enemy")) {
-            method(&self.katana_stroke, "reset", &[]);
         }
     }
 }
@@ -3196,8 +2995,6 @@ pub fn stage_light(c: &Context, reduced: bool) -> J {
     instance.plates = crate::combat_fx::skill_plates(c, instance.reduced);
     instance.reflect_tide = crate::stage::tide_reflection(c);
     instance.tide = RefCell::new(J::UNDEFINED);
-    instance.katana_stroke = crate::combat_fx::release_smear(c);
-    instance.keeper_stroke = crate::combat_fx::release_smear(c);
     instance.atmosphere = crate::stage::combat_atmosphere(c);
     instance.contacts = array(&[]);
     instance.hero_rig = RefCell::new(J::UNDEFINED);

@@ -51,18 +51,19 @@ impl Mark {
             && self.damage != 0.
             && matches!(self.kind, CUT | FINISH | RIPOSTE | DASH);
         Some(match self.kind {
-            _ if slam => (if self.target == 6 { 9. } else { 5. }, 1.79, 32.),
-            STAR | SHATTER => (8., 1.41, 36.),
-            _ if moon => (7., -2.68, 39.),
+            _ if slam => (if self.target == 6 { 21. } else { 13. }, 1.79, 26.),
+            STAR | SHATTER => (13., 1.41, 30.),
+            _ if moon => (6., 0.4, 39.),
             _ if (self.kind == BOLT && self.soaked)
                 || self.decisive()
                 || matches!(self.kind, PARRY | REFLECT) =>
             {
-                (5.8, -0.87, 48.)
+                (if self.kind == BREAK || self.target == -6 { 22. } else { 15. }, 0.35, 28.)
             }
-            _ if matches!(self.kind, DASH | FINISH) || self.damage < 0. => (4.3, -2.66, 40.),
-            TIDE | BOLT | HIT => (3.6, if self.kind == HIT { 0.48 } else { -2.56 }, 43.),
-            CUT => (1.55, -2.75, 56.),
+            _ if self.damage < 0. => (15., 0.42, 28.),
+            DASH | FINISH => (10., 0.3, 32.),
+            TIDE | BOLT | HIT => (9., if self.kind == HIT { 2.7 } else { 0.2 }, 34.),
+            CUT => (5., 0.5, 44.),
             _ => return None,
         })
     }
@@ -205,7 +206,7 @@ fn movement(
             if age >= 0. {
                 recoil = recoil.max(1. - ease(age / 0.34));
             }
-        } else if m.decisive() {
+        } else if m.decisive() || (m.kind == fx::PARRY && m.target != 0) {
             shot.clash = shot.clash.max(push(age, 0.095, 0.135, 0.46));
         } else if m.kind == fx::ROUT {
             strike = strike.max(push(age, 0.103, 0.139, 0.48));
@@ -223,10 +224,10 @@ fn movement(
     let finish = shot.finishing * if portrait { 0.243 } else { 0.349 };
     let invoke = invoking * if portrait { 0.131 } else { 0.178 };
     shot.zoom = 1.
-        + if portrait { 0.039 } else { 0.086 } * duel
+        + if portrait { 0.05 } else { 0.16 } * duel
         + finish
             .max(invoke)
-            .max(0.074 * shot.clash)
+            .max(0.13 * shot.clash)
             .max(0.085 * strike)
             .max(0.047 * dash);
     shot.center = 0.38 + 0.165 * shot.finishing + 0.219 * dash - 0.079 * invoking;
@@ -239,6 +240,24 @@ fn movement(
         shot.shake = 0.;
     }
     shot
+}
+
+// Widen at once for a new threat, then close in slowly behind it. A keeper
+// that hops back must not pump the zoom.
+#[derive(Default)]
+pub(crate) struct Follow(std::cell::Cell<Option<(f64, f64)>>);
+impl Follow {
+    pub fn follow(&self, t: f64, right: f64) -> f64 {
+        let next = match self.0.get() {
+            Some((at, last)) if (0.0..0.2).contains(&(t - at)) => {
+                let rate = if right > last { 16. } else { 2.6 };
+                mix(right, last, (-(t - at) * rate).exp())
+            }
+            _ => right,
+        };
+        self.0.set(Some((t, next)));
+        next
+    }
 }
 
 #[wasm_bindgen(js_name=cameraMove)]
@@ -354,7 +373,8 @@ mod tests {
             },
         ];
         let shot = movement(0., 8400., &marks, &[], false, false);
-        assert!(((shot.pan * 1920.).hypot(shot.drop * 1080.) - 9.).abs() < 1e-10);
+        // The keeper's slam outweighs the parry.
+        assert!(((shot.pan * 1920.).hypot(shot.drop * 1080.) - 21.).abs() < 1e-10);
         let still = movement(0., 8400., &marks, &[], true, true);
         assert_eq!(
             (still.zoom, still.pan, still.drop, still.shake),

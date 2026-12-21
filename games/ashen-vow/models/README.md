@@ -50,9 +50,12 @@ material name. The exceptions are names containing:
 | `fire`, with an emissive factor | animated flame on the blade, flat glow on eyes |
 | `linen` | hero cloth, pale pleats on hips and legs |
 | `porcelain` | hero mask |
+| `patagium` | wing membrane: the side facing away from the sun glows with its dye |
 
 Use `Silk and steel` for cloth, armor, hair and weapon, `<Tribe> skin` for bare
-skin and `Soul fire` for eyes. Set `alphaMode: BLEND` only for wing membranes.
+skin and `Soul fire` for eyes. Keep every material opaque:
+the blended pass writes no depth, so an outline hull would ink over the surface.
+A wing is a closed thin solid, not a double-sided sheet.
 
 | Finish | Roughness (G) | Metal (B) | Base color |
 | --- | --- | --- | --- |
@@ -93,6 +96,6 @@ The sky is pale and the paving is dark, and both sit behind every fighter.
 - One tribe color covering at least a third of the body, not maple red. Red is
   an accent for scarves and cords.
 - Taken: hero indigo coat, ash hakama, white mask. Imp jade skin, bone mask.
-  Ogre tan skin, straw trousers. Wolf slate with fire. Bat violet-black. Oni
-  vermilion with a white mane. Lord black lacquer with a crimson cape.
+  Ogre tan skin, pale belly wrap, straw trousers. Wolf slate with fire. Bat violet with magenta wings. Oni
+  vermilion with a white mane. Lord black lacquer, ivory war mask, crimson cape.
 - Heads and hands run 15-30% over natural size on foes under 130 px.

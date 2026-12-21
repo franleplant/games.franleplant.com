@@ -107,6 +107,7 @@ mod outcome {
     pub const TORMENT: i32 = 32;
     pub const CLEAN: i32 = 64;
     pub const MISREAD: i32 = 128;
+    pub const PERFECT: i32 = 256;
 }
 
 mod canvas;

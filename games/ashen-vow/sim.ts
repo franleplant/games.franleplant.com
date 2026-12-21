@@ -78,7 +78,7 @@ export const ruleDescriptions = [
   "Every sixth kill calls a hunting wolf.",
   "Half healing from Bloom. Double charge from kills.",
   "Rain soaks enemies every six seconds. Foes move faster.",
-  "Shorter windups. A perfect dodge fully restores Dash.",
+  "Shorter windups. A dodge fully restores Dash.",
   "Armored windups take half damage until soaked.",
 ];
 export const signatureNames = ["Blood Moon", "Winter Seal", "Starfall"];
@@ -191,6 +191,8 @@ export const outcome = {
   // A keeper's strike met its own counter, or an early or wrong skill.
   clean: 64,
   misread: 128,
+  // A Dash pressed in the last quarter second.
+  perfect: 256,
 } as const;
 const header = 48,
   stride = 19,

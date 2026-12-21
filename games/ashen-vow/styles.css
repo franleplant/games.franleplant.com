@@ -456,8 +456,14 @@ nav {
 #herald > * {
   transition: opacity 160ms ease-in-out;
 }
+/* The old title leaves before the new one arrives. */
+#journey:not(.quiet) > *,
+#journey.quiet + #herald > * {
+  transition-delay: 90ms;
+}
 #journey.quiet > *,
 #journey:not(.quiet) + #herald > * {
+  transition-duration: 80ms;
   opacity: 0;
 }
 .route {

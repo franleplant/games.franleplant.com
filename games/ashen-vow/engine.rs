@@ -39,6 +39,9 @@ const TORMENT: i32 = 32;
 // A keeper's strike was answered with its own counter, or misjudged.
 const CLEAN: i32 = 64;
 const MISREAD: i32 = 128;
+// A Dash held back until the last quarter second.
+const PERFECT: i32 = 256;
+const TIGHT: i32 = 7;
 // Every keeper counter lands in the last half second of the warning. The
 // same skill thrown earlier, or the wrong one, leaves the hero off balance.
 const COUNTER: i32 = 15;
@@ -1374,16 +1377,17 @@ impl Run {
         }
     }
 
-    // Bloom pays half its healing on the cast and half when it stops a hit.
+    // Bloom pays a quarter of its healing on the cast. The rest comes when it
+    // stops a hit, so a well-timed guard is worth four idle ones.
     fn bloom_heal(&self) -> i32 {
-        self.max_hp * (40 + 15 * self.talent(10)) / if self.rule(BLOOD) { 400 } else { 200 }
+        self.max_hp * (40 + 15 * self.talent(10)) / if self.rule(BLOOD) { 800 } else { 400 }
     }
 
     fn reflection(&mut self) {
         if self.bloom_reward {
             self.bloom_reward = false;
             self.outcomes |= BLOSSOM;
-            self.sustain(self.bloom_heal());
+            self.sustain(3 * self.bloom_heal());
             if self.fury + self.frost + self.storm == 0 {
                 self.charge = (self.charge + 18).min(100);
             }
@@ -1648,7 +1652,7 @@ impl Run {
             self.core_cast = 3;
             self.last_skill = 3;
             self.sustain(self.bloom_heal());
-            self.guard = COUNTER;
+            self.guard = COUNTER + 3;
             self.shield = 60 + 30 * self.talent(3);
             self.bloom_reward = true;
             for i in 0..3 {
@@ -1768,9 +1772,13 @@ impl Run {
                             continue;
                         }
                         if f.tell > 0 && (f.kind != LORD || (f.answer() == 2 && f.tell <= COUNTER)) {
-                            self.charge(13);
-                            self.offer_fox(1);
-                            self.emit(Effect::Parry, f, 0);
+                            // Any Tide interrupts a road foe. Only a timely
+                            // one is a parry and calls the fox.
+                            if f.tell <= COUNTER {
+                                self.charge(13);
+                                self.offer_fox(1);
+                                self.emit(Effect::Parry, f, 0);
+                            }
                             self.defend(i, 2);
                             if self.foes[i].open > 0 {
                                 self.foes[i].open += bonus;
@@ -1822,7 +1830,16 @@ impl Run {
             if self.rule(HUNT) {
                 self.recharge(0, self.duration[0]);
             }
-            self.sustain(self.max_hp * 8 / 100);
+            // Nerve pays. Only a late dodge heals.
+            let tight = if self.dash == 15 {
+                f.tell <= TIGHT
+            } else {
+                self.dash > 15 - TIGHT
+            };
+            if tight {
+                self.outcomes |= PERFECT;
+                self.sustain(self.max_hp * 8 / 100);
+            }
             self.offer_fox(0);
         }
     }
@@ -1868,6 +1885,9 @@ impl Run {
             // Road characters arrive tougher than trial ones. A keeper's
             // strike is never less than a sixth of the bar.
             raw = raw.max(self.max_hp * base / 140);
+        } else if self.stage <= 3 {
+            // The first roads teach that blows matter before the packs grow.
+            raw = raw * 14 / 10;
         }
         // Endgame keeps the cost of a missed tell proportional to its
         // commitment. A stray bat remains a poke even after many circuits.
@@ -1959,7 +1979,7 @@ impl Run {
                     _ => 19,
                 }
             } else {
-                [0, 12, 16, 10, 28, 19, 0, 17, 26, 16][f.kind as usize]
+                [0, 15, 20, 13, 34, 23, 0, 20, 30, 20][f.kind as usize]
             };
             let counter = self.take_hit(f, base);
             self.defend(i, counter);
@@ -2106,7 +2126,7 @@ impl Run {
             self.level += 1;
             self.goal = (29 + self.level * 4).min(148);
             self.max_hp += 12;
-            self.heal(30);
+            self.heal(16);
             // Levels still award health and power after every upgrade is
             // learned. Bank only points that can actually be spent.
             let remaining = RANK_LIMITS.iter().sum::<i32>() - self.ranks.iter().sum::<i32>();

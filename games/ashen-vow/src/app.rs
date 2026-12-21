@@ -186,7 +186,7 @@ const SIGNATURE: [i32; 3] = [150, 90, 120];
 const BLOOM:&str="Your first block or reflection triggers a shockwave, +18 Signature charge and a 35% cooldown refund on Dash, Tide and Bolt.";
 fn description(i: usize) -> String {
     match i {
-        0=>"Blink-slash through foes. Kill or dodge to refund 60% of Dash’s cooldown once per cast. Dodge in the last 0.5s to heal 8%. Answers lunges, dives and Skyfall.",
+        0=>"Blink-slash through foes. Kill or dodge to refund 60% of Dash’s cooldown once per cast. Dodge in the last quarter second to heal 8%. Answers lunges, dives and Skyfall.",
         1=>"A Hokusai wave soaks foes and breaks shield walls. Answers slams, snares and blizzards. Hit 2+ foes or interrupt an attack to refund 50% of Bolt’s cooldown.",
         2=>"Chain lightning hits the strongest foe and all soaked foes. Soaked hits trigger Overload for splash damage and a 40% cooldown refund on Dash and Tide.",
         3=>return format!("Heal, then heal again when it stops a hit. Answers orbs, waves, volleys and bells. {BLOOM}"),
@@ -552,7 +552,7 @@ impl Frame {
 // Presses up to 0.4 s before a skill returns wait for it instead of failing.
 const BUFFER: i32 = 12;
 // Clean answers to one move before the HUD stops naming the counter.
-const LEARNED: u8 = 3;
+const LEARNED: u8 = 2;
 
 // How well the player knows each move. The prompt names a counter until it
 // has landed a few times, steps back, and returns after a mistake. Slot zero
@@ -577,6 +577,10 @@ impl Lessons {
     }
     fn known(&self, id: usize) -> bool {
         self.0.get(id).is_some_and(|&n| n >= LEARNED)
+    }
+    // One clean answer retires the countdown. The key still lights in time.
+    fn seen(&self, id: usize) -> bool {
+        self.0.get(id).is_some_and(|&n| n > 0)
     }
     fn mark(&mut self, id: usize, good: bool) {
         if let Some(n) = self.0.get_mut(id) {
@@ -869,11 +873,13 @@ impl App {
         // broken seals, and for telling the player why a counter failed.
         if s.outcomes & outcome::MISREAD != 0 {
             let lead = prev.keeper().or_else(|| s.keeper());
-            let early = s.rattled > 0
-                && lead.is_some_and(|e| {
-                    answer_slot(int(&e, "move"), int(&e, "chain"))
-                        == Some(int(&s.raw, "coreCast") as usize)
-                });
+            let answer = lead.and_then(|e| answer_slot(int(&e, "move"), int(&e, "chain")));
+            let early = if s.rattled > prev.rattled {
+                answer == Some(int(&s.raw, "coreCast") as usize)
+            } else {
+                // The right shield, raised too soon to reflect.
+                answer == Some(3) && int(&prev.raw, "dash") == 0
+            };
             f.pending.clear();
             f.reaction_at = None;
             f.push(if early { "early" } else { "wrong" });
@@ -1068,7 +1074,16 @@ impl App {
         let phase = if tell {
             format!(
                 "{}{}",
-                prompts::move_name(int(lead, "move") as usize).unwrap_or_default(),
+                // A feint opens like a rush. The false step gives it away.
+                prompts::move_name(if int(lead, "move") == crate::attack::FEINT
+                    && int(lead, "tell") > FPS / 2
+                    && !d.prompts().checked()
+                {
+                    crate::attack::RUSH
+                } else {
+                    int(lead, "move")
+                } as usize)
+                .unwrap_or_default(),
                 if chain { " ×2" } else { "" }
             )
         } else if (f.cancel_at..f.cancel_until).contains(&s.tick) {
@@ -1135,8 +1150,17 @@ impl App {
                 flag(lead, "open") && self.lessons.known(0)
             };
             // Leave the reading to the player. Status lines still show.
-            if known && (slot.is_some() || get(&value, "wait").is_truthy()) {
+            let wait = get(&value, "wait").is_truthy();
+            let id = int(lead, "move") as usize;
+            if known && (slot.is_some() || wait) || tell && wait && self.lessons.seen(id) {
                 return Cue::default();
+            }
+            if tell && wait && int(lead, "move") == crate::attack::FEINT {
+                return Cue {
+                    message: "Wait for the lunge".into(),
+                    wait: Some(true),
+                    ..Cue::default()
+                };
             }
         }
         if self.s.fox() && slot == Some(self.s.fox_slot as usize) {
@@ -1267,7 +1291,7 @@ impl App {
         }
         d.hide("cue", gate || !d.el("duel").hidden());
         if s.fox() {
-            let prefix = ["Perfect dodge", "Parry", "Bolt", "Counter"][s.fox_slot as usize];
+            let prefix = ["Dodge", "Parry", "Bolt", "Counter"][s.fox_slot as usize];
             let input = if self.touch {
                 "Tap ".into()
             } else {
@@ -1795,8 +1819,8 @@ impl App {
                     };
                 format!(
                     "Heal {}% on the cast and {}% more when it stops a hit. Reflects orbs, waves, volleys and barrages. Guards for {}s. {BLOOM}",
-                    heal / 2.,
-                    heal / 2.,
+                    heal / 4.,
+                    heal * 0.75,
                     2 + ranks[3]
                 )
             } else {
@@ -2115,12 +2139,10 @@ impl App {
         }
         if self.s.has(fx::EVADE) {
             self.notice(
-                if self.s.rules.contains(&4) {
-                    "Perfect dodge · +8% HP · Dash ready"
-                } else if self.s.outcomes & outcome::DASH_RESET != 0 {
-                    "Perfect dodge · +8% HP · 60% Dash refund"
-                } else {
+                if self.s.outcomes & outcome::PERFECT != 0 {
                     "Perfect dodge · +8% HP"
+                } else {
+                    "Dodge"
                 },
                 1.3,
             );
@@ -2693,11 +2715,12 @@ mod tests {
         assert_eq!(streak_call(99, 101).unwrap(), "Legendary ×100");
     }
     #[test]
-    fn prompts_fade_after_three_answers_and_return_after_a_mistake() {
+    fn prompts_fade_after_two_answers_and_return_after_a_mistake() {
         let mut book = Lessons::default();
         for _ in 0..4 {
             assert!(!book.known(6) || book.0[6] == LEARNED);
             book.mark(6, true);
+            assert!(book.seen(6));
         }
         assert!(book.known(6) && !book.known(5));
         assert_eq!(Lessons::decode(&book.encode()), book);

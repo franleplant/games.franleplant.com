@@ -120,6 +120,13 @@ fn timed_counter(
         if delay + 5 > e.tell {
             return None;
         }
+        // Name the thing the player is waiting for.
+        if s.rattled == delay {
+            return Some(Cue {
+                wait: Some(true),
+                ..message("Off balance")
+            });
+        }
         let name = ["Dash", "Tide", "Bolt", "Bloom"][slot];
         let tenths = (delay * 10 + FPS - 1) / FPS;
         return Some(Cue {
@@ -602,12 +609,7 @@ mod tests {
             if let Some(skill) = slot {
                 assert!(s.can_cast(skill));
             }
-            let formation = encounter(&s).is_some_and(|e| e.leader != 0);
-            s.step(if formation {
-                slot.unwrap_or(usize::MAX)
-            } else {
-                usize::MAX
-            });
+            s.step(slot.unwrap_or(usize::MAX));
             for e in s.effects() {
                 if matches!(e.kind, Effect::Rout) && e.target > 0 {
                     captains.insert(e.id);

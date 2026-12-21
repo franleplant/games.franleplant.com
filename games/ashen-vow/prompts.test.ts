@@ -345,7 +345,7 @@ test("All three encounter prompts lead to the +4 XP formation event on real runs
     if (scattered.size === 3) break;
     const cue = promptFor(s, leader);
     if (cue.slot !== undefined) assert.ok(canCast(s, cue.slot));
-    game.advance(leader?.leader ? cue.slot : undefined);
+    game.advance(cue.slot);
   }
   assert.equal(scattered.size, 3);
 });

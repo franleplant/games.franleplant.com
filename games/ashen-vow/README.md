@@ -8,10 +8,10 @@ Tap or click a skill, or press its number. **P** or **Escape** pauses and resume
 
 | Key | Skill | Base cooldown | When to use it |
 | --- | --- | --- | --- |
-| 1 | Dash | 2s | Cut through a pack. Dodge in the last half-second before a hit to heal 8% of maximum health and refund 60% of the cooldown. |
+| 1 | Dash | 2s | Cut through a pack. Dodge a hit to refund 60% of the cooldown. Hold it until the last quarter-second for a **perfect dodge** that also heals 8% of maximum health. |
 | 2 | Tide | 3s | Stun ordinary foes and soak enemies for four seconds. Hitting two foes or interrupting an attack refunds half of Bolt’s cooldown. |
 | 3 | Bolt | 3.4s | Strike the foe with the most health in range and every soaked target. A soaked primary target takes double damage. |
-| 4 | Bloom | 4.5s | Restore 20% of maximum health on the cast and 20% more when it stops a hit. Block hits and reflect projectiles for two seconds. |
+| 4 | Bloom | 4.5s | Restore 10% of maximum health on the cast and 30% more when it stops a hit. Block hits and reflect projectiles for two seconds. |
 
 A skill pressed in the last 0.4 seconds of its cooldown fires as soon as it is ready.
 
@@ -35,7 +35,7 @@ A keeper’s first three strikes show its stances in order. After that it mixes 
 
 ### Prompts
 
-The panel at the top names the skill and counts down to its window. After three clean answers to a move, the panel shows only the move’s name. One mistake brings the full prompt back. On roads 1–3 it also warns of heavy blows from road foes. Turn on **Always show counters** in How to play or Pause to keep every prompt.
+The panel at the top names the skill and counts down to its window. After one clean answer to a move the countdown goes and the key lights only when its window opens. After two, the panel shows just the move’s name. A Feint is announced as a Rush until its false step. One mistake brings the full prompt back. On roads 1–3 it also warns of heavy blows from road foes. Turn on **Always show counters** in How to play or Pause to keep every prompt.
 
 ## Gate Trials
 
@@ -51,12 +51,12 @@ Try **Tide** then **Bolt** against the opening pack. As the next group arrives, 
 
 | Glowing skill | How to earn it | Spirit effect |
 | --- | --- | --- |
-| Dash | Dodge at the last instant or scatter the wolves or ritual with Dash. | Damage grows with the number of enemies nearby at launch, up to five. |
-| Tide | Parry a strike or scatter the shield wall. | Soak enemies for at least three seconds. Interrupt individual soaked attackers, except keepers. |
+| Dash | Dodge a strike or scatter the wolves or ritual with Dash. | Damage grows with the number of enemies nearby at launch, up to five. |
+| Tide | Parry a strike in its last half-second or scatter the shield wall. | Soak enemies for at least three seconds. Interrupt individual soaked attackers, except keepers. |
 | Bolt | Hit a soaked individual or scatter Crossfire or Lantern barrage with Bolt. | Deal double damage to soaked targets. |
 | Bloom | Reflect a projectile or turn back Lantern barrage. | Add up to 0.4 seconds to your shield. |
 
-One skill can glow at a time. Wait for the fox to finish crossing before earning another. Each shield can earn one call. A fully recharged button always casts its original skill. A perfect dodge under Wild Hunt restores Dash immediately, so that dodge skips the fox.
+One skill can glow at a time. Wait for the fox to finish crossing before earning another. Each shield can earn one call. A fully recharged button always casts its original skill. A dodge under Wild Hunt restores Dash immediately, so that dodge skips the fox.
 
 Answer **three calls in a row** for **Nine Tails**. That fox hits twice as hard, ignores armor on ordinary enemies and adds 5 signature charge if the meter is filling. Nine Tails with Tide can also interrupt dry individual attackers. A missed window resets the chain. An instant cooldown refund preserves it. The first nine ranks each of Honed steel, Spirit arts and Foxfire strengthen every call.
 
@@ -72,7 +72,7 @@ All three signatures share a meter. At **100%**, tap one of the three signature 
 | 6 | Winter Seal | 3s | Freeze enemies in range and interrupt a keeper’s windup, holding the opening. Soaked foes shatter and lose their soak. Cast Tide during the freeze to shatter them again. |
 | 7 | Starfall | 4s | Strike the strongest target and soaked enemies every half-second. Each second, soak up to two nearby targets before the strike. Follow with Bolt. |
 
-A sword swing adds 1 charge and a kill adds 2. A perfect dodge, a Tide parry against an individual attacker or a reflected shot adds 5. Scattering a formation or breaking either of a keeper’s first two seals adds 10.
+A sword swing adds 1 charge and a kill adds 2. A dodge, a Tide parry in the last half-second or a reflected shot adds 5. Scattering a formation or breaking either of a keeper’s first two seals adds 10.
 
 **Blood Moon** favors a blade build. Honed steel makes each sweep hit harder and Quickdraw gives you more chances to heal. If you’ve invested in Spirit arts, try **Winter Seal** to interrupt a double attack or **Starfall** to clear a soaked crowd. Spending the meter on a wave means you may reach the next gate without a freeze.
 
@@ -131,7 +131,7 @@ One rule applies from gate **10** and two apply from **37**. Pause to check the 
 | Revenants | Every sixth kill calls a wolf while you are still on the road, before the final approach. |
 | Blood Price | Bloom heals half as much and kills give double charge. |
 | Downpour | Rain soaks enemies every six seconds. Enemies approach faster. |
-| Wild Hunt | Shorter windups. A perfect dodge fully recharges Dash. |
+| Wild Hunt | Shorter windups. A dodge fully recharges Dash. |
 | Iron Guard | During individual windups, enemies take half damage until soaked. A knight’s stronger guard still applies. |
 
 From gate **19**, keepers can borrow another keeper’s opening attack on their second seal. From **28**, broken seals and unguarded formation hits bring reinforcements. From **46**, the final seal can answer your last core skill with Blink strike, Briar snare, Death knell or Eclipse in key order. From **55**, another guard joins the last seal and large packs arrive closer together. From **64**, wolves and archers cover the rear of elite packs.

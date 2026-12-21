@@ -97,8 +97,10 @@ test("Dash carries the runner forward after a pack dies and observes its cooldow
 test("Tide cancels an incoming strike and shortens the lightning cooldown", () => {
   const game = create();
   game.advance(2);
-  const before = until(game, (s) => s.enemies.some((e) => e.tell > 0));
-  assert.ok(before.cooldown[2] > 60);
+  const before = until(game, (s) =>
+    s.enemies.some((e) => e.tell > 0 && e.tell <= 15),
+  );
+  assert.ok(before.cooldown[2] > 40);
   game.advance(1);
   const after = game.read();
   assert.ok(after.effects.some((e) => e.kind === fx.parry));
@@ -191,7 +193,7 @@ test("three defenses call Nine Tails, a missed window resets the streak", () => 
   assert.ok(game.restore(second));
   game.advance(7);
   assert.equal(game.read().foxCombo, 2);
-  formation(game, move.wall, 33);
+  formation(game, move.wall, 24);
   game.advance(1);
   assert.equal(game.read().foxSlot, 1);
   until(game, (s) => s.foxTicks === 1);
@@ -603,6 +605,8 @@ test("wolf line holds until the leap, then the right Dash sweeps every slot", ()
 });
 test("Tide knocks the ogre through its sheltered followers", () => {
   const game = create(17);
+  while (!game.read().enemies.some((e) => e.move === move.wall && e.tell))
+    follow(game);
   // Tide only breaks the wall once it is close to charging.
   const early = formation(game, move.wall);
   const before = game.save();
@@ -732,11 +736,10 @@ test("a full charge buys one signature and restores its exact activation on repl
       false,
     );
   }
-  const charged = until(
-    g,
-    (s) =>
-      s.charge === 100 && s.enemies.some((e) => e.leader === 0 && e.x <= 500),
-  );
+  const ready = (s: State) =>
+    s.charge === 100 && s.enemies.some((e) => e.leader === 0 && e.x <= 500);
+  while (!ready(g.read())) follow(g);
+  const charged = g.read();
   assert.equal(charged.stage, 1);
   const replay = g.save();
   for (const [slot, fxType] of [

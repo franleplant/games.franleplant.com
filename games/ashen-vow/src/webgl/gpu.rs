@@ -202,6 +202,7 @@ impl Renderer {
                         ("FORM", g.attrs.iter().any(|x| x.0 == "form")),
                         ("PORCELAIN", m.name.contains("porcelain")),
                         ("LINEN", !hull && m.name.contains("linen")),
+                        ("MEMBRANE", !hull && m.name.contains("patagium")),
                         ("FLAME", m.flame()),
                         ("ODACHI", !hull && key == 102 && !m.flame()),
                         (

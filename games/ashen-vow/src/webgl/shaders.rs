@@ -541,6 +541,12 @@ const FRAGMENT: &str = r#"
         base*warm+.42*fill,
         vec3(smoothstep(-.17,.13,wrap),smoothstep(.34,.61,wrap),fold));
       ink = mix(ink,dye,cloth);
+      #ifdef MEMBRANE
+        // Thin wing skin passes the sun: the side turned from the key glows
+        // with its own dye, so wings never print as one black shape.
+        ink = max(ink,base*mix(vec3(.50,.40,.62),vec3(.86,.62,.66),
+          smoothstep(-.9,.35,wrap))*(1.-.55*recess));
+      #endif
       float matte = 0.;
       #ifdef LINEN
         // Both sleeves and pleats contain pale blue thread. Separate the

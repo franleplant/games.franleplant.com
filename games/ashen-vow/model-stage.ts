@@ -28,17 +28,17 @@ export function modelStage(
   _rigBytes?: Uint8Array<ArrayBuffer>,
 ) {
   const layer = document.createElement("canvas"),
-    antialias = devicePixelRatio < 1.75;
-  const gl = layer.getContext("webgl2", { alpha: true, depth: true, antialias, premultipliedAlpha: true });
+    supersample = devicePixelRatio < 1.75;
+  const gl = layer.getContext("webgl2", { alpha: true, depth: true, antialias: true, premultipliedAlpha: true });
   if (!gl) return;
   wasm.bindPosedRig(posedRig);
-  let stage = new wasm.ModelStage(c, reduced, gl, layer, antialias);
+  let stage = new wasm.ModelStage(c, reduced, gl, layer, supersample);
   const install = (target: wasm.ModelStage) => installModels(target, () => stage === target);
   void install(stage);
   layer.addEventListener("webglcontextlost", (e) => e.preventDefault());
   layer.addEventListener("webglcontextrestored", () => {
     stage.free();
-    stage = new wasm.ModelStage(c, reduced, gl, layer, antialias);
+    stage = new wasm.ModelStage(c, reduced, gl, layer, supersample);
     void install(stage);
   });
   return {

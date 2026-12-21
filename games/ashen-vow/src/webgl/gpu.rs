@@ -110,7 +110,10 @@ impl Renderer {
         self.width = w / size;
         self.top = (floor / size).min(3.28);
         self.bottom = -((h - floor) / size).min(0.47);
-        let scale = (2160. / w).min(if self.aa { 1.25 } else { 1. });
+        // MSAA resolves the hulls. The extra layer resolution also filters the
+        // cel bands and ink inside them, which multisampling cannot see. Two
+        // samples per axis land on an exact box filter at a 1x display.
+        let scale = (3072. / w).clamp(1., if self.aa { 2. } else { 1.25 });
         let width = (w * scale).round() as u32;
         let height = ((self.top - self.bottom) * size * scale).round() as u32;
         if self.layer.width() != width {
@@ -145,6 +148,11 @@ impl Renderer {
                     )
                     .unwrap_throw();
                     gl.generate_mipmap(Gl::TEXTURE_2D);
+                    gl.tex_parameteri(
+                        Gl::TEXTURE_2D,
+                        Gl::TEXTURE_MIN_FILTER,
+                        Gl::LINEAR_MIPMAP_LINEAR as i32,
+                    );
                     t
                 });
             }

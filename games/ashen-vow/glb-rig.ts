@@ -13,7 +13,10 @@ const names = new Map([
 ]);
 // Loaded after the first seven are on stage, one at a time, so startup and
 // the opening road are unaffected. The code-built model stands in until then.
-const deferred = new Map<number, string>([[106, "wyrm"]]);
+const deferred = new Map<number, string>([
+  [106, "wyrm"],
+  [105, "bell"],
+]);
 type Loaded = { model: wasm.GlbModel; images: ImageBitmap[]; rig?: Rig };
 const loaded = new Map<string, Loaded>();
 let preload: Promise<void> | undefined;

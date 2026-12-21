@@ -658,6 +658,10 @@ mod tests {
         check("bell", 105, 22)
     }
     #[test]
+    fn thorn() {
+        check("thorn", 103, 31)
+    }
+    #[test]
     fn follower_rows_survive_the_import() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/models/wyrm.glb");
         let asset = parse(&std::fs::read(path).unwrap(), 106).unwrap();

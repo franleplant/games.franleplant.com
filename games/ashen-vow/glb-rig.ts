@@ -11,6 +11,9 @@ const names = new Map([
   [3, "bat"],
   [4, "ogre"],
 ]);
+// Loaded after the first seven are on stage, one at a time, so startup and
+// the opening road are unaffected. The code-built model stands in until then.
+const deferred = new Map<number, string>([[106, "wyrm"]]);
 type Loaded = { model: wasm.GlbModel; images: ImageBitmap[]; rig?: Rig };
 const loaded = new Map<string, Loaded>();
 let preload: Promise<void> | undefined;
@@ -29,10 +32,16 @@ async function decode(key: number, url: string): Promise<Loaded | null> {
   try {
     const response = await fetch(url);
     if (!response.ok) return null;
-    const model = new wasm.GlbModel(key, new Uint8Array(await response.arrayBuffer()));
+    const model = new wasm.GlbModel(
+      key,
+      new Uint8Array(await response.arrayBuffer()),
+    );
     const images = await Promise.all(
       (model.images() as Uint8Array<ArrayBuffer>[]).map((bytes) =>
-        createImageBitmap(new Blob([bytes]), { premultiplyAlpha: "none", colorSpaceConversion: "none" }),
+        createImageBitmap(new Blob([bytes]), {
+          premultiplyAlpha: "none",
+          colorSpaceConversion: "none",
+        }),
       ),
     );
     return { model, images };
@@ -58,15 +67,48 @@ export function preloadGlbModels(): Promise<void> {
   }
   return preload;
 }
-export async function installModels(stage: wasm.ModelStage, current = () => true) {
+export async function installModels(
+  stage: wasm.ModelStage,
+  current = () => true,
+) {
   await preloadGlbModels();
   if (!current() || !stage.available()) return;
-  for (const { model, images } of loaded.values()) stage.install(model, images);
+  for (const key of names.values()) {
+    const data = loaded.get(key);
+    if (data) stage.install(data.model, data.images);
+  }
+  for (const [id, key] of deferred) {
+    const data = await loadDeferred(id, key);
+    if (!current() || !stage.available()) return;
+    if (data) stage.install(data.model, data.images);
+  }
 }
+const pending = new Map<string, Promise<Loaded | null>>();
+function loadDeferred(id: number, key: string) {
+  let task = pending.get(key);
+  if (!task) {
+    task = decode(id, `./models/${key}.glb`).then((data) => {
+      if (data) {
+        loaded.set(key, data);
+        window.__ashenGlbLoaded?.push(key);
+      }
+      return data;
+    });
+    pending.set(key, task);
+  }
+  return task;
+}
+const idOf = (name: string) =>
+  [...names, ...deferred].find(([, n]) => n === name)?.[0];
 
 // Keep the public Three.js control API available to tools. Gameplay consumes
 // the native model directly and never instantiates a second scene graph.
-type Control = { name: string; parent: number; position: Float64Array; rotation: Float64Array };
+type Control = {
+  name: string;
+  parent: number;
+  position: Float64Array;
+  rotation: Float64Array;
+};
 function controls(data: Loaded, id: number) {
   const root = new Group();
   if (id >= 100) root.userData.keeper = id - 100;
@@ -77,16 +119,22 @@ function controls(data: Loaded, id: number) {
     bone.name = name;
     bone.position.fromArray(position);
     bone.quaternion.fromArray(rotation);
-    if (name.startsWith("train")) bone.userData.flex = [Number(name.at(-1)), 0.93, 1];
+    if (name.startsWith("train"))
+      bone.userData.flex = [Number(name.at(-1)), 0.93, 1];
     return bone;
   });
   rows.forEach(({ parent }, i) => (nodes[parent] ?? root).add(nodes[i]));
-  return { root, height: 1, ...Object.fromEntries(nodes.map((b) => [b.name, b])) } as Rig;
+  return {
+    root,
+    height: 1,
+    ...Object.fromEntries(nodes.map((b) => [b.name, b])),
+  } as Rig;
 }
 export function getLoadedGlbRig(key: string | number): Rig | null {
-  const name = typeof key === "number" ? names.get(key) : key;
+  const name =
+    typeof key === "number" ? (names.get(key) ?? deferred.get(key)) : key;
   const data = name && loaded.get(name);
-  return data ? (data.rig ??= controls(data, [...names].find(([, n]) => n === name)![0])) : null;
+  return data ? (data.rig ??= controls(data, idOf(name)!)) : null;
 }
 export async function loadGlbRig(
   url: string,
@@ -97,11 +145,14 @@ export async function loadGlbRig(
     .split("/")
     .pop()
     ?.replace(/\.glb$/i, "");
-  const id = opts.hero ? 0 : ([...names].find(([, n]) => n === name)?.[0] ?? 0);
+  const id = opts.hero ? 0 : (idOf(name ?? "") ?? 0);
   const data = await decode(id, url);
   return data ? controls(data, id) : null;
 }
-export function createGlbActor(template: Rig, previous?: { rig: Rig; shader: ShaderMaterial }) {
+export function createGlbActor(
+  template: Rig,
+  previous?: { rig: Rig; shader: ShaderMaterial },
+) {
   const root = previous?.rig.root ?? new Group();
   if (previous) previous.rig.hips.removeFromParent();
   Object.assign(root.userData, template.root.userData);

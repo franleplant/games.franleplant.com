@@ -224,6 +224,9 @@ pub(super) fn parse(bytes: &[u8], key: u32) -> Result<Asset> {
         if b.name.starts_with("train") {
             b.flex = [b.name[5..].parse().unwrap_or(0.), 0.93, 1.];
         }
+        // Follower chains carry their cloth row: level, gain and side.
+        b.flex = numbers(&n["extras"]["flex"], b.flex)?;
+        b.wing = n["extras"]["wing"].as_f64().unwrap_or(0.);
         a.bones.push(b);
     }
     for (i, n) in nodes.iter().enumerate() {
@@ -299,6 +302,13 @@ fn normalize(a: &mut Asset, key: u32) -> Result<()> {
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| {
             (l.min(v[1] as f64), h.max(v[1] as f64))
         });
+    // Later characters are authored in rig units, crown and all, so their
+    // sockets match the code-built skeleton that the poses were tuned on.
+    let (lo, hi) = if matches!(key, 0..=4 | 100 | 102) {
+        (lo, hi)
+    } else {
+        (0., 1.)
+    };
     let height = hi - lo;
     if !height.is_finite() || height <= 0. {
         return Err("invalid height");
@@ -638,6 +648,20 @@ mod tests {
     #[test]
     fn lord() {
         check("lord", 102, 25)
+    }
+    #[test]
+    fn wyrm() {
+        check("wyrm", 106, 28)
+    }
+    #[test]
+    fn follower_rows_survive_the_import() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/models/wyrm.glb");
+        let asset = parse(&std::fs::read(path).unwrap(), 106).unwrap();
+        let bone = |n: &str| &asset.bones[asset.find(n).unwrap()];
+        assert_eq!(bone("spine1").flex, [2., 0.69, 1.]);
+        assert_eq!(bone("wrist-1").wing, -1.);
+        // Rig units pass through, so the hips keep the solver's height.
+        assert!((bone("hips").pos.y - 0.47).abs() < 1e-6);
     }
     #[test]
     fn truncated() {

@@ -3,6 +3,7 @@ use glam::{DMat4 as Mat, DQuat as Quat, DVec3 as V};
 use std::collections::HashMap;
 mod contact;
 mod fall;
+mod feet;
 mod glb;
 mod gpu;
 mod ink;

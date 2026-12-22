@@ -2149,9 +2149,9 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
     }
     if e.kind == 4.0 {
         {
-            p.lean = 0.42;
+            p.lean = 0.27;
             p.bank = 0.105;
-            p.look = 0.12;
+            p.look = 0.05;
             p.shift = 0.034;
             p.arm = 0.44;
             p.elbow = 1.25;

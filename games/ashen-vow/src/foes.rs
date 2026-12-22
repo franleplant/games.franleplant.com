@@ -63,7 +63,7 @@ pub(crate) fn wolf_phase(id: f64, phase: f64) -> f64 {
 /// Distance from the hero's root to a melee attacker on the damage tick.
 /// Long bodies stop further out. The weapon covers the rest of the gap.
 pub(crate) fn guard(kind: usize, boss: usize, rush: bool, captain: bool) -> f64 {
-    const SLAM: [f64; 9] = [1.36, 1.17, 1.22, 1.17, 1.22, 1.22, 1.4, 1.12, 1.5];
+    const SLAM: [f64; 9] = [1.36, 1.17, 1.22, 1.17, 1.22, 1.22, 1.4, 1.12, 1.52];
     const RUSH: [f64; 9] = [1.62, 1.55, 1.66, 1.53, 1.7, 1.64, 1.28, 1.36, 1.83];
     match kind {
         6 if rush => RUSH[boss.min(8)],

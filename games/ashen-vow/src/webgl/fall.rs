@@ -48,8 +48,8 @@ pub(super) struct Fall {
 /// `s` is the time since the blow, `drop` the height it starts from.
 /// The ash starts once the body lies still.
 pub(super) fn ash(f: &Fall, boss: bool, s: f64) -> f64 {
-    let start = f.settled + 0.05;
-    smooth((s - start) / ((if boss { 0.97 } else { 0.86 }) - start))
+    let start = f.settled + if boss { 0.4 } else { 0.24 };
+    smooth((s - start) / 0.42)
 }
 pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
     let odd = if id.rem_euclid(2.) < 1. { 1. } else { -1. };
@@ -71,8 +71,10 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
             away: 1.15 * force * slide(0.52),
             near: road,
             up: throw(s, 0.3, 0.3 * force) + sink(0., 0.26),
-            roll: -2. * PI * smooth(s / 0.42),
-            side: 1.32 * smooth((s - 0.2) / 0.26),
+            // One in two is knocked off its feet and skids on its flank.
+            roll: if odd > 0. { -2. * PI * smooth(s / 0.42) } else { 0. },
+            spin: if odd > 0. { 0. } else { 0.9 * smooth(s / 0.3) },
+            side: 1.5 * smooth((s - if odd > 0. { 0.2 } else { 0.03 }) / 0.26),
             settled: 0.52,
             ..Default::default()
         },
@@ -182,8 +184,8 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
             away: 0.36 * slide(0.3) - 0.3 * smooth((s - 0.3) / 0.3),
             up: sink(0.2, 0.52) + 0.24 * (PI * unit(s / 0.44)).sin(),
             roll: -0.75 * smooth(s / 0.2) * (1. - smooth((s - 0.24) / 0.24))
-                + 0.42 * smooth((s - 0.26) / 0.28),
-            side: 1.05 * smooth((s - 0.42) / 0.2),
+                + 1.2 * smooth((s - 0.26) / 0.28),
+            side: 0.22 * smooth((s - 0.42) / 0.2),
             settled: 0.64,
             ..Default::default()
         },
@@ -191,8 +193,9 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
         107 => Fall {
             away: 0.26 * slide(0.4),
             up: sink(0., 0.3),
-            spin: 4. * PI * smooth(s / 0.48),
-            roll: 0.2 * smooth((s - 0.46) / 0.16),
+            spin: 0.7 * smooth(s / 0.12) * (1. - smooth((s - 0.2) / 0.3)),
+            roll: -0.34 * smooth(s / 0.14) * (1. - smooth((s - 0.2) / 0.26))
+                + 0.24 * smooth((s - 0.42) / 0.16),
             settled: 0.63,
             ..Default::default()
         },
@@ -244,6 +247,59 @@ pub(super) fn lay(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
         .fold(f64::INFINITY, f64::min);
     let blend = smooth(s / 0.07);
     r.root.pos.y += (floor + f.up * size - low) * blend;
-    let near = f.near;
-    r.root.pos += V::new(0., pitch() / rise(), 1.) * near;
+    // Bodies clear the lane for whoever is still running: away from the
+    // camera, a little higher on the road, and behind every live foe.
+    r.root.pos.y += bed(0., s) - f.near * pitch() / rise();
+    r.root.pos.z -= f.near;
+}
+/// The road under a body that has cleared the lane.
+pub(super) fn bed(floor: f64, s: f64) -> f64 {
+    floor + 0.14 / rise() * smooth(s / 0.3)
+}
+/// A dead limb sinks to the road once the trunk lies still.
+pub(super) fn relax(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
+    let w = smooth((s - 0.72 * f.settled) / 0.2);
+    // Kneeling and seated bodies keep their pose.
+    if w <= 0. || matches!(r.key, 2 | 3 | 102 | 105 | 106 | 107) {
+        return;
+    }
+    let floor = bed(floor, s);
+    let size = r.root.scale.y;
+    // Legs lie out in line with the trunk.
+    let mut along = r.point("hips") - r.point("torso");
+    along.y = 0.;
+    let along = along.normalize_or(-V::X);
+    let inverse = r.root.local().inverse();
+    for (joint, end) in [
+        ("arm", "elbow"),
+        ("elbow", "hand"),
+        ("offArm", "offElbow"),
+        ("offElbow", "offHand"),
+        ("thigh", "knee"),
+        ("knee", "foot"),
+        ("offThigh", "offKnee"),
+        ("offKnee", "offFoot"),
+    ] {
+        if !r.has(joint) || !r.has(end) {
+            continue;
+        }
+        let from = r.point(joint);
+        let mut to = r.point(end);
+        let reach = (to - from).length();
+        let low = floor + 0.05 * size;
+        if to.y <= low {
+            continue;
+        }
+        // Swing down on the side the limb already points to.
+        let drop = (from.y - low).min(0.5 * reach);
+        let mut flat = to - from;
+        flat.y = 0.;
+        if joint.ends_with("high") || joint.ends_with("nee") {
+            flat = along * reach + flat * 0.3;
+        }
+        flat = flat.normalize_or(V::X) * (reach * reach - drop * drop).max(0.).sqrt();
+        to = V::new(from.x + flat.x, from.y - drop, from.z + flat.z);
+        let end = r.index(end);
+        super::contact::turn(r, joint, end, inverse.transform_point3(to), w);
+    }
 }

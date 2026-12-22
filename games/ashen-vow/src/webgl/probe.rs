@@ -112,6 +112,7 @@ pub(super) struct Foe {
     pub size: f64,
     pub pose: Option<MotionPose>,
     reach: Reach,
+    feet: super::feet::Feet,
 }
 impl Foe {
     pub fn new(key: u32, attack: i32, windup: i32) -> Self {
@@ -139,6 +140,7 @@ impl Foe {
             size: 1.,
             pose: None,
             reach: Reach::default(),
+            feet: Default::default(),
         }
     }
     /// Pose at `t` seconds from the damage tick, stepping from the previous call.
@@ -203,6 +205,11 @@ impl Foe {
             r.gait(&q, &c, 0., 0., (1. - left / 10.).clamp(0., 1.) * f64::from(tell != 0.) + f64::from(tell == 0.) * (1. - (t / 0.19).clamp(0., 1.)), 0., self.e.id, 0.);
         } else {
             r.creature(time, left, tell != 0., 0., self.e.id, &q, &c);
+        }
+        if !matches!(self.key, 2 | 3 | 5 | 9 | 101 | 103 | 106 | 108) {
+            let floor = r.root.pos.y;
+            let lunging = super::contact::melee(attack) && tell != 0. && left < 9.;
+            self.feet.apply(r, floor, 0., time, self.key >= 100 && !lunging && p.y > -0.01);
         }
         let dt = self.last.as_ref().map_or(0., |l| time - l.1);
         let haul = if tell > 0. { Haul::Swing } else { Haul::Rest };
@@ -316,6 +323,22 @@ fn the_hero_blade_reaches_the_victim_without_entering_it() {
 }
 
 #[test]
+#[ignore = "prints the soles through a windup"]
+fn soles() {
+    let key: u32 = std::env::var("PROBE").unwrap().parse().unwrap();
+    for (a, w) in [(SLAM, 57), (BLINK, 41), (WAVE, 48)] {
+        let mut f = Foe::new(key, a, w);
+        for i in -(2 * w)..=20 {
+            f.at(i as f64 / 60., 1.);
+            if i % 6 == 0 {
+                let p = |n: &str| { let v = f.rig.point(n); let q = projected(v); format!("{:.2},{:.2} (y{:.2} z{:.2})", q.x, q.y, v.y, v.z) };
+                println!("{} {:5.2} root {:.2},{:.2} | {} | {} | hips {}", name(a), i as f64 / 60., f.root.x, projected(f.root).y, p("foot"), p("offFoot"), p("hips"));
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "prints how far the hero's blade reaches"]
 fn reach() {
     for combo in [1., 2., 3.] {
@@ -334,7 +357,7 @@ fn bodies_lie_still_before_they_turn_to_ash() {
         let at = |t: f64| super::fall::finish(key, 12., t, 1., 0.4);
         let f = at(1.);
         assert_eq!(super::fall::ash(&f, key >= 100, f.settled), 0., "{key}");
-        assert_eq!(super::fall::ash(&f, key >= 100, 0.97), 1., "{key}");
+        assert_eq!(super::fall::ash(&f, key >= 100, 1.6), 1., "{key}");
         let (a, b) = (at(f.settled), at(f.settled + 0.2));
         for (a, b) in [(a.away, b.away), (a.up, b.up), (a.roll, b.roll), (a.spin, b.spin), (a.side, b.side)] {
             assert!((a - b).abs() < 0.06, "{key} still moves: {a} {b}");
@@ -504,7 +527,8 @@ fn deaths() {
             }
             let floor = crate::stage::pitch() * z / crate::stage::rise();
             super::fall::lay(r, &g, floor, t);
-            if matches!(key, 4 | 100 | 102 | 104) { f.reach.drop(r, floor, t); }
+            super::fall::relax(r, &g, floor, t);
+            if r.has("tip") && !matches!(key, 2 | 3 | 5 | 106 | 107) { f.reach.drop(r, super::fall::bed(floor, t), t); }
             let clip = [i * cw, j * ch, (i + 1) * cw, (j + 1) * ch];
             let (ox, oy) = (clip[0] as f64 + 50., clip[3] as f64 - 35.);
             s.draw(&skin(&hero(1., 0., 10., 10., 1.), &asset(0)), ox, oy, k, Vec3::new(0.2, 0.55, 0.45), clip);

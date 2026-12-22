@@ -29,11 +29,11 @@ pub(super) fn wound(attack: i32, t: f64, hero: f64) -> V {
     let u = (t / 0.09).clamp(0., 1.);
     let (x, y) = match attack {
         // An overhead blow meets the pauldron, slides off and hits the road.
-        SLAM => (-0.06 + 0.24 * u, -0.78 + 0.7 * u.powf(1.4)),
+        SLAM => (0.02 + 0.2 * u, -0.78 + 0.7 * u.powf(1.4)),
         // Cuts and thrusts pass through the belt line.
-        SLASH | WALL => (-0.1 - 0.05 * u, -0.62 + 0.12 * u),
-        FEINT => (-0.08, -0.7 + 0.22 * u),
-        _ => (-0.13, -0.6),
+        SLASH | WALL => (0. - 0.05 * u, -0.62 + 0.12 * u),
+        FEINT => (0.02, -0.7 + 0.22 * u),
+        _ => (0.01, -0.6),
     };
     V::new(x * hero, y * hero, 0.42)
 }
@@ -79,8 +79,8 @@ pub(super) fn gesture(key: u32, attack: i32, t: f64, since: f64) -> Option<Gestu
         },
         // Takes aim down the shaft and holds dead still. Three hard kicks.
         VOLLEY => Gesture {
-            tip: path(&[(-0.6, -1.)], &[(-0.6, 0.86), (0., 0.8), (0.05, 1.04), (0.12, 0.8), (0.17, 1.02), (0.24, 0.8), (0.29, 1.), (0.36, 0.8)], 0.22),
-            bow: keys(t, &[(-0.4, 0.16), (0., 0.2), (0.05, -0.12), (0.12, 0.14), (0.17, -0.1), (0.24, 0.12), (0.4, 0.)]),
+            tip: path(&[(-0.5, -0.5), (-0.03, -0.42), (0.03, -1.25), (0.1, -0.6), (0.15, -1.25), (0.22, -0.6), (0.27, -1.25), (0.4, -0.8)], &[(-0.6, 0.92), (0., 0.86), (0.4, 0.8)], 0.26),
+            bow: keys(t, &[(-0.4, -0.2), (-0.03, -0.26), (0.04, 0.34), (0.1, 0.), (0.16, 0.34), (0.22, 0.), (0.28, 0.32), (0.42, 0.)]),
             ..Default::default()
         },
         // Points at the sky, chest open, and hauls it down.
@@ -109,7 +109,7 @@ pub(super) fn gesture(key: u32, attack: i32, t: f64, since: f64) -> Option<Gestu
         }
         // Winds all the way round to the rear, swings through and overshoots.
         TOLL => Gesture {
-            tip: path(&[(-0.6, 0.5), (-0.1, 1.), (0.04, -1.), (0.2, -0.5)], &[(-0.6, 0.6), (-0.1, 0.95), (0.04, 0.55), (0.2, 1.3)], 0.5),
+            tip: path(&[(-0.6, 0.5), (-0.1, 1.), (0.04, -0.82), (0.3, -0.78)], &[(-0.6, 0.7), (-0.1, 1.35), (0.04, 0.1), (0.3, 0.12)], 0.5),
             bow: keys(t, &[(-0.4, -0.1), (-0.1, -0.3), (0.06, 0.4), (0.3, 0.)]),
             spin: keys(t, &[(-0.6, 0.), (-0.1, -0.75), (0.05, 0.5), (0.4, 0.)]),
             ..Default::default()
@@ -171,6 +171,22 @@ pub(super) fn gesture(key: u32, attack: i32, t: f64, since: f64) -> Option<Gestu
         g.spin *= g.weight;
     }
     (g.weight > 0.).then_some(g)
+}
+/// The trunk folds away from a hit and whips back, on top of any stance.
+/// `down` drives it into the ground instead.
+pub(super) fn flinch(r: &mut Rig, t: f64, force: f64, down: bool) {
+    let bow = keys(t, &[(0., 0.), (0.035, -1.), (0.09, -0.8), (0.2, 0.3), (0.34, 0.)]);
+    let turn = keys(t, &[(0., 0.), (0.05, 0.3), (0.12, 0.2), (0.32, 0.)]);
+    if t <= 0. || t >= 0.34 {
+        return;
+    }
+    let g = Gesture {
+        bow: force * if down { -0.9 * bow } else { bow },
+        spin: force * turn,
+        weight: 1.,
+        ..Default::default()
+    };
+    embody(r, &g);
 }
 /// Bend the trunk over the hips, or tip the whole body of a floating keeper.
 fn embody(r: &mut Rig, g: &Gesture) {
@@ -261,7 +277,7 @@ impl Reach {
             self.weight = g.weight;
         } else if club && haul != Haul::Swing {
             let to = if haul == Haul::Trail {
-                V::new(0.56, 0.05, 0.3)
+                V::new(if r.key == 4 { 0.74 } else { 0.56 }, 0.05, 0.3)
             } else {
                 V::new(-0.8, 0.05, 0.24)
             };
@@ -303,7 +319,7 @@ impl Reach {
     }
 }
 
-fn turn(r: &mut Rig, name: &str, end: usize, goal: V, weight: f64) {
+pub(super) fn turn(r: &mut Rig, name: &str, end: usize, goal: V, weight: f64) {
     let i = r.index(name);
     let m = world(&r.bones, i);
     let pivot = m.w_axis.truncate();

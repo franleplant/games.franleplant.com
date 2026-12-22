@@ -3123,7 +3123,7 @@ impl Scene {
         let tick = scalar(s, "tick");
         let t = (tick + fraction) / FPS;
         let (visual_scroll, _) = self.road.sample(fraction);
-        self.marks = self.marks.iter().filter(|m| age(t, m) < 1.).collect();
+        self.marks = self.marks.iter().filter(|m| age(t, m) < if scalar(m, "target") < 0. { 1.7 } else { 1. }).collect();
         self.casts = self.casts.iter().filter(|m| age(t, m) < 0.8).collect();
         let Layout {
             w,

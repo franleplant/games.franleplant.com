@@ -2,6 +2,7 @@
 //! sub-frame blade samples share the same root and orthographic camera.
 use super::{
     contact::{self, Haul, Reach},
+    feet::Feet,
     fall,
     gpu::{Mesh, Renderer},
     ink::*,
@@ -103,6 +104,10 @@ struct Actor {
     slam: bool,
     reach: Reach,
     room: f64,
+    feet: Feet,
+    /// Sideways offset on the road that keeps a pack apart.
+    lane: f64,
+    shift: f64,
     x: f64,
     y: f64,
     clock: f64,
@@ -127,6 +132,9 @@ impl Actor {
             slam: false,
             reach: Reach::default(),
             room: f64::INFINITY,
+            feet: Feet::default(),
+            lane: 0.,
+            shift: 0.,
             x: 0.,
             y: 0.,
             clock: 0.,
@@ -164,8 +172,8 @@ pub struct ModelStage {
     meshes: HashMap<u32, Mesh>,
     pool: Vec<Actor>,
     active: Vec<Actor>,
-    /// Live foes of the last frame: id and road position.
-    standing: Vec<(i32, f64)>,
+    /// Live foes of the last frame: id, road position, keeper or not.
+    standing: Vec<(i32, f64, bool)>,
     frame: u32,
     time: f64,
     last: f64,
@@ -390,7 +398,7 @@ impl ModelStage {
             .active
             .iter()
             .filter(|a| a.fall.is_none() && a.r.key != 0)
-            .map(|a| (a.id, a.x))
+            .map(|a| (a.id, a.x, a.r.key >= 100))
             .collect();
         self.pool.append(&mut self.active);
         self.boss = J::UNDEFINED;
@@ -570,15 +578,10 @@ impl ModelStage {
             .filter_map(|a| {
                 a.pack
                     .as_ref()
-                    .filter(|_| a.r.key < 100)
+                    .filter(|_| a.r.key == 2)
                     .map(|(m, _)| m.clone())
             })
             .collect();
-        let host = self
-            .active
-            .iter()
-            .find(|a| a.r.key >= 100 && a.fall.is_none())
-            .map(|a| a.x);
         for a in &mut self.active {
             let Some((m, tremor)) = a.pack.take() else {
                 continue;
@@ -674,40 +677,6 @@ impl ModelStage {
                 a.r.root.pos.z += dy / pitch();
                 a.x += dx;
                 a.y += dy;
-            } else if a.r.key < 100 {
-                // Side by side, a runner takes the near or the far lane.
-                let mut crowd: f64 = 0.;
-                for other in &pack {
-                    if *other != m {
-                        let gap = (x - n(&get(other, "p"), "x")).abs();
-                        crowd = crowd.max(clamp((1.1 - gap) / 0.5));
-                    }
-                }
-                let side = if a.id % 2 == 0 { 0.11 } else { -0.09 };
-                let blend = if fresh { 1. } else { 1. - (-dt * 12.).exp() };
-                g.lane = mix(g.lane, crowd * side, blend);
-                let weight = if tell != 0. {
-                    smooth((tell - fraction) / 10.)
-                } else {
-                    smooth((incoming - 0.31) / 0.2)
-                };
-                dy = g.lane * weight * clamp((x - 0.73) / 0.8);
-                a.r.root.pos.z += dy / pitch();
-                a.y += dy;
-            }
-            if let Some(host) = host.filter(|_| a.r.key < 100) {
-                // Escorts pass their keeper on the near side of the road.
-                let near = smooth((1.35 - (x - host).abs()) / 0.6);
-                let step = 0.17
-                    * near
-                    * if tell != 0. {
-                        smooth((tell - fraction) / 10.)
-                    } else {
-                        1.
-                    };
-                dy += step;
-                a.r.root.pos.z += step / pitch();
-                a.y += step;
             }
             let world = self.scroll + x + dx;
             let grounded = !["tell", "stun", "retreat", "open", "leap"]
@@ -879,6 +848,36 @@ impl ModelStage {
                     }
                 }
             }
+        }
+        if !matches!(k, 3 | 5 | 6 | 9) {
+            // Runners pass their keeper on the near side of the road, and
+            // two side by side split up. All of them close in on the hero.
+            let x = n(&p, "x");
+            let mut want = 0.;
+            for &(other, ox, keeper) in &self.standing {
+                let gap = (x - ox).abs();
+                if keeper {
+                    want += 0.24 * smooth((1.7 - gap) / 0.5);
+                } else if other != id && k != 2 {
+                    let side = if id % 2 == 0 { 0.11 } else { -0.09 };
+                    want += side * clamp((1.1 - gap) / 0.5);
+                }
+            }
+            let want = want.clamp(-0.09, 0.26);
+            a.lane = if a.pose.is_none() {
+                want
+            } else {
+                mix(want, a.lane, (-(self.time - last).max(0.) * 9.).exp())
+            };
+            let close = smooth((x - 0.95) / 0.7)
+                * if tell != 0. {
+                    smooth((tell - fraction) / 9.)
+                } else {
+                    1.
+                };
+            a.shift = a.lane * close;
+            put(&p, "depth", lane(&p, &e) + a.shift);
+            put(&p, "y", n(&p, "y") + a.shift);
         }
         let lord = key == 102;
         let reaction_end = if lord { 0.73 } else { 0.432 };
@@ -1115,9 +1114,26 @@ impl ModelStage {
                 contact::gesture(key, mv, struck + lead, (windup - tell + fraction) / FPS)
             })
             .flatten();
+        let air = matches!(n(&p, "sprite") as i32, 2 | 4);
+        if !self.reduced && !locked && k != 2 && k != 3 {
+            // A hit bends the body even while it is backing away.
+            let striking = tell != 0. && tell - fraction < 4. || incoming < 0.07;
+            if !striking {
+                let force = if k == 6 { 0.8 } else { 0.5 };
+                contact::flinch(&mut a.r, reaction, force, kind(&mark) == fx::FINISH);
+            }
+        }
+        if !air && k != 2 {
+            let leap = flag(&e, "leap") && y < -0.01;
+            let lunging = blow != 0 && contact::melee(mv) && tell != 0. && tell - fraction < 9.;
+            let step = !self.reduced && k == 6 && !walk && !leap && !lunging;
+            let floor = a.r.root.pos.y;
+            let mut feet = a.feet;
+            feet.apply(&mut a.r, floor, self.scroll, time, step);
+            a.feet = feet;
+        }
         reach.apply(&mut a.r, blow, struck, self.duel, haul, dt, pose);
         a.reach = reach;
-        let air = matches!(n(&p, "sprite") as i32, 2 | 4);
         if k == 2 || !air && !keeper && walk && incoming >= if odachi { 0.52 } else { 0.31 } {
             a.pack = Some((pm, tremor));
         } else {
@@ -1184,8 +1200,8 @@ impl ModelStage {
             a.room = self
                 .standing
                 .iter()
-                .filter(|(other, x)| *other != id && *x > from)
-                .map(|(_, x)| (x - from) / n(&p, "size") - 0.62)
+                .filter(|(other, x, _)| *other != id && *x > from)
+                .map(|(_, x, _)| (x - from) / n(&p, "size") - 0.62)
                 .fold(f64::INFINITY, f64::min)
                 .max(0.24);
             a.fall = Some((
@@ -1209,7 +1225,7 @@ impl ModelStage {
         let v = impact.fall();
         let (mut x, mut y, flash, mut fade) = (v[0], v[1], v[2], v[3]);
         let size = n(&p, "size") * if k == 6 { self.keeper(keeper) } else { 1. };
-        let depth = n(&p, "depth");
+        let depth = n(&p, "depth") + a.shift;
         let key = if k == 6 { 100 + keeper } else { k };
         let cause = get(&m, "cause").as_f64().unwrap_or(n(&m, "kind")) as i32;
         // Reduced motion keeps the quiet kneel without the tumbling.
@@ -1219,7 +1235,7 @@ impl ModelStage {
                 fx::DASH | fx::SHATTER | fx::STAR => 1.18,
                 _ => 1.,
             };
-            fall::finish(key, id as f64, fall, force, (depth - n(&p, "y")) / size)
+            fall::finish(key, id as f64, fall, force, (depth - a.shift - n(&p, "y")) / size)
         });
         if let Some(f) = &body {
             // Ease into the limit, so a short throw keeps its arc.
@@ -1310,9 +1326,10 @@ impl ModelStage {
         if let Some(f) = &body {
             let floor = (pitch() * z - depth) / rise();
             fall::lay(&mut a.r, f, floor, fall);
-            if matches!(key, 4 | 100 | 102 | 104) {
+            fall::relax(&mut a.r, f, floor, fall);
+            if a.r.has("tip") && !matches!(key, 2 | 3 | 5 | 106 | 107) {
                 let mut reach = a.reach;
-                reach.drop(&mut a.r, floor, fall);
+                reach.drop(&mut a.r, fall::bed(floor, fall), fall);
             }
             a.x = a.r.point("hips").x;
         }

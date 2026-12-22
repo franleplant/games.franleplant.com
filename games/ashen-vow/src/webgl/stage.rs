@@ -899,7 +899,14 @@ impl ModelStage {
             let grounded = !["tell", "stun", "retreat", "open", "leap"]
                 .iter()
                 .any(|k| flag(&e, k));
-            let step = if fresh || self.resized || !grounded {
+            // A marked wolf that keeps its distance backs away over the road.
+            let stalks = wolf && !self.reduced && tell - fraction > if howl { 15. } else { 10. }
+                && !["stun", "retreat", "open", "leap"].iter().any(|k| flag(&e, k));
+            let step = if fresh || self.resized {
+                0.
+            } else if stalks {
+                (g.world - world).clamp(-0.5, 0.5)
+            } else if !grounded {
                 0.
             } else {
                 (g.world - world).max(0.)
@@ -912,8 +919,8 @@ impl ModelStage {
             g.world = world;
             let drawn = if wolf { size } else { a.r.root.scale.y };
             g.phase += step / (drawn * stride);
-            if dt > 0. || step > 0. || !grounded {
-                g.run = (step > 1e-10) as u8 as f64
+            if dt > 0. || step != 0. || !grounded {
+                g.run = (step.abs() > 1e-10) as u8 as f64
             }
             g.clock = clock;
             let launch = if tell != 0. {
@@ -1564,11 +1571,8 @@ impl ModelStage {
         reach.apply(&mut a.r, blow, struck, self.duel, haul, dt, pose, clash, guarded);
         if matches!(key, 4 | 100) && !locked && clash.is_none() {
             // The parried head bounces off and drags the arm after it.
-            let kick = if tell == 0. && reaction > 0. && reaction < 0.34 {
-                1.15 * (std::f64::consts::PI * (reaction / 0.34).sqrt()).sin()
-            } else {
-                0.
-            };
+            let lands = (blow != 0 && contact::melee(blow)).then_some(struck);
+            let kick = if tell == 0. { contact::recoil(reaction, lands) } else { 0. };
             let floor = if aloft || falling { f64::NEG_INFINITY } else { a.r.root.pos.y };
             reach.carry(&mut a.r, blow != 0 && contact::melee(blow), struck, dt, kick, floor);
         }
@@ -1579,11 +1583,12 @@ impl ModelStage {
             } else {
                 1.
             };
-            reach.bare(&mut a.r, dt, on);
+            reach.bare(&mut a.r, dt, on * clash.map_or(1., |c| 1. - c.weight()));
         }
         if !locked && !self.reduced && clash.is_none() && k != 2 {
             reach.land(&mut a.r, blow, struck, self.duel, guarded);
         }
+        reach.keep(&a.r);
         a.reach = reach;
         if k == 6 {
             self.contain(&mut a, dt);

@@ -551,6 +551,8 @@ impl Frame {
 
 // Presses up to 0.4 s before a skill returns wait for it instead of failing.
 const BUFFER: i32 = 12;
+// What each core skill does to an exposed keeper.
+const PUNISHES: [&str; 4] = ["Cut", "Soak", "Strike", "Heal"];
 // Clean answers to one move before the HUD stops naming the move. The key
 // and the advice go after the first.
 const LEARNED: u8 = 2;
@@ -582,6 +584,17 @@ impl Lessons {
     // One clean answer retires the key. From then on the pose has to do.
     fn seen(&self, id: usize) -> bool {
         self.0.get(id).is_some_and(|&n| n > 0)
+    }
+    /// Has any strike with this answer been met cleanly?
+    fn reads(&self, slot: usize) -> bool {
+        (1..self.0.len()).any(|id| {
+            let answer = match id {
+                24 => Some(1),
+                25 => Some(3),
+                _ => answer_slot(id as i32, 0),
+            };
+            answer == Some(slot) && self.seen(id)
+        })
     }
     fn mark(&mut self, id: usize, good: bool) {
         if let Some(n) = self.0.get_mut(id) {
@@ -954,8 +967,12 @@ impl App {
                 "slip"
             });
         }
+        let chosen = int(&s.raw, "edge") & !int(&prev.raw, "edge");
+        if chosen > 0 {
+            f.push(["hurry", "slow", "load", "mend"][chosen.trailing_zeros() as usize]);
+        }
         // An unanswered blow names the skill that was missing.
-        if s.outcomes & outcome::MISREAD == 0 && !recent && !told {
+        if s.outcomes & outcome::MISREAD == 0 && !told {
             let blow = s.effects.iter().find(|e| {
                 int(&e, "kind") == fx::HIT && int(&e, "damage") * 100 >= s.max_hp * 7
             });
@@ -967,6 +984,9 @@ impl App {
             if let Some(slot) =
                 foe.and_then(|e| answer_slot(int(&e, "move"), int(&e, "chain")))
             {
+                // The blow that just landed outranks anything still on show.
+                f.pending.clear();
+                f.reaction_at = None;
                 f.missed = slot;
                 // Missing the window and having nothing to press are different
                 // mistakes. Name the one that happened.
@@ -1005,10 +1025,12 @@ impl App {
                     ],
                 );
             }
-        } else if f
-            .reaction_at
-            .is_some_and(|t| (s.tick - t) * 100 >= FPS * 90)
-        {
+        } else if f.reaction_at.is_some_and(|t| {
+            // A verdict on the last strike never sits beside the next one.
+            let warns = |e: Option<J>| e.is_some_and(|e| flag(&e, "tell"));
+            (s.tick - t) * 100 >= FPS * 90
+                || s.tick - t >= 10 && warns(s.keeper()) && !warns(prev.keeper())
+        }) {
             d.write("reactionLabel", "")
         }
         let chain = prev.keeper().map_or(0, |e| int(&e, "chain"));
@@ -1143,18 +1165,27 @@ impl App {
         } else {
             None
         };
+        // Between strikes the panel tells what comes next, in the colour that
+        // answers it. What to do about that is the player's business.
+        let lull = boss && !tell && open == 0 && int(lead, "kind") == 6;
+        let omen = if lull { int(&s.raw, "omen") } else { 0 };
+        let foretold = (omen > 0)
+            .then(|| (int(&s.raw, "omenAnswer") as usize).checked_sub(1))
+            .flatten();
+        let edge = int(&s.raw, "edge");
+        d.class("duel", "choice", boss && !tell);
         // The color of the warning is the color of the skill that answers it.
         css(
             d.el("duel"),
             "--answer",
-            answer.map_or("", |i| ACCENTS[i]),
+            answer.or(foretold).map_or("", |i| ACCENTS[i]),
         );
         for (class, on) in [
             ("opening", open > 0 || defeated),
             ("warning", tell),
             ("chain", chain),
             ("waiting", cue.wait.unwrap_or(false)),
-            ("answered", answer.is_some()),
+            ("answered", answer.or(foretold).is_some()),
             ("go", tell && int(lead, "tell") <= FPS / 2),
         ] {
             d.class("duel", class, on)
@@ -1187,15 +1218,17 @@ impl App {
             format!(
                 "{}{}",
                 // A feint opens like a rush. The false step gives it away.
-                prompts::move_name(if int(lead, "move") == crate::attack::FEINT
-                    && int(lead, "tell") > FPS / 2
-                    && !d.prompts().checked()
-                {
-                    crate::attack::RUSH
-                } else {
-                    int(lead, "move")
-                } as usize)
-                .unwrap_or_default(),
+                prompts::strike_name(
+                    if int(lead, "move") == crate::attack::FEINT
+                        && int(lead, "tell") > FPS / 2
+                        && !d.prompts().checked()
+                    {
+                        crate::attack::RUSH
+                    } else {
+                        int(lead, "move")
+                    },
+                    s.boss
+                ),
                 if chain { " ×2" } else { "" }
             )
         } else if (f.cancel_at..f.cancel_until).contains(&s.tick) {
@@ -1204,15 +1237,29 @@ impl App {
             "Seal broken".into()
         } else if open > 0 {
             "Exposed".into()
+        } else if omen > 0 {
+            format!("Next: {}", prompts::strike_name(omen, s.boss))
         } else if flag(lead, "retreat") {
             "Retreat".into()
         } else {
             "Guarded".into()
         };
         d.write("phase", phase);
-        let hint = answer
-            .filter(|_| quiet == 1 && tell)
-            .map_or("", |i| gamble(int(lead, "move"), i));
+        let shaped = tell && edge & 7 != 0;
+        let hint = if shaped {
+            match edge {
+                // The prompt already says so once the moment comes.
+                e if e & 2 != 0 && cue.slot == Some(2) => "",
+                e if e & 2 != 0 => "or Bolt breaks it",
+                e if e & 4 != 0 => "Loaded",
+                _ => "Provoked",
+            }
+        } else {
+            answer
+                .filter(|_| quiet == 1 && tell && self.lessons.seen(lesson(lead)))
+                .map_or("", |i| gamble(int(lead, "move"), i))
+        };
+        d.class("duel", "shaped", shaped && !hint.is_empty());
         attr(d.el("duel"), "data-gamble", hint);
         let tip = if cue.message == "Riposte" {
             "Auto riposte"
@@ -1310,7 +1357,13 @@ impl App {
         } else {
             return 0;
         };
-        u8::from(self.lessons.seen(id)) + u8::from(self.lessons.known(id))
+        // One answer learned anywhere is a colour the player can read.
+        let read = || {
+            flag(lead, "tell")
+                && answer_slot(int(lead, "move"), int(lead, "chain"))
+                    .is_some_and(|i| self.lessons.reads(i))
+        };
+        u8::from(self.lessons.seen(id) || read()) + u8::from(self.lessons.known(id))
     }
     fn hud(&mut self) {
         let live = self.bridge.encounter(&self.s.enemies);
@@ -1332,7 +1385,13 @@ impl App {
         let quiet = self.quiet(lead, &cue);
         self.duel(lead, &cue, flag(&state, "broken"), quiet);
         // What the panel no longer says, the skill bar must not give away.
-        let cue = if quiet > 0 { Cue::default() } else { cue };
+        let ours = boss.is_truthy() && !flag(&boss, "tell") && int(&state, "pending") == 0;
+        let cue = if quiet > 0 || boss.is_truthy() && !flag(&boss, "tell") {
+            Cue::default()
+        } else {
+            cue
+        };
+        let open = ours && flag(&boss, "open");
         let warned = flag(lead, "tell");
         if self.s.tick - self.last_denied > 15
             || self.s.fox() && self.denied == Some(self.s.fox_slot as usize)
@@ -1466,10 +1525,27 @@ impl App {
         d.class("rankPips", "lit", s.fox());
         d.class("hud", "stride", int(&s.raw, "stride") > 0);
         d.class("hud", "warned", warned);
-        self.skills(&cue, lead.is_truthy(), fox_name, full, sig);
+        let choice = if open {
+            Some(PUNISHES)
+        } else if ours && int(&s.raw, "omen") > 0 && int(&s.raw, "edge").count_ones() < 2 {
+            Some(prompts::EDGES)
+        } else {
+            None
+        };
+        self.skills(&cue, lead.is_truthy(), fox_name, full, sig, choice);
     }
-    fn skills(&mut self, cue: &Cue, lead: bool, fox_name: &str, full: bool, sig: Option<usize>) {
+    fn skills(
+        &mut self,
+        cue: &Cue,
+        lead: bool,
+        fox_name: &str,
+        full: bool,
+        sig: Option<usize>,
+        choice: Option<[&str; 4]>,
+    ) {
         let s = &self.s;
+        // The skill the coming strike will need. Spending it is allowed.
+        let keep = choice.and((int(&s.raw, "omenAnswer") as usize).checked_sub(1));
         let action = cue.action.as_deref().unwrap_or("");
         let dock = if lead {
             ""
@@ -1518,6 +1594,9 @@ impl App {
             toggle(el, "ready", !fox && available);
             toggle(el, "dormant", !fox && inactive);
             toggle(el, "prompt", !fox && available && suggested);
+            let offered = choice.filter(|_| !fox && available);
+            toggle(el, "offer", offered.is_some());
+            toggle(el, "keep", offered.is_some() && keep == Some(i));
             attr(el, "aria-disabled", !fox && !available);
             if fox {
                 b.sweep("--remain", ratio(s.fox_ticks, self.fox_window));
@@ -1551,9 +1630,22 @@ impl App {
                 } else {
                     attr(el, "title", &b.tip)
                 }
-                text(&b.hint, if suggested && available { dock } else { "" });
+                text(
+                    &b.hint,
+                    if let Some(verbs) = offered {
+                        if keep == Some(i) {
+                            "Keep"
+                        } else {
+                            verbs[i]
+                        }
+                    } else if suggested && available {
+                        dock
+                    } else {
+                        ""
+                    },
+                );
                 if cd != 0 {
-                    b.sweep("--sweep", ratio(cd, b.duration))
+                    b.sweep("--sweep", ratio(cd, b.duration).min(1.))
                 }
             }
         }

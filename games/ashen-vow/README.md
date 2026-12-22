@@ -33,6 +33,19 @@ Every keeper warning has one safe skill, and it only works in the **last half-se
 
 Tide answers on contact. The hero braces and the keeper opens up when the blow meets the blade.
 
+### Between strikes
+
+After each strike the panel shows what comes next, in the color of the skill that answers it. Until that warning starts, your first two core skills change it:
+
+| Skill | Effect on the next strike |
+| --- | --- |
+| Dash | **Hurry.** The strike comes sooner and its warning is shorter. A clean answer opens the keeper for 0.8 seconds longer. |
+| Tide | **Slow.** The warning lasts 0.3 seconds longer and the soak lets Bolt break it. |
+| Bolt | **Load.** Your next clean answer also lands a deep cut. |
+| Bloom | **Mend.** Heals 8% more of maximum health. |
+
+A skill used here cools for 0.9 seconds longer. The skill bar marks the one the next strike needs with **Keep**. Spend it and you may have no answer when the blow comes. The pause is shorter after an opening runs out, and there is none after the keeper hurts you. A keeper frozen by **Winter Seal** breaks out early once you have made both choices.
+
 ### Riskier answers
 
 Three other plays work on a keeper as long as you press nothing else after its warning begins. They leave no room for a late press.
@@ -45,11 +58,11 @@ Three other plays work on a keeper as long as you press nothing else after its w
 
 The two last-moment plays land a deep cut that often breaks the seal at once and add 12 signature charge. The keeper has no strength left for its extra strike either. That makes them the fastest line against keepers with single strikes. The safe answer has the wider window, returns half the skill’s cooldown and cancels a ×2.
 
-A keeper’s first three strikes show its stances in order. After that it mixes them and varies the length of each warning, so watch the countdown. A countered keeper on its last seal strikes once more with a move that needs another skill. From gate 4 this covers the last two seals and from gate 7 all three.
+A keeper’s first three strikes show its stances in order. After that it mixes them and varies the length of each warning, so watch the countdown. A countered keeper on its last seal strikes once more with another of its own stances that needs a different skill. From gate 4 this covers the last two seals and from gate 7 all three.
 
 ### Prompts
 
-The first time a move appears, the panel at the top names the skill and the moment to watch for, such as **Dash as it lunges**. The key lights when its window opens. After one clean answer to a move the key and advice go, and the panel mentions the riskier answer. After two, only the countdown remains and you read the keeper’s pose. The skill bar stops pointing at the answer too. The warning badge and the ring under your feet keep the color of the skill that answers: orange for Dash, blue for Tide and green for Bloom. A Feint is announced as a Rush until its false step. One mistake brings the full prompt back. On roads 1–3 it also warns of heavy blows from road foes, and road 1 points out chances to strike. An unanswered heavy blow names the skill you needed. Turn on **Always show counters** in How to play or Pause to keep every prompt with an exact countdown.
+The first time a move appears, the panel at the top names the skill and the moment to watch for, such as **Dash as it lunges**. The key lights when its window opens. After one clean answer to a move, or to any other move with the same answer, the key and advice go, and the panel mentions the riskier answer. After two, only the countdown remains and you read the keeper’s pose. The skill bar stops pointing at the answer too. The warning badge and the ring under your feet keep the color of the skill that answers: orange for Dash, blue for Tide and green for Bloom. A Feint is announced as a Rush until its false step. One mistake brings the full prompt back. On roads 1–3 it also warns of heavy blows from road foes, and road 1 points out chances to strike. An unanswered heavy blow names the skill you needed. Turn on **Always show counters** in How to play or Pause to keep every prompt with an exact countdown.
 
 ## Gate Trials
 
@@ -131,12 +144,14 @@ When **×2** appears, counter the first hit with the highlighted skill to cancel
 | 1 | Red Oni | Slam, Fire wave and Rush. One for each of **Tide**, **Bloom** and **Dash**. |
 | 2 | River Spirit | Spirit orb summons bats. Reflect it and the quick Volley with **Bloom**. **Dash** out from under Skyfall. |
 | 3 | Ashen Lord | Rush, Fire wave and Feint. Wait out the false approach during Feint, then **Dash** on the final lunge. |
-| 4 | Thorn Matron | **Briar snare** calls a wolf. Taking damage delays Dash by up to 1.2 seconds. Break it with **Tide** before the follow-up Volley. |
-| 5 | Dusk Ronin | **Blink strike** starts with a retreat into the air. **Dash** as the keeper dives back in or face a Slam. |
-| 6 | Bell Keeper | **Death knell** sends out rings. Reflect with **Bloom** to stop the follow-up Skyfall. Taking damage calls a monk and a bat. |
-| 7 | Frost Wyrm | **Blizzard** rains ice and adds up to 0.8 seconds to running core cooldowns on a damaging hit. Use **Tide** to prevent the follow-up orb. |
+| 4 | Thorn Matron | **Briar snare** calls a wolf. Taking damage delays Dash by up to 1.2 seconds. Break it with **Tide** before the follow-up Thorn volley. |
+| 5 | Dusk Ronin | **Blink strike** starts with a retreat into the air. **Dash** as the keeper dives back in or face a Wind blade. |
+| 6 | Bell Keeper | **Death knell** sends out rings. Reflect with **Bloom** to stop the follow-up Hammer blow. Taking damage calls a monk and a bat. |
+| 7 | Frost Wyrm | **Blizzard** rains ice and adds up to 0.8 seconds to running core cooldowns on a damaging hit. Use **Tide** to prevent the follow-up Icefall. |
 | 8 | Twin Mask | **Mirror dance** responds to your last core skill and calls an ally. After Dash, counter with **Dash**. After Tide, use **Tide**. After Bolt or Bloom, use **Bloom**. |
-| 9 | Sun Eater | **Eclipse** drains 20 charge on a damaging hit. Reflect it with **Bloom** to stop the follow-up Blink strike. |
+| 9 | Sun Eater | **Eclipse** drains 20 charge on a damaging hit. Reflect it with **Bloom** to stop the follow-up Spear rush. |
+
+Keepers that share a strike each have their own version. The Ashen Lord’s Fire wave is a **Banner flame** and the Dusk Ronin’s a **Wind blade**. Skyfall comes as **Moon tears**, **Falling bells** or **Icefall**. The answer stays the same.
 
 Twin Mask also chooses an attack from your last core skill. Dash leads to Rush, Tide to Fire wave, Bolt to Volley and Bloom to Skyfall.
 
@@ -170,7 +185,7 @@ Honed steel, Spirit arts and Foxfire each reach rank 100. Once fewer than three 
 
 WebGL 2 renders the hero, enemies and keepers as live 3D models over the painted scenery. Browsers without WebGL 2 use the 2D sprite renderer with the same combat rules.
 
-Reload in the same browser to resume at a paused checkpoint. **Journal version 8** follows the current combat rules. A run saved under earlier rules would replay into a different fight, so it cannot resume. Mastery, talent choices and best distance carry over in separate saves. Clearing site data removes local progress.
+Reload in the same browser to resume at a paused checkpoint. **Journal version 9** follows the current combat rules. A run saved under earlier rules would replay into a different fight, so it cannot resume. Mastery, talent choices and best distance carry over in separate saves. Clearing site data removes local progress.
 
 Checkpoint replay supports up to 24 hours of active game time in one run. Time spent paused doesn’t count.
 
@@ -187,11 +202,13 @@ npm run build
 npm run serve
 ```
 
-`src/decisions.rs` guards the difficulty. Its players see only what the HUD shows. **Idle** never acts, **Blind** and **Mash** press skills without reading, **Novice** is slow and often wrong, **Human** reacts in about 300 ms with some mistakes and **Expert** reads everything and **Bold** prefers the riskier answers. The tests fail if blind play beats a keeper too often, if reading stops paying off or if a first warning leaves under 450 ms to react. Print the full table for all nine keepers and roads 1–10 with:
+`src/decisions.rs` guards the difficulty. Its players see only what the HUD shows. **Idle** never acts, **Blind** and **Mash** press skills without reading, **Novice** is slow and often wrong, **Human** reacts in about 300 ms with some mistakes **Expert** reads everything and **Bold** prefers the riskier answers. **Rash** spends a random skill between strikes and **Meek** spends none. The tests fail if blind play beats a keeper too often, if reading stops paying off or if a first warning leaves under 450 ms to react. Print the full table for all nine keepers and roads 1–10 with:
 
 ```sh
 cargo test --release --lib report --manifest-path games/ashen-vow/Cargo.toml -- --ignored --nocapture
 ```
+
+Replace `report` with `choices` to count each player's presses, the presses between strikes and the kinds of choice that paid off.
 
 The balance command accepts a seed count and a time limit in minutes, defaulting to 24 and 60. It compares 15 play styles. Use `idle`, `auto` and `casual` for low-input play. Compare `spam`, `timed` and `trained` to isolate timing and talents. Compare `optimized` and `pair` to test all four skills against Dash and Bloom alone. The `patient` and `counters` policies read enemy warnings. The `signature` and `expert` policies spend shared charge on top of the counters and optimized strategies. Compare `hunter` with `expert` for timed spirit calls and `mash` with `spam` for immediate follow-ups.
 

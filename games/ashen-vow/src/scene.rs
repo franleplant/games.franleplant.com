@@ -496,6 +496,8 @@ pub struct Scene {
     arrival: Cell<(f64, f64)>,
     /// The road badge's owner, sideways step and last draw time.
     badge: Cell<(f64, f64, f64)>,
+    /// The keeper as last drawn: id, x and time.
+    strode: Cell<(f64, f64, f64)>,
     victory: Cell<f64>,
 }
 
@@ -592,6 +594,7 @@ impl Scene {
             headroom: stage_camera::Follow::default(),
             arrival: Cell::new((-9., 0.)),
             badge: Cell::new((-1., 0., 0.)),
+            strode: Cell::new((-1., 0., 0.)),
             victory: Cell::new(-9.),
         };
         scene.resize();
@@ -1419,7 +1422,11 @@ impl Scene {
         }
         if boss && !flag(e, "tell") {
             if let Some(last) = self.marks.iter().rev().find(|m| {
-                same(m, e) && flag(m, "held") && flag(m, "before") && scalar(m, "start") <= t
+                same(m, e)
+                    && flag(m, "rooted")
+                    && flag(m, "held")
+                    && flag(m, "before")
+                    && scalar(m, "start") <= t
             }) {
                 return foes::recover_pose(
                     &live,
@@ -1815,7 +1822,23 @@ impl Scene {
             if k == fx::HIT && flag(e, "damage") && ground {
                 self.heavy_hit = tick
             }
-            let shape = if source.is_truthy() {
+            // Only a body that has stopped may be held where a hit found it. One
+            // struck during its warning still has a lunge or a retreat to make.
+            // Nor is one that is already backing away.
+            let rooted = !flag(&find_enemy(s, e), "tell") && !flag(&source, "retreat");
+            // While an earlier hit is still on its way the body waits for it.
+            let waiting = self.marks.iter().find(|m| {
+                same(m, e)
+                    && flag(m, "rooted")
+                    && flag(m, "held")
+                    && flag(m, "before")
+                    && scalar(m, "start") > tick
+            });
+            let shape = if let Some(m) =
+                waiting.filter(|_| !flag(&source, "tell") && !flag(&source, "leader"))
+            {
+                get(&m, "before")
+            } else if source.is_truthy() {
                 self.pose(&source, prior_stage, tick, 1., &J::UNDEFINED)
             } else {
                 J::UNDEFINED
@@ -1967,6 +1990,7 @@ impl Scene {
                     ("flight", flight),
                     ("cause", cause),
                     ("held", if hold { source } else { J::UNDEFINED }),
+                    ("rooted", rooted),
                     ("before", shape),
                     ("axis", axis)
                 ),
@@ -2450,7 +2474,11 @@ impl Scene {
         }
         let incoming = k == fx::HIT as f64 || k == fx::EVADE as f64;
         // The fire breaks over the hero and dies along the road.
-        if incoming && scalar(m, "attack") == attack::WAVE as f64 && age < 0.3 {
+        if incoming
+            && scalar(m, "attack") == attack::WAVE as f64
+            && scalar(m, "keeper") != 4.
+            && age < 0.3
+        {
             let clock = if reduced { 0. } else { t };
             strike_fx::blaze(c, -0.25 - 0.9 * ease(age / 0.3), 0.72, clock, 0.25 + 0.75 * age / 0.3);
         }
@@ -2738,7 +2766,12 @@ impl Scene {
         }
         let incoming = k == fx::HIT as f64 || k == fx::EVADE as f64;
         let text = if k == fx::PARRY as f64 {
-            "PARRY"
+            // Only steel on steel is a parry. Roots and ice have no blade.
+            match scalar(m, "attack") as i32 {
+                attack::ROOTS => "CUT",
+                attack::BLIZZARD => "SHATTER",
+                _ => "PARRY",
+            }
         } else {
             if k == fx::EVADE as f64 {
                 "DODGE"
@@ -2880,7 +2913,11 @@ impl Scene {
                 x = center;
                 y -= size * 1.35;
                 if y < ceiling || overlaps(x, y).is_some() {
-                    return;
+                    // Numbers can give way. The verdict on a strike cannot.
+                    if text.is_empty() {
+                        return;
+                    }
+                    y = f64::max(ceiling, scalar(&anchor, "y"));
                 }
             }
         }
@@ -2978,6 +3015,35 @@ impl Scene {
 }
 
 impl Scene {
+    /// A keeper crosses the road, it never skips along it. Whatever moves the
+    /// pose, the body covers at most this much ground between two drawings.
+    fn stride(&self, e: &J, p: J, t: f64) -> J {
+        if kind(e) != 6 {
+            return p;
+        }
+        let (id, was, at) = self.strode.get();
+        let x = scalar(&p, "x");
+        let gap = t - at;
+        // Hero heights a second. A committed lunge is the fastest.
+        let pace = if flag(e, "tell") && scalar(e, "tell") < 12. {
+            21.
+        } else {
+            10.
+        };
+        let next = if id == scalar(e, "id") && (0. ..0.25).contains(&gap) {
+            was + (x - was).clamp(-pace * gap, pace * gap)
+        } else {
+            x
+        };
+        self.strode.set((scalar(e, "id"), next, t));
+        if next == x {
+            return p;
+        }
+        let p = copy(&p);
+        put(&p, "x", next);
+        p
+    }
+
     fn actors(&self, s: &J, t: f64, fraction: f64, motion_fraction: f64) -> Vec<Actor> {
         let Layout {
             unit, w, ox, body, ..
@@ -2993,17 +3059,20 @@ impl Scene {
                     .marks
                     .iter()
                     .find(|m| same(m, &e) && flag(m, "held") && scalar(m, "start") > t);
-                if let Some(m) =
-                    held.filter(|m| flag(m, "before") && !flag(&e, "leader") && !flag(&e, "tell"))
-                {
+                if let Some(m) = held.filter(|m| {
+                    flag(m, "rooted")
+                        && flag(m, "before")
+                        && !flag(&e, "leader")
+                        && !flag(&e, "tell")
+                }) {
                     let prev = get(&m, "held");
                     let held = copy(&prev);
                     put(&held, "tell", 0);
                     put(&held, "shot", -1);
                     return Actor {
+                        p: self.stride(&e, get(&m, "before"), t),
                         e: held,
                         prev,
-                        p: get(&m, "before"),
                     };
                 }
                 let prev = find_enemy(&self.previous, &e);
@@ -3014,6 +3083,7 @@ impl Scene {
                     motion_fraction,
                     &prev,
                 );
+                let p = self.stride(&e, p, t);
                 Actor { e, p, prev }
             })
             .collect()
@@ -3322,6 +3392,9 @@ impl Scene {
         }
         for Actor { e, p, .. } in actors {
             if scalar(e, "shot") >= 0. && scalar(e, "move") < attack::SNIPE as f64 {
+                if kind(e) == 6 {
+                    put(e, "keeper", self.boss_id);
+                }
                 call!(&self.v, "projectile", e, p, clock, fraction, &self.cinders);
             }
         }

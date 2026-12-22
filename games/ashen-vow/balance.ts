@@ -125,6 +125,11 @@ function read(data: Int32Array<ArrayBuffer>): State {
     brace: data[outcomeOffset + 5],
     fallen: data[outcomeOffset + 6],
     stride: data[outcomeOffset + 7],
+    omen: data[outcomeOffset + 8],
+    omenAnswer: data[outcomeOffset + 9],
+    edge: data[outcomeOffset + 10],
+    rest: data[outcomeOffset + 11],
+    calls: data[outcomeOffset + 12],
     enemies,
     effects,
   };

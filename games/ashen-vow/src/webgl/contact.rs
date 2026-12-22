@@ -230,6 +230,22 @@ pub(super) fn flinch(r: &mut Rig, t: f64, force: f64, down: bool) {
     };
     embody(r, &g);
 }
+/// A keeper between two moves is awake: it breathes, shifts its weight and
+/// sizes the hero up. `calm` is 0 while it does anything else.
+pub(super) fn rest(r: &mut Rig, time: f64, calm: f64) {
+    if calm <= 0.01 {
+        return;
+    }
+    let slow = (time * 1.9).sin();
+    let g = Gesture {
+        bow: calm * (0.09 * (time * 3.1).sin() - 0.05 * slow),
+        spin: calm * 0.2 * slow,
+        lift: calm * 0.05 * (time * 2.6).sin(),
+        weight: 1.,
+        ..Default::default()
+    };
+    embody(r, &g);
+}
 /// Bend the trunk over the hips, or tip the whole body of a floating keeper.
 fn embody(r: &mut Rig, g: &Gesture) {
     let size = r.root.scale.y;

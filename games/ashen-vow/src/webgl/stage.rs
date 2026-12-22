@@ -181,6 +181,8 @@ struct Actor {
     stood: f64,
     /// When its last blow landed or was parried.
     blown: f64,
+    /// How settled it is between two moves.
+    calm: f64,
     /// How far a corpse has burnt because somebody is coming.
     hurry: f64,
     turned: Vec<Quat>,
@@ -250,6 +252,7 @@ impl Actor {
             back: 0.,
             stood: f64::NAN,
             blown: f64::NEG_INFINITY,
+            calm: 0.,
             hurry: 0.,
             turned: vec![],
             thuds: vec![],
@@ -1151,10 +1154,11 @@ impl ModelStage {
             };
             // Its own strike still lands where the sim says.
             let free = if tell != 0. {
-                // Far from the hero nothing lands, so the gap is kept.
-                smooth((tell - fraction - 1.) / 12.).max(smooth((x - 1.7) / 0.9))
+                // Only the first in line reaches the hero. The others keep
+                // the gap, though the whole pack shares one warning.
+                smooth((tell - fraction - 1.) / 12.).max(smooth((x - 1.35) / 0.4))
             } else {
-                smooth((n(&m, "incoming") - 0.2) / 0.4).max(smooth((x - 1.7) / 0.9))
+                smooth((n(&m, "incoming") - 0.2) / 0.4).max(smooth((x - 1.35) / 0.4))
             };
             // The hero cuts at the sim position, so whoever is right in front
             // of him stays there. The next in line keeps its gap.
@@ -1593,6 +1597,11 @@ impl ModelStage {
                 contact::flinch(&mut a.r, reaction, force, kind(&mark) == fx::FINISH);
                 contact::flinch(&mut a.r, self.time - a.landed, 0.7, true);
             }
+        }
+        if k == 6 && !self.reduced {
+            let still = tell == 0. && incoming > 0.45 && clash.is_none() && !locked && !aloft && !falling;
+            a.calm += (if still { 1. } else { 0. } - a.calm) * (1. - (-dt * 5.).exp());
+            contact::rest(&mut a.r, time, a.calm);
         }
         // Walkers are planted later, once the whole pack is known.
         let marching = !air && !keeper && walk && incoming >= if odachi { 0.52 } else { 0.31 };

@@ -700,6 +700,12 @@ impl Reach {
         }
     }
 
+    /// Lift the weapon's head by `up`, so it stays on the road.
+    pub fn raise(r: &mut Rig, up: f64) {
+        let tip = r.point("tip");
+        solve(r, V::new(tip.x, tip.y + up / rise(), tip.z), 1.);
+    }
+
     pub fn keep(&mut self, r: &Rig) {
         self.shown = r.has("tip").then(|| ARM.map(|n| r.bone(n).q));
     }

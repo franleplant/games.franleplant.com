@@ -1,6 +1,6 @@
 const LIGHTS: &str = r#"
   uniform vec3 lampA, lampB, lightA, lightB, tide;
-  uniform float bloodRim;
+  uniform float bloodRim, lunar;
   const vec3 tideHue = vec3(.022,.87,1.);
   const vec3 bloodHue = vec3(1.18,.009,.028);
   vec3 moonDirection() {
@@ -155,11 +155,13 @@ const VERTEX: &str = r#"
       // normal moves with the skin, including through a mirrored lunge.
       float rake = smoothstep(.49,.89,facing)*(1.-smoothstep(.44,.94,abs(outward.z)));
       float rimWidth = max(rake,.83*bright)*(.48+.75*detail+.36*vHead)*(1.-.38*vMane);
+      // The hero carries a line of moonlight on whatever faces the sky.
+      rimWidth = max(rimWidth,lunar*2.1*smoothstep(-.35,.45,dir.y));
       // The train and scarf keep their ink silhouette without a hot outline.
       if (region.z < -.5) rimWidth = 0.;
       #ifdef PORCELAIN
         silhouette = mix(silhouette,1.64*inkScale,vHead);
-        rimWidth *= 1.-vHead;
+        rimWidth *= 1.-vHead*(1.-.6*lunar);
       #endif
       // Keep the lee side bold. Limit thinning where sun and spell coincide
       // and preserve a legible silhouette on the capped gameplay layer.
@@ -411,7 +413,8 @@ const FRAGMENT: &str = r#"
         float power = max(vSpill.r,max(vSpill.g,vSpill.b));
         rimColor = mix(rimColor,vSpill/max(.001,power),smoothstep(.01,.59,power));
         #ifdef RIM
-          ink = rimColor*(.48+.22*vKey+.26*vHead-.12*vMane);
+          rimColor = mix(rimColor,vec3(.62,.86,1.),.6*lunar*(1.-smoothstep(.01,.59,power)));
+          ink = rimColor*(.48+.22*vKey+.26*vHead-.12*vMane+.3*lunar);
         #else
           // Internal contours separate plates. Reserve the bright rim
           // for the independent outer hull and the crown of the head.
@@ -787,6 +790,7 @@ const FRAGMENT: &str = r#"
       float sole = 1.-smoothstep(.003,.024,vSeam.z);
       ink *= 1.-boot*(.38*hard+.43*cloth);
       ink *= 1.-foot*(contact*(.46+.18*(1.-up))+.33*sole);
+      ink += lunar*(.13*base+vec3(.16,.27,.36)*rim*(.2+.8*up));
       ink += totalEmissiveRadiance;
       #ifdef FLAME
         // The eyes share this emissive draw with the weapon and brow jewel.

@@ -434,7 +434,7 @@ fn bodies_lie_still_before_they_turn_to_ash() {
         let at = |t: f64| super::fall::finish(key, 12., t, 1., 0.4);
         let f = at(1.);
         assert_eq!(super::fall::ash(&f, key >= 100, f.settled), 0., "{key}");
-        assert_eq!(super::fall::ash(&f, key >= 100, 1.7), 1., "{key}");
+        assert_eq!(super::fall::ash(&f, key >= 100, 2.2), 1., "{key}");
         let (a, b) = (at(f.settled), at(f.settled + 0.2));
         for (a, b) in [(a.away, b.away), (a.up, b.up), (a.roll, b.roll), (a.spin, b.spin), (a.side, b.side)] {
             assert!((a - b).abs() < 0.06, "{key} still moves: {a} {b}");

@@ -1598,6 +1598,16 @@ impl ModelStage {
         }
         reach.keep(&a.r);
         a.reach = reach;
+        if k == 6 && !self.reduced && a.r.has("tip") && !matches!(key, 103 | 106) {
+            // A long weapon rests on the road, not in the ledge below it.
+            for _ in 0..2 {
+                let low = self.hulls.get(&key).map_or(0., |h| h.low(&a.r, a.r.index("weapon")));
+                let over = low - (self.gpu.bar - 0.1);
+                if over > 0. {
+                    contact::Reach::raise(&mut a.r, over.min(0.9));
+                }
+            }
+        }
         if k == 6 {
             self.contain(&mut a, dt);
         }
@@ -1667,9 +1677,7 @@ impl ModelStage {
         let mut a = self.acquire(if k == 6 { 100 + keeper } else { k }, id);
         let step = (self.time - a.last).clamp(0., 0.1);
         let hold = self.hold(&m);
-        // A keeper makes up the held time over the whole fall. Caught up at
-        // once, the throw was a single jump.
-        let fall = hit_stop(age, 0., if k == 6 { 0.8 } else { 0.36 }, hold);
+        let fall = if k == 6 { heavy_stop(age, hold) } else { hit_stop(age, 0., 0.36, hold) };
         if a.fall.is_none() {
             // A body thrown back lands short of the next foe in line.
             let old = n(&p, "x");
@@ -1912,6 +1920,18 @@ impl ModelStage {
         );
         self.active.push(a);
     }
+}
+/// A keeper leaves the hit stop slowly and makes up the held time over the
+/// whole fall. Caught up at once, its first drawing was a single jump.
+fn heavy_stop(age: f64, hold: f64) -> f64 {
+    const END: f64 = 0.9;
+    if hold <= 0. || age >= END {
+        return age;
+    }
+    let left = END - hold;
+    let f = (age - hold).max(0.) / left;
+    let g = 1. - f;
+    END * (f * f * (3. - 2. * f) + 0.45 * f * g * g) - left * f * f * g
 }
 fn meet(hero: &mut Actor, edge: Option<&Actor>, target: V, weight: f64) {
     let r = edge.unwrap_or(hero);
@@ -2444,6 +2464,23 @@ mod crowd_tests {
                 let at = clear_of(k, x, x, 4.6);
                 assert!((at - 4.6).abs() > 1.2 + 0.5 * girth(k), "{k} {x}: {at}");
             }
+        }
+    }
+}
+#[cfg(test)]
+mod fall_tests {
+    use super::*;
+    #[test]
+    fn a_keeper_leaves_the_hit_stop_without_a_jump() {
+        assert_eq!(heavy_stop(0.15, 0.15), 0.);
+        assert_eq!(heavy_stop(0.4, 0.), 0.4);
+        let mut last = 0.;
+        for i in 1..120 {
+            let age = i as f64 / 60.;
+            let at = heavy_stop(age, 0.15);
+            assert!(at >= last && at <= age + 1e-9, "{age}: {at}");
+            assert!(at - last < 1.5 / 60., "{age} jumps");
+            last = at;
         }
     }
 }

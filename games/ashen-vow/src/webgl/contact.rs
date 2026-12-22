@@ -186,6 +186,15 @@ pub(super) fn gesture(key: u32, attack: i32, t: f64, since: f64) -> Option<Gestu
     }
     (g.weight > 0.).then_some(g)
 }
+/// How far a cut, `t` seconds old, throws a heavy head back. A blow that is
+/// landing, `lands` seconds after its damage tick, is not thrown back by it.
+pub(super) fn recoil(t: f64, lands: Option<f64>) -> f64 {
+    if t <= 0. || t >= 0.34 {
+        return 0.;
+    }
+    let spent = lands.map_or(1., |s| smooth((s - 0.14) / 0.12));
+    1.15 * spent * (PI * (t / 0.34).sqrt()).sin()
+}
 /// The trunk folds away from a hit and whips back, on top of any stance.
 /// `down` drives it into the ground instead.
 pub(super) fn flinch(r: &mut Rig, t: f64, force: f64, down: bool) {
@@ -335,6 +344,8 @@ pub(super) struct Reach {
     rest: f64,
     /// How far the ogre's fist is brought out of his belly.
     out: f64,
+    /// The arms of the last picture. A parry starts from them.
+    pub shown: Option<[Quat; 3]>,
 }
 /// The front of the hero at height `y` (upwards, in his own heights). It
 /// holds for his guard, his brace and his run.
@@ -397,7 +408,15 @@ impl Reach {
         if let Some(c) = clash.filter(|c| c.weight() > 0.) {
             self.goal = c.tip(r, hero);
             self.weight = c.weight();
-            solve(r, r.root.pos + self.goal * size, self.weight);
+            // The steel is met where the swing was, whatever is drawn next.
+            let left = 1. - smooth(c.age() / 0.2);
+            for (n, q) in ARM.iter().zip(self.shown.into_iter().flatten()) {
+                let b = r.edit(n);
+                b.q = b.q.slerp(q, left);
+            }
+            for _ in 0..3 {
+                solve(r, r.root.pos + self.goal * size, self.weight);
+            }
             self.arm = club.then(|| ARM.map(|n| r.bone(n).q));
             return;
         }
@@ -510,7 +529,9 @@ impl Reach {
                 let limit = if blow { 75. } else { 8.5 } * dt;
                 let ease = 1. - (-dt * if blow { 60. } else { 9. }).exp();
                 // Nothing holds the iron back where it lands.
-                let limit = if slam && (-0.04..0.1).contains(&t) { TAU } else { limit };
+                let lands = slam && (-0.04..0.1).contains(&t);
+                let limit = if lands { TAU } else { limit };
+                let ease = if lands { 1. } else { ease };
                 (from + turn.clamp(-limit, limit), z + (side - z) * ease)
             }
             None => (to, side),
@@ -663,6 +684,13 @@ impl Reach {
                 let y = (pitch() * high.z + high.y) / rise();
                 solve(r, V::new(high.x + air, y, high.z), 1.);
             }
+            // A level blow waits at the height where it lands. Between two
+            // poses of the arm the head may sink to the shins.
+            let level = wound(attack, 0., hero);
+            if attack != SLAM && tip > level.y / hero + 0.2 {
+                let y = (pitch() * level.z - level.y) / rise();
+                solve(r, V::new(0.3 * hero + air, y, level.z), 1.);
+            }
             support(r, held);
         }
         // The trunk itself may carry the edge in.
@@ -670,6 +698,10 @@ impl Reach {
         if armed && !stopped {
             self.clear = Some(now);
         }
+    }
+
+    pub fn keep(&mut self, r: &Rig) {
+        self.shown = r.has("tip").then(|| ARM.map(|n| r.bone(n).q));
     }
 
     /// The dead hand keeps the club. Its head falls to the road beside him.

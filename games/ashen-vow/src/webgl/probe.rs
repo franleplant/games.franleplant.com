@@ -783,6 +783,65 @@ fn every_blow_lands_on_the_damage_tick_and_not_before() {
     assert!(wrong.is_empty(), "contact off the tick: {wrong:#?}");
 }
 
+/// A level blow of a heavy club comes in level. It never dips to the shins on
+/// the picture before the hit.
+#[test]
+fn a_level_blow_does_not_dip_before_it_lands() {
+    let mut wrong = vec![];
+    for (key, a, w) in melee().into_iter().filter(|m| matches!(m.0, 4 | 100) && !matches!(m.1, SLAM | FEINT)) {
+        for phase in [0.1, 0.25, 0.5, 0.75, 0.95] {
+            let mut f = Foe::new(key, a, w);
+            for i in -(2 * w)..=0 {
+                let t = (i as f64 - phase) / 60.;
+                f.at(t, 1.);
+                let y = f.tip().y;
+                if t > -0.03 && y > -0.35 {
+                    wrong.push(format!("{key} {} at {:.1} ms: {y:.2}", name(a), t * 1000.));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "club too low: {wrong:#?}");
+}
+
+/// The sim may already warn of the next attack on the picture of the parry.
+/// The weapon still stands on the raised blade.
+#[test]
+fn a_parried_weapon_meets_the_guard_whatever_comes_next() {
+    let mut wrong = vec![];
+    for (key, a, w) in melee().into_iter().filter(|m| m.0 >= 100 && m.0 != 106) {
+        let mut f = Foe::new(key, a, w);
+        for i in -(2 * w)..0 {
+            f.at((i as f64 + 0.7) / 60., 1.);
+        }
+        for next in [ORB, RAIN, RUSH, SLAM] {
+            let mut g = Foe::new(key, next, 36);
+            for i in 0..4 {
+                g.at(-1.2 + i as f64 / 60., 1.);
+            }
+            let mut reach = f.reach;
+            reach.keep(&f.rig);
+            g.rig.root.pos = f.rig.root.pos;
+            let clash = super::contact::Clash { t: 0.03, hold: 0.13 };
+            reach.apply(&mut g.rig, next, -1.1, DUEL, Haul::Swing, 1. / 60., None, Some(clash), true);
+            let tip = g.tip();
+            if !(0.1..1.05).contains(&tip.x) || !(-1.25..-0.5).contains(&tip.y) {
+                wrong.push(format!("{key} {} then {}: {:.2},{:.2}", name(a), name(next), tip.x, tip.y));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "parry off the guard: {wrong:#?}");
+}
+#[test]
+fn a_cut_does_not_lift_a_blow_that_is_landing() {
+    use super::contact::recoil;
+    for i in 1..20 {
+        let t = i as f64 / 60.;
+        assert_eq!(recoil(t, Some(t.min(0.14))), 0.);
+        assert!(recoil(t, None) > 0.);
+    }
+}
+
 #[test]
 #[ignore = "prints the picture cells a weapon shares with the hero around the blow"]
 fn overlap() {
@@ -882,7 +941,7 @@ fn no_weapon_rests_across_its_bearers_face() {
 }
 
 /// A keeper that is carried backwards walks there on planted boots.
-/// The stage never draws one faster than 2.1 hero heights a second.
+/// Faster than this it hops, so there are no steps to measure.
 #[test]
 fn a_retreat_takes_steps() {
     for key in [100, 102, 104, 105, 107] {

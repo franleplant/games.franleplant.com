@@ -78,7 +78,7 @@ export const ruleDescriptions = [
   "Every sixth kill calls a hunting wolf.",
   "Half healing from Bloom. Double charge from kills.",
   "Rain soaks enemies every six seconds. Foes move faster.",
-  "Shorter windups. A perfect dodge fully restores Dash.",
+  "Shorter windups. A dodge fully restores Dash.",
   "Armored windups take half damage until soaked.",
 ];
 export const signatureNames = ["Blood Moon", "Winter Seal", "Starfall"];
@@ -109,7 +109,7 @@ export const fx = {
   fang: 23,
 } as const;
 export type Run = {
-  version: 5 | 6;
+  version: 7;
   talents: number[];
   seed: number;
   ticks: number;
@@ -159,14 +159,14 @@ export function canFox(s: FoxState) {
 export function canCast(
   s: Pick<State, "enemies" | "hp" | "cooldown"> &
     FoxState &
-    Partial<Pick<State, "charge" | "fury" | "frost" | "storm">>,
+    Partial<Pick<State, "charge" | "fury" | "frost" | "storm" | "rattled">>,
   skill: number,
 ) {
   if (s.hp <= 0 || !Number.isInteger(skill)) return false;
   if (skill === 7) return canFox(s);
   if (skill >= 4)
     return skill <= 6 && s.charge === 100 && !s.fury && !s.frost && !s.storm;
-  if (s.cooldown[skill] !== 0) return false;
+  if (s.cooldown[skill] !== 0 || s.rattled) return false;
   return (
     skill === 0 || skill === 3 || s.enemies.some((e) => canTarget(e, skill))
   );
@@ -188,16 +188,23 @@ export const outcome = {
   blossom: 8,
   resonance: 16,
   torment: 32,
+  // A keeper's strike met its own counter, or an early or wrong skill.
+  clean: 64,
+  misread: 128,
+  // A Dash pressed in the last quarter second.
+  perfect: 256,
 } as const;
 const header = 48,
   stride = 19,
   eventOffset = header + 20 * stride,
   outcomeOffset = eventOffset + 1 + 128 * 5;
 const maxReplayTicks = 24 * 60 * 60 * fps;
-// Version 6 adds one distinct input for the free follow-up. A queued core
-// cast remains a core cast even if the fox lights up in the meantime.
-const casts = 8,
-  strideV6 = casts + 3;
+// The free follow-up is a distinct input. A queued core cast remains a core
+// cast even if the fox lights up in the meantime. Version 7 changed the combat
+// rules, so older journals would replay into a different fight.
+const version = 7,
+  casts = 8,
+  width = casts + 3;
 export function battle(bytes: Uint8Array<ArrayBuffer>) {
   const engine = new WebAssembly.Instance(new WebAssembly.Module(bytes))
     .exports as unknown as Engine;
@@ -207,7 +214,7 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
     talents: number[];
   let trial = false;
   function frame(address: number) {
-    return new Int32Array(engine.memory.buffer, address, outcomeOffset + 2);
+    return new Int32Array(engine.memory.buffer, address, outcomeOffset + 5);
   }
   function startTrial(keeper: number) {
     if (!Number.isInteger(keeper) || keeper < 0 || keeper >= bossNames.length)
@@ -229,7 +236,7 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
     if (!data[5]) return;
     if (!Number.isInteger(skill) || skill < 0 || skill >= casts) skill = -1;
     if (trial && data[2] < gate) skill = -1;
-    if (!trial && skill >= 0) actions.push(data[0] * strideV6 + skill);
+    if (!trial && skill >= 0) actions.push(data[0] * width + skill);
     engine.step(skill);
   }
   function choose(i: number) {
@@ -242,14 +249,14 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
       data[23 + i] < 0
     )
       return false;
-    actions.push(data[0] * strideV6 + casts + i);
+    actions.push(data[0] * width + casts + i);
     engine.grant(i);
     return true;
   }
   function save(): Run {
     if (trial) throw new Error("Gate Trials have no road checkpoint");
     return {
-      version: 6,
+      version,
       talents: talents.slice(),
       seed,
       ticks: data[0],
@@ -259,7 +266,7 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
   function restore(run?: Run) {
     if (
       !run ||
-      (run.version !== 5 && run.version !== 6) ||
+      run.version !== version ||
       !Array.isArray(run.talents) ||
       run.talents.length !== 12 ||
       run.talents.some((v) => v !== 0 && v !== 1) ||
@@ -275,13 +282,11 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
       return false;
     // Reject malformed journals before paying for a long simulation.
     // A tick can contain several upgrades followed by at most one cast.
-    const width = run.version === 5 ? 10 : strideV6;
-    const slots = width - 3;
     let earliest = 0;
     for (const action of run.actions) {
       if (!Number.isSafeInteger(action) || action < earliest) return false;
       const tick = Math.floor(action / width);
-      earliest = (tick + Number(action % width < slots)) * width;
+      earliest = (tick + Number(action % width < casts)) * width;
       if (earliest > run.ticks * width) return false;
     }
     reset(run.seed, run.talents);
@@ -290,8 +295,8 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
       const tick = data[0],
         a = run.actions[i];
       const due = Math.floor(a / width) === tick;
-      if (due && a % width >= slots) {
-        if (!choose((a % width) - slots)) return false;
+      if (due && a % width >= casts) {
+        if (!choose((a % width) - casts)) return false;
         i++;
       } else if (tick === run.ticks) return i === run.actions.length;
       else {
@@ -375,6 +380,9 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
       foxTails: data[47],
       outcomes: data[outcomeOffset],
       coreCast: data[outcomeOffset + 1],
+      rattled: data[outcomeOffset + 2],
+      lastSkill: data[outcomeOffset + 3],
+      guard: data[outcomeOffset + 4],
       enemies,
       effects,
     };

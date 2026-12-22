@@ -1,0 +1,312 @@
+//! Do decisions matter? Four kinds of player fight every keeper and walk the
+//! first ten roads. Players only see the HUD cue, and press after a delay.
+use super::*;
+use crate::prompts;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Player {
+    /// Never presses anything.
+    Idle,
+    /// One skill every two seconds in a fixed order, like the capture script.
+    Blind,
+    /// Random keys as fast as a hand can alternate them.
+    Mash,
+    /// Learning the game: slow, misses one warning in four and fumbles keys.
+    Novice,
+    /// Follows the cue about 300 ms late, with lapses and wrong keys.
+    Human,
+    /// Follows the cue about 130 ms late.
+    Expert,
+}
+use Player::*;
+pub const PLAYERS: [Player; 6] = [Idle, Blind, Mash, Novice, Human, Expert];
+
+struct Hands {
+    player: Player,
+    rng: u32,
+    seen: (i32, i32, usize),
+    press: Option<(i32, i32)>,
+    next: i32,
+    turn: usize,
+}
+
+impl Hands {
+    fn new(player: Player, seed: u32) -> Self {
+        let mut rng = seed.wrapping_mul(0x9e37_79b9).max(1);
+        for _ in 0..4 {
+            Run::roll(&mut rng, 9);
+        }
+        let next = 45 + Run::roll(&mut rng, 60);
+        let turn = Run::roll(&mut rng, 5) as usize;
+        Self {
+            player,
+            rng,
+            seen: (0, 0, usize::MAX),
+            press: None,
+            next,
+            turn,
+        }
+    }
+
+    fn decide(&mut self, s: &Run) -> i32 {
+        match self.player {
+            Idle => return -1,
+            Blind | Mash => {
+                if s.tick < self.next {
+                    return -1;
+                }
+                if self.player == Mash {
+                    self.next = s.tick + 6 + Run::roll(&mut self.rng, 12);
+                    return Run::roll(&mut self.rng, 7);
+                }
+                self.next = s.tick + 60;
+                self.turn += 1;
+                return [1, 2, 0, 3, 4][self.turn % 5];
+            }
+            _ => {}
+        }
+        let lead = prompts::encounter(s);
+        let cue = prompts::prompt(s, lead);
+        // A cue is news once per warning, opening or suggestion.
+        let id = cue.slot.map_or((0, 0, usize::MAX), |slot| {
+            lead.map_or((0, 0, slot), |e| {
+                (e.id, e.sequence * 2 + i32::from(e.open > 0) + 1, slot)
+            })
+        });
+        if id != self.seen {
+            self.seen = id;
+            if let Some(slot) = cue.slot {
+                let (delay, spread, lapse, slip) = match self.player {
+                    Novice => (8, 10, 25, 12),
+                    Human => (6, 8, 10, 6),
+                    _ => (3, 3, 0, 0),
+                };
+                let delay = delay + Run::roll(&mut self.rng, spread);
+                if Run::roll(&mut self.rng, 100) >= lapse {
+                    let slot = if Run::roll(&mut self.rng, 100) < slip {
+                        Run::roll(&mut self.rng, 4)
+                    } else {
+                        slot as i32
+                    };
+                    self.press = Some((s.tick + delay, slot));
+                }
+            }
+        }
+        if let Some((at, slot)) = self.press {
+            if s.tick >= at {
+                self.press = None;
+                return if slot == s.fox_slot && s.fox_ticks > 0 {
+                    7
+                } else {
+                    slot
+                };
+            }
+        }
+        // A lit fox is a free tap whenever nothing else needs an answer.
+        if s.fox_ticks > 0 && s.fox_ticks < 55 && self.press.is_none() && cue.slot.is_none() {
+            return 7;
+        }
+        -1
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Bout {
+    pub won: bool,
+    pub ticks: i32,
+    pub hits: u32,
+    /// Life left, as a percentage.
+    pub life: i32,
+}
+
+pub fn duel(keeper: i32, player: Player, seed: u32) -> Bout {
+    let mut s = Run::duel(keeper);
+    let mut hands = Hands::new(player, seed + 977 * keeper as u32);
+    let mut out = Bout::default();
+    while s.hp > 0 && s.ko == 0 && s.tick < 90 * crate::FPS {
+        let skill = hands.decide(&s);
+        s.step(if s.travel < GATE {
+            usize::MAX
+        } else {
+            skill as usize
+        });
+        out.hits += s
+            .effects()
+            .iter()
+            .filter(|e| matches!(e.kind, Effect::Hit) && e.damage > 0)
+            .count() as u32;
+    }
+    out.won = s.ko > 0;
+    out.ticks = s.tick - 45;
+    out.life = 100 * s.hp / s.max_hp;
+    out
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Walk {
+    /// Roads finished, including their keepers, out of ten.
+    pub gates: i32,
+    /// Hit damage on each road as a percentage of maximum life.
+    pub hurt: [i32; 10],
+    /// Lowest life on each road, as a percentage.
+    pub low: [i32; 10],
+    pub ticks: i32,
+}
+
+pub fn walk(player: Player, seed: u32) -> Walk {
+    let mut s = Run::new(seed, 0);
+    let mut hands = Hands::new(player, seed);
+    let mut out = Walk {
+        low: [100; 10],
+        ..Walk::default()
+    };
+    while s.hp > 0 && s.stage <= 10 && s.tick < 20 * 60 * crate::FPS {
+        if s.bank > 0 {
+            s.grant(0);
+        }
+        let skill = hands.decide(&s);
+        s.step(skill as usize);
+        if s.stage > 10 {
+            break;
+        }
+        if s.travel < GATE {
+            let i = s.stage as usize - 1;
+            for e in s.effects() {
+                if matches!(e.kind, Effect::Hit) {
+                    out.hurt[i] += 1000 * e.damage / s.max_hp;
+                }
+            }
+            out.low[i] = out.low[i].min(100 * s.hp / s.max_hp);
+        }
+    }
+    out.gates = s.stage - 1;
+    out.ticks = s.tick;
+    out.hurt.iter_mut().for_each(|x| *x /= 10);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const SEEDS: u32 = 200;
+
+    fn percent(n: usize, of: usize) -> usize {
+        100 * n / of.max(1)
+    }
+
+    fn wins(keeper: i32, p: Player) -> (usize, usize, f64) {
+        let b: Vec<_> = (1..=SEEDS).map(|i| duel(keeper, p, i)).collect();
+        let w = b.iter().filter(|b| b.won);
+        let gold = w
+            .clone()
+            .filter(|b| trials::award(keeper as usize, b.ticks, b.hits) == 3)
+            .count();
+        let hits = b.iter().map(|b| b.hits).sum::<u32>() as f64 / b.len() as f64;
+        (percent(w.count(), b.len()), percent(gold, b.len()), hits)
+    }
+
+    #[test]
+    fn keepers_reward_reading_and_punish_rhythm() {
+        for keeper in 0..9 {
+            assert_eq!(wins(keeper, Idle).0, 0, "idle beat keeper {keeper}");
+            assert_eq!(wins(keeper, Blind).0, 0, "blind beat keeper {keeper}");
+            assert!(wins(keeper, Mash).0 <= 4, "mash beat keeper {keeper}");
+            let (won, gold, hits) = wins(keeper, Human);
+            assert!(won >= 85, "keeper {keeper} is unfair: {won}%");
+            assert!((10..=80).contains(&gold), "keeper {keeper} gold {gold}%");
+            assert!(hits >= 0.4, "keeper {keeper} never lands a hit");
+            assert!(wins(keeper, Expert).1 >= 95, "keeper {keeper} denies gold");
+        }
+        // Someone still learning clears the first gates more often than not.
+        for keeper in 0..3 {
+            assert!((50..=85).contains(&wins(keeper, Novice).0));
+        }
+    }
+
+    #[test]
+    fn roads_cost_life_and_a_sloppy_run_ends() {
+        let runs = |p| (1..=60).map(|i| walk(p, i)).collect::<Vec<_>>();
+        let median = |w: &[Walk]| {
+            let mut g: Vec<_> = w.iter().map(|w| w.gates).collect();
+            g.sort();
+            g[g.len() / 2]
+        };
+        let hurt = |w: &[Walk]| w.iter().map(|w| w.hurt[0]).sum::<i32>() / w.len() as i32;
+        let (blind, mash) = (runs(Blind), runs(Mash));
+        assert!(blind.iter().all(|w| w.gates == 0));
+        assert_eq!(median(&mash), 0);
+        assert!(hurt(&blind) >= 40, "blind {}%", hurt(&blind));
+        let novice = runs(Novice);
+        assert!((2..=6).contains(&median(&novice)));
+        let (human, expert) = (runs(Human), runs(Expert));
+        assert!(median(&human) >= 9 && hurt(&human) >= 5);
+        assert!(expert.iter().all(|w| w.gates == 10) && hurt(&expert) <= 5);
+    }
+
+    #[test]
+    fn first_warnings_leave_time_to_read() {
+        for keeper in 0..9 {
+            let mut s = Run::duel(keeper);
+            while s.hp > 0 {
+                s.step(usize::MAX);
+                for e in s.enemies().filter(|e| e.tell > 0) {
+                    assert!(e.windup >= 14, "move {} on keeper {keeper}", e.attack);
+                    assert!(e.kind != LORD || e.windup >= 27);
+                }
+            }
+        }
+    }
+
+    /// cargo test --release report -- --ignored --nocapture
+    #[test]
+    #[ignore = "prints the tuning tables"]
+    fn report() {
+        for keeper in 0..9 {
+            let mut line = format!("keeper {}", keeper + 1);
+            for p in PLAYERS {
+                let b: Vec<_> = (1..=SEEDS).map(|i| duel(keeper, p, i)).collect();
+                let w: Vec<_> = b.iter().filter(|b| b.won).collect();
+                let gold = w
+                    .iter()
+                    .filter(|b| trials::award(keeper as usize, b.ticks, b.hits) == 3)
+                    .count();
+                let mut t: Vec<_> = w.iter().map(|b| b.ticks).collect();
+                t.sort();
+                line += &format!(
+                    " | {p:?} {}% g{}% h{:.1} {:.1}s",
+                    percent(w.len(), b.len()),
+                    percent(gold, b.len()),
+                    b.iter().map(|b| b.hits).sum::<u32>() as f64 / b.len() as f64,
+                    t.get(t.len() / 2).copied().unwrap_or(0) as f64 / 30.
+                );
+            }
+            println!("{line}");
+        }
+        for p in PLAYERS {
+            let w: Vec<_> = (1..=SEEDS / 2).map(|i| walk(p, i)).collect();
+            let mut g: Vec<_> = w.iter().map(|w| w.gates).collect();
+            g.sort();
+            print!(
+                "{p:?}: gates p10/50/90 {}/{}/{} ",
+                g[g.len() / 10],
+                g[g.len() / 2],
+                g[g.len() * 9 / 10]
+            );
+            for r in 0..10 {
+                let at: Vec<_> = w.iter().filter(|w| w.gates >= r).collect();
+                if at.is_empty() {
+                    break;
+                }
+                let n = at.len() as i32;
+                let r = r as usize;
+                print!(
+                    "| r{} n{n} hurt{}% low{}% ",
+                    r + 1,
+                    at.iter().map(|w| w.hurt[r]).sum::<i32>() / n,
+                    at.iter().map(|w| w.low[r]).sum::<i32>() / n
+                );
+            }
+            println!();
+        }
+    }
+}

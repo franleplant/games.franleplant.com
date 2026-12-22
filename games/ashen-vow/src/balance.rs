@@ -117,7 +117,8 @@ fn chain(s: &Run) -> i32 {
     }
     if let Some(e) = lead {
         match e.attack {
-            WALL if tide == 0 => return 1,
+            WALL if tide == 0 && e.tell <= LINE_COUNTER => return 1,
+            WALL => return -1,
             CROSSFIRE if bolt == 0 && e.tell <= 24 => return 2,
             RITUAL if e.soaked > 0 && dash == 0 => return 0,
             RITUAL if e.soaked == 0 && tide == 0 => return 1,
@@ -232,8 +233,12 @@ fn counters(s: &Run, policy: Strategy) -> i32 {
         if e.kind == WOLF && e.tell <= 14 && dash == 0 {
             return 0;
         }
-        if e.kind == OGRE && tide == 0 {
-            return 1;
+        if e.attack == WALL {
+            return if tide == 0 && e.tell <= LINE_COUNTER {
+                1
+            } else {
+                -1
+            };
         }
         if e.kind == MONK {
             if e.soaked > 0 && bolt == 0 {
@@ -390,7 +395,34 @@ fn timed(s: &Run, policy: Strategy) -> i32 {
     -1
 }
 
+// Every policy that reads warnings waits for the keeper's counter window and
+// answers with the matching skill. Casting anything else would whiff.
+fn stance(s: &Run, policy: Strategy) -> Option<i32> {
+    let lord = s.enemies().filter(telling).find(keeper)?;
+    if matches!(policy, Signature | Expert | Hunter | Chain) && s.can_cast(5) && lord.tell > 4 {
+        return Some(5);
+    }
+    let slot = lord.answer() - 1;
+    if s.enemies()
+        .any(|e| e.kind != LORD && (1..=COUNTER).contains(&e.tell))
+        && lord.tell > COUNTER
+        && slot != 0
+        && s.can_cast(0)
+    {
+        return Some(0);
+    }
+    if lord.tell > COUNTER || (policy == Pair && !matches!(slot, 0 | 3)) {
+        return Some(-1);
+    }
+    Some(if s.can_cast(slot as usize) { slot } else { -1 })
+}
+
 fn cast(s: &Run, policy: Strategy) -> i32 {
+    if !matches!(policy, Idle | Auto | Casual | Spam | Mash) {
+        if let Some(skill) = stance(s, policy) {
+            return skill;
+        }
+    }
     match policy {
         Idle | Auto => -1,
         Chain => chain(s),
@@ -631,23 +663,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_policies_match_typescript_seed_23() {
+    fn all_policies_replay_seed_23() {
         let expected = [
-            (96, 1, 127, 0, 5, 6, 0, 0),
-            (101, 1, 125, 0, 5, 6, 0, 0),
-            (120, 2, 144, 19, 6, 7, 1, 0),
-            (120, 3, 249, 185, 9, 10, 6, 80),
-            (120, 3, 201, 100, 8, 10, 6, 37),
-            (120, 3, 200, 94, 7, 8, 5, 38),
-            (120, 2, 214, 94, 8, 9, 8, 43),
-            (120, 3, 212, 63, 8, 8, 2, 0),
-            (120, 2, 194, 38, 7, 9, 8, 9),
-            (120, 3, 206, 70, 8, 8, 8, 25),
-            (120, 3, 197, 57, 8, 9, 9, 18),
-            (120, 2, 210, 78, 8, 8, 6, 30),
-            (120, 2, 227, 105, 8, 9, 9, 24),
-            (120, 3, 262, 199, 10, 10, 5, 75),
-            (120, 3, 230, 117, 8, 8, 8, 37),
+            (17, 0, 24, 0, 2, 1, 0, 0),
+            (19, 0, 29, 0, 2, 2, 0, 0),
+            (52, 0, 61, 9, 3, 3, 0, 0),
+            (89, 0, 62, 167, 3, 2, 0, 22),
+            (120, 3, 182, 90, 7, 7, 3, 34),
+            (120, 2, 168, 100, 6, 8, 3, 37),
+            (120, 2, 205, 84, 8, 9, 7, 37),
+            (120, 3, 197, 61, 8, 7, 2, 4),
+            (120, 2, 175, 42, 7, 9, 5, 10),
+            (120, 2, 181, 57, 7, 8, 7, 18),
+            (120, 2, 188, 55, 7, 9, 8, 19),
+            (120, 2, 199, 74, 7, 9, 6, 31),
+            (120, 2, 202, 87, 7, 8, 6, 26),
+            (58, 0, 62, 105, 3, 2, 1, 15),
+            (120, 2, 211, 106, 8, 8, 8, 36),
         ];
         for (policy, row) in STRATEGIES.into_iter().zip(expected) {
             let r = simulate(23, policy, Some(120.), None);

@@ -101,9 +101,13 @@ mod attack {
 mod outcome {
     pub const DASH_RESET: i32 = 1;
     pub const OVERLOAD: i32 = 4;
+    #[allow(dead_code)]
     pub const BLOSSOM: i32 = 8;
     pub const RESONANCE: i32 = 16;
     pub const TORMENT: i32 = 32;
+    pub const CLEAN: i32 = 64;
+    pub const MISREAD: i32 = 128;
+    pub const PERFECT: i32 = 256;
 }
 
 mod canvas;

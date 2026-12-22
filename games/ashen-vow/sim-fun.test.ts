@@ -36,26 +36,28 @@ test("Overload splashes dry arrivals and refunds both Dash and Tide in a duel", 
   );
 
   g.startTrial(0);
-  for (let i = 0; i < 65; i++) g.advance();
-  g.advance(0);
+  // Parry the slam in its last half second, then chain into the opening.
+  while (g.read().enemies[0]?.tell !== 15) g.advance();
   g.advance(1);
-  assert.equal(g.read().outcomes, outcome.conduit | outcome.resonance);
+  assert.equal(g.read().outcomes, outcome.conduit | outcome.clean);
+  g.advance(0);
+  assert.equal(g.read().outcomes, outcome.resonance);
+  assert.ok(g.read().effects.some((e) => e.kind === fx.break));
   g.advance(2);
   const detonation = g.read();
   assert.equal(detonation.outcomes, outcome.overload);
   assert.deepEqual(
     [...detonation.cooldown],
-    [60 - 2 - 24, 90 - 1 - 36, 102, 0],
+    [60 - 1 - 24, 90 / 2 - 2 - 36, 102, 0],
   );
-  assert.ok(detonation.effects.some((e) => e.kind === fx.break));
 });
 
 test("a Bloom block shocks the pack, adds charge and refunds other spells once", () => {
   const g = battle(bytes);
-  g.reset(6);
+  g.reset(7);
   // Let the second pack approach so the first block lands while Tide
   // still has more than a full Blossom refund left after Resonance.
-  for (let i = 0; i < 38; i++) g.advance();
+  for (let i = 0; i < 57; i++) g.advance();
   g.advance(0);
   g.advance(1);
   g.advance(3);
@@ -278,7 +280,7 @@ function play(seed: number) {
   assert.ok(all.longest < 2 * fps, "two-second skill drought on seed " + seed);
   assert.ok(all.ticks <= 15 * fps * all.signatures);
   assert.ok(late.overloads >= late.roads && late.resets >= late.roads);
-  assert.ok(late.counters >= late.roads / 4);
+  assert.ok(late.counters >= late.roads / 6);
   assert.ok(bosses.overloads && bosses.resets && bosses.counters);
   assert.ok(result.signatures.every((n) => n > 0));
   return { all, early, middle, firstTier, late, bosses, gates: result.gates };
@@ -365,6 +367,11 @@ test("Monte Carlo • core skill pace, combo chains and escalation through endle
     assert.ok(row["max drought s"] < 2, row.section);
   }
   assert.ok(interval >= 9 && interval <= 15);
+  // Single runs vary, but Bloom blocks stay a regular part of the late game.
+  assert.ok(
+    late["counters/run"] * runs * 4 >=
+      results.reduce((n, r) => n + r.late.roads, 0),
+  );
   assert.ok(firstTier["formations/road"] > middle["formations/road"] * 1.5);
   assert.ok(late["formations/road"] > middle["formations/road"] * 1.5);
   for (const key of ["casts/min", "formations/road", "kinds/road"] as const)

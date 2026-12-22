@@ -2,6 +2,7 @@
 use super::*;
 use crate::FPS;
 
+
 #[wasm_bindgen(getter_with_clone)]
 #[derive(Default, Debug, PartialEq)]
 pub struct Cue {
@@ -66,6 +67,10 @@ pub fn reaction(key: &str) -> Option<String> {
             "overload" => "Overload!",
             "blossom" => "Counter Blossom!",
             "seal" => "Seal Shattered!",
+            "early" => "Too early",
+            "late" => "Too late",
+            "spent" => "Not ready",
+            "wrong" => "Wrong counter",
             _ => return None,
         }
         .into(),
@@ -86,7 +91,7 @@ pub fn chain_stopped(chain: i32) -> bool {
     GAME.with_borrow(|s| s.effects().iter().any(|e| stopped(chain, e, s.dash)))
 }
 
-fn encounter(s: &Run) -> Option<&Foe> {
+pub(super) fn encounter(s: &Run) -> Option<&Foe> {
     s.enemies()
         .find(|e| e.kind == LORD || (e.leader == e.id && e.tell > 0))
 }
@@ -97,7 +102,7 @@ pub fn encounter_id() -> Option<i32> {
 }
 
 fn counter(s: &Run, e: &Foe, slot: usize, text: &str, action: &str) -> Option<Cue> {
-    let window = if slot == 0 { 15 } else { i32::MAX };
+    let window = if slot == 0 { COUNTER } else { i32::MAX };
     timed_counter(s, e, slot, text, action, window)
 }
 
@@ -112,10 +117,17 @@ fn timed_counter(
     if matches!(slot, 1 | 2) && !Run::targetable(e, slot) {
         return None;
     }
-    let delay = s.cooldown[slot].max(e.tell - window);
+    let delay = s.cooldown[slot].max(s.rattled).max(e.tell - window);
     if delay > 0 {
         if delay + 5 > e.tell {
             return None;
+        }
+        // Name the thing the player is waiting for.
+        if s.rattled == delay {
+            return Some(Cue {
+                wait: Some(true),
+                ..message("Off balance")
+            });
         }
         let name = ["Dash", "Tide", "Bolt", "Bloom"][slot];
         let tenths = (delay * 10 + FPS - 1) / FPS;
@@ -128,6 +140,11 @@ fn timed_counter(
 }
 
 fn formation(s: &Run, e: &Foe) -> Cue {
+    if e.tell > LINE_COUNTER {
+        if let Some(c) = incoming(s, e.answer().checked_sub(1).map(|i| i as usize)) {
+            return c;
+        }
+    }
     let impact = e.tell + (s.frost - 1).max(0);
     let blocks = s.shield > impact;
     let dodges = s.dash > impact;
@@ -135,8 +152,8 @@ fn formation(s: &Run, e: &Foe) -> Cue {
     let best = match e.attack {
         HOWL if dodges => return message("Dodging"),
         HOWL => suggest(0, "Dash now", "Dodge"),
-        WALL => suggest(1, "Tide to break", "Break"),
-        CROSSFIRE => timed_counter(s, e, 2, "Bolt now", "Scatter", 24),
+        WALL => timed_counter(s, e, 1, "Tide now", "Break", LINE_COUNTER),
+        CROSSFIRE => timed_counter(s, e, 2, "Bolt now", "Scatter", LINE_COUNTER),
         RITUAL => {
             let combo = if e.soaked > 1 {
                 timed_counter(s, e, 0, "Dash now", "Scatter", i32::MAX)
@@ -190,79 +207,70 @@ fn formation(s: &Run, e: &Foe) -> Cue {
         .unwrap_or_else(|| message("No counter ready"))
 }
 
+// Every keeper strike has one counter, and it only works in the last half
+// second. Name the skill early, count down to the window, then light the key.
 fn windup(s: &Run, e: &Foe) -> Cue {
-    let blocks = s.shield > e.tell;
-    let dodges = s.dash > e.tell;
-    let shot = matches!(
-        e.attack,
-        WAVE | ORB | VOLLEY | RAIN | ROOTS | TOLL | BLIZZARD | MIRROR | ECLIPSE
-    );
-    let suggest = |slot, text, action| counter(s, e, slot, text, action);
-    let best = match e.chain {
-        2 => suggest(1, "Tide for both", "Parry ×2"),
-        4 if !dodges && blocks => return message("Reflecting both"),
-        4 if !dodges => suggest(3, "Bloom for both", "Reflect ×2"),
-        1 if dodges => return message("Dodging both"),
-        1 => suggest(0, "Dash for both", "Dodge ×2"),
-        _ => None,
+    let double = e.chain != 0;
+    let answer = e.answer();
+    if answer == 1 && s.dash > e.tell {
+        return message("Dodging");
+    }
+    if answer == 4 && s.guard > e.tell {
+        return message("Reflecting");
+    }
+    let (slot, text, action) = match (answer, double) {
+        (2, true) => (1, "Tide now", "Parry ×2"),
+        (2, false) => (1, "Tide now", "Parry"),
+        (4, true) => (3, "Bloom now", "Reflect ×2"),
+        (4, false) => (3, "Bloom now", "Reflect"),
+        (_, true) => (0, "Dash now", "Dodge ×2"),
+        _ => (0, "Dash now", "Dodge"),
     };
-    if let Some(c) = best {
+    if e.tell > COUNTER + 5 {
+        if let Some(c) = incoming(s, Some(slot)) {
+            return c;
+        }
+    }
+    if let Some(c) = timed_counter(s, e, slot, text, action, COUNTER) {
         return c;
     }
-    let chain = e.chain != 0;
-    if s.can_cast(5) && (chain || !(blocks || dodges)) {
+    if s.can_cast(5) {
         return cast(5, "Winter Seal", "Freeze");
     }
-    if blocks || dodges {
-        return message(if chain {
-            "First hit blocked"
-        } else if dodges {
-            "Dodging"
-        } else {
-            "Shielded"
-        });
+    if s.rattled > 0 {
+        return message("Off balance");
     }
-    let tide = suggest(
-        1,
-        if chain {
-            "Tide for first hit"
-        } else {
-            "Tide to interrupt"
-        },
-        "Parry",
-    );
-    let dash = suggest(0, "Dash now", "Dodge");
-    let bloom = suggest(
-        3,
-        if chain {
-            "Bloom for first hit"
-        } else if shot {
-            "Bloom to reflect"
-        } else {
-            "Bloom to guard"
-        },
-        if shot { "Reflect" } else { "Block" },
-    );
-    if !chain && matches!(e.attack, FEINT | BLINK) {
-        if let Some(c) = dash {
-            return c;
-        }
+    if s.shield > e.tell || s.dash > e.tell {
+        return message("Bracing");
     }
-    if !chain && matches!(e.attack, RAIN | TOLL | ECLIPSE) {
-        if let Some(c) = bloom {
-            return c;
-        }
-    }
-    let options = if shot {
-        [tide, bloom, dash]
-    } else {
-        [tide, dash, bloom]
-    };
-    options
-        .into_iter()
-        .flatten()
-        .min_by_key(|c| c.wait.is_some())
+    timed_counter(s, e, 3, "Bloom to brace", "Brace", COUNTER)
+        .or_else(|| timed_counter(s, e, 0, "Dash to brace", "Brace", COUNTER))
         .unwrap_or_else(|| message("No counter ready"))
+}
+
+// Road packs strike one by one. Point at the counter for the heaviest blow
+// that is about to land, but leave small pokes to the player's judgement.
+// Beside a keeper, keep the skill that its own strike will need.
+fn incoming(s: &Run, reserve: Option<usize>) -> Option<Cue> {
+    let soon = s
+        .enemies()
+        .filter(|e| e.leader == 0 && e.kind != LORD && (3..=COUNTER).contains(&e.tell));
+    let weight = |e: &Foe| match e.kind {
+        OGRE | KNIGHT => 3,
+        MONK | WITCH | ARCHER | WOLF => 2,
+        _ => 1,
+    };
+    if s.shield > COUNTER || s.dash > 0 || soon.clone().map(weight).sum::<i32>() < 2 {
+        return None;
+    }
+    let e = soon.max_by_key(|e| weight(e))?;
+    let slot = e.answer() as usize - 1;
+    let ready = |i: &usize| s.can_cast(*i) && Some(*i) != reserve;
+    [slot, 0, 1, 3].into_iter().find(ready).map(|i| match i {
+        0 => cast(0, "Dash to dodge", "Dodge"),
+        1 => cast(1, "Tide to parry", "Parry"),
+        _ => cast(3, "Bloom to guard", "Guard"),
+    })
 }
 
 // Round down at each stage of the strongest possible automatic sword hit.
@@ -277,11 +285,11 @@ fn imminent_break(s: &Run, b: &Foe) -> bool {
     } else {
         base
     };
-    let damage = cut * 5 / 4 * 105 / 100 * 2;
+    let damage = cut * 5 / 8 * 105 / 100 * 2;
     damage > (b.hp - 1) % (b.max_hp / 3)
 }
 
-fn prompt(s: &Run, boss: Option<&Foe>) -> Cue {
+pub(super) fn prompt(s: &Run, boss: Option<&Foe>) -> Cue {
     if s.hp == 0 {
         return Cue::default();
     }
@@ -307,6 +315,18 @@ fn prompt(s: &Run, boss: Option<&Foe>) -> Cue {
                     .max_by_key(|e| e.hp)
                     .is_some_and(|e| e.id == b.id)
             };
+            // A dry Bolt may leave the seal standing. Soak first when both
+            // skills are ready and there is time to use them.
+            let spell = (29 + 3 * (s.level - 1)) * (100 + 40 * s.ranks[ELEMENTS]) / 100;
+            let seal = (b.hp - 1) % (b.max_hp / 3) + 1;
+            if !wet
+                && b.open > 14
+                && s.can_cast(1)
+                && s.cooldown[2] < 6
+                && spell * 6 * 95 / 100 < seal
+            {
+                return cast(1, "Tide to soak", "Soak");
+            }
             if s.can_cast(2) && Run::targetable(b, 2) && (wet || primary()) {
                 return if wet {
                     cast(2, "Bolt to overload", "Combo")
@@ -320,14 +340,20 @@ fn prompt(s: &Run, boss: Option<&Foe>) -> Cue {
             return message("Riposte");
         }
     }
+    if let Some(c) = boss.and_then(|_| incoming(s, None)) {
+        return c;
+    }
     let seals = boss.map_or(0, |b| (3 * b.hp + b.max_hp - 1) / b.max_hp);
     let text = format!("{seals} seal{} left", if seals == 1 { "" } else { "s" });
     if s.hp * 100 < s.max_hp * 42 && s.can_cast(3) {
         return cast(3, &text, "Heal");
     }
     if boss.is_none() {
+        if let Some(c) = incoming(s, None) {
+            return c;
+        }
         if s.can_cast(2) && s.enemies().any(|e| e.soaked > 1 && Run::targetable(e, 2)) {
-            return cast(2, &text, "Combo");
+            return cast(2, "Bolt to overload", "Combo");
         }
         if s.can_cast(4) {
             let pack = s
@@ -340,6 +366,13 @@ fn prompt(s: &Run, boss: Option<&Foe>) -> Cue {
             if n >= 4 || pack.filter(|e| e.soaked > 1).count() >= 2 {
                 return cast(6, "Starfall", "Storm");
             }
+        }
+        // Nothing is about to land, so spend the combo on a dry crowd.
+        let dry = s
+            .enemies()
+            .filter(|e| e.leader == 0 && e.soaked <= 1 && Run::targetable(e, 1));
+        if s.can_cast(1) && s.cooldown[2] < 10 && dry.count() >= 3 {
+            return cast(1, "Tide to soak", "Soak");
         }
     }
     message(&text)
@@ -414,13 +447,25 @@ mod tests {
     }
 
     #[test]
-    fn wait_windows_and_first_hit_fallback() {
-        let mut s = combat(RUSH, 1, 16);
-        assert_eq!(cue(&s).wait, Some(true));
-        s.foes[0].tell = 15;
-        assert_eq!(cue(&s).slot, Some(0));
+    fn counters_wait_for_the_window_then_offer_a_brace() {
+        for (attack, chain, slot, name) in [
+            (RUSH, 1, 0, "Dash"),
+            (SLAM, 0, 1, "Tide"),
+            (WAVE, 0, 3, "Bloom"),
+        ] {
+            let mut s = combat(attack, chain, COUNTER + 3);
+            assert_eq!(cue(&s).wait, Some(true));
+            assert_eq!(cue(&s).message, format!("{name} in 0.1s"));
+            s.foes[0].tell = COUNTER;
+            assert_eq!(cue(&s).slot, Some(slot));
+            assert_eq!(cue(&s).message, format!("{name} now"));
+        }
+        let mut s = combat(RUSH, 1, COUNTER);
         s.cooldown[0] = 30;
-        assert_eq!(cue(&s).message, "Tide for first hit");
+        assert_eq!(cue(&s).message, "Bloom to brace");
+        s.rattled = 20;
+        assert_eq!(cue(&s).message, "Off balance");
+        s.rattled = 0;
         s.cooldown.fill(40);
         assert_eq!(cue(&s).message, "No counter ready");
         s.foes[0].chain = 2;
@@ -431,18 +476,36 @@ mod tests {
     }
 
     #[test]
-    fn guard_must_outlast_impact_and_move_overrides() {
-        let mut s = combat(RAIN, 0, 30);
+    fn only_the_matching_guard_counts_as_an_answer() {
+        let mut s = combat(WAVE, 0, 10);
+        s.shield = 60;
         assert_eq!(cue(&s).slot, Some(3));
+        s.guard = 11;
+        assert_eq!(cue(&s).message, "Reflecting");
         s.foes[0].attack = FEINT;
-        assert_eq!(cue(&s).wait, Some(true));
-        s.foes[0].attack = SLAM;
-        s.shield = 30;
-        assert_eq!(cue(&s).slot, Some(1));
-        s.shield += 1;
-        assert_eq!(cue(&s).message, "Shielded");
-        s.dash = 31;
+        assert_eq!(cue(&s).slot, Some(0));
+        s.dash = 10;
+        assert_eq!(cue(&s).slot, Some(0));
+        s.dash = 11;
         assert_eq!(cue(&s).message, "Dodging");
+    }
+
+    #[test]
+    fn a_heavy_escort_borrows_a_spare_skill() {
+        let mut s = combat(SLAM, 0, 40);
+        s.foes[1] = Foe {
+            kind: OGRE,
+            id: 2,
+            tell: 10,
+            attack: SLAM,
+            ..s.foes[0]
+        };
+        // Tide is kept for the keeper's own slam.
+        assert_eq!(cue(&s).slot, Some(0));
+        s.foes[0].hp = 0;
+        assert_eq!(cue(&s).slot, Some(1));
+        s.foes[1].kind = BAT;
+        assert_eq!(cue(&s).slot, None);
     }
 
     #[test]
@@ -471,7 +534,8 @@ mod tests {
     fn imminent_critical_accounts_for_rounding_and_delay() {
         let mut s = combat(SLAM, 0, 0);
         s.foes[0].max_hp = 600;
-        s.foes[0].hp = 398;
+        s.foes[0].hp = 298;
+        s.cooldown[1] = 60;
         s.foes[0].open = 30;
         s.swing = 8;
         s.level = 2;
@@ -554,12 +618,7 @@ mod tests {
             if let Some(skill) = slot {
                 assert!(s.can_cast(skill));
             }
-            let formation = encounter(&s).is_some_and(|e| e.leader != 0);
-            s.step(if formation {
-                slot.unwrap_or(usize::MAX)
-            } else {
-                usize::MAX
-            });
+            s.step(slot.unwrap_or(usize::MAX));
             for e in s.effects() {
                 if matches!(e.kind, Effect::Rout) && e.target > 0 {
                     captains.insert(e.id);

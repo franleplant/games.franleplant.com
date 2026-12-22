@@ -3,17 +3,19 @@ use crate::{counter, FPS};
 use wasm_bindgen::prelude::*;
 use web_sys::Storage;
 
-const TARGETS: [i32; 9] = [11, 11, 9, 11, 8, 11, 9, 8, 8];
+const TARGETS: [i32; 9] = [11, 11, 10, 12, 11, 12, 13, 12, 12];
+// Records from different combat rules never compete. Old keys stay on disk.
+const RULES: i32 = 2;
 const HINTS: [&str; 9] = [
-    "Freeze the first slam with Winter Seal. Cast Tide to shatter the guard.",
-    "Freeze the first orb. Reflect the volley with Bloom and call the fox.",
-    "Save Dash for the final lunge. A feint starts by stepping back.",
-    "Parry the snare with Tide. Tap the fox to soak the wolf, then cast Bolt.",
-    "Wait for the dive. A perfect Dash halves the wait for your next dodge.",
-    "Reflect the first bell with Bloom. Save Winter Seal for the second seal.",
-    "Parry Blizzard with Tide, strike with Bolt and reflect Skyfall with Bloom.",
-    "Your last skill changes the mirror attack. Watch for the double counter.",
-    "Reflect Eclipse with Bloom. Use the fox, then save Dash for the rush.",
+    "Tide breaks the slam. Bloom reflects the fire. Dash dodges the rush.",
+    "Reflect orbs and volleys with Bloom. Dash out from under Skyfall.",
+    "Dash through the final lunge. A feint starts by stepping back.",
+    "Break the snare with Tide, then punish with Bolt. Bloom reflects thorns.",
+    "Wait for the dive before you Dash. Reflect the sword wave with Bloom.",
+    "Bloom answers the bell, Tide the slam and Dash the falling sky.",
+    "Break Blizzard with Tide in the last half second. Reflect the orb with Bloom.",
+    "Your last skill decides the next attack. Use it to set up your counter.",
+    "Reflect Eclipse with Bloom. Keep Dash ready for the strike behind it.",
 ];
 
 #[wasm_bindgen(js_name = trialTarget)]
@@ -80,6 +82,14 @@ impl Record {
         }
     }
 
+    fn read(storage: &Storage, version: i32, id: usize) -> Option<Self> {
+        storage
+            .get_item(&format!("ash:trial:{version}:{id}"))
+            .ok()
+            .flatten()
+            .and_then(|entry| Self::decode(&entry))
+    }
+
     fn decode(entry: &str) -> Option<Self> {
         let obj = js_sys::JSON::parse(entry).ok()?;
         let time = counter(&obj, "time")?;
@@ -112,8 +122,7 @@ impl TrialRecords {
         if let Some(saved) = self
             .storage
             .as_ref()
-            .and_then(|s| s.get_item(&format!("ash:trial:1:{id}")).ok().flatten())
-            .and_then(|entry| Record::decode(&entry))
+            .and_then(|s| Record::read(s, RULES, id))
         {
             *cached = Some(saved.merge(*cached));
         }
@@ -128,9 +137,16 @@ impl TrialRecords {
         self.cache[id] = Some(best);
         if let Some(s) = &self.storage {
             let entry = format!(r#"{{"time":{},"medal":{}}}"#, best.time, best.medal);
-            let _ = s.set_item(&format!("ash:trial:1:{id}"), &entry);
+            let _ = s.set_item(&format!("ash:trial:{RULES}:{id}"), &entry);
         }
         Some(best)
+    }
+
+    /// Medal earned before counters needed timing. Kept on disk, shown apart.
+    pub fn legacy(&self, id: usize) -> Option<Record> {
+        self.storage
+            .as_ref()
+            .and_then(|s| Record::read(s, RULES - 1, id))
     }
 }
 
@@ -238,7 +254,7 @@ mod tests {
         }
         assert!(attempt(9).is_none());
         assert_eq!(seconds(110.), "3.67s");
-        assert_eq!(gold_goal(8).unwrap(), "No hits in 8s or less");
+        assert_eq!(gold_goal(8).unwrap(), "No hits in 12s or less");
     }
 
     #[test]
@@ -269,19 +285,16 @@ mod tests {
     }
 
     #[test]
-    fn gold_route_in_live_engine() {
+    fn three_right_answers_earn_gold_in_the_live_engine() {
         start_trial(0);
         let mut a = attempt(0).unwrap();
-        for tick in 0..480 {
-            let key = match tick {
-                63 => 5,
-                72 | 315 => 1,
-                180 | 243 => 3,
-                279 | 297 => 0,
-                _ => -1,
-            };
-            let fox = GAME.with_borrow(|g| g.can_cast(7) && g.fox_slot == key);
-            advance(if fox { 7 } else { key });
+        for _ in 0..480 {
+            // Press what the HUD names, as soon as it names it.
+            let key = GAME.with_borrow(|g| {
+                let cue = crate::prompts::prompt(g, crate::prompts::encounter(g));
+                cue.slot.map_or(-1, |i| i as i32)
+            });
+            advance(key);
             a.step();
         }
         assert_eq!(a.medal, 3);

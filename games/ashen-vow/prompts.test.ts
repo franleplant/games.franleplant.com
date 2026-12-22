@@ -76,27 +76,31 @@ test("A single Dash can spend Evade on an escort and then counter the Ashen Lord
   assert.equal(chainStopped(1, [reward, event(fx.riposte, -3)], 8), false);
   assert.equal(chainStopped(2, [counter], 8), false);
 });
-test("Guard and dodge must outlast the impact tick", () => {
+test("Only the matching guard counts, and it must outlast the impact tick", () => {
   const foe = boss(0, 10);
-  for (const key of ["dash", "shield"] as const) {
-    const state = combat(foe);
-    state[key] = foe.tell;
-    assert.equal(promptFor(state, foe).slot, 1);
-    state[key]++;
-    assert.equal(
-      promptFor(state, foe).message,
-      key === "shield" ? "Shielded" : "Dodging",
-    );
-  }
+  const state = { ...combat(foe), guard: 0 };
+  state.dash = foe.tell;
+  assert.equal(promptFor(state, foe).slot, 0);
+  state.dash++;
+  assert.equal(promptFor(state, foe).message, "Dodging");
+  foe.move = move.wave;
+  assert.equal(promptFor(state, foe).slot, 3);
+  state.shield = 60; // An old shield softens the wave without reflecting it.
+  assert.equal(promptFor(state, foe).slot, 3);
+  state.guard = foe.tell + 1;
+  assert.equal(promptFor(state, foe).message, "Reflecting");
 });
-test("Dash cues wait for the dodge window, and unavailable counters offer a first-hit fallback", () => {
+test("Dash cues wait for the dodge window, and unavailable counters offer a brace", () => {
   const foe = boss(1, 16);
-  const state = combat(foe);
+  const state = { ...combat(foe), rattled: 0 };
   assert.equal(promptFor(state, foe).slot, undefined);
   foe.tell = 15;
   assert.equal(promptFor(state, foe).slot, 0);
   state.cooldown[0] = 30;
-  assert.equal(promptFor(state, foe).message, "Tide for first hit");
+  assert.equal(promptFor(state, foe).message, "Bloom to brace");
+  state.rattled = 20;
+  assert.equal(promptFor(state, foe).message, "Off balance");
+  state.rattled = 0;
   state.cooldown.fill(40);
   assert.equal(promptFor(state, foe).message, "No counter ready");
 });
@@ -138,7 +142,7 @@ test("Bolt follows the last highest-HP target and labels only a soaked boss as a
   assert.equal(promptFor(s, foe).slot, 2);
 });
 test("A potential critical seal break suppresses both casts but respects Dash and Tide delays", () => {
-  const foe = { ...boss(0, 0), open: 50, maxHp: 300, hp: 174 };
+  const foe = { ...boss(0, 0), open: 50, maxHp: 300, hp: 136 };
   const s = combat(foe);
   s.swing = 1;
   assert.deepEqual(promptFor(s, foe), { message: "Riposte" });
@@ -169,7 +173,7 @@ test("An expiring opening needs six ticks even when a critical riposte cannot br
   assert.equal(promptFor(s, foe).slot, undefined);
 });
 test("Finisher predictions use level, Edge and Echo, rounded down at every damage step", () => {
-  const foe = { ...boss(0, 0), open: 30, maxHp: 600, hp: 398 };
+  const foe = { ...boss(0, 0), open: 30, maxHp: 600, hp: 298 };
   const s = combat(foe);
   s.swing = 3;
   s.level = 2;
@@ -249,7 +253,7 @@ test("Starfall clears large or soaked packs after higher-priority counters, heal
   const s = combat(...pack);
   s.charge = 100;
   assert.equal(promptFor(s).slot, 6);
-  const wall = captain(move.wall, 30);
+  const wall = captain(move.wall, 24);
   s.enemies.push(wall);
   assert.equal(promptFor(s, encounter(s.enemies)).slot, 1);
   s.enemies.length = 2;
@@ -264,7 +268,7 @@ test("Starfall clears large or soaked packs after higher-priority counters, heal
   assert.equal(promptFor(s).slot, 4);
 });
 test("Only the captain signals a formation, and only while its line is attacking", () => {
-  const lead = captain(move.wall, 30);
+  const lead = captain(move.wall, 24);
   const wing = { ...lead, id: 2, slot: 1 };
   const s = combat(wing, lead);
   assert.equal(encounter(s.enemies), lead);
@@ -307,12 +311,15 @@ test("Barrage calls for Bloom, or Tide then Bolt while there is time to combine 
   lantern.soaked = 0;
   assert.notEqual(promptFor(s, lantern).slot, 1);
 });
-test("Skyfall is reflected, feints require late Dash, and recharging Tide never lights up", () => {
+test("Skyfall is dodged, feints require late Dash, and recharging Tide never lights up", () => {
   assert.ok(Object.values(move).every((m) => !!moves[m]));
   const foe = boss(0, 30);
   const s = combat(foe);
   foe.move = move.rain;
-  assert.equal(promptFor(s, foe).slot, 3);
+  assert.equal(promptFor(s, foe).message, "Dash in 0.5s");
+  foe.tell = 15;
+  assert.equal(promptFor(s, foe).slot, 0);
+  foe.tell = 30;
   foe.move = move.feint;
   assert.equal(promptFor(s, foe).wait, true);
   foe.tell = 15;
@@ -338,7 +345,7 @@ test("All three encounter prompts lead to the +4 XP formation event on real runs
     if (scattered.size === 3) break;
     const cue = promptFor(s, leader);
     if (cue.slot !== undefined) assert.ok(canCast(s, cue.slot));
-    game.advance(leader?.leader ? cue.slot : undefined);
+    game.advance(cue.slot);
   }
   assert.equal(scattered.size, 3);
 });

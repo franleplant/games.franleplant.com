@@ -5,7 +5,7 @@ import * as wasm from "./wasm.ts";
 wasm.ensureWasm();
 export const targets = bossNames.map(
   (_, id) => wasm.trialTarget(id)!,
-) as unknown as readonly [11, 11, 9, 11, 8, 11, 9, 8, 8];
+) as unknown as readonly [11, 11, 10, 12, 11, 12, 13, 12, 12];
 export const medals = Array.from({ length: 4 }, (_, id) => wasm.medalName(id)!);
 export const goldGoal = (id: number) => wasm.goldGoal(id)!;
 export const seconds = wasm.seconds;

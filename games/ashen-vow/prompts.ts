@@ -31,7 +31,8 @@ type Combat = Pick<
   | "fury"
   | "storm"
   | "frost"
->;
+> &
+  Partial<Pick<State, "rattled" | "guard">>;
 
 wasm.ensureWasm();
 export const moves = moveNames.map((_, id) => wasm.moveName(id)!);
@@ -41,6 +42,9 @@ export const reactions = {
   overload: wasm.reaction("overload")!,
   blossom: wasm.reaction("blossom")!,
   seal: wasm.reaction("seal")!,
+  early: wasm.reaction("early")!,
+  late: wasm.reaction("late")!,
+  wrong: wasm.reaction("wrong")!,
 };
 
 export function chainStopped(chain: number, effects: Effect[], dash = 0) {
@@ -109,6 +113,8 @@ export function promptFor(s: Combat, boss?: Enemy): Cue {
   data.set(s.cooldown.subarray(0, 4), 15);
   data.set(s.ranks.subarray(0, 9), 26);
   data.set([s.charge, s.fury, s.frost, s.storm], 38);
+  data[wasm.outcomeOffset + 2] = s.rattled ?? 0;
+  data[wasm.outcomeOffset + 4] = s.guard ?? 0;
   const cue = wasm.promptFor();
   const { message, action, slot, wait } = cue;
   cue.free();

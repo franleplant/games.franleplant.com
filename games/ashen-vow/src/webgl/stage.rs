@@ -61,6 +61,43 @@ fn runner_lane(k: i32, id: i32, x: f64, base: f64, standing: &[(i32, f64, u32)])
     }
     mix(want.clamp(-0.09, 0.11), 0.2 - base, pass)
 }
+/// Body length on the road, in hero heights.
+fn girth(k: i32) -> f64 {
+    match k {
+        2 => 1.2,
+        4 => 1.05,
+        3 => 0.9,
+        _ => 0.62,
+    }
+}
+/// How far a runner hangs back so that nobody runs inside another body.
+/// The one in front keeps its place.
+fn queue_offset(k: i32, id: i32, x: f64, queue: &[(i32, f64, i32)]) -> f64 {
+    let mut line: Vec<_> = queue.iter().filter(|q| q.0 != id).copied().collect();
+    line.push((id, x, k));
+    line.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+    let mut last: Option<(f64, i32)> = None;
+    for (other, x0, key) in line {
+        let at = last.map_or(x0, |(p, front)| {
+            x0.max(p + 0.5 * (girth(front) + girth(key)) + 0.3)
+        });
+        if other == id {
+            return (at - x).min(4.);
+        }
+        last = Some((at, key));
+    }
+    0.
+}
+/// Where a runner may be while a keeper at `keeper` gives a warning.
+/// `now` is where it is drawn, which decides the side it waits on.
+fn clear_of(k: i32, x: f64, now: f64, keeper: f64) -> f64 {
+    let room = 1.3 + 0.5 * girth(k);
+    if now >= keeper || keeper - room < 1.7 {
+        x.max(keeper + room)
+    } else {
+        x.min(keeper - room)
+    }
+}
 fn idle() -> J {
     record!(
         ("x", 0.),
@@ -121,6 +158,16 @@ struct Actor {
     slam: bool,
     reach: Reach,
     room: f64,
+    /// Height and speed of a body whose leap was broken off, and when it
+    /// came down.
+    alt: f64,
+    vy: f64,
+    landed: f64,
+    /// Road position before, and the distance it was moved to keep clear.
+    sim: f64,
+    dodge: f64,
+    slide: f64,
+    warns: bool,
     feet: Feet,
     /// Sideways offset on the road that keeps a pack apart.
     lane: f64,
@@ -149,6 +196,13 @@ impl Actor {
             slam: false,
             reach: Reach::default(),
             room: f64::INFINITY,
+            alt: 0.,
+            vy: 0.,
+            landed: f64::NEG_INFINITY,
+            sim: 0.,
+            dodge: 0.,
+            slide: 0.,
+            warns: false,
             feet: Feet::default(),
             lane: 0.,
             shift: 0.,
@@ -191,6 +245,10 @@ pub struct ModelStage {
     active: Vec<Actor>,
     /// Live foes of the last frame: id, road position, model.
     standing: Vec<(i32, f64, u32)>,
+    /// Runners of the last frame in road order: id, sim position, model.
+    queue: Vec<(i32, f64, i32)>,
+    /// Where a keeper stands while it gives a warning.
+    warning: Option<f64>,
     frame: u32,
     time: f64,
     last: f64,
@@ -349,6 +407,8 @@ impl ModelStage {
             pool: vec![],
             active: vec![],
             standing: vec![],
+            queue: vec![],
+            warning: None,
             frame: 0,
             time: 0.,
             last: f64::NAN,
@@ -417,6 +477,17 @@ impl ModelStage {
             .filter(|a| a.fall.is_none() && a.r.key != 0)
             .map(|a| (a.id, a.x, a.r.key))
             .collect();
+        self.queue = self
+            .active
+            .iter()
+            .filter(|a| a.fall.is_none() && matches!(a.r.key, 1 | 2 | 4 | 7 | 8) && !a.sim.is_nan())
+            .map(|a| (a.id, a.sim, a.r.key as i32))
+            .collect();
+        self.warning = self
+            .active
+            .iter()
+            .find(|a| a.fall.is_none() && a.r.key >= 100 && a.warns)
+            .map(|a| a.x);
         self.pool.append(&mut self.active);
         self.boss = J::UNDEFINED;
         self.resized = (self.gpu.width - w / body).abs() > 1e-8;
@@ -744,6 +815,8 @@ impl ModelStage {
             if a.r.key == 4 {
                 let mut reach = a.reach;
                 reach.apply(&mut a.r, 0, 1., self.duel, Haul::Trail, 0., None);
+                let floor = a.r.root.pos.y;
+                reach.carry(&mut a.r, false, 1., 0., 0., floor);
             }
             self.shadow.footing(
                 &a.r,
@@ -830,7 +903,9 @@ impl ModelStage {
 impl ModelStage {
     pub fn foe(&mut self, motion: J) -> J {
         let m = copy(&motion);
-        let p = copy(&get(&m, "p"));
+        // Labels and hits read the pose after this, so they learn the shift.
+        let shared = get(&m, "p");
+        let p = copy(&shared);
         put(&m, "p", &p);
         let e = get(&m, "e");
         let k = kind(&e);
@@ -875,6 +950,37 @@ impl ModelStage {
                     }
                 }
             }
+        }
+        a.warns = k == 6 && tell != 0.;
+        a.sim = if flag(&e, "leader") { f64::NAN } else { n(&p, "x") };
+        if k != 6 && !flag(&e, "leader") {
+            // The sim stacks runners on one spot. Drawn, they queue up, and
+            // they leave a keeper alone while it gives a warning.
+            let x = n(&p, "x");
+            let mut to = x;
+            if !matches!(k, 3 | 5 | 9) {
+                to += queue_offset(k, id, x, &self.queue);
+            }
+            if let Some(keeper) = self.warning {
+                to = clear_of(k, to, x + a.dodge, keeper);
+            }
+            let dt = (self.time - last).clamp(0., 0.12);
+            a.dodge = if a.pose.is_none() {
+                to - x
+            } else {
+                let step = (to - x - a.dodge) * (1. - (-dt * 9.).exp());
+                a.dodge + step.clamp(-4.6 * dt, 4.6 * dt)
+            };
+            // Its own strike still lands where the sim says.
+            let free = if tell != 0. {
+                smooth((tell - fraction - 1.) / 12.)
+            } else {
+                smooth((n(&m, "incoming") - 0.2) / 0.4)
+            };
+            // The hero cuts at the sim position, so nobody dodges in reach.
+            a.slide = a.dodge * free * smooth((x - 1.2) / 0.9);
+            put(&p, "x", x + a.slide);
+            put(&shared, "x", x + a.slide);
         }
         if !matches!(k, 3 | 5 | 6 | 9) {
             // Runners pass their keeper on the near side of the road, and
@@ -1017,6 +1123,11 @@ impl ModelStage {
         }
         put(&pm, "slamChain", a.slam);
         let mut q = Pose::new(monster_stance_js(&pm));
+        if matches!(key, 101 | 103..=108) {
+            // Keepers are heavy. A broken seal moves them half a body at most.
+            q.c[22] *= 0.45;
+            q.c[23] *= 0.6;
+        }
         let size = n(&p, "size");
         let x = n(&p, "x") + q.c[23] * size;
         let cut_age = lord_cut_age_js(&m);
@@ -1026,6 +1137,23 @@ impl ModelStage {
         } else {
             n(&p, "y")
         };
+        // A leap that is broken off ends on the road, not in mid-air.
+        let aloft = crate::foes::aloft(mv, tell != 0., tell - fraction);
+        let grounded = !matches!(n(&p, "sprite") as i32, 2 | 4) && k != 2;
+        let dt = (self.time - last).clamp(0., 0.12);
+        let height = (lane(&p, &e) - y).max(0.);
+        if grounded && aloft {
+            (a.alt, a.vy) = (height, 0.5);
+        } else if grounded && a.alt > 0. {
+            a.vy -= 11. * dt;
+            a.alt += a.vy * dt;
+            if a.alt <= 0. {
+                (a.alt, a.landed) = (0., self.time);
+            }
+        }
+        let falling = grounded && !aloft && a.alt > height;
+        let y = if falling { lane(&p, &e) - a.alt } else { y };
+        put(&p, "y", y);
         let hit = tell != 0. && tell - fraction < 7. || incoming < 0.15;
         let keeper = matches!(key, 100 | 102);
         let walk = !["tell", "stun", "retreat", "open"]
@@ -1060,7 +1188,10 @@ impl ModelStage {
         a.damp(
             &mut q,
             time,
-            if k == 6 && !locked && flag(&e, "stun") && wound < 0.12 {
+            if k == 6 && !lord && key != 100 && !locked && tell == 0. && (0.2..0.8).contains(&wound) {
+                // Thrown off balance, it catches itself over ten drawings.
+                8.
+            } else if k == 6 && !locked && flag(&e, "stun") && wound < 0.12 {
                 // A keeper is driven to its knees, not switched there.
                 34.
             } else if instant {
@@ -1153,13 +1284,15 @@ impl ModelStage {
             let striking = tell != 0. && tell - fraction < 4. || incoming < 0.07;
             if !striking {
                 let force = if k == 6 { 0.8 } else { 0.5 };
+                let force = if kind(&mark) == fx::PARRY { 1.25 } else { force };
                 contact::flinch(&mut a.r, reaction, force, kind(&mark) == fx::FINISH);
+                contact::flinch(&mut a.r, self.time - a.landed, 0.7, true);
             }
         }
         // Walkers are planted later, once the whole pack is known.
         let marching = !air && !keeper && walk && incoming >= if odachi { 0.52 } else { 0.31 };
         if !air && k != 2 && !marching {
-            let leap = flag(&e, "leap") && y < -0.01;
+            let leap = aloft || falling;
             let lunging = blow != 0 && contact::melee(mv) && tell != 0. && tell - fraction < 9.;
             let step = !self.reduced && k == 6 && !walk && !leap && !lunging;
             let floor = a.r.root.pos.y;
@@ -1168,6 +1301,16 @@ impl ModelStage {
             a.feet = feet;
         }
         reach.apply(&mut a.r, blow, struck, self.duel, haul, dt, pose);
+        if matches!(key, 4 | 100) && !locked {
+            // The parried head bounces off and drags the arm after it.
+            let kick = if tell == 0. && reaction > 0. && reaction < 0.34 {
+                1.15 * (std::f64::consts::PI * (reaction / 0.34).sqrt()).sin()
+            } else {
+                0.
+            };
+            let floor = if aloft || falling { f64::NEG_INFINITY } else { a.r.root.pos.y };
+            reach.carry(&mut a.r, blow != 0 && contact::melee(blow), struck, dt, kick, floor);
+        }
         a.reach = reach;
         if k == 2 || marching {
             a.pack = Some((pm, tremor));
@@ -1220,7 +1363,7 @@ impl ModelStage {
             if flag(&m, "held") {
                 self.foe(record!(
                     ("e", get(&m, "held")),
-                    ("p", p),
+                    ("p", copy(&p)),
                     ("bossId", keeper),
                     ("time", clock),
                     ("fraction", 1.),
@@ -1237,6 +1380,19 @@ impl ModelStage {
         let fall = hit_stop(age, 0., 0.36, hold);
         if a.fall.is_none() {
             // A body thrown back lands short of the next foe in line.
+            let old = n(&p, "x");
+            put(&p, "x", old + a.slide);
+            // The killing blow and its number land on the body as drawn.
+            if old.abs() > 0.1 && a.slide != 0. {
+                for v in self.marks.iter() {
+                    if n(&v, "id") as i32 == id && (n(&v, "start") - start).abs() < 0.2 {
+                        put(&v, "x", n(&v, "x") * (1. + a.slide / old));
+                        if let Some(tag) = get(&v, "tagX").as_f64() {
+                            put(&v, "tagX", tag + a.slide);
+                        }
+                    }
+                }
+            }
             let from = n(&p, "x");
             a.room = self
                 .standing
@@ -1266,7 +1422,10 @@ impl ModelStage {
         let v = impact.fall();
         let (mut x, mut y, flash, mut fade) = (v[0], v[1], v[2], v[3]);
         let size = n(&p, "size") * if k == 6 { self.keeper(keeper) } else { 1. };
-        let depth = n(&p, "depth") + a.shift;
+        // Bodies are thrown to the back of the road, out of the way of the
+        // runners behind them.
+        let clear = if k == 6 || self.reduced { 0. } else { 0.1 * smooth(age / 0.35) };
+        let depth = n(&p, "depth") + a.shift - clear;
         let key = if k == 6 { 100 + keeper } else { k };
         let cause = get(&m, "cause").as_f64().unwrap_or(n(&m, "kind")) as i32;
         // Reduced motion keeps the quiet kneel without the tumbling.
@@ -1276,14 +1435,27 @@ impl ModelStage {
                 fx::DASH | fx::SHATTER | fx::STAR => 1.18,
                 _ => 1.,
             };
-            fall::finish(key, id as f64, fall, force, (depth - a.shift - n(&p, "y")) / size)
+            fall::finish(key, id as f64, fall, force, (depth + clear - a.shift - n(&p, "y")) / size)
         });
         if let Some(f) = &body {
             // Ease into the limit, so a short throw keeps its arc.
             let away = f.away / (1. + (f.away / a.room).powi(4)).powf(0.25);
             x = n(&p, "x") + away * size;
+            if k == 6 {
+                // A keeper ends whole inside the frame, however far back it
+                // was struck. The long bodies need more room.
+                let edge = if matches!(key, 100 | 101 | 103 | 104 | 106) { 3.75 } else { 4.4 };
+                x += (edge - x).min(0.) * smooth(age / 0.3);
+            }
             y = depth - f.up * size;
-            fade = fall::ash(f, k == 6, age);
+            // The road's dead turn to cinder at once, a wolf's fire first,
+            // so that they never read as another living body.
+            let out = match k {
+                6 => 0.,
+                2 => 0.3 * smooth(age / 0.14),
+                _ => 0.34 * smooth((age - 0.1) / 0.3),
+            };
+            fade = fall::ash(f, k == 6, age).max(out);
         }
         if fade >= 1. {
             return;
@@ -1887,6 +2059,32 @@ mod lane_tests {
                     assert!(lane / pitch() > 0.7, "{k} at {x}: {lane}");
                 }
                 assert_eq!(runner_lane(k, 7, 7., base, &standing), 0.);
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod crowd_tests {
+    use super::*;
+    #[test]
+    fn runners_keep_half_a_body_apart() {
+        let queue = [(1, 3., 1), (2, 3.1, 2), (3, 3.1, 1), (4, 3.6, 4)];
+        let mut drawn: Vec<_> = queue
+            .iter()
+            .map(|&(id, x, k)| (x + queue_offset(k, id, x, &queue), girth(k)))
+            .collect();
+        drawn.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(drawn[0].0, 3.);
+        for w in drawn.windows(2) {
+            assert!(w[1].0 - w[0].0 - 0.5 * (w[0].1 + w[1].1) > 0.29);
+        }
+    }
+    #[test]
+    fn runners_leave_a_warning_keeper_alone() {
+        for k in [1, 2, 3, 4, 7, 8] {
+            for x in [2.5, 3.5, 4.5, 4.7, 6.] {
+                let at = clear_of(k, x, x, 4.6);
+                assert!((at - 4.6).abs() > 1.2 + 0.5 * girth(k), "{k} {x}: {at}");
             }
         }
     }

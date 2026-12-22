@@ -405,6 +405,30 @@ pub(crate) fn oni_wave_step(elapsed: f64, chained: bool) -> f64 {
     ramped_travel((elapsed - if chained { 4.35 } else { 0. }) / 20., 0.16)
 }
 
+/// Is this part of a warning spent in the air?
+pub(crate) fn aloft(attack: i32, tell: bool, left: f64) -> bool {
+    tell && match attack {
+        SLAM => left <= 17.5,
+        POUNCE => left <= 10.5,
+        HOWL => left <= 16.5,
+        BLINK => true,
+        _ => false,
+    }
+}
+/// A keeper knocked back or backing off stays inside the frame. Farther out
+/// it is still walking in, and the two meet again off screen.
+fn hold_in_frame(x: f64) -> f64 {
+    if x < 500. {
+        x
+    } else if x < 675. {
+        500. + 0.26 * (x - 500.)
+    } else if x < 900. {
+        545.5 + (x - 675.) * (354.5 / 225.)
+    } else {
+        x
+    }
+}
+
 fn pose(e: Enemy, m: Motion) -> Pose {
     let Motion {
         boss_id,
@@ -462,7 +486,14 @@ fn pose(e: Enemy, m: Motion) -> Pose {
         let height = pounce_profile(e.id as f64).height * if howl { 1. } else { 0.76 };
         4. * height * u * (1. - u)
     } else {
-        mix(old_leap, e.leap, fraction) / 100.
+        // The sim keeps the height of a leap that was broken off. The
+        // drawing lets go of it, and the stage makes the body fall.
+        let rise = if e.attack == BLINK { 5. * (e.windup - left).max(0.) } else { 100. };
+        if aloft(e.attack, tell, left) {
+            mix(old_leap, e.leap, fraction).min(rise) / 100.
+        } else {
+            0.
+        }
     };
     let step = if reduced || !walking || skeletal {
         0.
@@ -482,6 +513,11 @@ fn pose(e: Enemy, m: Motion) -> Pose {
         (mark + span * retreat_progress(road, mark) + (road - mark - span).max(0.)) * ratio
     } else {
         road * ratio
+    };
+    let position = if boss && skeletal {
+        hold_in_frame(position / ratio) * ratio
+    } else {
+        position
     };
     let rush = matches!(e.attack, RUSH | FEINT | BLINK | BRACE);
     let mark = guard(e.kind, boss_id, rush, captain);

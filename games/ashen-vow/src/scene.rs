@@ -3224,7 +3224,6 @@ impl Scene {
             );
         }
         self.draw_links(&actors, t);
-        self.track_hits(&actors, t, visual_scroll, ratio);
         for Actor { e, p, prev } in &actors {
             self.actor(e, p, t, motion_fraction);
             if !skeletal {
@@ -3263,6 +3262,8 @@ impl Scene {
                 }
             }
         }
+        // The rig may move a runner aside. Hits and labels follow it.
+        self.track_hits(&actors, t, visual_scroll, ratio);
         for m in self.marks.iter().filter(|m| flag(m, "pose")) {
             if skeletal {
                 call!(models, "defeated", &m, clock, locked);

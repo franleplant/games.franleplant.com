@@ -48,8 +48,8 @@ pub(super) struct Fall {
 /// `s` is the time since the blow, `drop` the height it starts from.
 /// The ash starts once the body lies still.
 pub(super) fn ash(f: &Fall, boss: bool, s: f64) -> f64 {
-    let start = f.settled + if boss { 0.4 } else { 0.24 };
-    smooth((s - start) / 0.42)
+    let start = f.settled + if boss { 0.4 } else { 0. };
+    smooth((s - start) / if boss { 0.42 } else { 0.34 })
 }
 pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
     let odd = if id.rem_euclid(2.) < 1. { 1. } else { -1. };
@@ -202,7 +202,7 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
         // Sun: rises once more, hangs, and falls out of the sky.
         108 => Fall {
             away: 0.2 * slide(0.5),
-            up: (drop + 0.5 * smooth(s / 0.26)) * (1. - unit((s - 0.34) / 0.24).powi(2)),
+            up: (drop + 0.14 * smooth(s / 0.26)) * (1. - unit((s - 0.34) / 0.24).powi(2)),
             roll: -0.42 * smooth(s / 0.26) - 0.95 * tip(s, 0.38, 0.6),
             settled: 0.72,
             ..Default::default()

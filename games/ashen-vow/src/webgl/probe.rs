@@ -215,6 +215,11 @@ impl Foe {
         let haul = if tell > 0. { Haul::Swing } else { Haul::Rest };
         self.reach.apply(r, attack, if tell > 0. { -left / FPS } else { t }, if self.key >= 100 { DUEL } else { 1. }, haul, dt,
             (tell > 0.).then(|| super::contact::gesture(self.key, attack, -left / FPS + crate::rig_motion::cast_frames(attack as f64).max(0.) / FPS, (self.e.windup - left) / FPS)).flatten());
+        if matches!(self.key, 4 | 100) {
+            let air = crate::foes::aloft(attack, tell > 0., left);
+            let floor = if air { f64::NEG_INFINITY } else { r.root.pos.y };
+            self.reach.carry(r, super::contact::melee(attack), if tell > 0. { -left / FPS } else { t }, dt, 0., floor);
+        }
         self.root = r.root.pos;
         self.size = p.size;
         self.last = Some((c, time));
@@ -322,6 +327,25 @@ fn the_hero_blade_reaches_the_victim_without_entering_it() {
             println!("{key} cut {combo} tip {tip:.2} body {near:.2} hero {front:.2}");
             assert!(tip > near, "{key} cut {combo} falls short: {tip:.2} vs {near:.2}");
             assert!(near - front > 0.1, "{key} cut {combo} walks into the body");
+        }
+    }
+}
+
+/// The iron never jumps from one side of its bearer to the other.
+#[test]
+fn a_club_turns_along_one_arc() {
+    for (key, attack, w) in [(100, SLAM, 57), (100, WAVE, 48), (100, RUSH, 43), (4, SLAM, 50), (4, SLASH, 40)] {
+        let mut f = Foe::new(key, attack, w);
+        let mut last: Option<glam::DVec3> = None;
+        for i in -2 * w..=36 {
+            let t = i as f64 / 60.;
+            f.at(t, 1.);
+            let d = (f.rig.point("tip") - f.rig.point("hand")).normalize();
+            if let Some(last) = last.filter(|_| !(-0.22..0.16).contains(&t)) {
+                let turn = d.angle_between(last);
+                assert!(turn < 0.32, "{key} {} jumps {turn:.2} at {t:.2}", name(attack));
+            }
+            last = Some(d);
         }
     }
 }

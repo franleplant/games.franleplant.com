@@ -540,7 +540,7 @@ fn wolf_gait(
             + track * f64::cos(p.yaw)
             + sign
                 * ((if fore {
-                    (0.49 + 0.036 * diagonal) * reach_out
+                    (0.42 + 0.07 * diagonal) * reach_out
                         - (0.105 * style + 0.135 * diagonal * twist) * leap
                 } else {
                     0.379 * bound
@@ -559,7 +559,7 @@ fn wolf_gait(
             + 0.057 * hop
             + 0.065 * f64::max(0.0, diagonal * twist)
             + (if fore {
-                0.245 * reach_out + (0.11 * style + 0.084 * diagonal * twist) * leap
+                0.04 * reach_out + (0.11 * style + 0.084 * diagonal * twist) * leap
             } else {
                 0.23 * bound
             })
@@ -676,7 +676,7 @@ fn road_gait(r: &mut Rig, p: Stance, phase: f64) {
             foot.y *= if far { 0.53 } else { 0.74 };
             foot.pitch += if far { 0.19 * flight } else { -0.46 * flight };
         } else if ogre {
-            foot.y *= 0.5 * smooth((1.0 - swing) / 0.12);
+            foot.y *= 0.95 * smooth((1.0 - swing) / 0.12);
             foot.pitch *= 0.51;
         }
         foot
@@ -797,7 +797,8 @@ fn road_gait(r: &mut Rig, p: Stance, phase: f64) {
         let side = drive * f64::cos(TAU * (phase - 0.088));
         let ribs = drive * f64::cos(TAU * (phase - 0.224));
         let iron = drive * f64::cos(TAU * (phase - 0.356));
-        sink += 0.102 * stamp + 0.04 * slump;
+        // He stands on his legs. The weight only dips over the new foot.
+        sink = mix(p.crouch, 0.02, drive) + 0.045 * stamp + 0.02 * slump;
         r.b[HIPS].position.x += 0.081 * stamp - 0.055 * slump;
         r.b[HIPS].q = r.b[HIPS].q.multiply(Q::axis(Y, 0.29 * side));
         r.b[TORSO].q = r.b[TORSO]

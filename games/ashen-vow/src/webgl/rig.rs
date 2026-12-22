@@ -252,6 +252,66 @@ pub(super) struct Rig {
     spec: Vec<f64>,
     fingers: Vec<Option<usize>>,
     sockets: Vec<(usize, J)>,
+    /// Outline of what it strikes with: a bone and a point in its frame.
+    pub edge: Vec<(usize, V)>,
+}
+/// The outermost points of the weapon mesh, or of the whole body of a creature
+/// that strikes with its jaws. Measured once, so any new mesh is covered.
+fn edge(key: u32, a: &Asset) -> Vec<(usize, V)> {
+    let beast = matches!(key, 2 | 3 | 106);
+    let strikes = |n: &str| {
+        if key == 106 {
+            matches!(n, "head" | "mandible")
+        } else if beast {
+            !["hair", "scarf", "mantle", "train", "tail", "wing", "hairLink", "hem"]
+                .iter()
+                .any(|c| n.starts_with(c))
+        } else {
+            matches!(n, "weapon" | "tip" | "kanaboGrip" | "primaryGrip" | "supportGrip")
+        }
+    };
+    let mut out = vec![];
+    for (i, bone) in a.bones.iter().enumerate() {
+        if !strikes(&bone.name) {
+            continue;
+        }
+        let mut points = vec![];
+        for g in &a.groups {
+            let find = |n: &str| g.attrs.iter().find(|v| v.0 == n).map(|v| &v.2);
+            let (Some(p), Some(j), Some(w)) =
+                (find("position"), find("skinIndex"), find("skinWeight"))
+            else {
+                continue;
+            };
+            for (v, p) in p.chunks_exact(3).enumerate() {
+                let k = (4 * v..4 * v + 4).fold(4 * v, |a, b| if w[b] > w[a] { b } else { a });
+                let (at, m) = a.palette[j[k] as usize];
+                if at == i {
+                    points.push(m.transform_point3(Vec3::from_slice(p).as_dvec3()));
+                }
+            }
+        }
+        if points.is_empty() {
+            continue;
+        }
+        let lo = points.iter().fold(V::INFINITY, |a, b| a.min(*b));
+        let hi = points.iter().fold(V::NEG_INFINITY, |a, b| a.max(*b));
+        let span = hi - lo;
+        let axis = if span.x > span.y.max(span.z) { 0 } else if span.y > span.z { 1 } else { 2 };
+        let slices = if beast { 3 } else { 14 };
+        for s in 0..slices {
+            let u = |p: &V| (p[axis] - lo[axis]) / span[axis].max(1e-9) * slices as f64;
+            let slice: Vec<&V> =
+                points.iter().filter(|p| (u(p) as usize).min(slices - 1) == s).collect();
+            for d in 0..3 {
+                let by = |a: &&&V, b: &&&V| a[d].total_cmp(&b[d]);
+                for p in [slice.iter().min_by(by), slice.iter().max_by(by)] {
+                    out.extend(p.map(|p| (i, **p)));
+                }
+            }
+        }
+    }
+    out
 }
 fn tags(key: u32) -> [f64; 2] {
     [
@@ -450,6 +510,7 @@ impl Rig {
             spec,
             fingers,
             sockets,
+            edge: edge(key, a),
         }
     }
     pub fn reset(&mut self) {
@@ -564,6 +625,32 @@ impl Rig {
                 b.q
             };
         }
+    }
+    /// Turns the root and the joints from `last` by at most `most` radians.
+    /// Returns what is shown now.
+    pub fn ease(&mut self, last: &[Quat], most: f64) -> Vec<Quat> {
+        let slow = |i: usize, name: &str, q: Quat| {
+            // Turns add up along the trunk and along an arm, so they share.
+            let most = match name {
+                "root" | "hips" | "torso" => most / 3.,
+                "arm" | "elbow" | "hand" => most / 2.,
+                _ => most,
+            };
+            match last.get(i) {
+                Some(&old) if old.angle_between(q) > most => old.slerp(q, most / old.angle_between(q)),
+                _ => q,
+            }
+        };
+        self.root.q = slow(0, "root", self.root.q);
+        let mut out = vec![self.root.q];
+        for n in &JOINTS[..18] {
+            let q = if self.has(n) { slow(out.len(), n, self.bone(n).q) } else { Quat::IDENTITY };
+            if self.has(n) {
+                self.edit(n).q = q;
+            }
+            out.push(q);
+        }
+        out
     }
     pub fn pose(&mut self, p: &MotionPose, c: &[f64], time: f64, tremor: f64) {
         self.yaw = c[2] * self.root.scale.x.signum();
@@ -735,6 +822,7 @@ impl Rig {
             spec: vec![],
             fingers: vec![None; 27],
             sockets: vec![],
+            edge: edge(key, a),
         }
     }
 }

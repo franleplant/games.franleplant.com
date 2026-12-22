@@ -668,6 +668,14 @@ fn brake_travel(age: f64) -> f64 {
     BRAKE_TIME * u * (1. - 0.5 * u)
 }
 
+/// A slip back out of reach by its own progress: the share of the way and the
+/// height. One push off the front foot, spent before the rear foot lands.
+pub(crate) fn slip(u: f64) -> (f64, f64) {
+    let u = clamp(u);
+    let go = clamp((u - 0.1) / 0.9);
+    (1. - (1. - go).powf(1.9), 0.11 * (PI * clamp((u - 0.12) / 0.72)).sin())
+}
+
 // The duel and the road now share one trajectory. Keep the stage and
 // lighting callers on the same pass without a late clearance extension.
 #[wasm_bindgen(js_name=duelDashOffset)]

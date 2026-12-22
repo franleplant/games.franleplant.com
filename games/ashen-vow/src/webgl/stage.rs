@@ -49,6 +49,8 @@ fn lane(p: &J, e: &J) -> f64 {
 /// Sideways shift of a runner from its own lane. Two side by side split up.
 /// Escorts wait in the far lane. Going past, the whole runner is nearer than
 /// the keeper, so it never threads between the legs.
+/// Marks a corpse in the list of those on the road.
+const BODY: u32 = 99;
 fn runner_lane(k: i32, id: i32, x: f64, base: f64, standing: &[(i32, f64, u32)]) -> f64 {
     let (mut want, mut pass): (f64, f64) = (0., 0.);
     for &(other, ox, key) in standing {
@@ -56,6 +58,9 @@ fn runner_lane(k: i32, id: i32, x: f64, base: f64, standing: &[(i32, f64, u32)])
         // Imps and wolves pass an ogre as they pass a keeper.
         if key >= 100 || key == 4 && k < 3 {
             pass = pass.max(smooth((2.3 - gap) / 0.7));
+        } else if key == BODY {
+            // Around the dead, not over them.
+            pass = pass.max(smooth((1.5 - gap) / 0.5));
         } else if other != id && k != 2 && !(k == 4 && key < 3) {
             let side = if id % 2 == 0 { 0.11 } else { -0.09 };
             want += side * clamp((1.1 - gap) / 0.5);
@@ -156,6 +161,12 @@ struct Actor {
     top: f64,
     /// Canvas height of the living root on the last frame.
     at_y: f64,
+    /// Road position on the last frame, and how much it is backing away.
+    was: f64,
+    back: f64,
+    /// Where the last picture had the body and how it was turned.
+    stood: f64,
+    turned: Vec<Quat>,
     /// Where the road stops its body: age, place and weight.
     thuds: Vec<(f64, f64, f64, f64)>,
     trail: Trail,
@@ -168,8 +179,6 @@ struct Actor {
     combo: u32,
     tell: f64,
     slam: bool,
-    /// Passing low, not on the hop home.
-    low: bool,
     reach: Reach,
     room: f64,
     /// Height and speed of a body whose leap was broken off, and when it
@@ -220,6 +229,10 @@ impl Actor {
             down: 0.,
             top: 0.,
             at_y: 0.,
+            was: f64::NAN,
+            back: 0.,
+            stood: f64::NAN,
+            turned: vec![],
             thuds: vec![],
             trail: Trail::default(),
             smear: Default::default(),
@@ -231,7 +244,6 @@ impl Actor {
             combo: 0,
             tell: 0.,
             slam: false,
-            low: false,
             reach: Reach::default(),
             room: f64::INFINITY,
             alt: 0.,
@@ -561,14 +573,14 @@ impl ModelStage {
         self.standing = self
             .active
             .iter()
-            .filter(|a| a.fall.is_none() && a.r.key != 0)
-            .map(|a| (a.id, a.x, a.r.key))
+            .filter(|a| a.r.key != 0 && a.fall.as_ref().is_none_or(|f| t - f.1 < 1.3))
+            .map(|a| (a.id, a.x, if a.fall.is_some() { BODY } else { a.r.key }))
             .collect();
         self.queue = self
             .active
             .iter()
             // A fresh body holds its place in the line until it is ash.
-            .filter(|a| a.fall.as_ref().is_none_or(|f| t - f.1 < 0.5) && matches!(a.r.key, 1 | 2 | 4 | 7 | 8))
+            .filter(|a| a.fall.as_ref().is_none_or(|f| t - f.1 < 1.05) && matches!(a.r.key, 1 | 2 | 4 | 7 | 8))
             .map(|a| (a.id, if a.fall.is_some() { a.x } else { a.sim }, a.r.key as i32))
             .collect();
         self.warning = self
@@ -737,22 +749,19 @@ impl ModelStage {
             self.gpu.draw(FOX, mesh, r, false);
         }
         for transparent in [false, true] {
-            for a in self.active.iter_mut().filter(|a| !a.smear.veiled) {
+            for a in self.active.iter_mut() {
                 self.gpu
                     .draw(a.r.key, &self.meshes[&a.r.key], &a.r, transparent);
             }
         }
-        let stroke = |wet: bool| {
-            for a in self.active.iter().filter(|a| if wet { a.smear.wet(self.time) } else { a.smear.veiled }) {
-                a.smear.paint(&self.c, self.time, a.r.root.scale.y, a.low);
-            }
-        };
-        stroke(true);
         // Dust rolls out behind the body. Only chips fly in front of it.
         for a in self.active.iter().filter(|a| a.fall.is_some()) {
             for &(age, x, y, force) in &a.thuds {
                 collapse::dust(&self.c, a.r.key, x, y, age, force, false);
             }
+        }
+        for a in self.active.iter().filter(|a| a.smear.wet(self.time)) {
+            a.smear.paint(&self.c, self.time, a.r.root.scale.y);
         }
         let g = &self.gpu;
         self.c
@@ -769,7 +778,6 @@ impl ModelStage {
                 collapse::dust(&self.c, a.r.key, x, y, age, force, true);
             }
         }
-        stroke(false);
         // The crescent is a drawing over the cel, like the ink outline.
         for a in &mut self.active {
             a.trail.paint(&self.c, self.time);
@@ -931,6 +939,13 @@ impl ModelStage {
                 let mut feet = a.feet;
                 feet.apply(&mut a.r, floor, self.scroll, self.time, true);
                 a.feet = feet;
+            }
+            if wolf && !self.reduced && !(flag(&e, "leader") && flag(&e, "slot")) && !flag(&e, "stun") {
+                // The pack takes its places first. Then the jaws close on time.
+                let struck = if tell != 0. { (fraction - tell) / FPS } else { incoming };
+                let mut reach = a.reach;
+                reach.land(&mut a.r, attack_id(&e), struck, self.duel, false);
+                a.reach = reach;
             }
             if a.r.key == 4 {
                 let mut reach = a.reach;
@@ -1294,6 +1309,17 @@ impl ModelStage {
         }
         let size = n(&p, "size");
         let x = n(&p, "x") + q.c[23] * size - a.inset;
+        // Until the blow lets go a keeper crosses ground, it does not jump.
+        let due = if tell != 0. { (fraction - tell) / FPS } else { incoming };
+        let free = k == 6
+            && !locked
+            && !self.reduced
+            && a.pose.is_some()
+            && mv != attack::BLINK
+            && wound > 0.05
+            // A beaten keeper falls onto the sword, which does not wait.
+            && !(n(&m, "doom") > 0.)
+            && !(contact::melee(mv) && (-0.3..0.12).contains(&due));
         let cut_age = lord_cut_age_js(&m);
         let odachi = cut_age.is_some();
         let y = if (odachi || lord && flag(&e, "retreat")) && !flag(&e, "leap") {
@@ -1455,9 +1481,35 @@ impl ModelStage {
             );
         }
         let dt = (time - last).clamp(0., 0.1);
+        if k == 6 {
+            // The pose locks its boots to the road and lets go of them at once,
+            // so the limit is on the hips that are seen, not on the root.
+            let hips = a.r.point("hips").x;
+            let windup = contact::melee(mv) && due < -0.02;
+            let glides = (free || windup && wound > 0.05 && !locked && !self.reduced && mv != attack::BLINK)
+                && a.stood.is_finite()
+                && dt > 0.;
+            let most = if free { 9. } else { 22. } * dt;
+            let shown = if glides { hips.clamp(a.stood - most, a.stood + most) } else { hips };
+            a.r.root.pos.x += shown - hips;
+            a.stood = shown;
+            // No limb turns faster than a body can throw it, so one move grows
+            // out of the other. Blows and fresh wounds keep their snap.
+            let held = free && wound > 0.1 && clash.is_none();
+            a.turned = a.r.ease(&a.turned, if held { 18. * dt } else { f64::INFINITY });
+        }
+        // Backing off, whatever the reason: the drawn body moves away.
+        let at = a.r.root.pos.x + self.scroll;
+        if dt > 0. {
+            let away = a.was.is_finite() && (at - a.was) / dt > 0.12;
+            let ease = 1. - (-dt * if away { 14. } else { 5. }).exp();
+            a.back += (f64::from(away) - a.back) * ease;
+        }
+        a.was = at;
+        let backing = k == 6 && !self.reduced && !locked && a.back > 0.08;
         let haul = if tell != 0. && !flag(&e, "stun") {
             Haul::Swing
-        } else if walk {
+        } else if walk && !(k == 6 && (backing || incoming < 0.9)) {
             Haul::Trail
         } else {
             Haul::Rest
@@ -1495,10 +1547,11 @@ impl ModelStage {
         let marching = !air && !keeper && walk && incoming >= if odachi { 0.52 } else { 0.31 };
         if !air && k != 2 && !marching {
             let leap = aloft || falling;
-            let lunging = blow != 0 && contact::melee(mv) && tell != 0. && tell - fraction < 9.;
-            let step = !self.reduced && k == 6 && !walk && !leap && !lunging;
+            let lunging = blow != 0 && contact::melee(mv) && tell != 0. && tell - fraction < 3.;
+            let step = !self.reduced && k == 6 && (!walk || backing) && !leap && !lunging;
             let floor = a.r.root.pos.y;
             let mut feet = a.feet;
+            feet.back = if step { a.back } else { 0. };
             feet.apply(&mut a.r, floor, self.scroll, time, step);
             a.feet = feet;
         }
@@ -1518,6 +1571,18 @@ impl ModelStage {
             };
             let floor = if aloft || falling { f64::NEG_INFINITY } else { a.r.root.pos.y };
             reach.carry(&mut a.r, blow != 0 && contact::melee(blow), struck, dt, kick, floor);
+        }
+        if !locked && !self.reduced && k != 2 {
+            let on = if blow != 0 && contact::melee(mv) {
+                // The follow-through is one arc. The guard comes later.
+                1. - smooth((struck + 0.12) / 0.05) * (1. - smooth((struck - 0.35) / 0.25))
+            } else {
+                1.
+            };
+            reach.bare(&mut a.r, dt, on);
+        }
+        if !locked && !self.reduced && clash.is_none() && k != 2 {
+            reach.land(&mut a.r, blow, struck, self.duel, guarded);
         }
         a.reach = reach;
         if k == 6 {
@@ -1872,6 +1937,7 @@ impl ModelStage {
         let cut = n(&f, "cut");
         let dash_age = n(&f, "dash");
         let dash = dash_age >= 0.;
+        let slip = n(&f, "slip") >= 0.;
         let slash = (-0.125..0.35).contains(&cut);
         let combo = n(&f, "combo") as i32;
         let heavy = combo == 3;
@@ -2247,7 +2313,7 @@ impl ModelStage {
                     .record(r, style, time - age, fury, time - ago, time, self.frame);
             }
         }
-        let rate = if stagger < 0.135 || block || spell || dash || slash && cut <= 0.19 {
+        let rate = if stagger < 0.135 || block || spell || dash || slip || slash && cut <= 0.19 {
             0.
         } else if slash {
             77.
@@ -2300,17 +2366,7 @@ impl ModelStage {
                 meet(&mut a, Some(&self.active[i]), p, weight);
             }
         }
-        // Two solid bodies never share a place on the road.
-        a.low = dash_age < 0.29;
-        // A foe that flies clear over his head is not in the way.
-        let over = |o: &Actor| o.r.has("hips") && o.socket("hips").y + 0.6 * o.r.root.scale.y < y - size;
-        let foes = self.active.iter().filter(|o| o.r.key > 0 && !over(o)).map(|o| {
-            // Where the body is drawn, not where the road has it.
-            let at = ["hips", "torso", "head"].into_iter().filter(|n| o.r.has(n)).map(|n| o.socket(n).x);
-            let (lo, hi) = at.fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
-            (o.r.key, if lo > hi { [o.r.root.pos.x; 2] } else { [lo, hi] }, o.r.root.scale.y)
-        });
-        a.smear.follow(time, x, y, dash && !menu, foes);
+        a.smear.follow(time, x, y, (dash || slip) && !menu && !self.reduced);
         self.footing(&mut a, y, false, 0., 0., !menu);
         if self.drawing && (dash || cut_age <= FOLLOW) {
             a.trail

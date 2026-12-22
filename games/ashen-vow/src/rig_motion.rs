@@ -190,6 +190,11 @@ struct HeroFrame {
     rise: f64,
     // Seconds past a blow he dodged backwards, and past the one that killed.
     evade: f64,
+    // Seconds into the slip before that blow, its length and its road marks.
+    slip: f64,
+    slip_time: f64,
+    slip_from: f64,
+    slip_to: f64,
     fall: f64,
     blow: f64,
     // Weight of the last hit, from a graze to a third of his life.
@@ -227,6 +232,10 @@ impl Default for HeroFrame {
             to: f64::NAN,
             rise: f64::NAN,
             evade: f64::NAN,
+            slip: f64::NAN,
+            slip_time: f64::NAN,
+            slip_from: f64::NAN,
+            slip_to: f64::NAN,
             fall: f64::NAN,
             blow: f64::NAN,
             force: f64::NAN,
@@ -268,6 +277,10 @@ impl HeroFrame {
             to: optional(v, "to"),
             rise: optional(v, "rise"),
             evade: optional(v, "evade"),
+            slip: optional(v, "slip"),
+            slip_time: optional(v, "slipTime"),
+            slip_from: optional(v, "slipFrom"),
+            slip_to: optional(v, "slipTo"),
             fall: optional(v, "fall"),
             blow: optional(v, "blow"),
             force: optional(v, "force"),
@@ -591,7 +604,7 @@ pub fn road_stride(kind: f64) -> f64 {
         0.91
     } else {
         if kind == 4.0 {
-            1.1
+            0.74
         } else {
             0.92
         }

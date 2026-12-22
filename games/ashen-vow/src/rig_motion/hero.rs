@@ -418,11 +418,46 @@ fn stagger(t: f64, overhead: bool, low: bool, force: f64) -> Key {
 const EVADE: Key = Key {
     x: -0.09, y: 0.36, hip_yaw: -0.85, hip_lean: -0.18, chest_yaw: -0.95, chest_lean: -0.42,
     head_yaw: -0.35, head_pitch: 0.12, hand_x: -0.12, hand_y: -0.16, hand_z: 0.2, pitch: 2.75, sweep: 0.1,
-    grip: 0., off_x: 0.26, off_y: 0.02, off_z: -0.1, open: 0.7,
+    grip: 0., off_x: 0.15, off_y: 0., off_z: -0.12, open: 0.7,
     right: -0.27, right_pitch: 0.1, left: 0.27, left_pitch: -0.25, ..O
 };
+/// Off the front foot, back over the road and down on the rear one, facing
+/// the foe the whole way with the blade between them.
+fn slip(f: HeroFrame) -> Key {
+    let u = f.slip / f.slip_time;
+    let load = Key {
+        x: -0.03, y: 0.4, hip_yaw: -0.7, hip_lean: 0.02, chest_yaw: -0.6, chest_lean: 0.24, head_pitch: 0.,
+        hand_x: 0.26, hand_y: -0.1, hand_z: 0.06, pitch: 0.3, right: -0.24, right_pitch: 0.5, left: 0.2, ..O
+    };
+    let kick = Key {
+        x: -0.07, y: 0.41, hip_yaw: -0.85, hip_lean: -0.22, chest_yaw: -0.8, chest_lean: -0.3, head_yaw: -0.3, head_pitch: 0.14,
+        hand_x: 0.24, hand_y: -0.02, hand_z: 0.1, pitch: 0.5, grip: 0.2, off_x: 0.2, off_y: -0.02, off_z: -0.12, open: 0.7,
+        right: -0.34, right_y: 0.07, right_pitch: 0.2, left: 0.36, left_y: 0.01, left_pitch: 0.55, ..O
+    };
+    let float = Key {
+        y: 0.4, chest_lean: -0.36, hand_x: 0.12, hand_y: -0.06, hand_z: 0.18, pitch: 1.5, grip: 0., off_x: 0.27,
+        right: -0.33, right_y: 0.03, right_pitch: 0.15, left: 0.31, left_y: 0.13, left_pitch: -0.2, ..kick
+    };
+    let mut k = timeline(
+        &[(0., O.mix(load, 0.5)), (0.14, load), (0.42, kick), (0.7, float), (1., EVADE), (1.6, Key { y: 0.35, ..EVADE })],
+        u,
+    );
+    // The front foot stays on its mark until it has pushed him off, and the
+    // rear one never slides once it is down.
+    if u < 0.36 {
+        k.left = (f.slip_from + 0.18 - f.x).min(0.36);
+        k.left_y = 0.;
+    }
+    if u > 0.8 {
+        k.right = (f.slip_to + EVADE.right - f.x).max(-0.42);
+        k.right_y = 0.;
+    }
+    k.lift = -fallback(f.y, 0.);
+    k
+}
+
 fn stand_off(t: f64) -> Key {
-    let low = Key { y: 0.33, chest_lean: -0.2, ..EVADE };
+    let low = Key { y: 0.375, chest_lean: -0.15, ..EVADE };
     timeline(&[(0., EVADE), (0.05, EVADE), (0.14, low), (0.27, Key { y: 0.42, ..O }), (0.44, O)], t)
 }
 
@@ -482,7 +517,7 @@ fn fall(t: f64, blow: f64) -> Key {
     }
     // Struck from the front: folded round the edge, thrown, flat on his back.
     let hit = Key {
-        x: 0., y: 0.42, hip_yaw: -0.5, hip_lean: 0.35, chest_yaw: -0.4, chest_lean: 0.85, head_pitch: 0.9,
+        x: -0.1, y: 0.38, hip_yaw: -0.5, hip_lean: 0.5, chest_yaw: -0.4, chest_lean: 1.1, head_pitch: 1.1,
         hand_x: 0.24, hand_y: -0.06, hand_z: 0.22, pitch: 0.6, grip: 0., off_x: 0.3, off_y: -0.06, off_z: -0.14, open: 0.8,
         right: -0.12, right_pitch: 0.4, left: 0.2, left_y: 0.03, left_pitch: -0.3, ..O
     };
@@ -493,11 +528,12 @@ fn fall(t: f64, blow: f64) -> Key {
     };
     timeline(
         &[
-            (0., hit), (0.12, hit), (0.27, thrown),
-            (0.44, Key { right_y: 0.2, right_pitch: -0.9, left_y: 0.3, left_pitch: -1., ..back }),
-            (0.51, Key { y: 0.17, hip_lean: -1.3, chest_lean: -1.2, head_pitch: -1.2, right_y: 0.12, left_y: 0.18, ..back }),
-            (0.6, Key { left: 0.36, left_y: 0.03, left_pitch: -0.5, chest_lean: -1.44, ..back }),
-            (0.76, back), (0.9, Key { head_yaw: -0.8, ..back }),
+            (0., hit), (0.045, hit), (0.13, thrown),
+            (0.21, Key { x: -0.05, y: 0.21, hip_lean: -0.8, chest_lean: -1.1, head_pitch: -0.4, right_y: 0.16, right_pitch: -0.7, left_y: 0.24, left_pitch: -0.8, lift: 0.02, ..back }),
+            (0.28, Key { right_y: 0.2, right_pitch: -0.9, left_y: 0.3, left_pitch: -1., ..back }),
+            (0.35, Key { y: 0.14, hip_lean: -1.3, chest_lean: -1.2, head_pitch: -1.2, right_y: 0.12, left_y: 0.18, ..back }),
+            (0.44, Key { left: 0.36, left_y: 0.03, left_pitch: -0.5, chest_lean: -1.44, ..back }),
+            (0.6, back), (0.76, Key { head_yaw: -0.8, ..back }),
         ],
         t,
     )
@@ -750,7 +786,21 @@ pub(super) fn hero_stance(f: HeroFrame, time: f64, menu: bool) -> Stance {
         p.wind = 0.16 * (1. - smooth((f.fall - 0.4) / 0.4));
         return p;
     }
-    if recoils && !f.block && f.dash < 0. {
+    if f.slip >= 0. {
+        let k = slip(f);
+        draw(k, 21, f.slip, 0.03);
+        let u = f.slip / f.slip_time;
+        p.stream = -0.5 * pulse(u, 0.1, 0.4, 0.7, 1.1);
+        p.wind = 0.5;
+        p.brake = -0.6 * pulse(u, 0.75, 1., 1.2, 2.);
+        if active(f.spell) && f.cast < f.slip {
+            // A cast on the way back borrows only the free hand.
+            let c = cast(f.spell, f.cast);
+            let key = Key { grip: 0., off_x: c.off_x, off_y: c.off_y, off_z: c.off_z, open: 1., ..k };
+            let w = pulse(f.cast, 0., 0.05, 0.2, 0.3);
+            p.meta.drawing = Some(Drawing { key: k.mix(key, w), tag: 21, clock: f.slip, blend: 0.03 });
+        }
+    } else if recoils && !f.block && f.dash < 0. {
         draw(stagger(f.stagger, overhead, low, force), 1, f.stagger, 0.03);
         p.whip = -0.58 * pulse(f.stagger, 0., 0.03, 0.07, 0.17);
         p.brake = pulse(f.stagger, 0., 0.02, 0.05, 0.14);
@@ -799,16 +849,23 @@ pub(super) fn hero_stance(f: HeroFrame, time: f64, menu: bool) -> Stance {
         p.impact = if combo == 3. { 0.7 * pulse(t, 0.05, 0.075, 0.1, 0.17) } else { 0. };
     } else if (0. ..0.44).contains(&f.evade) {
         let mut k = stand_off(f.evade);
-        // The step in: near boot, then lead, over a body in transit.
-        let from = fallback(f.from, 0.);
-        let foot = |a: f64, b: f64| {
-            let u = smooth((f.evade - a) / (b - a));
-            (mix(from, 0., u) - f.x, 0.07 * bell((f.evade - a) / (b - a)))
+        // Three short steps under his hips: rear boot, lead, rear again. They
+        // follow the body itself, so his legs never have to span the way home.
+        let from = f.slip_to;
+        let gone = if from.abs() < 0.05 { 1. } else { clamp(1. - f.x / from) };
+        let step = |a: f64, b: f64| (smooth((gone - a) / (b - a)), 0.07 * bell((gone - a) / (b - a)));
+        let (close, stride, home) = (step(0., 0.35), step(0.25, 0.75), step(0.65, 1.));
+        let near = (from * (1. - 0.55 * close.0 - 0.45 * home.0) - f.x, close.1 + home.1);
+        let lead = (from * (1. - stride.0) - f.x, stride.1);
+        // A long way home is a hop: no boot trails further than his stride.
+        let reach = |rest: f64, step: (f64, f64)| {
+            let at = rest + step.0;
+            let held = at.clamp(-0.34, 0.34);
+            (held, step.1.max(0.09 * clamp((at - held).abs() / 0.12)))
         };
-        let (near, lead) = (foot(0.23, 0.36), foot(0.15, 0.27));
-        k.right += near.0;
+        let (near, lead) = (reach(k.right, near), reach(k.left, lead));
+        (k.right, k.left) = (near.0, lead.0);
         k.right_y += near.1;
-        k.left += lead.0;
         k.left_y += lead.1;
         draw(k, 20, f.evade, 0.06);
         p.brake = pulse(f.evade, 0., 0.03, 0.08, 0.2);

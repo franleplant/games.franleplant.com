@@ -168,8 +168,6 @@ struct Actor {
     combo: u32,
     tell: f64,
     slam: bool,
-    /// Passing low, not on the hop home.
-    low: bool,
     reach: Reach,
     room: f64,
     /// Height and speed of a body whose leap was broken off, and when it
@@ -231,7 +229,6 @@ impl Actor {
             combo: 0,
             tell: 0.,
             slam: false,
-            low: false,
             reach: Reach::default(),
             room: f64::INFINITY,
             alt: 0.,
@@ -737,22 +734,19 @@ impl ModelStage {
             self.gpu.draw(FOX, mesh, r, false);
         }
         for transparent in [false, true] {
-            for a in self.active.iter_mut().filter(|a| !a.smear.veiled) {
+            for a in self.active.iter_mut() {
                 self.gpu
                     .draw(a.r.key, &self.meshes[&a.r.key], &a.r, transparent);
             }
         }
-        let stroke = |wet: bool| {
-            for a in self.active.iter().filter(|a| if wet { a.smear.wet(self.time) } else { a.smear.veiled }) {
-                a.smear.paint(&self.c, self.time, a.r.root.scale.y, a.low);
-            }
-        };
-        stroke(true);
         // Dust rolls out behind the body. Only chips fly in front of it.
         for a in self.active.iter().filter(|a| a.fall.is_some()) {
             for &(age, x, y, force) in &a.thuds {
                 collapse::dust(&self.c, a.r.key, x, y, age, force, false);
             }
+        }
+        for a in self.active.iter().filter(|a| a.smear.wet(self.time)) {
+            a.smear.paint(&self.c, self.time, a.r.root.scale.y);
         }
         let g = &self.gpu;
         self.c
@@ -769,7 +763,6 @@ impl ModelStage {
                 collapse::dust(&self.c, a.r.key, x, y, age, force, true);
             }
         }
-        stroke(false);
         // The crescent is a drawing over the cel, like the ink outline.
         for a in &mut self.active {
             a.trail.paint(&self.c, self.time);
@@ -1872,6 +1865,7 @@ impl ModelStage {
         let cut = n(&f, "cut");
         let dash_age = n(&f, "dash");
         let dash = dash_age >= 0.;
+        let slip = n(&f, "slip") >= 0.;
         let slash = (-0.125..0.35).contains(&cut);
         let combo = n(&f, "combo") as i32;
         let heavy = combo == 3;
@@ -2247,7 +2241,7 @@ impl ModelStage {
                     .record(r, style, time - age, fury, time - ago, time, self.frame);
             }
         }
-        let rate = if stagger < 0.135 || block || spell || dash || slash && cut <= 0.19 {
+        let rate = if stagger < 0.135 || block || spell || dash || slip || slash && cut <= 0.19 {
             0.
         } else if slash {
             77.
@@ -2300,17 +2294,7 @@ impl ModelStage {
                 meet(&mut a, Some(&self.active[i]), p, weight);
             }
         }
-        // Two solid bodies never share a place on the road.
-        a.low = dash_age < 0.29;
-        // A foe that flies clear over his head is not in the way.
-        let over = |o: &Actor| o.r.has("hips") && o.socket("hips").y + 0.6 * o.r.root.scale.y < y - size;
-        let foes = self.active.iter().filter(|o| o.r.key > 0 && !over(o)).map(|o| {
-            // Where the body is drawn, not where the road has it.
-            let at = ["hips", "torso", "head"].into_iter().filter(|n| o.r.has(n)).map(|n| o.socket(n).x);
-            let (lo, hi) = at.fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
-            (o.r.key, if lo > hi { [o.r.root.pos.x; 2] } else { [lo, hi] }, o.r.root.scale.y)
-        });
-        a.smear.follow(time, x, y, dash && !menu, foes);
+        a.smear.follow(time, x, y, (dash || slip) && !menu && !self.reduced);
         self.footing(&mut a, y, false, 0., 0., !menu);
         if self.drawing && (dash || cut_age <= FOLLOW) {
             a.trail

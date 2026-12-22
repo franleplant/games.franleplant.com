@@ -623,6 +623,13 @@ nav {
   --phase: var(--jade);
   color: var(--jade);
 }
+#duel kbd:not(:empty) {
+  min-width: 1.7em;
+  padding: 0.12em 0.4em;
+  border: 1px solid var(--answer, var(--gold));
+  font-size: 1.05em;
+  line-height: 1.25;
+}
 #duel kbd:empty + #tip:not(:empty)::before {
   content: "·";
   margin-right: 0.6em;

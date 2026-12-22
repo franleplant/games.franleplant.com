@@ -914,7 +914,7 @@ impl App {
         }
         // Routine refunds and combos show on the skill bar. The banner is for
         // broken seals, and for telling the player why a counter failed.
-        let since = |at: Option<i32>| at.is_some_and(|t| s.tick - t < FPS * 3 / 2);
+        let since = |at: Option<i32>| at.is_some_and(|t| s.tick - t < FPS * 2);
         let (recent, told) = (since(f.reaction_at), since(f.misread_at));
         if s.outcomes & outcome::MISREAD != 0 && (s.rattled > prev.rattled || !told) {
             f.misread_at = Some(s.tick);
@@ -931,7 +931,7 @@ impl App {
             f.push(if early { "early" } else { "wrong" });
         }
         // An unanswered blow names the skill that was missing.
-        if s.outcomes & outcome::MISREAD == 0 && !recent {
+        if s.outcomes & outcome::MISREAD == 0 && !recent && !told {
             let blow = s.effects.iter().find(|e| {
                 int(&e, "kind") == fx::HIT && int(&e, "damage") * 100 >= s.max_hp * 7
             });
@@ -944,7 +944,9 @@ impl App {
                 foe.and_then(|e| answer_slot(int(&e, "move"), int(&e, "chain")))
             {
                 f.missed = slot;
-                f.push("late");
+                // Missing the window and having nothing to press are different
+                // mistakes. Name the one that happened.
+                f.push(if prev.cooldown[slot] > 0 { "spent" } else { "late" });
             }
         }
         let impact = |i: usize| s.tick + (delays[i] * FPS as f64).round() as i32;
@@ -963,7 +965,7 @@ impl App {
             let text = prompts::reaction(key).unwrap();
             d.write(
                 "reactionLabel",
-                if key == "late" {
+                if matches!(key, "late" | "spent") {
                     format!("{text} · {}", self.names[f.missed])
                 } else {
                     text
@@ -1143,7 +1145,18 @@ impl App {
             d.fill("clock", 0.);
             return;
         }
-        let phase = if tell {
+        // A nearer blow can borrow the panel from the captain or the keeper.
+        let aside = tell
+            && matches!(
+                cue.message.as_str(),
+                "Dash to dodge" | "Tide to parry" | "Bloom to guard"
+            );
+        if let Some(slot) = cue.slot.filter(|_| aside) {
+            css(d.el("duel"), "--answer", ACCENTS[slot]);
+        }
+        let phase = if aside {
+            "Incoming".into()
+        } else if tell {
             format!(
                 "{}{}",
                 // A feint opens like a rush. The false step gives it away.
@@ -1365,7 +1378,9 @@ impl App {
                     .join(" · "),
             )
         }
-        d.hide("cue", gate || !d.el("duel").hidden());
+        // Bonus tips give way to any attack that is on its way.
+        let threat = s.enemies.iter().any(|e| int(&e, "tell") > 0);
+        d.hide("cue", gate || threat || !d.el("duel").hidden());
         if s.fox() {
             let prefix = ["Dodge", "Parry", "Bolt", "Counter"][s.fox_slot as usize];
             let input = if self.touch {

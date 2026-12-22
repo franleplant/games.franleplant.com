@@ -69,6 +69,7 @@ pub fn reaction(key: &str) -> Option<String> {
             "seal" => "Seal Shattered!",
             "early" => "Too early",
             "late" => "Too late",
+            "spent" => "Not ready",
             "wrong" => "Wrong counter",
             _ => return None,
         }

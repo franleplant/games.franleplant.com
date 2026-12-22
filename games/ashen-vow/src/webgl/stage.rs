@@ -1244,7 +1244,11 @@ impl ModelStage {
         );
         if k == 6 {
             // A struck keeper recoils inside the picture, wings and all.
-            let half = if matches!(key, 101 | 103 | 106) { 0.78 } else { 0.55 } * size;
+            let half = size * match key {
+                106 => 1.05,
+                101 | 103 => 0.78,
+                _ => 0.55,
+            };
             let over = a.socket("torso").x + half - (self.gpu.left + self.gpu.width);
             if over > 0. && !self.reduced {
                 let shift = 0.85 * over * (1. - smooth((wound - 0.7) / 0.5));

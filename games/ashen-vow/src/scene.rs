@@ -2464,8 +2464,9 @@ impl Scene {
             // A body already at the sword needs no flight. The crescent is
             // there. Any gap gets a cut that touches on the last drawing.
             let gap = (x - sx).hypot(y - sy);
-            if k == fx::REFLECT as f64 || k == fx::EMBER as f64 {
-                let dye = if k == fx::EMBER as f64 { dye } else { strike_fx::JADE };
+            if matches!(k as i32, fx::REFLECT | fx::EMBER | fx::RIPOSTE) {
+                // Answers no sword stroke threw fly as darts, not crescents.
+                let dye = if k == fx::REFLECT as f64 { strike_fx::JADE } else { dye };
                 strike_fx::returned(c, (sx, sy), (x, y), f * 1.1, 1., dye);
             } else if gap > 1.1 && x > sx {
                 // A body he has already dashed past was cut by the sword itself.
@@ -3325,6 +3326,7 @@ impl Scene {
         }
         for Actor { e, p, .. } in actors {
             if scalar(e, "shot") >= 0. && scalar(e, "move") < attack::SNIPE as f64 {
+                put(p, "heroX", self.at.get());
                 call!(&self.v, "projectile", e, p, clock, fraction, &self.cinders);
             }
         }

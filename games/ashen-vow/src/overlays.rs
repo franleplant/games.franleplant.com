@@ -1278,6 +1278,7 @@ impl Overlays {
         // damage tick may touch him.
         let reach = match scalar(&e, "move") as i32 {
             crate::attack::BLINK | crate::attack::MIRROR => 0.62 + f64::max(0., hero),
+            crate::attack::TOLL => 0.48,
             _ => 0.05,
         };
         let px: f64 = crate::combat_fx::mix(x, reach, flight);

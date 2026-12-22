@@ -6563,7 +6563,8 @@ impl CanvasArt {
         }
         if wave {
             // It breaks on his guard and never burns across him.
-            let x: f64 = fire_wave_edge(scalar(&p, "x"), a).max(0.4);
+            let x: f64 = fire_wave_edge(scalar(&p, "x"), a)
+                .max(0.4 + get(&p, "heroX").as_f64().unwrap_or(0.).clamp(0., 1.6));
             let rise: f64 = ease((1.0 - a) * 4.0);
             let size: f64 = (0.41 + (0.47 * rise)) + (0.014 * sin(t * 4.0));
             // It rises from the caster's feet and only grows once it has left them.

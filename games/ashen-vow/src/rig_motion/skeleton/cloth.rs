@@ -536,6 +536,13 @@ impl Drape {
         let fold = delayed[2];
         let curl = hem.whip - fold.whip + 0.47 * (hem.turn - fold.turn);
         let drift = 0.48 * hem.brake + 0.72 * hem.whip;
+        // The angle a scarf may hang below level before it meets the back, and
+        // before it reaches the road when he lies on it.
+        let scarf_room = {
+            let spine = Y.apply_quaternion(to_chest_space(r).invert());
+            let nape = r.local(NECK, V::default()).y;
+            (0.5 * PI - spine.x.atan2(spine.y) - 0.5).min(((nape - 0.05) / 0.34).clamp(-0.2, 1.5))
+        };
         for (index, link) in self.links.iter_mut().enumerate() {
             let node = &mut link.node;
             let spring = &mut link.spring;
@@ -713,76 +720,32 @@ impl Drape {
                         }
                     }
                 } else {
-                    // Keep the collar clear of the guarding arm. The tips snap
-                    // through neutral after the wrist stops, then damp to rest.
-                    node.q = node.q.multiply(Q::axis(
-                        Z,
-                        (if active(level) { 0.0 } else { -0.075 })
-                            + (1.0 - p.stream)
-                                * (if active(level) { 0.043 } else { 0.073 })
-                                * f64::sin(GUARD_BEAT * t - 0.78 * level + side * 0.42 - 0.64)
-                            - lift * (if active(level) { 0.38 } else { 0.14 })
-                            + brake * (if active(level) { 0.42 } else { 0.19 }),
-                    ));
-                    node.q = node.q.multiply(Q::axis(
-                        Y,
-                        -turn * 0.43 + (if active(level) { 0.32 * lift } else { 0.0 }),
-                    ));
-                    // Carry the silk around the outside of the shoulder. The long
-                    // edge follows the collar, then the tips curl back independently.
-                    if whip < 0.0 {
-                        node.q = node.q.multiply(Q::axis(Y, 1.35 * whip));
-                        node.q = node.q.multiply(Q::axis(Z, -0.82 * whip));
-                    } else if active(whip) {
-                        if !active(level) {
-                            pin = r.b[NECK]
-                                .q
-                                .invert()
-                                .multiply(to_chest_space(r))
-                                .multiply(Q::axis(Y, 1.87 - p.yaw));
-                            pin = pin.multiply(Q::axis(Z, 0.24));
-                            node.q = node.q.slerp(pin, f64::min(1.0, whip));
-                        } else {
-                            pin = Q::axis(Y, if level == 1.0 { 0.93 } else { 0.24 })
-                                .multiply(Q::axis(Z, -side * 0.14));
-                            node.q = node.q.slerp(pin, f64::min(1.0, whip));
-                        }
-                    }
-                    if active(level) {
-                        // Split the two edges while they reverse, even when the
-                        // collar is locked to the dash direction.
-                        node.q = node
-                            .q
-                            .multiply(Q::axis(Y, 0.47 * reversal + side * 0.17 * billow));
-                        node.q = node.q.multiply(Q::axis(
-                            Z,
-                            0.41 * bend + 0.19 * reversal
-                                - (if side < 0.0 { 0.36 } else { 0.23 }) * billow,
-                        ));
-                        if spring.frequency > 0. {
-                            // Let the tips coast through the collar's stop. Opposing
-                            // turns cancel at rest and cannot accumulate on a combo.
-                            let curl = spring.step(0.29 * bend + 0.18 * reversal, dt);
-                            node.q = node.q.multiply(Q::axis(Z, curl));
-                            node.q = node.q.multiply(Q::axis(X, side * 0.67 * curl));
-                        }
-                    }
-                    if !active(level) && active(stream) {
-                        // Undo the pitched neck at speed. Both ends keep their own
-                        // wave, with the lower ribbon catching the slipstream later.
+                    // The collar is pinned to the stage, never to the turning
+                    // chest: both ends leave the nape backwards and hang behind
+                    // the back, so no twist of the trunk can pull them through.
+                    if !active(level) {
+                        let flow = clamp(0.16 + 0.95 * stream + 0.35 * whip.abs() + 0.3 * brake.abs());
+                        let droop = (1.05 * (1. - flow)).min(scarf_room).max(-0.3);
+                        let wave = (0.05 * f64::sin(GUARD_BEAT * t + side * 0.42 - 0.64)) * (1. - stream);
                         pin = r.b[NECK]
                             .q
                             .invert()
                             .multiply(to_chest_space(r))
-                            .multiply(Q::axis(Y, -p.yaw));
-                        node.q = node.q.slerp(pin, stream);
-                    } else if active(level) {
-                        node.q = node.q.multiply(Q::axis(
-                            Z,
-                            stream
-                                * (0.085 * f64::sin(16.0 * t - level * 1.35 + side)
-                                    - (if side < 0.0 { 0.16 } else { 0.025 })),
-                        ));
+                            .multiply(Q::axis(Y, -p.yaw))
+                            .multiply(Q::axis(Z, droop + wave + side * 0.07));
+                        node.q = pin;
+                    } else {
+                        // Each fold trails the one above it and never curls round.
+                        let bow = 0.24 * bend + 0.16 * reversal - side * 0.1 * billow
+                            + stream * 0.1 * f64::sin(16. * t - level * 1.35 + side)
+                            + (1. - stream) * 0.06 * f64::sin(GUARD_BEAT * t - 0.78 * level + side * 0.42);
+                        let curl = if spring.frequency > 0. {
+                            spring.step(0.2 * bend + 0.12 * reversal, dt)
+                        } else {
+                            0.
+                        };
+                        node.q = Q::axis(Z, (bow + curl).clamp(-0.4, 0.3))
+                            .multiply(Q::axis(Y, side * (0.12 * billow + 0.5 * curl).clamp(-0.25, 0.25)));
                     }
                 }
             } else if (hero || lord) && strand == 2.0 {

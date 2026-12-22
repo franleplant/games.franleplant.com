@@ -673,7 +673,7 @@ fn brake_travel(age: f64) -> f64 {
 pub(crate) fn slip(u: f64) -> (f64, f64) {
     let u = clamp(u);
     let go = clamp((u - 0.1) / 0.9);
-    (1. - (1. - go).powf(1.9), 0.11 * (PI * clamp((u - 0.12) / 0.72)).sin())
+    (1. - (1. - go).powf(1.9), 0.2 * (PI * clamp((u - 0.12) / 0.72)).sin())
 }
 
 // The duel and the road now share one trajectory. Keep the stage and

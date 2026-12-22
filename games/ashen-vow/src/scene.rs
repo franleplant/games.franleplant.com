@@ -353,6 +353,13 @@ struct Step {
 
 /// From a dodged blow to the release of the cut that answers it.
 const ANSWER: f64 = 0.12;
+/// How long the finishing cut stays in the body.
+const LINGER: f64 = 0.2;
+/// How far from a beaten keeper's root he stops to cut it down: the last hand
+/// of the blade is through the body and his own stays outside it.
+fn finish_reach(boss: f64) -> f64 {
+    [1.22, 1.18, 1.22, 1.2, 1.18, 1.22, 1.34, 1.18, 1.22][(boss as usize).min(8)]
+}
 /// The killing blow bites before it throws him.
 const FALL_HOLD: f64 = 0.05;
 
@@ -362,6 +369,9 @@ struct Evasion {
     /// When the dash began and when the blow it answers lands.
     start: f64,
     strike: f64,
+    /// When he leaves the road and how long the leap takes.
+    go: f64,
+    time: f64,
     /// A warned blow, or only a guess at when it is safe to step back in.
     warned: bool,
     /// Signed distance from home, at the start and out of reach.
@@ -369,16 +379,22 @@ struct Evasion {
     x: f64,
 }
 impl Evasion {
-    /// Seconds in the slip. He is down and set before the blow arrives.
+    /// Still home, waiting for the moment to leave.
     fn ahead(&self) -> bool {
         self.x > 0.
     }
     /// The forward dash's drawing clock: down into the skid, and held there.
     fn clock(&self, age: f64) -> f64 {
-        motion::LANDING * clamp(age / self.slip())
+        motion::LANDING * clamp(age / self.time)
     }
-    fn slip(&self) -> f64 {
-        (self.strike - self.start - 0.005).clamp(0.06, 0.17)
+    /// The leap is timed to the blow, not to the key: he is seen to leave as
+    /// it comes and is down just before it lands.
+    fn timing(start: f64, strike: f64, ahead: bool) -> (f64, f64) {
+        if ahead {
+            return (start, (strike - start - 0.005).clamp(0.06, 0.17));
+        }
+        let time = (strike - 0.015 - start).clamp(0.06, 0.2);
+        (start.max(strike - 0.015 - time), time)
     }
 }
 
@@ -409,6 +425,8 @@ struct Approach {
     start: f64,
     impact: f64,
     preview: bool,
+    /// How long he stays in before he springs home.
+    linger: f64,
 }
 
 struct Actor {
@@ -492,6 +510,8 @@ pub struct Scene {
     road: Road,
     approach: Option<Approach>,
     evasion: Option<Evasion>,
+    /// When the cut that ends the duel lands, from the first tick it is known.
+    finish: Option<f64>,
     /// Where the hero was last drawn, and the offset an interruption left.
     at: Cell<f64>,
     carry: (f64, f64),
@@ -597,6 +617,7 @@ impl Scene {
             road: Road::default(),
             approach: None,
             evasion: None,
+            finish: None,
             at: Cell::new(0.),
             carry: (0., -9.),
             force: 0.,
@@ -645,6 +666,8 @@ impl Scene {
         self.reach = 1.;
         self.attack_y = 0.;
         self.approach = None;
+        self.evasion = None;
+        self.finish = None;
         self.previous = J::UNDEFINED;
         self.road = Road::default();
     }
@@ -1504,6 +1527,7 @@ impl Scene {
             to,
             start,
             impact,
+            linger,
             ..
         }) = self.approach
         else {
@@ -1512,7 +1536,7 @@ impl Scene {
         // Hold the mark through the coil, cross it in the strike, stay for
         // the follow-through and spring home on the rig's backstep.
         let drive = motion::clip_arc(t, mix(start, impact, 0.3), impact, 0., 1., 0., 0.);
-        let mut settle = motion::clip_arc(t - impact, 0.105, 0.295, 1., 0., 0., 0.);
+        let mut settle = motion::clip_arc(t - impact - linger, 0.105, 0.295, 1., 0., 0., 0.);
         // A leaping cut falls from its contact instead of hanging there.
         let fall = clamp((t - impact) / 0.295);
         let mut drop = if to.lift > 0.2 {
@@ -1545,6 +1569,9 @@ impl Scene {
     }
 
     fn dash(&self, t: f64) -> Option<J> {
+        if self.finish.is_some() {
+            return None;
+        }
         self.casts
             .iter()
             .rev()
@@ -1607,9 +1634,16 @@ impl Scene {
         // From out on the road one leap back need not take him past his mark.
         let back = -(ox / body - 0.8).clamp(0.25, 0.85);
         let x = if strike.is_some_and(|s| s.1) { 1. } else { back.max((from - 1.1).min(-0.1)) };
+        let blow = strike.map_or(start + 9. / FPS, |s| s.0);
+        let (go, time) = match known {
+            Some(e) if tick > e.go => (e.go, e.time),
+            _ => Evasion::timing(start, blow, x > 0.),
+        };
         self.evasion = Some(Evasion {
             start,
-            strike: strike.map_or(start + 9. / FPS, |s| s.0),
+            strike: blow,
+            go,
+            time,
             warned: strike.is_some(),
             from,
             x,
@@ -1621,6 +1655,9 @@ impl Scene {
     }
 
     fn spell(&self, t: f64) -> Option<J> {
+        if self.finish.is_some() {
+            return None;
+        }
         self.casts
             .iter()
             .rev()
@@ -1648,6 +1685,23 @@ impl Scene {
         swing: f64,
     ) {
         let left = self.at.get();
+        let doom = scalar(s, "doom");
+        if let (Some(impact), true) = (self.finish, doom > 0.) {
+            // The keeper is beaten and stumbles in. He sets himself, then
+            // steps to sword's length as it arrives.
+            let known = self.approach.filter(|a| a.preview && a.linger > 0.);
+            let from = known.map_or(Step { x: left, lift: 0. }, |a| a.from);
+            let to = items(&get(s, "enemies")).find(|e| kind(e) == 6).map_or(from, |e| {
+                let block = if self.boss_id == 6. { 185. } else { 260. };
+                let fallen = copy(&e);
+                put(&fallen, "x", scalar(&e, "x").min(block));
+                let p = self.pose(&fallen, scalar(s, "stage"), tick, 1., &J::UNDEFINED);
+                Step { x: (scalar(&p, "x") - finish_reach(self.boss_id)).clamp(0., 1.48), lift: 0. }
+            });
+            self.approach = Some(Approach { from, to, start: impact - 0.2, impact, preview: true, linger: LINGER });
+            self.road.running = false;
+            return;
+        }
         if (busy && !self.answering(tick)) || tick == self.hurt {
             // Whatever cut the step short takes over from where he stands.
             if self.approach.take().is_some() && left.abs() > 0.02 {
@@ -1675,23 +1729,27 @@ impl Scene {
                 // No coil was drawn for this cut, so his feet stay on the road.
                 self.attack_y = self.attack_y.max(-0.92);
             }
-            let to = self.contact_step(
+            let mut to = self.contact_step(
                 self.reach * self.layout.unit / self.layout.body,
                 self.attack_y,
                 self.combo,
                 self.girth,
             );
+            if self.finish.is_some() {
+                to.lift = 0.;
+            }
             self.approach = Some(Approach {
                 from: if fled.is_some() { Step { x: left, lift: 0. } } else { self.step_at(swing, previous) },
                 to,
                 start: if fled.is_some() { tick } else { swing },
                 impact,
                 preview: false,
+                linger: if self.finish.is_some() { LINGER } else { 0. },
             })
         } else if fled.is_some() {
             // Nothing to answer: stand off for a beat, then step back in.
             let x = Step { x: left, lift: 0. };
-            self.approach = Some(Approach { from: x, to: x, start: tick, impact: tick + 0.06, preview: false });
+            self.approach = Some(Approach { from: x, to: x, start: tick, impact: tick + 0.06, preview: false, linger: 0. });
         } else if !busy && tick >= self.hurt + 0.135 && imminent() {
             // Predict the crossing once, carrying the actual offset through release.
             if !self.preview() {
@@ -1741,6 +1799,7 @@ impl Scene {
                     start: tick,
                     impact: tick + ticks / FPS + BLADE_CONTACT,
                     preview: true,
+                    linger: 0.,
                 });
             }
         } else if self.preview() {
@@ -1750,6 +1809,7 @@ impl Scene {
                 start: tick,
                 impact: tick + 0.13,
                 preview: false,
+                linger: 0.,
             });
         }
         let guarding = enemies
@@ -1815,6 +1875,9 @@ impl Scene {
         let swing = tick
             .max(self.hurt + 0.15 + 0.2 * self.force)
             .max(self.evasion.filter(|e| e.strike <= tick + 1e-9).map_or(tick, |e| e.strike + ANSWER));
+        let last = effects.iter().any(|e| kind(e) == fx::FINISH && scalar(e, "target") == -6.);
+        // The countdown has already drawn this one. It lands on its tick.
+        let swing = if last { tick } else { swing };
         if let Some(spell) = effects
             .iter()
             .find(|e| matches!(kind(e),fx::DASH..=fx::BLOOM|fx::FURY..=fx::STORM))
@@ -1987,9 +2050,9 @@ impl Scene {
                     self.girth = foes::girth(target.abs() as i32, self.boss_id as usize);
                     if k == fx::FINISH && target == -6. {
                         // The last cut goes in past the guard, into the body.
-                        self.girth -= if self.boss_id == 6. { 0.55 } else { 0.32 };
+                        self.girth = finish_reach(self.boss_id);
                     }
-                    self.attack_y = aim_y;
+                    self.attack_y = if last { aim_y.max(-0.92) } else { aim_y };
                 }
             }
             if k == fx::GATE {
@@ -2071,6 +2134,15 @@ impl Scene {
                 get(s, "outcomes")
             );
         }
+        let doom = scalar(s, "doom");
+        if doom > 0. {
+            self.finish = Some(tick + doom / FPS + BLADE_CONTACT);
+            self.evasion = None;
+            self.carry = (0., tick);
+        } else if self.finish.is_some_and(|t| tick > t + LINGER + 0.4) {
+            self.finish = None;
+        }
+        let dash = self.dash(tick);
         let busy = dash.is_some() || self.spell(tick).is_some() || self.blocked(tick);
         self.prepare_step(s, previous, tick, busy, impact, swing);
         delays
@@ -2162,7 +2234,7 @@ impl Scene {
             let p = motion::dash_pose(cast, phase, reduced);
             (x, y, turn) = (p.x, p.y, p.turn);
             if let Some(e) = plan {
-                let (share, lift) = motion::slip(phase / e.slip());
+                let (share, lift) = motion::slip((t - e.go) / e.time);
                 (x, y, turn) = (mix(e.from, e.x, share), -lift, 0.);
                 if e.ahead() {
                     x = mix(e.from, e.x, clamp((e.clock(phase) - motion::LAUNCH) / motion::TRAVERSE));
@@ -2356,7 +2428,8 @@ impl Scene {
             ("y", y),
             ("evade", self.evasion.map_or(J::UNDEFINED, |e| js(t - e.strike))),
             ("slip", slip.map_or(J::UNDEFINED, |e| js(t - e.start))),
-            ("slipTime", slip.map_or(0., |e| e.slip())),
+            ("slipTime", slip.map_or(0., |e| e.time)),
+            ("slipWait", slip.map_or(0., |e| e.go - e.start)),
             ("slipFrom", slip.map_or(0., |e| e.from)),
             ("slipTo", self.evasion.map_or(0., |e| e.x)),
             ("fall", if beaten { js(since_hit) } else { J::UNDEFINED }),
@@ -2365,12 +2438,17 @@ impl Scene {
             ("stride", stride),
             ("pace", stride_length / 0.94),
             ("cut", if beaten || slip.is_some() || stale { 9. } else { age }),
-            ("combo", combo),
+            // The countdown winds up the last cut, the third of the set.
+            ("combo", if self.finish.is_some() && ready.is_some() { 2. } else { combo }),
+            ("finish", self.finish.is_some()),
+            ("linger", self.approach.map_or(0., |a| a.linger)),
             ("reach", self.reach * unit / body),
             ("attackY", attack_y),
             (
                 "windup",
-                if ready.is_some() {
+                if self.finish.is_some() && ready.is_some() {
+                    1.
+                } else if ready.is_some() {
                     clamp((6. - scalar(s, "swing")) / 5.)
                 } else {
                     0.
@@ -3705,6 +3783,13 @@ impl Scene {
                     ("incoming", foes::impact_age(e, &self.marks, t)),
                     ("wound", self.pain(e, t)),
                     ("doom", get(s, "doom")),
+                    (
+                        "dodged",
+                        self.evasion
+                            .filter(|e| !e.ahead() && t < e.strike + 0.5)
+                            // His front leg leads him: leave air in front of it as well.
+                            .map_or(J::UNDEFINED, |e| js(e.x.max(0.8 - self.layout.ox / body) + 0.28))
+                    ),
                     ("reduced", reduced),
                     ("locked", locked)
                 )
@@ -3838,8 +3923,12 @@ mod tests {
     #[test]
     fn a_dodge_only_gives_ground_and_is_set_before_the_blow() {
         for ticks in 3..15 {
-            let e = Evasion { start: 1., strike: 1. + ticks as f64 / FPS, warned: true, from: 0., x: -0.75 };
-            let at = |age: f64| mix(e.from, e.x, motion::slip(age / e.slip()).0);
+            let strike = 1. + ticks as f64 / FPS;
+            let (go, time) = Evasion::timing(1., strike, false);
+            let e = Evasion { start: 1., strike, go, time, warned: true, from: 0., x: -0.75 };
+            let at = |age: f64| mix(e.from, e.x, motion::slip((e.start + age - e.go) / e.time).0);
+            // He leaves as the blow comes, however early the key was.
+            assert!(e.go >= e.start && e.strike - e.go < 0.2151);
             let steps: Vec<_> = (0..=60).map(|i| at((e.strike - e.start) * i as f64 / 60.)).collect();
             assert!(steps.windows(2).all(|w| w[1] <= w[0] + 1e-12), "{ticks}: {steps:?}");
             assert!((steps[60] - e.x).abs() < 1e-9);

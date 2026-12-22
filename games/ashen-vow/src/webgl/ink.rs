@@ -230,26 +230,15 @@ impl Trail {
             "spin" => GOLD,
             _ => STEEL,
         };
-        // The live end lies along the steel, from the tip towards the grip.
         let steel = self.path.last().map_or(P::ZERO, |s| (projected(s.base) - projected(s.tip)).truncate());
-        let along = steel.normalize_or_zero();
-        let end = points.len().max(2) as f64 - 1.;
-        let arc: Vec<_> = points
-            .iter()
-            .enumerate()
-            .map(|(i, (p, n))| {
-                let w = clamp((i as f64 / end - 0.55) / 0.45);
-                let n = if along == P::ZERO { *n } else { n.lerp(along, w * w).normalize_or(*n) };
-                ((p.x, p.y), (n.x, n.y))
-            })
-            .collect();
+        // Every stroke is one bare curve that closes on the tip. Bending its
+        // live end along the steel put a corner in it.
+        let arc: Vec<_> = points.iter().map(|(p, n)| ((p.x, p.y), (n.x, n.y))).collect();
         let width = (travel * if heavy { 0.12 } else { 0.14 }).min(0.25);
         // A heavy weapon leaves its stroke behind fast. Dry it sooner.
         let life = if matches!(self.kind, "slam" | "odachi") { 0.3 * STROKE_LIFE } else { STROKE_LIFE };
         let fade = 1. - (time - head) / life;
-        // Once the blade has moved on the stroke closes to a point again.
-        let blade = clamp(1. - (time - head) / 0.03);
-        crescent(c, &arc, width.min(0.7 * steel.length()), fade, blade, dye);
+        crescent(c, &arc, width.min(0.7 * steel.length()), fade, 0., dye);
     }
 }
 

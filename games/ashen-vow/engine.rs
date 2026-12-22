@@ -51,6 +51,7 @@ const WINDUP: std::ops::RangeInclusive<i32> = 16..=25;
 // Ticks from the killing blow until the result may cover the road.
 const FALL: i32 = 48;
 // Reading the road well speeds the runner up for this long.
+const NERVE_CUT: i32 = 6;
 const STRIDE: i32 = 90;
 const STUMBLE: i32 = 24;
 // Travel left when a trial begins.
@@ -360,7 +361,7 @@ impl Run {
     }
     fn duel(keeper: i32) -> Self {
         let id = keeper.clamp(0, 8);
-        let mut g = Self::new(0xa51e_0021 + id as u32, 0);
+        let mut g = Self::new(0xa51e_0081 + id as u32, 0);
         g.trial = true;
         g.foes.fill(Foe::default());
         g.stage = id + 1;
@@ -1125,6 +1126,7 @@ impl Run {
         e.chain = 0;
         // A countered keeper is not beaten yet on the later seals. It turns
         // the parry into one more strike, which always needs another skill.
+        // A last-moment answer leaves it no strength for that.
         let seal = if e.kind == LORD {
             2 - (e.hp - 1) / (e.max_hp / 3)
         } else {
@@ -1133,6 +1135,7 @@ impl Run {
         let rally = e.kind == LORD
             && counter != 0
             && e.slot == 0
+            && self.nerve == 0
             && seal >= [2, 1, 0][((self.stage - 1) / 3).min(2) as usize];
         e.slot = i32::from(rally);
         if rally || (chain != 0 && counter != chain) {
@@ -2056,6 +2059,16 @@ impl Run {
                 continue;
             }
             self.foes[i].tell -= 1;
+            // A timely Dash draws the lunge out. The strike arrives while
+            // the hero is still away, never after the return.
+            let drawn = f.kind == LORD
+                && f.answer() == 1
+                && self.dash > 0
+                && self.rattled == 0
+                && f.tell <= COUNTER;
+            if drawn && f.tell > 2 {
+                self.foes[i].tell -= 1;
+            }
             if f.tell != 1 {
                 continue;
             }
@@ -2083,6 +2096,11 @@ impl Run {
             self.defend(i, counter);
             if f.kind == LORD && counter != 0 && self.foes[i].open > 0 {
                 self.foes[i].open = [self.foes[i].open, 32, 72][self.nerve as usize];
+            }
+            // The late answer cuts deep. That is what the risk buys.
+            if self.nerve > 0 && self.foes[i].open > 0 {
+                self.charge(12);
+                self.hit(i, Effect::Riposte, power * NERVE_CUT);
             }
             if steel {
                 self.brace = 0;

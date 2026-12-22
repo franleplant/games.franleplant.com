@@ -971,33 +971,32 @@ test("the last two upgrades exhaust the pool while levels keep advancing", () =>
   assert.equal(header[6], maxHp + 12);
 });
 
-test("a last-moment Dash slips any strike for life and a short opening", () => {
+test("a last-moment Dash slips any strike and cuts straight through the seal", () => {
   const game = duel(0, 8);
   assert.equal(keeper(game.read()).move, move.slam);
   game.advance(0);
   const met = until(game, (s) => !!(s.outcomes & outcome.nerve), 12);
   assert.ok(met.effects.some((e) => e.kind === fx.evade));
-  const slip = keeper(met).open;
-  assert.ok(slip > 0 && slip <= 32);
+  assert.ok(met.effects.some((e) => e.kind === fx.break));
   assert.ok(met.foxTicks > 0);
-  // The safe Tide pays with a longer opening and half its cooldown.
+  // The safe Tide only opens the wound and returns half its cooldown.
   const safe = duel(0, 15);
   safe.advance(1);
   const parried = until(safe, (s) => keeper(s).open > 0, 16);
   assert.ok(!(parried.outcomes & outcome.nerve));
-  assert.ok(keeper(parried).open > slip);
+  assert.ok(!parried.effects.some((e) => e.kind === fx.break));
   // Pressed any earlier, the same Dash is a misread.
   const early = duel(0, 14);
   early.advance(0);
   assert.ok(early.read().outcomes & outcome.misread);
 });
 
-test("a last-moment Tide stands firm against a lunge for the longest opening", () => {
+test("a last-moment Tide stands firm against a lunge and breaks the seal", () => {
   const game = duel(2, 8);
   assert.equal(keeper(game.read()).move, move.rush);
   game.advance(1);
   const met = until(game, (s) => !!(s.outcomes & outcome.nerve), 12);
-  assert.ok(keeper(met).open > 60);
+  assert.ok(met.effects.some((e) => e.kind === fx.break));
   assert.equal(met.hp, met.maxHp);
   const early = duel(2, 14);
   early.advance(1);

@@ -39,17 +39,17 @@ Three other plays work on a keeper as long as you press nothing else after its w
 
 | Play | When | Payoff and cost |
 | --- | --- | --- |
-| Slip | **Dash** in the last quarter-second of any strike | Heals 8% of maximum health and earns a fox. The opening lasts about 1 second instead of 1.7. It leaves the second hit of a ×2. |
-| Stand firm | **Tide** in the last quarter-second of a Rush, Feint or Blink strike | The longest opening, 2.4 seconds. Cancels a ×2. |
+| Slip | **Dash** in the last quarter-second of any strike | Heals 8% of maximum health and earns a fox. Any opening left lasts about 1 second instead of 1.7. It leaves the second hit of a ×2. |
+| Stand firm | **Tide** in the last quarter-second of a Rush, Feint or Blink strike | The longest opening, up to 2.4 seconds. Cancels a ×2. |
 | Break the windup | **Bolt** on a soaked keeper between 0.5 and 0.9 seconds before the blow | Cancels the strike and opens the keeper. Spends the soak. |
 
-The safe answer has the wider window, returns half the skill’s cooldown and cancels a ×2.
+The two last-moment plays land a deep cut that often breaks the seal at once and add 12 signature charge. The keeper has no strength left for its extra strike either. That makes them the fastest line against keepers with single strikes. The safe answer has the wider window, returns half the skill’s cooldown and cancels a ×2.
 
 A keeper’s first three strikes show its stances in order. After that it mixes them and varies the length of each warning, so watch the countdown. A countered keeper on its last seal strikes once more with a move that needs another skill. From gate 4 this covers the last two seals and from gate 7 all three.
 
 ### Prompts
 
-The first time a move appears, the panel at the top names the skill and the moment to watch for, such as **Dash as it lunges**. The key lights when its window opens. After one clean answer to a move the key and advice go, and the panel mentions the riskier answer. After two, only the countdown remains and you read the keeper’s pose. The skill bar stops pointing at the answer too. A Feint is announced as a Rush until its false step. One mistake brings the full prompt back. On roads 1–3 it also warns of heavy blows from road foes, and road 1 points out chances to strike. An unanswered heavy blow names the skill you needed. Turn on **Always show counters** in How to play or Pause to keep every prompt with an exact countdown.
+The first time a move appears, the panel at the top names the skill and the moment to watch for, such as **Dash as it lunges**. The key lights when its window opens. After one clean answer to a move the key and advice go, and the panel mentions the riskier answer. After two, only the countdown remains and you read the keeper’s pose. The skill bar stops pointing at the answer too. The warning badge and the ring under your feet keep the color of the skill that answers: orange for Dash, blue for Tide and green for Bloom. A Feint is announced as a Rush until its false step. One mistake brings the full prompt back. On roads 1–3 it also warns of heavy blows from road foes, and road 1 points out chances to strike. An unanswered heavy blow names the skill you needed. Turn on **Always show counters** in How to play or Pause to keep every prompt with an exact countdown.
 
 ## Gate Trials
 

@@ -3078,15 +3078,16 @@ impl Scene {
                     let clear = |dx: f64| {
                         actors.iter().enumerate().all(|(j, a)| {
                             let [ax, ay, tall] = ["x", "y", "size"].map(|k| scalar(&a.p, k));
-                            j == i
-                                || (ax - center - dx).abs() > 0.3 + 0.45 * tall
+                            // The attacker itself counts once the badge sinks onto it.
+                            j == i && drop <= 0.
+                                || (ax - center - dx).abs() > 0.34 + 0.62 * tall
                                 || level + 0.24 < ay - tall
                                 || level - 0.24 > ay
                         })
                     };
                     let (owner, was, at) = self.badge.get();
                     let id = scalar(e, "id");
-                    let goal = [0., -0.55, -0.95, 0.55, 0.95]
+                    let goal = [0., -0.55, -0.95, 0.55, 0.95, -1.3, 1.3]
                         .into_iter()
                         .find(|&dx| clear(dx))
                         .unwrap_or(0.);

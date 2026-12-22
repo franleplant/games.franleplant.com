@@ -1487,7 +1487,16 @@ impl ModelStage {
                 c: base.c.clone(),
             }
         } else {
-            Pose::new(impact)
+            // The body goes down from the pose of the killing blow. It does
+            // not stand up first.
+            let mut pose = Pose::new(impact);
+            let from = if k == 6 { smooth(fall / 0.6) } else { smooth(fall / 0.12) };
+            for (i, v) in pose.c.iter_mut().enumerate() {
+                if i != 21 && (*v - base.c[i]).abs() < PI {
+                    *v = mix(base.c[i], *v, from);
+                }
+            }
+            pose
         };
         self.place(
             &mut a,

@@ -373,7 +373,13 @@ fn seat_haft(a: &mut Asset) {
         return;
     };
     let m = a.palette[slot].1;
+    let hand = a
+        .find("hand")
+        .and_then(|h| a.palette.iter().position(|p| p.0 == h));
     let mut far = V::ZERO;
+    // The middle of the fist, in the space of the hand.
+    let mut fist = V::ZERO;
+    let mut count = 0.;
     for g in &a.groups {
         let find = |n: &str| g.attrs.iter().find(|v| v.0 == n).map(|v| &v.2);
         let (Some(p), Some(j), Some(w)) =
@@ -387,6 +393,17 @@ fn seat_haft(a: &mut Asset) {
                 .map(|k| w[k])
                 .sum();
             let v = m.transform_point3(Vec3::from_slice(&p[3 * i..]).as_dvec3());
+            if let Some(hand) = hand {
+                let share: f32 = (4 * i..4 * i + 4)
+                    .filter(|&k| j[k] as usize == hand)
+                    .map(|k| w[k])
+                    .sum();
+                if share > 0.5 {
+                    let v = Vec3::from_slice(&p[3 * i..]).as_dvec3();
+                    fist += a.palette[hand].1.transform_point3(v);
+                    count += 1.;
+                }
+            }
             if held > 0.5 && v.length_squared() > far.length_squared() {
                 far = v;
             }
@@ -398,7 +415,36 @@ fn seat_haft(a: &mut Asset) {
     }
     if far.angle_between(axis) > 0.6 {
         let turn = Quat::from_rotation_arc(far.normalize(), axis.normalize());
-        a.palette[slot].1 = Mat::from_quat(turn) * m;
+        let seat = Mat::from_quat(turn) * m;
+        // The pommel sat at the wrist. Pass the grip through the fist.
+        let (mut grip, mut held) = (V::ZERO, 0.);
+        for g in &a.groups {
+            let find = |n: &str| g.attrs.iter().find(|v| v.0 == n).map(|v| &v.2);
+            let (Some(p), Some(j), Some(w)) =
+                (find("position"), find("skinIndex"), find("skinWeight"))
+            else {
+                continue;
+            };
+            for i in 0..p.len() / 3 {
+                let v = seat.transform_point3(Vec3::from_slice(&p[3 * i..]).as_dvec3());
+                let along = v.dot(axis.normalize());
+                let share: f32 = (4 * i..4 * i + 4)
+                    .filter(|&k| j[k] as usize == slot)
+                    .map(|k| w[k])
+                    .sum();
+                if share > 0.5 && (0.02..0.24).contains(&along) {
+                    grip += v;
+                    held += 1.;
+                }
+            }
+        }
+        let bone = &a.bones[weapon];
+        let shift = if count > 0. && held > 0. {
+            bone.q.inverse() * (fist / count - bone.pos) - grip / held
+        } else {
+            V::ZERO
+        };
+        a.palette[slot].1 = Mat::from_translation(shift) * seat;
     }
 }
 #[derive(Clone, Copy)]

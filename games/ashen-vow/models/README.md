@@ -104,3 +104,12 @@ The sky is pale and the paving is dark, and both sit behind every fighter.
 - The camera looks down 14 degrees. Anything 0.3 off the center plane shifts by
   about 0.07 of the height: down on the near side, up on the far side. Keep
   shoulder plates within 0.3 and offset each side against that shift.
+- Sculpt the fist around the haft and lay the haft along the `tip` socket. If
+  the club was modeled across that axis, turn the fist and the club together:
+  turning the club alone leaves it crossing the finger ring.
+- A coat panel over trousers needs the same thigh weight as the trousers at the
+  same height, or a stride pushes them through it.
+- Fire on a pack animal gets a dark crimson hull (`EMBERS`), so overlapping
+  manes stay separate animals. Fire on a weapon stays unlined.
+- Raise `asset.extras.height` to draw a model smaller, lower it to draw it
+  larger. The joints and the poses scale with it.

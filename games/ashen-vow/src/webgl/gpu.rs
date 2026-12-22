@@ -204,6 +204,7 @@ impl Renderer {
                         ("LINEN", !hull && m.name.contains("linen")),
                         ("MEMBRANE", !hull && m.name.contains("patagium")),
                         ("FLAME", m.flame()),
+                        ("EMBERS", hull && key == 2 && m.flame()),
                         ("ODACHI", !hull && key == 102 && !m.flame()),
                         (
                             "SCARF",

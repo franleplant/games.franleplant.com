@@ -1,6 +1,9 @@
 use crate::engine::GATE_DISTANCE;
 use wasm_bindgen::prelude::*;
 
+/// The body burns until about 2.2 s after the blow. Nothing covers it.
+const VICTORY: i32 = 72;
+
 #[wasm_bindgen]
 pub fn portrait(id: u32) -> String {
     format!("{}% {}%", id % 3 * 50, id / 3 * 50)
@@ -49,7 +52,7 @@ impl Herald {
                 stage,
                 keeper,
                 victory: defeated,
-                end: tick + if defeated { 50 } else { 38 },
+                end: tick + if defeated { VICTORY } else { 38 },
             })
         } else {
             None
@@ -79,7 +82,7 @@ mod tests {
         let v = h.update(9, 42, GATE_DISTANCE, 8, true, true).unwrap();
         assert!(v.victory);
         assert_eq!(h.update(10, 72, 0, 1, true, false), Some(v));
-        assert_eq!(h.update(10, 97, 0, 1, true, false), None);
+        assert_eq!(h.update(10, 114, 0, 1, true, false), None);
         assert_eq!(portrait(4), "50% 50%");
         assert_eq!(portrait(8), "100% 100%");
     }

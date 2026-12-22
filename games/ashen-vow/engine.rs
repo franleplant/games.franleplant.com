@@ -76,6 +76,10 @@ const DOOM: i32 = 10;
 /// Where a beaten keeper stumbles to, inside the reach of the lunge.
 const BLOCK: i32 = 260;
 const STRIDE: i32 = 90;
+/// A foe this close, in road units, is already the runner's business.
+const NEARBY: i32 = 430;
+/// How long a road stays empty before the next threat comes at a run.
+const BREATH: i32 = 6;
 const STUMBLE: i32 = 24;
 // Travel left when a trial begins.
 const APPROACH: i32 = 210;
@@ -856,6 +860,11 @@ impl Run {
             self.banish();
         }
         let free = self.foes.iter().filter(|e| e.hp <= 0).count();
+        // Nobody within reach and no warning up: the road owes a new threat.
+        let quiet = !self
+            .foes
+            .iter()
+            .any(|e| e.hp > 0 && (e.x <= NEARBY || e.tell > 0));
         if self.travel == GATE && !self.boss && free > 0 {
             self.add(LORD, 675);
             self.boss = true;
@@ -867,6 +876,16 @@ impl Run {
             let pace = if self.stride > 0 { 2 } else { 1 };
             self.spawn -= pace;
             self.ambush -= pace;
+            let waiting = self.foes.iter().filter(|e| e.hp > 0).count();
+            if quiet && waiting < 2 {
+                // One breath, then the next captain steps forward, or else
+                // the next pack.
+                if self.ambush <= 60 {
+                    self.ambush = self.ambush.min(BREATH);
+                } else {
+                    self.spawn = self.spawn.min(BREATH);
+                }
+            }
             let reserve = if self.stage >= 10 {
                 6
             } else if self.stage >= 4 {
@@ -884,7 +903,7 @@ impl Run {
                 || self.travel >= GATE - 1220)
                 && self.travel < GATE - 600
                 && free >= 8
-                && (self.spawn <= 0 || (free == PACK && (self.stage >= 4 || self.spawn <= 30)))
+                && self.spawn <= 0
             {
                 self.pack();
             }
@@ -957,6 +976,12 @@ impl Run {
             } else {
                 pace + speed
             };
+            // On an empty road the next pack comes at a run.
+            let advance = if quiet && f.kind != LORD {
+                advance * 8 / 5
+            } else {
+                advance
+            };
             let mut x = if f.kind == LORD && f.x < near {
                 // Still backing out to its own distance.
                 (f.x + 17).min(near)
@@ -996,16 +1021,16 @@ impl Run {
     // Keepers own three stances. After act one, their opener rotates and
     // changes with the seal. Later a rival lends its signature to seal two.
     const MOVES: [[i32; 3]; 9] = [
-            [SLAM, WAVE, RUSH],
-            [ORB, RAIN, VOLLEY],
-            [RUSH, WAVE, FEINT],
-            [ROOTS, VOLLEY, SLAM],
-            [BLINK, WAVE, FEINT],
-            [TOLL, SLAM, RAIN],
-            [BLIZZARD, RAIN, ORB],
-            [MIRROR, FEINT, MIRROR],
-            [ECLIPSE, RUSH, SLAM],
-        ];
+        [SLAM, WAVE, RUSH],
+        [ORB, RAIN, VOLLEY],
+        [RUSH, WAVE, FEINT],
+        [ROOTS, VOLLEY, SLAM],
+        [BLINK, WAVE, FEINT],
+        [TOLL, SLAM, RAIN],
+        [BLIZZARD, RAIN, ORB],
+        [MIRROR, FEINT, RUSH],
+        [ECLIPSE, RUSH, SLAM],
+    ];
 
     /// Settle the stance and tempo of the coming strike once, ahead of time.
     fn foresee(&mut self, f: Foe) {
@@ -1036,6 +1061,9 @@ impl Run {
         let act = (self.stage - 1) / 9;
         let mut attack = Self::MOVES[self.boss_id as usize][phase as usize];
         if self.boss_id == 7 && attack != MIRROR {
+            // One borrowed strike follows the runner's last skill directly,
+            // the other one step behind.
+            let last = (last + if attack == RUSH { 3 } else { 0 }) % 4;
             attack = [RUSH, WAVE, VOLLEY, RAIN][last as usize];
         }
         if act >= 2 && seal == 1 && strike % 2 == 1 {
@@ -1126,6 +1154,10 @@ impl Run {
             VOLLEY => 38,
             _ => 50,
         };
+        if id == 7 {
+            // The twin changes its mind too often to pose.
+            frames -= 5;
+        }
         frames += self.fore[2] - if self.edge & PRESS != 0 { 4 } else { 0 }
             + if self.edge & DRENCH != 0 { 8 } else { 0 };
         let ideal = Self::ideal(attack, self.last_skill);

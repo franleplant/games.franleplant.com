@@ -462,7 +462,8 @@ fn pose(e: Enemy, m: Motion) -> Pose {
         let height = pounce_profile(e.id as f64).height * if howl { 1. } else { 0.76 };
         4. * height * u * (1. - u)
     } else {
-        mix(old_leap, e.leap, fraction) / 100.
+        // The last tick is held while the hero falls, so stop at the road.
+        mix(old_leap, e.leap, fraction).max(0.) / 100.
     };
     let step = if reduced || !walking || skeletal {
         0.
@@ -470,7 +471,7 @@ fn pose(e: Enemy, m: Motion) -> Pose {
         pulse(beat(phase * 2.))
     };
     let retreat = clamp((e.retreat - fraction) / if boss { 18. } else { 11. });
-    let road = mix(from, e.x, fraction);
+    let road = mix(from, e.x, fraction.min(1.));
     let position = if armoured
         && matches!(boss_id, 0 | 2)
         && !tell

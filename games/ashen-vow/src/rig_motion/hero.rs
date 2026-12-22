@@ -33,12 +33,12 @@ fn guard(time: f64, menu: bool, threat: f64) -> Key {
     k.y += 0.026 * breath - 0.045 * brace;
     k.hip_yaw -= 0.05 * sway + 0.1 * brace;
     k.hip_bank += 0.03 * sway;
-    k.chest_yaw -= 0.12 * trail + 0.16 * brace;
+    k.chest_yaw -= 0.15 * trail + 0.16 * brace;
     k.chest_lean += -0.11 * breath - 0.12 * brace;
     k.head_pitch += 0.03 * trail;
     k.hand_y += 0.042 * trail + 0.13 * brace;
     k.hand_x -= 0.008 * breath - 0.03 * brace;
-    k.pitch += 0.16 * (beat - 1.2).sin() + 0.4 * brace;
+    k.pitch += 0.2 * (beat - 1.2).sin() + 0.4 * brace;
     if menu {
         k.hip_yaw = -0.7;
         k.chest_yaw -= 0.22;
@@ -91,15 +91,15 @@ fn sprint(phase: f64, stride: f64) -> Key {
         hip_yaw: -0.18 + 0.36 * turn,
         hip_lean: 0.5,
         hip_bank: 0.07 * (TAU * (phase - 0.15)).cos(),
-        chest_yaw: -0.3 - 0.44 * late,
+        chest_yaw: -0.3 - 0.62 * late,
         chest_lean: 0.95 - 0.07 * bounce,
-        chest_bank: -0.06 * turn,
+        chest_bank: -0.1 * turn,
         head_yaw: -0.2,
         head_pitch: 0.2 + 0.03 * bounce,
-        hand_x: -0.11 - 0.13 * late,
-        hand_y: -0.165 + 0.035 * late,
+        hand_x: -0.09 - 0.17 * late,
+        hand_y: -0.165 + 0.05 * late,
         hand_z: 0.25,
-        pitch: 3.42 + 0.2 * (TAU * (phase - 0.2)).cos() - 0.08 * (TAU * (step - 0.95)).cos(),
+        pitch: 3.42 + 0.27 * (TAU * (phase - 0.22)).cos() - 0.08 * (TAU * (step - 0.95)).cos(),
         sweep: 0.2,
         grip: 0.,
         off_x: 0.07 + 0.21 * late,
@@ -137,10 +137,10 @@ const KESA_END: Key = Key {
 
 // Gyaku-kesa: folded over the far hip, then up through the target and tall.
 const RISE_COIL: Key = Key {
-    x: -0.03, y: 0.31, hip_yaw: 0.3, hip_lean: 0.2,
-    chest_yaw: 0.6, chest_lean: 0.62, head_yaw: 0., head_pitch: 0.,
-    hand_x: 0.01, hand_y: -0.26, hand_z: 0.11, pitch: -2.9, sweep: 0.42,
-    right: -0.24, right_pitch: 0.6, left: 0.16, ..O
+    x: -0.09, y: 0.325, hip_yaw: 0.45, hip_lean: 0.3,
+    chest_yaw: 0.95, chest_lean: 0.76, head_yaw: -0.25, head_pitch: -0.12,
+    hand_x: -0.1, hand_y: -0.2, hand_z: 0.13, pitch: -3.2, sweep: 0.42,
+    right: -0.27, right_pitch: 0.3, left: 0.17, ..O
 };
 const RISE_HIT: Key = Key {
     x: 0.1, y: 0.43, hip_yaw: -0.5, hip_lean: 0.06,
@@ -186,17 +186,17 @@ const SPLIT_END: Key = Key {
 // Airborne halfway through the backstep: front knee up, back foot reaching
 // for the road, weight thrown the way the body travels.
 const BACKSTEP: Key = Key {
-    x: -0.03, y: 0.475, hip_yaw: -0.6, hip_lean: -0.06,
-    chest_yaw: -0.5, chest_lean: 0.22, head_pitch: 0.12,
+    x: -0.05, y: 0.4, hip_yaw: -0.75, hip_lean: 0.12,
+    chest_yaw: -0.5, chest_lean: 0.34, head_pitch: 0.12,
     hand_x: 0.15, hand_y: -0.15, hand_z: 0.04, pitch: 0.42,
-    right: -0.21, right_y: 0.02, right_pitch: 0.35,
-    left: 0.17, left_y: 0.05, left_pitch: 0.35, ..O
+    right: -0.26, right_pitch: 0.12,
+    left: 0.13, left_pitch: 0.5, ..O
 };
 // The front leg drives the body off its mark.
 const PUSH: Key = Key {
-    x: -0.02, y: 0.44, hip_yaw: -0.4, hip_lean: 0.2,
-    chest_lean: 0.4, pitch: 0.1, right: -0.24, right_y: 0.03, right_pitch: 0.5,
-    left: 0.22, left_pitch: 0.75, ..BACKSTEP
+    x: -0.02, y: 0.375, hip_yaw: -0.45, hip_lean: 0.2,
+    chest_lean: 0.42, pitch: 0.1, right: -0.27, right_pitch: 0.5,
+    left: 0.22, left_pitch: 0.2, ..BACKSTEP
 };
 // The back foot takes the weight, then the front foot stops the slide.
 const LAND: Key = Key {
@@ -276,8 +276,8 @@ fn cut(combo: f64, t: f64) -> Key {
             (-0.03, lead),
             (CONTACT, hit),
             (0.068, pass),
-            (0.112, end),
-            (0.145, settle),
+            (if combo == 2. { 0.128 } else { 0.112 }, end),
+            (0.15, settle),
             (0.185, carry(PUSH)),
             (0.24, carry(BACKSTEP)),
             (0.33, carry(LAND)),
@@ -317,18 +317,18 @@ fn travel(k: &mut Key, f: HeroFrame, t: f64) {
         // The sole arrives over its mark, then drops onto it.
         let a = smooth((t - out.0) / (0.88 * (out.1 - out.0)));
         let b = smooth((t - home.0) / (0.88 * (home.1 - home.0)));
-        let hop = 0.09 * far * bell((t - out.0) / (out.1 - out.0))
+        let hop = 0.06 * far * bell((t - out.0) / (out.1 - out.0))
             + tuck * back * bell((t - home.0) / (home.1 - home.0));
         (mix(mix(from, to, a), 0., b) - f.x, hop)
     };
-    let near = stage((-0.074, 0.046), (0.141, 0.31), 0.09);
-    let lead = stage((-0.09, 0.03), (0.158, 0.36), 0.17);
+    let near = stage((-0.074, 0.046), (0.135, 0.275), 0.07);
+    let lead = stage((-0.09, 0.03), (0.19, 0.35), 0.13);
     k.right += near.0;
     k.right_y += near.1;
     k.left += lead.0;
     k.left_y += lead.1;
     // Hang the belt between the marks while a long step carries it.
-    k.lift += 0.085 * far * bell((t + 0.075) / 0.1) + 0.1 * back * bell((t - 0.15) / 0.16);
+    k.lift += 0.045 * far * bell((t + 0.075) / 0.1) + 0.015 * back * bell((t - 0.17) / 0.12);
 }
 
 fn aerial(k: &mut Key, f: HeroFrame, t: f64) {
@@ -346,6 +346,14 @@ fn aerial(k: &mut Key, f: HeroFrame, t: f64) {
     k.left = mix(k.left, 0.12, tuck);
     k.left_y = mix(k.left_y, 0.17, tuck);
     k.left_pitch = mix(k.left_pitch, 0.55, tuck);
+    // Falling, the sword comes down past the ear into guard and the belt
+    // turns under it, so the drop is an action and not a held drawing.
+    let drop = smooth((t - 0.12) / 0.17);
+    let ear = Key { hand_x: 0.1, hand_y: 0.06, hand_z: 0.16, pitch: 1.5, chest_yaw: -0.95, chest_lean: 0.12, ..*k };
+    let ready = Key { hand_x: O.hand_x, hand_y: -0.2, hand_z: O.hand_z, pitch: 0.45, sweep: O.sweep, chest_yaw: -0.35, chest_lean: 0.42, head_pitch: 0.2, hip_yaw: -0.3, ..*k };
+    if k.pitch > 0. {
+        *k = if drop < 0.5 { k.mix(ear, 2. * drop) } else { ear.mix(ready, 2. * drop - 1.) };
+    }
 }
 
 fn block(t: f64, overhead: bool) -> Key {
@@ -377,29 +385,122 @@ fn block(t: f64, overhead: bool) -> Key {
     )
 }
 
-fn stagger(t: f64, overhead: bool, low: bool) -> Key {
+fn stagger(t: f64, overhead: bool, low: bool, force: f64) -> Key {
+    // A graze is a flinch; a heavy blow takes longer to walk off.
+    let t = t / (0.75 + 1.05 * force);
     let snap = if overhead {
         Key {
-            x: -0.03, y: 0.3, hip_lean: 0.2, chest_yaw: -0.2, chest_lean: 0.85, chest_bank: 0.15,
+            x: -0.07, y: 0.3, hip_lean: 0.16, chest_yaw: -0.2, chest_lean: 0.8, chest_bank: 0.15,
             head_pitch: 0.9, hand_x: 0.06, hand_y: -0.24, hand_z: 0.2, pitch: -0.7, grip: 0.,
             off_x: 0.18, off_y: -0.2, off_z: -0.2, right: -0.25, right_pitch: 0.4, left: 0.2, ..O
         }
     } else {
         Key {
-            x: 0.03, y: 0.42, hip_yaw: -0.75, hip_lean: -0.28, chest_yaw: -1.05,
+            x: -0.005, y: 0.42, hip_yaw: -0.75, hip_lean: -0.28, chest_yaw: -1.05,
             chest_lean: if low { -0.35 } else { -0.62 }, chest_bank: -0.12,
             head_yaw: -0.5, head_pitch: 0.25, hand_x: -0.16, hand_y: 0.04, hand_z: 0.24,
             pitch: 1.95, sweep: -0.5, grip: 0., off_x: 0.27, off_y: 0.02, off_z: -0.16, open: 0.8,
             right: -0.16, right_pitch: 0.1, left: 0.25, left_y: 0.1, left_pitch: -0.55, ..O
         }
     };
-    let drift = Key { x: snap.x - 0.05, head_pitch: snap.head_pitch - 0.5, ..snap };
+    let snap = O.mix(snap, 0.35 + 0.8 * force);
+    let drift = Key { x: snap.x - 0.07, head_pitch: snap.head_pitch - 0.5, ..snap };
     let catch_step = Key {
         x: -0.08, y: 0.345, hip_yaw: -0.7, chest_yaw: -0.65, chest_lean: 0.5, head_pitch: 0.2,
         hand_x: 0.08, hand_y: -0.24, hand_z: 0.1, pitch: 0.1, grip: 0.3,
         off_x: 0.14, off_y: -0.2, right: -0.3, right_pitch: 0.3, left: 0.17, ..O
     };
     timeline(&[(0., snap), (0.04, snap), (0.09, drift), (0.165, catch_step), (0.2, catch_step), (0.29, O)], t)
+}
+
+// Out of reach: weight on the back leg, ribs and chin leaning away from the
+// edge, sword trailing ready to answer.
+const EVADE: Key = Key {
+    x: -0.09, y: 0.36, hip_yaw: -0.85, hip_lean: -0.18, chest_yaw: -0.95, chest_lean: -0.42,
+    head_yaw: -0.35, head_pitch: 0.12, hand_x: -0.12, hand_y: -0.16, hand_z: 0.2, pitch: 2.75, sweep: 0.1,
+    grip: 0., off_x: 0.26, off_y: 0.02, off_z: -0.1, open: 0.7,
+    right: -0.27, right_pitch: 0.1, left: 0.27, left_pitch: -0.25, ..O
+};
+fn stand_off(t: f64) -> Key {
+    let low = Key { y: 0.33, chest_lean: -0.2, ..EVADE };
+    timeline(&[(0., EVADE), (0.05, EVADE), (0.14, low), (0.27, Key { y: 0.42, ..O }), (0.44, O)], t)
+}
+
+// Three ways down, chosen by where the blow came from. All are flat and
+// still by 0.95 s.
+fn fall(t: f64, blow: f64) -> Key {
+    let is = |a: i32| blow == a as f64;
+    let back = Key {
+        // On his flank, open to the camera, so the scabbard lies along the road.
+        x: 0., y: 0.085, hip_yaw: -1.25, hip_lean: -1.5, chest_yaw: -1.0, chest_lean: -1.5, chest_bank: 0.,
+        head_yaw: -0.9, head_pitch: -1.6, hand_x: 0.02, hand_y: -0.06, hand_z: 0.3, pitch: 0.04, sweep: 0.35,
+        grip: 0., off_x: 0.1, off_y: -0.02, off_z: -0.28, open: 0.8,
+        right: 0.4, right_y: 0.03, right_pitch: -1.1, left: 0.49, left_y: 0.02, left_pitch: -1.3, ..O
+    };
+    let front = Key {
+        x: 0., y: 0.08, hip_yaw: -1.15, hip_lean: 1.52, chest_yaw: -0.8, chest_lean: 1.56,
+        head_yaw: -0.9, head_pitch: 1.75, hand_x: 0.27, hand_y: -0.05, hand_z: 0.16, pitch: 0.02, sweep: 0.2,
+        grip: 0., off_x: 0.16, off_y: -0.04, off_z: -0.24, open: 0.8,
+        right: -0.5, right_y: 0.02, right_pitch: 1.5, left: -0.4, left_y: 0.03, left_pitch: 1.4, ..O
+    };
+    if is(attack::SLAM) || is(attack::WALL) || is(attack::RAIN) {
+        // Driven down through both knees, then onto his face.
+        let crush = Key {
+            x: -0.02, y: 0.3, hip_lean: 0.3, chest_yaw: -0.2, chest_lean: 1.05, chest_bank: 0.2, head_pitch: 1.2,
+            hand_x: 0.08, hand_y: -0.24, hand_z: 0.2, pitch: -0.7, grip: 0., off_x: 0.16, off_y: -0.22, off_z: -0.2,
+            right: -0.24, right_pitch: 0.5, left: 0.2, ..O
+        };
+        let knees = Key {
+            x: -0.02, y: 0.2, hip_lean: 0.1, chest_lean: 0.35, chest_bank: 0., head_pitch: 0.75,
+            hand_x: 0.05, hand_y: -0.27, pitch: -0.5, off_x: 0.03, off_y: -0.29,
+            right: -0.3, right_pitch: 1.4, left: -0.2, left_pitch: 1.4, ..crush
+        };
+        return timeline(
+            &[
+                (0., crush), (0.13, crush), (0.26, knees), (0.44, Key { chest_lean: 0.5, head_pitch: 0.9, ..knees }),
+                (0.6, Key { y: 0.15, hip_lean: 0.95, chest_lean: 1.15, ..front }),
+                (0.7, front), (0.76, Key { y: 0.085, chest_lean: 1.48, ..front }), (0.84, front),
+            ],
+            t,
+        );
+    }
+    if is(attack::POUNCE) || is(attack::HOWL) || is(attack::ROOTS) {
+        // Legs cut from under him: he pitches over them.
+        let trip = Key {
+            x: 0.05, y: 0.42, hip_lean: 0.5, chest_yaw: 0.1, chest_lean: 0.95, head_pitch: 0.5,
+            hand_x: 0.2, hand_y: 0.02, hand_z: 0.24, pitch: 0.9, grip: 0., off_x: 0.28, off_y: 0., off_z: -0.16, open: 1.,
+            right: -0.36, right_y: 0.1, right_pitch: 1.2, left: -0.12, left_y: 0.04, left_pitch: 0.8, ..O
+        };
+        return timeline(
+            &[
+                (0., trip), (0.12, trip),
+                (0.3, Key { y: 0.27, hip_lean: 1.15, chest_lean: 1.35, right_y: 0.26, left_y: 0.16, lift: 0.04, ..front }),
+                (0.44, front), (0.52, Key { y: 0.095, chest_lean: 1.45, right_y: 0.09, ..front }), (0.64, front),
+            ],
+            t,
+        );
+    }
+    // Struck from the front: folded round the edge, thrown, flat on his back.
+    let hit = Key {
+        x: 0., y: 0.42, hip_yaw: -0.5, hip_lean: 0.35, chest_yaw: -0.4, chest_lean: 0.85, head_pitch: 0.9,
+        hand_x: 0.24, hand_y: -0.06, hand_z: 0.22, pitch: 0.6, grip: 0., off_x: 0.3, off_y: -0.06, off_z: -0.14, open: 0.8,
+        right: -0.12, right_pitch: 0.4, left: 0.2, left_y: 0.03, left_pitch: -0.3, ..O
+    };
+    let thrown = Key {
+        x: -0.05, y: 0.36, hip_lean: -0.75, chest_yaw: -0.5, chest_lean: -0.8, head_pitch: -0.2,
+        hand_x: 0.2, hand_y: 0.14, hand_z: 0.26, pitch: 1.3, off_x: 0.24, off_y: 0.16,
+        right: 0.16, right_y: 0.12, right_pitch: -0.5, left: 0.36, left_y: 0.26, left_pitch: -0.7, lift: 0.07, ..hit
+    };
+    timeline(
+        &[
+            (0., hit), (0.12, hit), (0.27, thrown),
+            (0.44, Key { right_y: 0.2, right_pitch: -0.9, left_y: 0.3, left_pitch: -1., ..back }),
+            (0.51, Key { y: 0.11, chest_lean: -1.4, right_y: 0.12, left_y: 0.18, ..back }),
+            (0.6, Key { left_y: 0.06, ..back }),
+            (0.72, back), (0.9, Key { head_yaw: -0.8, ..back }),
+        ],
+        t,
+    )
 }
 
 // Coil over the rear leg, skewer along one line, skid low, vault home.
@@ -422,13 +523,25 @@ fn dash(f: HeroFrame) -> Key {
         grip: 0., off_x: -0.25, off_y: 0.05, off_z: -0.18, open: 0.6,
         right: -0.27, right_y: 0., right_pitch: 1.2, left: 0.3, left_y: 0., left_pitch: -0.2, ..O
     };
-    let vault = Key {
-        x: 0., y: 0.43, hip_yaw: -0.6, hip_lean: 0.45, chest_yaw: -0.6, chest_lean: 0.75,
-        head_yaw: -0.25, head_pitch: 0.15, hand_x: 0.12, hand_y: -0.16, hand_z: 0.14, pitch: 2.5,
-        grip: 0.4, off_x: 0.2, off_y: -0.12,
-        right: -0.06, right_y: 0.2, right_pitch: 1., left: 0.17, left_y: 0.24, left_pitch: 0.4, ..O
+    // He kicks off the front foot, folds over the leap and reaches back for the
+    // road, so the return is a push, a flight and a catch.
+    let kick = Key {
+        x: -0.06, y: 0.36, hip_yaw: -0.4, hip_lean: -0.12, chest_yaw: -0.1, chest_lean: 0.12,
+        head_yaw: -0.25, head_pitch: 0.2, hand_x: 0.22, hand_y: -0.1, hand_z: 0.1, pitch: 0.7,
+        grip: 0.3, off_x: 0.1, off_y: -0.1,
+        right: -0.34, right_y: 0.1, right_pitch: 0.7, left: 0.34, left_y: 0.05, left_pitch: 0.9, ..O
     };
-    let land = Key { y: 0.32, chest_lean: 0.42, right: -0.24, left: 0.21, pitch: 0.95, ..O };
+    let vault = Key {
+        x: -0.02, y: 0.44, hip_yaw: -0.6, hip_lean: 0.5, chest_yaw: -0.7, chest_lean: 0.95,
+        head_yaw: -0.2, head_pitch: -0.05, hand_x: 0., hand_y: -0.2, hand_z: 0.18, pitch: 2.75,
+        grip: 0., off_x: 0.24, off_y: 0.06, off_z: -0.12,
+        right: -0.3, right_y: 0.2, right_pitch: 1.1, left: 0.1, left_y: 0.26, left_pitch: 0.8, ..O
+    };
+    let land = if f.evade.is_nan() {
+        Key { y: 0.32, chest_lean: 0.42, right: -0.24, left: 0.21, pitch: 0.95, ..O }
+    } else {
+        EVADE
+    };
     let mut k = timeline(
         &[
             (0., O.mix(coil, 0.4)),
@@ -437,10 +550,11 @@ fn dash(f: HeroFrame) -> Key {
             (0.085, fly),
             (0.2, Key { hip_lean: 0.95, ..fly }),
             (LANDING, skid),
-            (RETURN_START, Key { x: -0.09, ..skid }),
-            (0.35, vault),
-            (0.43, Key { pitch: 1.6, ..vault }),
-            (RETURN_END, Key { y: 0.42, ..land }),
+            (RETURN_START, Key { x: -0.09, y: 0.285, chest_lean: 0.26, chest_yaw: 0.2, pitch: 0.42, off_x: -0.12, off_y: -0.12, ..skid }),
+            (0.325, kick),
+            (0.385, vault),
+            (0.445, Key { right: -0.36, right_y: 0.08, right_pitch: 0.5, chest_lean: 0.55, pitch: 1.9, ..vault }),
+            (RETURN_END, Key { y: if f.evade.is_nan() { 0.42 } else { 0.38 }, ..land }),
             (0.5, land),
         ],
         t,
@@ -624,12 +738,20 @@ pub(super) fn hero_stance(f: HeroFrame, time: f64, menu: bool) -> Stance {
         return p;
     }
     // A cut that starts after the blow answers it at once.
-    let answers = |since: f64| live && f.cut >= 0. && f.cut < since;
-    let recoils = f.stagger < 0.27
+    let answers = |since: f64| live && f.cut >= -0.1 && f.cut < since;
+    let force = clamp(fallback(f.force, 0.5));
+    let recoils = f.stagger < 0.27 * (0.75 + 1.05 * force)
         && !answers(f.stagger)
         && !(active(f.windup) && f.stagger > 0.13);
+    if f.fall >= 0. {
+        draw(fall(f.fall, f.blow), 30, f.fall, 0.03);
+        p.whip = -0.6 * pulse(f.fall, 0., 0.03, 0.12, 0.4);
+        p.brake = pulse(f.fall, 0.3, 0.5, 0.55, 0.8);
+        p.wind = 0.16 * (1. - smooth((f.fall - 0.4) / 0.4));
+        return p;
+    }
     if recoils && !f.block && f.dash < 0. {
-        draw(stagger(f.stagger, overhead, low), 1, f.stagger, 0.03);
+        draw(stagger(f.stagger, overhead, low, force), 1, f.stagger, 0.03);
         p.whip = -0.58 * pulse(f.stagger, 0., 0.03, 0.07, 0.17);
         p.brake = pulse(f.stagger, 0., 0.02, 0.05, 0.14);
     } else if f.dash >= 0. {
@@ -675,6 +797,21 @@ pub(super) fn hero_stance(f: HeroFrame, time: f64, menu: bool) -> Stance {
         p.whip = side * (pulse(t, 0.01, 0.06, 0.12, 0.2) - 0.4 * pulse(t, 0.17, 0.25, 0.28, 0.36));
         p.brake = 0.9 * pulse(t, 0.03, 0.07, 0.12, 0.22);
         p.impact = if combo == 3. { 0.7 * pulse(t, 0.05, 0.075, 0.1, 0.17) } else { 0. };
+    } else if (0. ..0.44).contains(&f.evade) {
+        let mut k = stand_off(f.evade);
+        // The step in: near boot, then lead, over a body in transit.
+        let from = fallback(f.from, 0.);
+        let foot = |a: f64, b: f64| {
+            let u = smooth((f.evade - a) / (b - a));
+            (mix(from, 0., u) - f.x, 0.07 * bell((f.evade - a) / (b - a)))
+        };
+        let (near, lead) = (foot(0.23, 0.36), foot(0.15, 0.27));
+        k.right += near.0;
+        k.right_y += near.1;
+        k.left += lead.0;
+        k.left_y += lead.1;
+        draw(k, 20, f.evade, 0.06);
+        p.brake = pulse(f.evade, 0., 0.03, 0.08, 0.2);
     } else if f.run {
         draw(sprint(f.stride, f.pace * 0.94), 8, 0., 0.15);
         p.stream = 1.;

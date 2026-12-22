@@ -817,6 +817,7 @@ impl ModelStage {
         }
         // The crescent is a drawing over the cel, like the ink outline.
         for a in &mut self.active {
+            a.trail.hold(&a.r, self.time);
             a.trail.paint(&self.c, self.time);
         }
     }
@@ -2021,11 +2022,25 @@ fn meet(hero: &mut Actor, edge: Option<&Actor>, target: V, weight: f64) {
         * if edge.is_some() { -1. } else { 1. };
     hero.r.root.pos += V::new(0., pitch(), rise()) * shift;
 }
-/// The killing blow opens his hand. The sword turns over once in the air and
-/// lies where it falls while the body slides on without it.
-fn drop_sword(a: &mut Actor, fall: Option<f64>, size: f64) {
-    const LOOSE: f64 = 0.09;
-    const AIR: f64 = 0.32;
+/// The blade's sweep in the cut he throws as he slips away, in seconds of it.
+const THROW: (f64, f64) = (0.018, 0.09);
+/// A lost sword `s` seconds after it left the hand: its place from there to
+/// where it lies (0 to 1), its height over the straight line in body heights
+/// and how much of its turn is left.
+fn loose(s: f64) -> (f64, f64, f64) {
+    const AIR: f64 = 0.2;
+    const HOP: f64 = 0.13;
+    let u = clamp(s / AIR);
+    let hop = clamp((s - AIR) / HOP);
+    let skid = 1. - (1. - clamp((s - AIR) / 0.3)).powi(2);
+    let up = 0.3 * u * (1. - u) + 0.1 * (PI * hop).sin().max(0.);
+    (0.78 * u + 0.22 * skid, up, 1. - u + 0.03 * (PI * hop).sin().max(0.))
+}
+/// The killing blow opens his hand. The sword is struck out of it the way the
+/// blow goes, turns over once, bounces on the stones in front of him and skids
+/// flat. It lies nearer the camera than the body and out of the next swing.
+fn drop_sword(a: &mut Actor, fall: Option<f64>, size: f64, left: f64) {
+    const LOOSE: f64 = 0.06;
     let i = a.r.index("weapon");
     let Some(s) = fall.filter(|s| *s >= LOOSE) else {
         if let Some((_, _, seat)) = a.sword.take() {
@@ -2040,17 +2055,15 @@ fn drop_sword(a: &mut Actor, fall: Option<f64>, size: f64) {
         a.sword = Some((p, q, a.r.bones[i].pos));
     }
     let Some((from, turn, _)) = a.sword else { return };
-    let u = clamp((s - LOOSE) / AIR);
+    let (go, up, left_to_turn) = loose(s - LOOSE);
     let edge = turn * a.r.bones[a.r.index("tip")].pos;
     let angle = edge.y.atan2(edge.x);
     let floor = a.r.root.pos.y + 0.03 * size;
-    let rest = from + V::new(0.66 * size, floor - from.y, 0.12);
-    let mut at = from.lerp(rest, u);
-    at.y = mix(from.y, floor, u * u) + 0.95 * size * u * (1. - u);
-    // One short bounce on the stones.
-    let hop = clamp((s - LOOSE - AIR) / 0.12);
-    at.y += 0.05 * size * (PI * hop).sin().max(0.);
-    let spin = Quat::from_rotation_z((1. - u) * (angle + TAU) - angle);
+    let to = V::new((from.x - 0.8 * size).max(left + 0.12 * size), floor, from.z.max(a.r.root.pos.z) + 0.5 * size);
+    let mut at = from.lerp(to, go);
+    let u = clamp((s - LOOSE) / 0.2);
+    at.y = mix(from.y, floor, u * u) + up * size;
+    let spin = Quat::from_rotation_z(left_to_turn * (angle + TAU) - angle);
     let local = hand.inverse() * Mat::from_scale_rotation_translation(V::splat(size), spin * turn, at);
     let (_, q, p) = local.to_scale_rotation_translation();
     (a.r.bones[i].q, a.r.bones[i].pos) = (q, p);
@@ -2365,6 +2378,10 @@ impl ModelStage {
             && stagger >= 0.135
             && cut >= -0.018
             && cut_age <= FOLLOW;
+        // The cut he throws before he slips away has its own clock.
+        let thrown = get(&f, "slip")
+            .as_f64()
+            .filter(|t| !menu && *t <= THROW.1 + 0.02 && stagger >= 0.135);
         let style = if dash {
             "dash"
         } else if heavy {
@@ -2379,23 +2396,25 @@ impl ModelStage {
             && if dash {
                 dash_age >= 0.056 - EXPOSURE && dash_age <= 0.246
             } else {
-                cutting
+                cutting || thrown.is_some_and(|t| t >= THROW.0)
             };
         let dt = time - a.last;
         let age = if dash {
             dash_age
+        } else if let Some(t) = thrown {
+            t
         } else {
             cut
         };
         let fury = flag(&f, "fury");
         // Sample the wrist up to contact, splitting a dash exactly at launch.
-        if self.drawing && (dash || cutting) && a.pose.is_some() && dt > 0. && dt <= 0.08
+        if self.drawing && a.pose.is_some() && dt > 0. && dt <= 0.08
         {
             let r = &mut a.r;
             let origin = r.root.pos;
             let scale = r.root.scale.y;
-            let start = (age - dt).max(if dash { 0.056 - EXPOSURE } else { -0.018 });
-            let end = age.min(if dash { 0.246 } else { 0.036 });
+            let start = (age - dt).max(if dash { 0.056 - EXPOSURE } else if thrown.is_some() { THROW.0 } else { -0.018 });
+            let end = age.min(if dash { 0.246 } else if thrown.is_some() { THROW.1 } else { 0.036 });
             let hz = if !dash && end > 0.02 { 480. } else { 240. };
             let apex = if dash && start < 0.056 {
                 end.min(0.056)
@@ -2431,7 +2450,10 @@ impl ModelStage {
                     r.root.pos.y = mix(origin.y, (-y + pitch() * 0.57) / rise(), travel);
                 }
                 let sample = copy(&f);
-                put(&sample, "cut", if dash { cut - ago } else { at });
+                put(&sample, "cut", if dash { cut - ago } else if thrown.is_some() { cut } else { at });
+                if thrown.is_some() {
+                    put(&sample, "slip", at);
+                }
                 put(&sample, "dash", if dash { at } else { -1. });
                 put(&sample, "dashCut", dash_cut(at));
                 if counter.is_truthy() {
@@ -2500,7 +2522,7 @@ impl ModelStage {
                 a.x += out;
             }
         }
-        drop_sword(&mut a, get(&f, "fall").as_f64().filter(|_| !menu), size);
+        drop_sword(&mut a, get(&f, "fall").as_f64().filter(|_| !menu), size, self.gpu.left);
         if let Some(i) = other.filter(|_| weight != 0.) {
             if let Some(p) = target {
                 meet(&mut a, None, p, weight)
@@ -2517,7 +2539,7 @@ impl ModelStage {
         a.x_was = x;
         a.smear.follow(time, x, y, (dash || slip || lunge) && !menu && !self.reduced);
         self.footing(&mut a, y, false, 0., 0., !menu);
-        if self.drawing && (dash || cut_age <= FOLLOW) {
+        if self.drawing && (dash || cut_age <= FOLLOW || thrown.is_some()) {
             a.trail
                 .record(&a.r, style, time - age, fury, time, time, self.frame);
         } else if menu || block || spell || stagger < 0.135 {

@@ -163,6 +163,10 @@ struct Carry {
     blend: f64,
     offset: [f64; Key::N],
     shown: Key,
+    /// Leaving a run, the foot that bears him: right, left or neither.
+    bears: [bool; 2],
+    /// When the picture before this one was drawn, and the sword's pitch in it.
+    before: (f64, f64),
 }
 thread_local! {
     static CARRY: std::cell::Cell<Option<Carry>> = const { std::cell::Cell::new(None) };
@@ -185,14 +189,22 @@ pub(super) fn blend(d: Drawing, time: f64) -> Key {
                 gap
             }
         });
+        let low = now.shown.right_y < now.shown.left_y;
+        now.bears = if now.tag == 8 { [low, !low] } else { [false; 2] };
         now.since = previous.map_or(time, |c| c.time);
         now.blend = d.blend;
     }
+    // A paused clock draws the same picture again.
+    if time > now.time {
+        now.before = (now.time, now.shown.pitch);
+    }
+    let (then, pitch) = now.before;
     now.tag = d.tag;
     now.clock = d.clock;
     now.time = time;
     let u = clamp((time - now.since) / now.blend.max(1e-6));
-    let left = 1. - u * u * u * (u * (6. * u - 15.) + 10.);
+    let spent = |u: f64| 1. - u * u * u * (u * (6. * u - 15.) + 10.);
+    let left = spent(u);
     let mut a = d.key.array();
     if left > 0. {
         for i in 0..Key::N {
@@ -205,8 +217,25 @@ pub(super) fn blend(d: Drawing, time: f64) -> Key {
         let hop = 4. * u * (1. - u);
         let step = |gap: f64| (0.45 * gap.abs()).min(0.09) * hop;
         let gap = Key::from(now.offset);
-        key.right_y += step(gap.right);
-        key.left_y += step(gap.left);
+        if now.bears == [false; 2] {
+            key.right_y += step(gap.right);
+            key.left_y += step(gap.left);
+        } else {
+            // Out of a run the flying foot comes down first. The other one
+            // stays on its stone until then, and only then steps.
+            let foot = |bears: bool| {
+                let u = clamp(if bears { (u - 0.5) / 0.5 } else { u / 0.5 });
+                (spent(u), 4. * u * (1. - u))
+            };
+            let (r, l) = (foot(now.bears[0]), foot(now.bears[1]));
+            let rise = |gap: f64, hop: f64| (0.6 * gap.abs()).min(0.09) * hop;
+            key.right = d.key.right + gap.right * r.0;
+            key.right_y = d.key.right_y + gap.right_y * r.0 + rise(gap.right, r.1);
+            key.right_pitch = d.key.right_pitch + gap.right_pitch * r.0;
+            key.left = d.key.left + gap.left * l.0;
+            key.left_y = d.key.left_y + gap.left_y * l.0 + rise(gap.left, l.1);
+            key.left_pitch = d.key.left_pitch + gap.left_pitch * l.0;
+        }
     }
     // Change stance over a bearing foot, never from a seat in the air.
     let floor = |k: Key| k.right_y.min(k.left_y);
@@ -215,6 +244,15 @@ pub(super) fn blend(d: Drawing, time: f64) -> Key {
         key.right_y -= float;
         key.left_y -= float;
         key.lift = key.lift.min(d.key.lift.max(now.shown.lift * left));
+    }
+    // Out of a run, into one and through a windup the wrist turns the sword at
+    // a speed the eye can follow. Only the strike itself is faster.
+    const WRIST: f64 = 13.;
+    let easy = d.tag == 8 || ((5..8).contains(&d.tag) || d.tag > 40) && d.clock < -0.04;
+    if easy && previous.is_some() && (0. ..0.2).contains(&(time - then)) {
+        let most = WRIST * (time - then);
+        let turn = (key.pitch - pitch + PI).rem_euclid(TAU) - PI;
+        key.pitch += turn.clamp(-most, most) - turn;
     }
     now.shown = key;
     CARRY.set(Some(now));

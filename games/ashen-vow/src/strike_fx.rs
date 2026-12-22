@@ -108,6 +108,46 @@ pub(crate) fn crescent(c: &Context, arc: &[(Point, Point)], width: f64, fade: f6
     c.restore();
 }
 
+/// The stroke a blade leaves behind it. Each entry is a point of the outer
+/// edge and the point of the inner edge across from it. The last pair lies on
+/// the steel, so the live end is the blade itself. It dries from the tail.
+pub(crate) fn swath(c: &Context, fan: &[(Point, Point)], fade: f64, d: Dye) {
+    let n = fan.len();
+    if n < 8 || fade <= 0. {
+        return;
+    }
+    let from = ((1. - fade) * 0.5 * n as f64) as usize;
+    let thin = 0.4 + 0.6 * fade;
+    let band = |a: f64, b: f64, pad: f64, color: &str| {
+        let at = |i: usize, s: f64, pad: f64| {
+            let ((x, y), (ix, iy)) = fan[i];
+            // Drying narrows the stroke; its new tail is a point again.
+            let u = ((i - from) as f64 / (n - 1 - from) as f64).min(1.);
+            let k = s * thin * if from > 0 { u.sqrt() } else { 1. };
+            let (dx, dy) = (ix - x, iy - y);
+            let l = dx.hypot(dy).max(1e-6);
+            let p = pad * (l / 0.12).min(1.);
+            (x + dx * (k + p / l), y + dy * (k + p / l))
+        };
+        fill(
+            c,
+            color,
+            (from..n)
+                .map(|i| at(i, a, -pad))
+                .chain((from..n).rev().map(|i| at(i, b, pad))),
+        );
+    };
+    c.save();
+    c.set_global_alpha(c.global_alpha() * fade.sqrt());
+    band(0., 1., 0.016, d.ink);
+    band(0.02, 0.8, 0., d.body);
+    band(0.05, 0.42, 0., d.hot);
+    // Dry hairs inside the belly.
+    band(0.54, 0.585, 0., d.ink);
+    band(0.87, 0.92, 0., d.body);
+    c.restore();
+}
+
 /// A cut thrown off the blade. `f` runs from release to arrival.
 pub(crate) fn flying_cut(c: &Context, from: Point, to: Point, f: f64, size: f64, d: Dye) {
     let f = clamp(f);

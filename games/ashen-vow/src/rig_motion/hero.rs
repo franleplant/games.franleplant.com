@@ -205,9 +205,91 @@ const LAND: Key = Key {
     right: -0.25, right_pitch: 0.1, left: 0.18, ..O
 };
 
-// The cut that ends a duel: drawn overhead on planted feet, brought down
-// through the body and held there at the belt.
-fn finish(t: f64) -> Key {
+// The cuts that end a duel, chosen by the keeper's build. All of them bite at
+// CONTACT, are down on both feet by HOME.0 and hold there while the blade
+// stays in the body.
+// Style 1, or any other, is the overhead cut.
+const LOW: f64 = 2.;
+const RISING: f64 = 3.;
+const DRAWN: f64 = 4.;
+fn finish(style: f64, t: f64) -> Key {
+    let home = |hold: Key, rest: &[(f64, Key)]| {
+        let back = Key { pitch: 0.15, hand_x: 0.27, hand_y: -0.16, ..PUSH };
+        let mut keys = rest.to_vec();
+        keys.extend([(HOME.0, hold), (0.175, back), (0.235, TUCK), (0.33, LAND), (0.38, LAND), (0.5, O)]);
+        timeline(&keys, t)
+    };
+    if style == LOW {
+        // Folded over the front knee with the sword trailing on the stones,
+        // then a flat reap through the legs of something too big to climb.
+        let coil = Key {
+            x: -0.12, y: 0.29, hip_yaw: -1.05, hip_lean: 0.2, chest_yaw: -1.35, chest_lean: 0.62, head_yaw: -0.15, head_pitch: -0.1,
+            hand_x: -0.16, hand_y: -0.17, hand_z: 0.16, pitch: 3.2, sweep: -0.35,
+            right: -0.3, right_pitch: 0.2, left: 0.2, left_pitch: 0.2, ..O
+        };
+        let hit = Key {
+            x: 0.12, y: 0.265, hip_yaw: 0.05, hip_lean: 0.3, chest_yaw: 0.35, chest_lean: 0.86, head_yaw: -0.1, head_pitch: 0.02,
+            hand_x: 0.33, hand_y: -0.05, hand_z: 0.04, pitch: 6.1, sweep: 0.05,
+            right: -0.38, right_pitch: 1.2, left: 0.33, ..O
+        };
+        let end = Key { x: 0.15, y: 0.24, chest_yaw: 0.75, chest_lean: 0.92, hand_x: 0.27, hand_y: -0.03, hand_z: -0.02, pitch: 6.42, sweep: 0.3, ..hit };
+        let unwound = |k: Key| Key { pitch: k.pitch - TAU, ..k };
+        if t > HOME.0 {
+            return home(unwound(end), &[]);
+        }
+        return timeline(
+            &[
+                (-0.34, O.mix(coil, 0.15)), (-0.2, coil.mix(O, 0.2)), (-0.1, coil),
+                (-0.03, Key { x: 0., hip_yaw: -0.4, y: 0.28, ..coil }),
+                (CONTACT, hit), (0.08, end), (HOME.0, Key { y: 0.232, ..end }),
+            ],
+            t,
+        );
+    }
+    if style == RISING {
+        // Sinks to one knee, then goes up with the edge through the chest of
+        // a body taller than his reach.
+        let coil = Key { x: -0.1, y: 0.25, chest_lean: 0.86, right: -0.3, right_pitch: 0.9, left: 0.2, ..RISE_COIL };
+        let hit = Key {
+            x: 0.1, y: 0.47, hip_lean: -0.02, chest_lean: 0.14, head_pitch: -0.25, hand_x: 0.31, hand_y: 0.08, pitch: 0.62,
+            right: -0.3, right_y: 0.02, right_pitch: 1.5, left: 0.2, left_y: 0.2, left_pitch: 0.7, lift: 0.2, ..RISE_HIT
+        };
+        let top = Key {
+            y: 0.487, chest_lean: -0.26, head_pitch: -0.35, hand_x: 0.2, hand_y: 0.27, pitch: 1.2,
+            right: -0.24, right_y: 0.05, right_pitch: 1.5, left: 0.18, left_y: 0.26, left_pitch: 0.6, lift: 0.34, ..RISE_END
+        };
+        let down = Key { x: 0.1, y: 0.33, chest_lean: 0.02, chest_yaw: -0.9, hand_x: 0.28, hand_y: 0.14, pitch: 0.72, right: -0.3, right_pitch: 0.7, left: 0.27, ..RISE_END };
+        return home(
+            down,
+            &[
+                (-0.34, O.mix(coil, 0.15)), (-0.2, coil.mix(O, 0.2)), (-0.09, coil),
+                (-0.03, Key { y: 0.33, hip_yaw: 0., chest_lean: 0.6, ..coil }),
+                (CONTACT, hit), (0.075, top), (0.12, Key { lift: 0.06, y: 0.42, left_y: 0.05, ..down }),
+            ],
+        );
+    }
+    if style == DRAWN {
+        // From the hip like a draw: one flat line through the waist and out.
+        let coil = Key {
+            x: -0.08, y: 0.34, hip_yaw: 0.35, hip_lean: 0.22, chest_yaw: 0.95, chest_lean: 0.6, head_yaw: -0.25, head_pitch: 0.,
+            hand_x: -0.06, hand_y: -0.2, hand_z: 0.06, pitch: 3.3, sweep: 0.3,
+            right: -0.27, right_pitch: 0.4, left: 0.2, ..O
+        };
+        let hit = Key {
+            x: 0.14, y: 0.33, hip_yaw: -0.35, hip_lean: 0.22, chest_yaw: -0.2, chest_lean: 0.5, head_yaw: -0.1, head_pitch: 0.06,
+            hand_x: 0.33, hand_y: -0.02, hand_z: 0.08, pitch: 0.04, sweep: 0.05, grip: 0.,
+            off_x: -0.16, off_y: -0.08, off_z: -0.2, open: 0.7, right: -0.42, right_pitch: 1.3, left: 0.33, ..O
+        };
+        let end = Key { x: 0.17, y: 0.315, hip_yaw: -0.75, chest_yaw: -0.95, chest_lean: 0.34, hand_x: 0.3, hand_y: 0.04, hand_z: 0.16, pitch: 0.24, sweep: -0.35, ..hit };
+        return home(
+            Key { y: 0.305, ..end },
+            &[
+                (-0.34, O.mix(coil, 0.15)), (-0.2, coil.mix(O, 0.2)), (-0.1, coil),
+                (-0.03, Key { x: 0.02, hip_yaw: 0., ..coil }), (CONTACT, hit), (0.08, end),
+            ],
+        );
+    }
+    // Overhead on planted feet, down through the body and held at the belt.
     let coil = Key {
         x: -0.1, y: 0.4, hip_yaw: -0.9, hip_lean: -0.08, chest_yaw: -1.1, chest_lean: -0.26, head_pitch: 0.12,
         hand_x: -0.02, hand_y: 0.25, hand_z: 0.05, pitch: 2.7, sweep: -0.1,
@@ -215,30 +297,21 @@ fn finish(t: f64) -> Key {
     };
     let hit = Key { hand_x: 0.32, hand_y: 0., pitch: 0.06, y: 0.37, ..KESA_HIT };
     let end = Key { hand_x: 0.31, hand_y: -0.08, hand_z: 0.05, pitch: -0.26, y: 0.335, chest_yaw: 0.4, chest_lean: 0.56, ..KESA_HIT };
-    let back = |body: Key| Key { pitch: 0.15, hand_x: 0.27, hand_y: -0.16, ..body };
-    timeline(
+    home(
+        Key { y: 0.32, pitch: -0.3, x: end.x + 0.015, ..end },
         &[
-            (-0.34, O.mix(coil, 0.15)),
-            (-0.2, coil.mix(O, 0.2)),
-            (-0.1, coil),
+            (-0.34, O.mix(coil, 0.15)), (-0.2, coil.mix(O, 0.2)), (-0.1, coil),
             (-0.03, Key { x: 0., hip_yaw: -0.4, y: 0.41, ..coil }),
-            (CONTACT, hit),
-            (0.075, end),
-            (0.141, Key { y: 0.32, pitch: -0.3, x: end.x + 0.015, ..end }),
-            (0.175, back(PUSH)),
-            (0.235, TUCK),
-            (0.33, LAND),
-            (0.38, LAND),
-            (0.5, O),
+            (CONTACT, hit), (0.075, end),
         ],
-        t,
     )
 }
 
-const FINISH: f64 = 4.;
+// Finishers follow the three cuts of the set: 3 + style.
+const FINISH: f64 = 3.;
 fn cut(combo: f64, t: f64) -> Key {
-    if combo == FINISH {
-        return finish(t);
+    if combo > FINISH {
+        return finish(combo - FINISH, t);
     }
     let (coil, hit, end) = if combo == 3. {
         (SPLIT_COIL, SPLIT_HIT, SPLIT_END)
@@ -471,25 +544,34 @@ fn slip(f: HeroFrame) -> Key {
         y: 0.4, chest_lean: -0.36, hand_x: 0.12, hand_y: -0.06, hand_z: 0.18, pitch: 1.5, grip: 0., off_x: 0.27,
         right: -0.26, right_y: 0.12, right_pitch: 0.3, left: 0.24, left_y: 0.2, left_pitch: 0.2, ..kick
     };
-    // With time in hand he throws the cut first, then sinks and waits.
+    // He throws a whole cut on the way out: up past the ear, out along the
+    // arm, down to the hip. With time in hand he plants for it, then sinks.
     let throw = Key {
-        x: 0.06, y: 0.38, hip_yaw: -0.2, hip_lean: 0.14, chest_yaw: 0.1, chest_lean: 0.36, head_yaw: -0.15,
+        x: 0.09, y: 0.36, hip_yaw: -0.1, hip_lean: 0.14, chest_yaw: 0.1, chest_lean: 0.36, head_yaw: -0.15,
         hand_x: 0.32, hand_y: -0.02, hand_z: 0.03, pitch: 0.05, right: -0.27, right_pitch: 0.7, left: 0.23, ..O
     };
+    let up = Key { x: -0.06, y: 0.4, chest_yaw: -1.05, chest_lean: 0., hand_x: 0., hand_y: 0.2, hand_z: 0.1, pitch: 2.2, right_pitch: 0.1, ..throw };
+    let past = Key { x: 0.1, y: 0.33, hip_yaw: 0.15, chest_yaw: 0.5, chest_lean: 0.56, hand_x: 0.24, hand_y: -0.24, hand_z: 0.06, pitch: -0.85, sweep: 0.2, ..throw };
     let sunk = Key { y: 0.35, x: 0.02, chest_lean: 0.34, left_pitch: 0.15, ..load };
+    let t = f.slip;
+    let cut = timeline(&[(0., O.mix(up, 0.7)), (0.018, up), (0.045, throw), (0.09, past), (f.slip_wait.max(0.13), sunk)], t);
     if u < 0. && f.slip_wait > 0.07 {
-        let t = f.slip;
-        let end = f.slip_wait.max(0.13);
-        return timeline(
-            &[(0., O.mix(throw, 0.4)), (0.035, throw), (0.08, Key { pitch: -0.3, hand_y: -0.1, ..throw }), (end, sunk)],
-            t,
-        );
+        return cut;
     }
     let start = if f.slip_wait > 0.07 { sunk } else { O.mix(load, 0.5) };
     let mut k = timeline(
         &[(0., start), (0.14, load), (0.36, kick), (0.62, float), (0.98, Key { y: 0.31, chest_lean: -0.2, ..EVADE }), (1.3, Key { y: 0.335, chest_lean: -0.36, ..EVADE }), (1.8, EVADE)],
         u,
     );
+    // A hurried leap leaves the legs to run and the arms to finish the cut.
+    let arms = if f.slip_wait > 0.07 { 0. } else { 1. - smooth((t - 0.09) / 0.07) };
+    if arms > 0. {
+        let hold = Key {
+            chest_yaw: cut.chest_yaw, chest_lean: cut.chest_lean, hand_x: cut.hand_x, hand_y: cut.hand_y, hand_z: cut.hand_z,
+            pitch: cut.pitch, sweep: cut.sweep, grip: cut.grip, off_x: cut.off_x, off_y: cut.off_y, off_z: cut.off_z, open: cut.open, ..k
+        };
+        k = k.mix(hold, arms);
+    }
     // The front foot stays on its mark until it has pushed him off, and the
     // rear one never slides once it is down.
     if u < 0.36 {
@@ -819,7 +901,13 @@ pub(super) fn hero_stance(f: HeroFrame, time: f64, menu: bool) -> Stance {
     let live = f.cut >= -0.17 && f.cut < late + if f.run { 0.37 } else { 0.5 } && !active(f.windup);
     let overhead = f.hit_move == attack::SLAM as f64 || f.hit_move == attack::WALL as f64;
     let low = f.hit_move == attack::POUNCE as f64 || f.hit_move == attack::HOWL as f64;
-    let mut draw = |key, tag, clock, blend| {
+    let drift = fallback(f.drift, 0.);
+    let mut draw = |mut key: Key, tag, clock, blend| {
+        // While the road still slides under a stop, his boots ride on it.
+        if tag != 8 {
+            key.right += drift;
+            key.left += drift;
+        }
         p.meta.drawing = Some(Drawing { key, tag, clock, blend });
     };
     if menu {
@@ -885,19 +973,19 @@ pub(super) fn hero_stance(f: HeroFrame, time: f64, menu: bool) -> Stance {
         // the coil and the strike are one uninterrupted drawing.
         let (combo, t) = if active(f.windup) {
             let t = if f.draw.is_nan() { -0.125 * (1. - f.windup) } else { f.draw };
-            (if f.finish { FINISH } else { next }, if t > 0. { -t.min(0.045) } else { t })
+            (if active(f.finish) { FINISH + f.finish } else { next }, if t > 0. { -t.min(0.045) } else { t })
         } else {
             let haste = if f.fury && f.cut > CONTACT { 1.3 } else { 1. };
             let t = CONTACT + (f.cut - CONTACT) * haste;
             // The last cut stays in the body before he springs home.
             let t = if t > HOME.0 { (t - late).max(HOME.0) } else { t };
-            (if f.finish { FINISH } else { f.combo }, homeward(f, t))
+            (if active(f.finish) { FINISH + f.finish } else { f.combo }, homeward(f, t))
         };
         let mut k = cut(combo, t);
         travel(&mut k, f, t);
         aerial(&mut k, f, t);
         // An answering cut has no coil of its own and must arrive on time.
-        draw(k, 4 + combo as i32, t, (-0.02 - t).clamp(0.036, 0.13));
+        draw(k, if combo > FINISH { 40 } else { 4 } + combo as i32, t, (-0.02 - t).clamp(0.036, 0.13));
         let side = if combo == 2. { -1. } else { 1. };
         p.wind = 0.35 + 0.7 * pulse(t, -0.05, 0.03, 0.06, 0.2);
         p.whip = side * (pulse(t, 0.01, 0.06, 0.12, 0.2) - 0.4 * pulse(t, 0.17, 0.25, 0.28, 0.36));

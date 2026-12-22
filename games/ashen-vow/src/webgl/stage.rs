@@ -168,6 +168,8 @@ struct Actor {
     dodge: f64,
     slide: f64,
     warns: bool,
+    /// When a keeper came into view.
+    born: f64,
     feet: Feet,
     /// Sideways offset on the road that keeps a pack apart.
     lane: f64,
@@ -203,6 +205,7 @@ impl Actor {
             dodge: 0.,
             slide: 0.,
             warns: false,
+            born: f64::NEG_INFINITY,
             feet: Feet::default(),
             lane: 0.,
             shift: 0.,
@@ -480,7 +483,7 @@ impl ModelStage {
         self.queue = self
             .active
             .iter()
-            .filter(|a| a.fall.is_none() && matches!(a.r.key, 1 | 2 | 4 | 7 | 8) && !a.sim.is_nan())
+            .filter(|a| a.fall.is_none() && matches!(a.r.key, 1 | 2 | 4 | 7 | 8))
             .map(|a| (a.id, a.sim, a.r.key as i32))
             .collect();
         self.warning = self
@@ -952,8 +955,8 @@ impl ModelStage {
             }
         }
         a.warns = k == 6 && tell != 0.;
-        a.sim = if flag(&e, "leader") { f64::NAN } else { n(&p, "x") };
-        if k != 6 && !flag(&e, "leader") {
+        a.sim = n(&p, "x");
+        if k != 6 {
             // The sim stacks runners on one spot. Drawn, they queue up, and
             // they leave a keeper alone while it gives a warning.
             let x = n(&p, "x");
@@ -1142,6 +1145,13 @@ impl ModelStage {
         let grounded = !matches!(n(&p, "sprite") as i32, 2 | 4) && k != 2;
         let dt = (self.time - last).clamp(0., 0.12);
         let height = (lane(&p, &e) - y).max(0.);
+        if k == 6 && a.pose.is_none() && !locked && !self.reduced && tell == 0. {
+            // Keepers come down on the road. Nobody just appears.
+            a.born = self.time;
+            if grounded {
+                (a.alt, a.vy) = (1.9, -1.5);
+            }
+        }
         if grounded && aloft {
             (a.alt, a.vy) = (height, 0.5);
         } else if grounded && a.alt > 0. {
@@ -1153,6 +1163,7 @@ impl ModelStage {
         }
         let falling = grounded && !aloft && a.alt > height;
         let y = if falling { lane(&p, &e) - a.alt } else { y };
+        let y = if grounded { y } else { y - 1.9 * (1. - smooth((self.time - a.born) / 0.6)) };
         put(&p, "y", y);
         let hit = tell != 0. && tell - fraction < 7. || incoming < 0.15;
         let keeper = matches!(key, 100 | 102);
@@ -1424,7 +1435,13 @@ impl ModelStage {
         let size = n(&p, "size") * if k == 6 { self.keeper(keeper) } else { 1. };
         // Bodies are thrown to the back of the road, out of the way of the
         // runners behind them.
-        let clear = if k == 6 || self.reduced { 0. } else { 0.1 * smooth(age / 0.35) };
+        let clear = match (k, keeper) {
+            _ if self.reduced => 0.,
+            // The wyrm's long neck needs road below it.
+            (6, 6) => 0.16 * smooth(age / 0.35),
+            (6, _) => 0.,
+            _ => 0.1 * smooth(age / 0.35),
+        };
         let depth = n(&p, "depth") + a.shift - clear;
         let key = if k == 6 { 100 + keeper } else { k };
         let cause = get(&m, "cause").as_f64().unwrap_or(n(&m, "kind")) as i32;
@@ -1542,7 +1559,7 @@ impl ModelStage {
             let floor = (pitch() * z - depth) / rise();
             fall::lay(&mut a.r, f, floor, fall);
             fall::relax(&mut a.r, f, floor, fall);
-            if a.r.has("tip") && !matches!(key, 2 | 3 | 5 | 106 | 107) {
+            if a.r.has("tip") && !matches!(key, 2 | 3 | 5 | 106) {
                 let mut reach = a.reach;
                 reach.drop(&mut a.r, floor, fall);
             }

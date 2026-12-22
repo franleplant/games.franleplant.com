@@ -5,6 +5,7 @@ use std::f64::consts::PI;
 
 const SOLE: f64 = 0.055;
 const STRIDE: f64 = 0.24;
+const WIDE: f64 = 0.3;
 const LEGS: [[&str; 3]; 2] = [
     ["thigh", "knee", "foot"],
     ["offThigh", "offKnee", "offFoot"],
@@ -42,6 +43,14 @@ impl Feet {
             .map(|p| floor + SOLE * size - p.y)
             .fold(0., f64::max);
         let mut moved = sink > 0.004;
+        // Heavy bodies stand on two feet, never on crossed ankles.
+        let gap = goal[0].x - goal[1].x;
+        if step && gap.abs() < WIDE * size {
+            let push = 0.5 * (WIDE * size - gap.abs()) * if gap < 0. { -1. } else { 1. };
+            goal[0].x += push;
+            goal[1].x -= push;
+            moved = true;
+        }
         for i in 0..2 {
             let other = self.feet[1 - i].start.is_some();
             let p = goal[i];

@@ -66,9 +66,9 @@ The first time a move appears, the panel at the top names the skill and the mome
 
 ## Gate Trials
 
-Choose **Gate Trials** on the title screen to duel any of the nine keepers immediately. Tap a portrait or use the arrow keys, then press **Fight** or **Enter**. Every attempt starts with a fixed character for that gate and a full signature meter. Road upgrades and skill tree bonuses stay on the road.
+Choose **Gate Trials** on the title screen to duel any of the nine keepers immediately. Tap a portrait or use the arrow keys, then press **Fight** or **Enter**. Every attempt starts with a fixed character for that gate and a full signature meter. The banner names each attack but not its answer, so read the keeper’s pose and the warning’s color. After a mistake it names the skill you needed. Road upgrades and skill tree bonuses stay on the road.
 
-The timer starts when the keeper enters and stops at the final blow. Break three seals for **bronze**. Beat or match the displayed time or finish without taking damage for **silver**. Do both for **gold**. A blocked hit keeps your clean streak. Healing does not erase a hit. The gold times are 11, 11, 10, 12, 11, 12, 13, 12 and 12 seconds from the first gate to the ninth.
+The timer starts when the keeper enters and stops at the final blow. Break three seals for **bronze**. Beat or match the displayed time or finish without taking damage for **silver**. Do both for **gold**. A blocked hit keeps your clean streak. Healing does not erase a hit. The gold times are 18, 16, 16, 19, 18, 19, 19, 21 and 20 seconds from the first gate to the ninth.
 
 Choose **Retry** for the same duel or **Choose keeper** for a different one. The gallery saves your best medal and fastest time separately in this browser. Records from the earlier combat rules stay in their own save and appear as **Earlier rules** without counting toward current medals. Trials award no Mastery XP and create no road checkpoint. Reloading ends the attempt.
 
@@ -135,7 +135,7 @@ The first road teaches Pack leap, Shield wall and Lantern barrage in order. Late
 
 ## Break three seals at each gate
 
-Guarded keepers take reduced damage and keep the last point of each seal. Break one seal per opening. Answer the Red Oni’s first slam with **Tide** as the countdown ends, then tap **Bolt** while the keeper reels. Your automatic counter only opens the wound, so each seal needs a deliberate punish. Each cleared gate restores 25% of maximum health.
+Guarded keepers take reduced damage and keep the last point of each seal. The first seal breaks in one opening and each later seal takes two. Breaking a seal heals 25% of maximum health. On the last seal dusk falls over the road and the keeper burns. Answer the Red Oni’s first slam with **Tide** as the countdown ends, then tap **Bolt** while the keeper reels. Your automatic counter only opens the wound, so each seal needs a deliberate punish. The hit that beats a keeper leaves it reeling, and the sword lands the final blow a third of a second later. Each cleared gate restores 25% of maximum health.
 
 When **×2** appears, counter the first hit with the highlighted skill to cancel both. A different defense softens the first hit and leaves a second warning. **Winter Seal** can interrupt the entire sequence during the windup.
 
@@ -185,7 +185,7 @@ Honed steel, Spirit arts and Foxfire each reach rank 100. Once fewer than three 
 
 WebGL 2 renders the hero, enemies and keepers as live 3D models over the painted scenery. Browsers without WebGL 2 use the 2D sprite renderer with the same combat rules.
 
-Reload in the same browser to resume at a paused checkpoint. **Journal version 9** follows the current combat rules. A run saved under earlier rules would replay into a different fight, so it cannot resume. Mastery, talent choices and best distance carry over in separate saves. Clearing site data removes local progress.
+Reload in the same browser to resume at a paused checkpoint. **Journal version 10** follows the current combat rules. A run saved under earlier rules would replay into a different fight, so it cannot resume. Mastery, talent choices and best distance carry over in separate saves. Clearing site data removes local progress.
 
 Checkpoint replay supports up to 24 hours of active game time in one run. Time spent paused doesn’t count.
 

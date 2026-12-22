@@ -7,6 +7,7 @@ mod fall;
 mod feet;
 mod glb;
 mod gpu;
+mod hull;
 mod ink;
 #[cfg(test)]
 mod probe;

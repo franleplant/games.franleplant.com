@@ -3,7 +3,6 @@
 //! joints of the killing blow, so nobody stands up to die.
 use super::{contact::turn, rig::Rig, world, Mat, V};
 use glam::DQuat as Quat;
-use std::f64::consts::PI;
 
 fn smooth(v: f64) -> f64 {
     let v = v.clamp(0., 1.);
@@ -446,49 +445,57 @@ pub(super) fn span(key: u32) -> Option<[f64; 2]> {
     let x = [k.hips[0], head, k.hand[0], k.off_hand[0], k.foot[0], k.off_foot[0]];
     Some([x.iter().fold(9., |a: f64, b| a.min(*b)) - 0.1, x.iter().fold(-9., |a: f64, b| a.max(*b)) + bulk])
 }
-/// Road dust under a falling weight: two low clouds roll outwards, with chips.
-pub(super) fn dust(c: &crate::canvas::Context, x: f64, y: f64, age: f64, force: f64) {
-    use wasm_bindgen::UnwrapThrowExt;
-    let u = age / 0.55;
+/// What a falling weight drives off the road. The ground answers in its own
+/// colour and the size follows the body: low sheets of grit, no clouds.
+pub(super) fn dust(c: &crate::canvas::Context, key: u32, x: f64, y: f64, age: f64, force: f64, front: bool) {
+    use crate::strike_fx::{hash, stroke};
+    let (shade, body, light, mass) = match key {
+        100 => ("#6d4a3c", "#b48a68", "#e2bf95", 1.25),
+        101 => ("#1f4c63", "#6fc0c8", "#dcfbf4", 1.),
+        102 => ("#4d4460", "#a99bb4", "#ece0ea", 1.15),
+        103 => ("#4a5138", "#a9ad78", "#e8e8b8", 0.95),
+        104 => ("#3d2747", "#a4738f", "#efc0c4", 1.),
+        105 => ("#5d86a6", "#b9d6e6", "#f4fbff", 1.4),
+        106 => ("#4c8fb8", "#a4d8ea", "#eefcff", 1.3),
+        107 => ("#33224f", "#9379b4", "#dcc6ea", 1.),
+        _ => ("#3a1a16", "#c8622c", "#ffc25a", 1.1),
+    };
+    let force = force * mass;
+    let life = 0.3 + 0.16 * mass;
+    let u = age / life;
     if !(0. ..1.).contains(&u) {
         return;
     }
     let out = 1. - (1. - u).powi(3);
+    let seed = key as f64 + (force * 10.).round();
     c.save();
-    c.set_global_alpha((2.2 * (1. - u)).min(1.) * 0.92);
+    let alpha = c.global_alpha();
     for side in [-1., 1.] {
-        // One silhouette: the ink of every puff first, then the paper, then
-        // the light on top of it.
-        for (grow, lift, color) in [(0.014, 0., "#3d302c"), (0., 0., "#c9ae8b"), (-0.35, 0.3, "#f3e3c2")] {
-            c.set_fill_style_str(color);
-            for j in 0..7 {
-                let j = j as f64;
-                let rough = 0.5 + 0.5 * (j * 23. + side).sin();
-                let r = force * (0.082 - 0.008 * j) * (0.6 + 0.5 * rough) * (0.55 + 0.75 * out) * (1. - u.powf(1.6 + 0.3 * j));
-                let r = if grow < 0. { r * (1. + grow) } else { r + grow };
-                if r <= 0.01 {
-                    continue;
-                }
-                let px = x + side * force * (0.16 + 0.34 * out + j * (0.03 + 0.045 * out));
-                let py = y - r * (0.5 + lift) - force * 0.07 * rough * out;
-                c.begin_path();
-                c.ellipse(px, py, r * 1.12, r * 0.86, 0., 0., 2. * PI).unwrap_throw();
-                c.fill();
+        if front {
+            for j in 0..8 {
+                let k = j as f64 + side * 7.;
+                let speed = 0.5 + 0.6 * hash(seed, k);
+                let px = x + side * force * (0.2 + 0.85 * speed * out);
+                let py = y + 0.03 - force * 2.2 * speed * u * (0.75 - u).max(0.);
+                let r = force * (0.006 + 0.01 * hash(seed, k + 3.)) * (1. - u * u);
+                c.set_global_alpha(alpha);
+                stroke(c, (px - 1.4 * r, py + r), (px + 1.6 * r, py - r), r, 0.4, if j % 2 == 0 { shade } else { light });
             }
+            continue;
         }
-        c.set_fill_style_str("#3d302c");
-        for j in 0..4 {
-            let j = j as f64;
-            let speed = 0.55 + 0.45 * (j * 5. + side).sin();
-            let px = x + side * force * (0.12 + 0.75 * speed * u);
-            let py = y - force * (1.1 + 0.3 * speed) * u * (0.62 - u).max(0.);
-            let r = 0.017 * force * (1. - u);
-            c.begin_path();
-            c.move_to(px - r, py);
-            c.line_to(px, py - r);
-            c.line_to(px + 1.4 * r, py + 0.2 * r);
-            c.line_to(px + 0.2 * r, py + r);
-            c.fill();
+        // Three sheets skim outwards. The far one is the widest and thinnest.
+        for (j, color) in [shade, body, light].into_iter().enumerate() {
+            let q = j as f64;
+            c.set_global_alpha(alpha * (1. - u * u) * [0.55, 0.75, 0.85][j]);
+            for n in 0..6 {
+                let k = n as f64;
+                let h = hash(seed + q, k + side * 5.);
+                let start = 0.05 + 0.5 * out * (0.4 + 0.6 * h);
+                let long = force * (0.3 + 0.42 * h) * (0.35 + 0.65 * out) * (1. - 0.22 * q);
+                let a = (x + side * force * start, y - 0.012 * k + 0.02 * q);
+                let b = (a.0 + side * long, a.1 - long * (0.03 + 0.05 * k * h) * (0.3 + out));
+                stroke(c, a, b, force * (0.085 - 0.02 * q) * (0.6 + 0.4 * h) * (1. - 0.8 * u), 0.62, color);
+            }
         }
     }
     c.restore();

@@ -274,7 +274,7 @@ const FRAGMENT: &str = r#"
       return mix(fire,vec3(1.,.98,.78),smoothstep(.72,1.05,heat));
     }
   #endif
-  uniform float flash, frost, fracture, split, dissolve;
+  uniform float flash, frost, fracture, split, dissolve, rite;
   uniform float pixel;
   float band(float v, float edge) {
     float w = clamp(.52*fwidth(v), .002, .095);
@@ -799,7 +799,11 @@ const FRAGMENT: &str = r#"
         } else if (head > .5 && (oni > .5 || -vRegion.x < .93))
           ink = vec3(1.5,.58,.035) + vec3(.0,.51,.46)*smoothstep(.1,.72,nv);
       #endif
-      ink = mix(ink,vec3(.17,.67,1.),frost*(.14+.52*rim));
+      // The body keeps its own colours under a cold cast, and snow lies on
+      // whatever faces up. An even blue would read as glass.
+      vec3 cold = ink*vec3(.5,.74,1.1)+vec3(.0,.012,.05);
+      cold = mix(cold,vec3(.8,.93,1.),smoothstep(.62,.8,up));
+      ink = mix(ink,cold,frost);
       // Let the gold lamp define contact. Keep dark lacquer between the
       // lit planes instead of bleaching the entire body on a riposte.
       float hit = mix(.66+.34*rim,.3+.4*rim,counter);
@@ -814,7 +818,34 @@ const FRAGMENT: &str = r#"
       vec3 blowInk = mix(ink*vec3(.42,.2,.26),vec3(1.12,.88,.5)+.25*ink,blowPlate);
       ink = mix(ink,blowInk,min(1.,flash*(1.-.25*hit)));
     #endif
-    if (dissolve > 0.) {
+    if (dissolve > 0. && rite > .5) {
+      // Every keeper leaves in its own matter. `turn` says which part goes
+      // first, `grain` breaks the edge up, `hot` and `base` colour it.
+      vec3 at = vRest;
+      vec3 hot = vec3(1.4,.3,.03), base = vec3(.05,.012,.01);
+      float turn = .5, rough = .3, freq = 16.;
+      if (rite < 1.5) { turn = .5+.5*sin(at.y*9.+at.x*7.); rough = .7; }
+      else if (rite < 2.5) { hot = vec3(.25,1.1,1.15); base = vec3(.0,.09,.14); turn = 1.-at.y; at.y *= .16; freq = 34.; }
+      else if (rite < 3.5) { hot = vec3(1.5,.1,.04); base = vec3(.07,.0,.012); turn = at.y; freq = 11.; at.y -= .2*sin(at.x*20.); }
+      else if (rite < 4.5) { hot = vec3(1.1,.28,.5); base = vec3(.03,.1,.025); turn = .5+1.1*at.x; rough = .75; freq = 13.; }
+      else if (rite < 5.5) { hot = vec3(1.2,.42,.08); base = vec3(.015,.008,.03); turn = fract(2.6*(at.y+.7*at.x)); rough = .16; }
+      else if (rite < 6.5) { hot = vec3(1.1,.5,.1); base = vec3(.12,.055,.012); turn = 1.-.8*at.y; rough = .8; freq = 8.; }
+      else if (rite < 7.5) { hot = vec3(.75,1.05,1.3); base = vec3(.09,.22,.42); turn = .5-.8*at.x; rough = .6; freq = 10.; }
+      else if (rite < 8.5) { hot = at.z > 0. ? vec3(1.3,.06,.07) : vec3(1.25,1.1,.85); base = vec3(.05,.01,.05); turn = at.z > 0. ? at.y : 1.-at.y; }
+      else { hot = vec3(2.2,.85,.1); base = vec3(.35,.07,.0); turn = 1.6*length(at.xy-vec2(0.,.6)); rough = .4; }
+      vec3 cell = floor(freq*(at+.035*sin(at.yzx*31.)));
+      vec3 seed = fract(cell*vec3(.1031,.1130,.0973));
+      seed += dot(seed,seed.yzx+33.33);
+      float grain = fract((seed.x+seed.y)*seed.z);
+      float order = mix(clamp(turn,0.,1.),grain,rough);
+      float left = order*.8+.2-dissolve+.03*sin(vRest.x*83.+vRest.z*47.)*sin(vRest.y*71.);
+      if (left < 0.) discard;
+      float tone = dot(ink,vec3(.213,.715,.072));
+      ink = mix(ink,base*.6+ink*.7+hot*.1*tone,smoothstep(0.,.25,dissolve));
+      #ifndef HULL
+        ink = mix(ink,hot,(1.-smoothstep(.01,.055,left))*smoothstep(.0,.12,dissolve)*(.45+.55*lit));
+      #endif
+    } else if (dissolve > 0.) {
       // Compress even emissive paint and white hair into the same range
       // of charcoal values while retaining the underlying cel shading.
       float burn = smoothstep(0.,.42,dissolve);

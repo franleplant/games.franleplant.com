@@ -44,7 +44,6 @@ fn gate(kind: &str) -> [f64; 3] {
         "slam" => [-0.024, 0., 20.],
         "odachi" => [-0.016, 0.027, 18.],
         "sickle" => [-0.05, 0.02, 6.],
-        "salute" => [0.548, 0.648, 3.],
         _ => [0.025, 0.042, 24.],
     }
 }
@@ -109,7 +108,6 @@ impl Trail {
                 self.held = (self.held + dt).min(0.06);
             }
             let threshold = match kind {
-                "salute" => 2.,
                 "rising" => 3.,
                 _ => 5.,
             };
@@ -136,7 +134,10 @@ impl Trail {
         if self.path.len() < 2 || self.peak < 0.045 && self.held == 0. {
             return;
         }
-        let dash = self.kind == "dash";
+        // The brush strokes of the dash itself already show the way he went.
+        if self.kind == "dash" {
+            return;
+        }
         let heavy = matches!(self.kind, "spin" | "slam" | "odachi");
         let [open, _, gate] = gate(self.kind);
         let cutoff = (time - STROKE_LIFE - self.held).max(self.start + open - 0.06);
@@ -181,7 +182,7 @@ impl Trail {
             arc.iter_mut().for_each(|p| p.2 -= base);
         }
         let travel = arc.last().map_or(0., |p| p.2);
-        if arc.len() < 3 || travel < if heavy { 0.5 } else { 0.32 } {
+        if arc.len() < 3 || travel < if heavy { 0.5 } else { 0.6 } {
             return;
         }
         // One true curve through the start, middle and live end of the pass.
@@ -205,7 +206,7 @@ impl Trail {
         let points: Vec<(P, P)> = if radius < 2.5 * travel {
             let angle = |p: P| (p.y - center.y).atan2(p.x - center.x);
             let turn = area.signum();
-            let sweep = ((angle(a) - angle(z)) * -turn).rem_euclid(TAU).min(if self.kind == "salute" { 1.9 } else { 3.4 });
+            let sweep = ((angle(a) - angle(z)) * -turn).rem_euclid(TAU).min(3.4);
             (0..=N)
                 .map(|i| {
                     let t = angle(z) - turn * sweep * (1. - i as f64 / N as f64);
@@ -226,16 +227,29 @@ impl Trail {
         let dye = match self.kind {
             _ if matches!(self.kind, "slam" | "odachi" | "sickle") => EMBER,
             _ if self.crimson => BLOOD,
-            "spin" | "salute" => GOLD,
-            "dash" => EMBER,
+            "spin" => GOLD,
             _ => STEEL,
         };
-        let arc: Vec<_> = points.iter().map(|(p, n)| ((p.x, p.y), (n.x, n.y))).collect();
-        let width = (travel * if dash { 0.035 } else if self.kind == "salute" { 0.07 } else if heavy { 0.12 } else { 0.14 }).min(0.25);
+        // The live end lies along the steel, from the tip towards the grip.
+        let steel = self.path.last().map_or(P::ZERO, |s| (projected(s.base) - projected(s.tip)).truncate());
+        let along = steel.normalize_or_zero();
+        let end = points.len().max(2) as f64 - 1.;
+        let arc: Vec<_> = points
+            .iter()
+            .enumerate()
+            .map(|(i, (p, n))| {
+                let w = clamp((i as f64 / end - 0.55) / 0.45);
+                let n = if along == P::ZERO { *n } else { n.lerp(along, w * w).normalize_or(*n) };
+                ((p.x, p.y), (n.x, n.y))
+            })
+            .collect();
+        let width = (travel * if heavy { 0.12 } else { 0.14 }).min(0.25);
         // A heavy weapon leaves its stroke behind fast. Dry it sooner.
-        let life = if matches!(self.kind, "slam" | "odachi" | "dash") { 0.3 * STROKE_LIFE } else { STROKE_LIFE };
+        let life = if matches!(self.kind, "slam" | "odachi") { 0.3 * STROKE_LIFE } else { STROKE_LIFE };
         let fade = 1. - (time - head) / life;
-        crescent(c, &arc, width, fade, dye);
+        // Once the blade has moved on the stroke closes to a point again.
+        let blade = clamp(1. - (time - head) / 0.03);
+        crescent(c, &arc, width.min(0.7 * steel.length()), fade, blade, dye);
     }
 }
 
@@ -302,7 +316,7 @@ impl Shadow {
         let lift = (floor - y).max(0.);
         let h = lift + (r.bone("hips").pos.y - 0.48).max(0.) * size;
         let f = (1. - fade) / (1. + h * 1.32 + h * h * 0.68);
-        let cast = scalar(&r.shader, "direction") * 0.26 / (1. + 1.48 * h);
+        let cast = scalar(&r.shader, "direction") * 0.1 / (1. + 1.48 * h);
         let spread = 0.105 / (1. + 1.76 * h);
         let project = |p: V| {
             let z = ((p.y - r.root.pos.y) * rise() + lift).max(0.);
@@ -330,11 +344,20 @@ impl Shadow {
             }
         }
         // The darkest part lies under the weight, so the feet always meet it.
-        let under = P::new(r.point("hips").x, floor);
-        let half = P::new(size * if wolf { 0.3 } else { 0.17 }, 0.);
+        // It spans both feet, however wide the stance or low the kneel.
+        let hips = r.point("hips").x;
+        let mut span = [hips, hips];
+        if !air {
+            for n in ["foot", "offFoot"] {
+                let x = r.point(n).x;
+                span = [span[0].min(x), span[1].max(x)];
+            }
+        }
+        let under = P::new(0.5 * (span[0] + span[1]), floor);
+        let half = P::new((0.5 * (span[1] - span[0]) + 0.05 * size).max(size * if wolf { 0.3 } else { 0.17 }), 0.);
         self.draw(under - half, under + half, size * 0.075 + pen, f * 0.62);
         self.draw(pelvis, head, size * 0.12 + pen, f * 0.55);
-        self.draw(P::new(x, floor), pelvis, size * 0.077 + pen, f * 0.27);
+        self.draw(P::new(hips, floor), pelvis, size * 0.077 + pen, f * 0.27);
         if air {
             return;
         }

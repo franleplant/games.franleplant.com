@@ -71,7 +71,8 @@ fn runner_lane(k: i32, id: i32, x: f64, base: f64, standing: &[(i32, f64, u32)])
 /// Body length on the road, in hero heights.
 fn girth(k: i32) -> f64 {
     match k {
-        2 => 1.2,
+        // At full stretch, muzzle to tail.
+        2 => 1.65,
         4 => 1.05,
         3 => 0.9,
         _ => 0.62,
@@ -2501,6 +2502,11 @@ mod crowd_tests {
         for (dead, k) in [(1, 1), (1, 2), (2, 1), (2, 2), (4, 2), (4, 1), (1, 4), (7, 8)] {
             for speed in [1., 2.5, 4.] {
                 for from in [0.8, 1.2, 2., 3.] {
+                    let inside = 0.5 * girth(k).min(girth(dead));
+                    // It was already on top of the other one when that died.
+                    if from <= inside {
+                        continue;
+                    }
                     let (mut x, mut dodge, mut hurry) = (3. + from, 0., 0.);
                     for i in 0..120 {
                         x -= speed * dt;
@@ -2513,7 +2519,6 @@ mod crowd_tests {
                         if hurry > 0. || in_the_way(dead, k, at - 3.) && i > 4 {
                             hurry += dt / BURN;
                         }
-                        let inside = 0.5 * girth(k).min(girth(dead));
                         assert!(
                             hurry.sqrt() > 0.6 || (at - 3.).abs() > inside,
                             "{k} in {dead} at {speed} from {from}: {at} {hurry}"

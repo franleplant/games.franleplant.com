@@ -171,7 +171,8 @@ pub(super) fn gesture(key: u32, attack: i32, t: f64, since: f64) -> Option<Gestu
     let whole = (since - t).max(0.3);
     let coil = (since / whole).clamp(0., 1.).powf(0.8) * (1. - smooth((t + 0.17) / 0.1));
     // A drawing that already leans hard is wound up as far as it goes.
-    let coil = coil * (1. - g.bow.abs() / 0.45).clamp(0., 1.);
+    // Only a blow with the weapon has to come back from there in time.
+    let coil = if melee(attack) { coil * (1. - g.bow.abs() / 0.45).clamp(0., 1.) } else { coil };
     let breath = coil * (since * 7.5).sin();
     g.bow -= 0.3 * coil + 0.08 * breath;
     g.lift += 0.03 * breath - 0.07 * coil;

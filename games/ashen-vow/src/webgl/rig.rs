@@ -629,14 +629,18 @@ impl Rig {
     /// Turns the root and the joints from `last` by at most `most` radians.
     /// Returns what is shown now.
     pub fn ease(&mut self, last: &[Quat], most: f64) -> Vec<Quat> {
-        let slow = |i: usize, q: Quat| match last.get(i) {
-            Some(&old) if old.angle_between(q) > most => old.slerp(q, most / old.angle_between(q)),
-            _ => q,
+        let slow = |i: usize, name: &str, q: Quat| {
+            // The turns of the trunk add up, so its parts share one limit.
+            let most = if matches!(name, "root" | "hips" | "torso") { most / 3. } else { most };
+            match last.get(i) {
+                Some(&old) if old.angle_between(q) > most => old.slerp(q, most / old.angle_between(q)),
+                _ => q,
+            }
         };
-        self.root.q = slow(0, self.root.q);
+        self.root.q = slow(0, "root", self.root.q);
         let mut out = vec![self.root.q];
         for n in &JOINTS[..18] {
-            let q = if self.has(n) { slow(out.len(), self.bone(n).q) } else { Quat::IDENTITY };
+            let q = if self.has(n) { slow(out.len(), n, self.bone(n).q) } else { Quat::IDENTITY };
             if self.has(n) {
                 self.edit(n).q = q;
             }

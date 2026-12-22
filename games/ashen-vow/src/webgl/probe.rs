@@ -825,3 +825,21 @@ fn a_retreat_takes_steps() {
         }
     }
 }
+
+/// A chained warning is short. Its turn still grows from the first picture.
+#[test]
+fn a_short_warning_turns_from_rest() {
+    for key in 101..=108 {
+        for attack in [MIRROR, TOLL, BLINK] {
+            for windup in [12., 18., 24., 45.] {
+                let spin = |i: i32| {
+                    let since = i as f64 / 30.;
+                    super::contact::gesture(key, attack, since - windup / 30., since).map_or(0., |g| g.spin)
+                };
+                assert_eq!(spin(0), 0., "{key} {} starts turned", name(attack));
+                let first = (spin(1) - spin(0)).abs();
+                assert!(first < 0.2, "{key} {} jumps {first:.2}", name(attack));
+            }
+        }
+    }
+}

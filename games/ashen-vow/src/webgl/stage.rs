@@ -1436,7 +1436,7 @@ impl ModelStage {
             // No limb turns faster than a body can throw it, so one move grows
             // out of the other. Blows and fresh wounds keep their snap.
             let held = free && wound > 0.1 && clash.is_none();
-            a.turned = a.r.ease(&a.turned, if held { 15. * dt } else { f64::INFINITY });
+            a.turned = a.r.ease(&a.turned, if held { 18. * dt } else { f64::INFINITY });
         }
         // Backing off, whatever the reason: the drawn body moves away.
         let at = a.r.root.pos.x + self.scroll;

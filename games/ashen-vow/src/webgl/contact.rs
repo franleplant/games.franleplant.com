@@ -179,6 +179,8 @@ pub(super) fn gesture(key: u32, attack: i32, t: f64, since: f64) -> Option<Gestu
         1. - smooth((t - end) / 0.16)
     };
     g.weight = smooth(since / 0.22) * fade;
+    // A short warning may begin part way round. The turn still starts at rest.
+    g.spin *= smooth(since / 0.45);
     if melee(attack) {
         g.spin *= g.weight;
     }

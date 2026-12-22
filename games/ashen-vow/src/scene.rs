@@ -3064,10 +3064,10 @@ impl Scene {
                 let offset = size + if boss { 0.51 } else { 0.4 };
                 // A keeper's badge has one home, in the clear air behind
                 // the hero's shoulder. No head, halo or raised weapon gets there.
-                let level = hud_bottom + if boss { 0.22 } else { 0.31 } + offset - y;
+                let level = hud_bottom + if boss { 0.13 } else { 0.31 } + offset - y;
                 let drop = if boss { level } else { level.max(0.) };
                 let center = if boss {
-                    (self.layout.w * if portrait { 0.16 } else { 0.105 } - scalar(&world, "e"))
+                    (self.layout.w * if portrait { 0.13 } else { 0.08 } - scalar(&world, "e"))
                         / scalar(&world, "a")
                 } else {
                     // A big foe carries its weapon in front, so sit behind it.
@@ -3090,7 +3090,7 @@ impl Scene {
                     let goal = [0., -0.55, -0.95, 0.55, 0.95, -1.3, 1.3]
                         .into_iter()
                         .find(|&dx| clear(dx))
-                        .unwrap_or(0.);
+                        .unwrap_or(if owner == id { was } else { 1.3 });
                     let step = if owner == id {
                         was + (goal - was) * (1. - (-9. * (t - at).clamp(0., 0.1)).exp())
                     } else {

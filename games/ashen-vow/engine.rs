@@ -52,6 +52,8 @@ const WINDUP: std::ops::RangeInclusive<i32> = 16..=25;
 const FALL: i32 = 48;
 // Reading the road well speeds the runner up for this long.
 const NERVE_CUT: i32 = 6;
+/// How near a road foe must be for its weapon to meet the blade.
+const CLASH: i32 = 190;
 const STRIDE: i32 = 90;
 const STUMBLE: i32 = 24;
 // Travel left when a trial begins.
@@ -1817,7 +1819,9 @@ impl Run {
                         self.rout(lead, Effect::Dash);
                     }
                     (WALL, 1) if lead.tell <= LINE_COUNTER => {
-                        self.emit(Effect::Parry, lead, 0);
+                        if lead.x <= CLASH {
+                            self.emit(Effect::Parry, lead, 0);
+                        }
                         self.rout(lead, Effect::Tide);
                         self.offer_fox(1);
                     }
@@ -1857,7 +1861,7 @@ impl Run {
                                 self.offer_fox(1);
                                 self.flow();
                                 // Only steel on steel is called a parry.
-                                if f.x <= 300 {
+                                if f.x <= CLASH {
                                     self.emit(Effect::Parry, f, 0);
                                 }
                             }

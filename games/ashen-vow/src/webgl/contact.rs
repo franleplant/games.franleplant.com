@@ -97,12 +97,19 @@ pub(super) fn gesture(key: u32, attack: i32, t: f64, since: f64) -> Option<Gestu
             lift: keys(t, &[(-0.3, -0.08), (0., -0.1), (0.14, 0.12), (0.35, 0.)]),
             ..Default::default()
         },
+        // Heaves the weapon right up over the crown and leans back under it.
+        SLAM if !lord => Gesture {
+            tip: path(&[(-1.1, -0.5), (-0.5, 0.34), (-0.12, 0.5)], &[(-1.1, 0.3), (-0.5, 1.7), (-0.12, 1.86)], 0.3),
+            bow: keys(t, &[(-1.1, 0.4), (-0.5, -0.36), (-0.1, -0.56)]),
+            lift: keys(t, &[(-0.6, 0.), (-0.1, 0.1)]),
+            ..Default::default()
+        },
         // Raises the haft upright in front and drives it into the ground.
         ROOTS => {
             end = 0.6;
             Gesture {
-                tip: path(&[(-0.5, -0.3), (-0.08, -0.22), (0.02, -0.52)], &[(-0.6, 0.9), (-0.2, 1.55), (-0.05, 1.6), (0.03, 0.02), (0.6, 0.02)], 0.34),
-                bow: keys(t, &[(-0.3, -0.2), (-0.05, -0.28), (0.04, 0.62), (0.45, 0.5)]),
+                tip: path(&[(-0.85, 0.7), (-0.35, -0.1), (-0.08, -0.16), (0.02, -0.52)], &[(-0.85, 0.16), (-0.35, 1.4), (-0.05, 1.72), (0.03, 0.02), (0.6, 0.02)], 0.34),
+                bow: keys(t, &[(-0.85, 0.42), (-0.3, -0.24), (-0.05, -0.42), (0.04, 0.62), (0.45, 0.5)]),
                 lift: keys(t, &[(-0.3, 0.), (-0.06, 0.16), (0.03, -0.12), (0.5, -0.06)]),
                 ..Default::default()
             }
@@ -161,6 +168,11 @@ pub(super) fn gesture(key: u32, attack: i32, t: f64, since: f64) -> Option<Gestu
         g.bow = keys(t, &[(-0.6, 0.), (-0.2, 0.75), (0., 0.85), (0.1, 0.3), (0.4, 0.)]);
         g.lift = keys(t, &[(-0.7, 0.), (-0.15, 0.24), (0.05, 0.24), (0.35, 0.)]);
     }
+    // Nobody holds a loaded pose dead still. The strain grows to the release.
+    let strain = smooth(since / 0.5) * (1. - smooth((t + 0.12) / 0.1));
+    let shake = (since * 21.).sin();
+    g.bow += strain * (0.035 * shake - 0.09 * smooth((t + 0.7) / 0.6));
+    g.tip.y += strain * 0.035 * (since * 21. + 0.9).sin();
     let fade = if melee(attack) {
         1. - smooth((t + 0.085) / 0.06)
     } else {
@@ -237,6 +249,9 @@ pub(super) struct Reach {
     /// Relative to the root, in body heights.
     goal: V,
     arm: Option<[Quat; 3]>,
+    /// Angle of the club shaft from straight down, growing away from the
+    /// hero, and its share towards the camera.
+    shaft: Option<(f64, f64)>,
 }
 impl Reach {
     /// `t` is the age of the damage tick, negative during the swing.
@@ -306,6 +321,60 @@ impl Reach {
             solve(r, r.root.pos + self.goal * size, self.weight);
         }
         self.arm = club.then(|| ARM.map(|n| r.bone(n).q));
+    }
+
+    /// Iron has weight: the shaft turns about the fist along one arc, at a
+    /// limited speed, on the near side of the body. `t` is the age of the
+    /// damage tick, `kick` throws the head back from a parry.
+    pub fn carry(&mut self, r: &mut Rig, slam: bool, t: f64, dt: f64, kick: f64, floor: f64) {
+        if slam && t < 0. {
+            // The back bends further under the load until the blow lets go.
+            let load = smooth((t + 1.2) / 0.8) * (1. - smooth((t + 0.2) / 0.1));
+            let bow = -load * (0.1 + 0.26 * smooth((t + 0.9) / 0.7)) + 0.03 * load * (t * 23.).sin();
+            embody(r, &Gesture { bow, weight: 1., ..Default::default() });
+        }
+        let hand = r.point("hand");
+        let d = r.point("tip") - hand;
+        let long = d.length();
+        if long < 1e-6 {
+            return;
+        }
+        let d = d / long;
+        let blow = slam && (-0.2..0.14).contains(&t);
+        let high = smooth((d.y - 0.2) / 0.5);
+        let side = if blow { d.z } else { d.z.clamp(0.34 * (1. - high), 0.62) };
+        let mut to = d.x.atan2(-d.y);
+        if slam && t < -0.2 {
+            // The windup goes up behind the back, never across the body.
+            let up = to.rem_euclid(TAU);
+            to = if up > 1.08 * PI { 1.08 * PI } else { up };
+        }
+        to += kick * if to.cos() > 0. { 1. } else { -1. };
+        let (angle, side) = match self.shaft {
+            Some((from, z)) => {
+                let turn = if slam && t < -0.2 {
+                    let from = from.rem_euclid(TAU);
+                    to - if from > 1.7 * PI { from - TAU } else { from }
+                } else {
+                    (to - from + PI).rem_euclid(TAU) - PI
+                };
+                let limit = if blow { 75. } else { 8.5 } * dt;
+                let ease = 1. - (-dt * if blow { 60. } else { 9. }).exp();
+                // Nothing holds the iron back where it lands.
+                let limit = if slam && (-0.04..0.1).contains(&t) { TAU } else { limit };
+                (from + turn.clamp(-limit, limit), z + (side - z) * ease)
+            }
+            None => (to, side),
+        };
+        self.shaft = Some((angle, side));
+        let flat = (1. - side * side).max(0.).sqrt();
+        let mut goal = hand + V::new(angle.sin() * flat, -angle.cos() * flat, side) * long;
+        goal.y = goal.y.max(floor + 0.05 * r.root.scale.y);
+        let goal = r.root.local().inverse().transform_point3(goal);
+        let tip = r.index("tip");
+        for _ in 0..4 {
+            turn(r, "hand", tip, goal, 1.);
+        }
     }
 
     /// The dead hand keeps the club. Its head falls to the road beside him.

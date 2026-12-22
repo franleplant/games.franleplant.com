@@ -494,6 +494,8 @@ pub struct Scene {
     lens: stage_camera::Follow,
     headroom: stage_camera::Follow,
     arrival: Cell<(f64, f64)>,
+    /// The road badge's owner, sideways step and last draw time.
+    badge: Cell<(f64, f64, f64)>,
     victory: Cell<f64>,
 }
 
@@ -589,6 +591,7 @@ impl Scene {
             lens: stage_camera::Follow::default(),
             headroom: stage_camera::Follow::default(),
             arrival: Cell::new((-9., 0.)),
+            badge: Cell::new((-1., 0., 0.)),
             victory: Cell::new(-9.),
         };
         scene.resize();
@@ -1839,7 +1842,7 @@ impl Scene {
                 }
                 fx::SHATTER => 0.1,
                 fx::STAR => 0.082,
-                fx::TIDE | fx::PARRY => motion::tide_time(distance, edge),
+                fx::TIDE => motion::tide_time(distance, edge),
                 fx::BOLT => 0.122 + (distance * 0.015).min(0.078),
                 // A riposte inside the lunge lands with the steel itself.
                 fx::RIPOSTE if dash.is_none() && distance <= BLADE_REACH => BLADE_CONTACT,
@@ -3228,10 +3231,45 @@ impl Scene {
             let boss = kind(e) == 6;
             let [x, y, size] = ["x", "y", "size"].map(|k| scalar(p, k));
             if Some(i) == first {
-                let offset = size + if boss { 0.51 } else { 0.22 };
-                let drop = (hud_bottom + 0.31 + offset - y).max(0.);
-                let center = x - (drop * 2.1).min(0.95);
-                if drop > 0. {
+                let offset = size + if boss { 0.51 } else { 0.4 };
+                // A keeper's badge has one home, in the clear air behind
+                // the hero's shoulder. No head, halo or raised weapon gets there.
+                let level = hud_bottom + if boss { 0.13 } else { 0.31 } + offset - y;
+                let drop = if boss { level } else { level.max(0.) };
+                let center = if boss {
+                    (self.layout.w * if portrait { 0.13 } else { 0.08 } - scalar(&world, "e"))
+                        / scalar(&world, "a")
+                } else {
+                    // A big foe carries its weapon in front, so sit behind it.
+                    let behind = if size > 1.15 { 0.3 } else { 0. };
+                    let center = x + behind - (drop * 2.1).min(0.95);
+                    let level = y + drop - offset;
+                    // Step aside for a foe that hovers over the attacker.
+                    let clear = |dx: f64| {
+                        actors.iter().enumerate().all(|(j, a)| {
+                            let [ax, ay, tall] = ["x", "y", "size"].map(|k| scalar(&a.p, k));
+                            // The attacker itself counts once the badge sinks onto it.
+                            j == i && drop <= 0.
+                                || (ax - center - dx).abs() > 0.34 + 0.62 * tall
+                                || level + 0.24 < ay - tall
+                                || level - 0.24 > ay
+                        })
+                    };
+                    let (owner, was, at) = self.badge.get();
+                    let id = scalar(e, "id");
+                    let goal = [0., -0.55, -0.95, 0.55, 0.95, -1.3, 1.3]
+                        .into_iter()
+                        .find(|&dx| clear(dx))
+                        .unwrap_or(if owner == id { was } else { 1.3 });
+                    let step = if owner == id {
+                        was + (goal - was) * (1. - (-9. * (t - at).clamp(0., 0.1)).exp())
+                    } else {
+                        goal
+                    };
+                    self.badge.set((id, step, t));
+                    center + step
+                };
+                if boss || drop > 0. || center != x {
                     warning = copy(p);
                     put(&warning, "x", center);
                     put(&warning, "y", y + drop);

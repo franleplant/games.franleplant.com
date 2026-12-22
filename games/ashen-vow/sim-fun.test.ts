@@ -39,17 +39,16 @@ test("Overload splashes dry arrivals and refunds both Dash and Tide in a duel", 
   // Parry the slam in its last half second, then chain into the opening.
   while (g.read().enemies[0]?.tell !== 15) g.advance();
   g.advance(1);
-  assert.equal(g.read().outcomes, outcome.conduit | outcome.clean);
+  assert.equal(g.read().outcomes, outcome.conduit);
+  while (!g.read().enemies[0]?.open) g.advance();
+  assert.equal(g.read().outcomes, outcome.clean);
   g.advance(0);
   assert.equal(g.read().outcomes, outcome.resonance);
   assert.ok(g.read().effects.some((e) => e.kind === fx.break));
   g.advance(2);
   const detonation = g.read();
   assert.equal(detonation.outcomes, outcome.overload);
-  assert.deepEqual(
-    [...detonation.cooldown],
-    [60 - 1 - 24, 90 / 2 - 2 - 36, 102, 0],
-  );
+  assert.deepEqual([...detonation.cooldown], [60 - 1 - 24, 0, 102, 0]);
 });
 
 test("a Bloom block shocks the pack, adds charge and refunds other spells once", () => {
@@ -155,7 +154,8 @@ test("Torment pays eight run XP and banks four bonus charge even during a Signat
       s.level !== before.level
     )
       return;
-    assert.equal(s.xp - before.xp, 8);
+    // Two more come from hitting the runner's stride.
+    assert.equal(s.xp - before.xp, 10);
     assert.equal(s.charge - before.charge, 4);
     payouts++;
   });

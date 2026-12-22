@@ -44,12 +44,12 @@ impl Herald {
             .is_some_and(|e| e.end > tick && (e.victory || !defeated))
         {
             self.previous
-        } else if defeated || (GATE_DISTANCE - 328..GATE_DISTANCE).contains(&travel) {
+        } else if defeated || (GATE_DISTANCE - 230..GATE_DISTANCE).contains(&travel) {
             Some(Entrance {
                 stage,
                 keeper,
                 victory: defeated,
-                end: tick + if defeated { 55 } else { 51 },
+                end: tick + if defeated { 55 } else { 38 },
             })
         } else {
             None
@@ -64,11 +64,11 @@ mod tests {
     #[test]
     fn approach_holds_until_combat_or_expiration() {
         let mut h = Herald::new();
-        assert_eq!(h.update(5, 99, GATE_DISTANCE - 329, 4, true, false), None);
-        let e = h.update(5, 100, GATE_DISTANCE - 328, 4, true, false);
-        assert_eq!(e.unwrap().end, 151);
-        assert_eq!(h.update(5, 150, GATE_DISTANCE, 4, true, false), e);
-        assert_eq!(h.update(5, 151, GATE_DISTANCE, 4, true, false), None);
+        assert_eq!(h.update(5, 99, GATE_DISTANCE - 231, 4, true, false), None);
+        let e = h.update(5, 100, GATE_DISTANCE - 230, 4, true, false);
+        assert_eq!(e.unwrap().end, 138);
+        assert_eq!(h.update(5, 137, GATE_DISTANCE, 4, true, false), e);
+        assert_eq!(h.update(5, 138, GATE_DISTANCE, 4, true, false), None);
         h.update(5, 160, GATE_DISTANCE - 100, 4, true, false);
         assert_eq!(h.update(5, 161, GATE_DISTANCE, 4, false, false), None);
     }

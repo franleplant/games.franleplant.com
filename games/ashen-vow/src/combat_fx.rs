@@ -4215,10 +4215,27 @@ pub fn rear_impact(c: &Context) -> J {
     api
 }
 
+/// The warning wears the color of the skill that answers it: Dash orange,
+/// Tide blue, Bloom green. The world then says what the prompt no longer does.
+fn answer_hue(e: &J) -> J {
+    use crate::attack::*;
+    let chain = scalar(e, "chain") as i32;
+    match scalar(e, "move") as i32 {
+        _ if chain == 1 => orange(),
+        _ if chain == 2 => aqua(),
+        _ if chain == 4 => jade(),
+        SLAM | ROOTS | BLIZZARD | BRACE | WALL => aqua(),
+        ORB | WAVE | VOLLEY | TOLL | ECLIPSE | SNIPE | HEX | BARRAGE | CROSSFIRE => jade(),
+        RITUAL => violet(),
+        _ => orange(),
+    }
+}
+
 // Share the exact clock, outline and arrow positions with the water pass.
 // Only the thin guides need to survive above a breaker crossing the lane.
 #[wasm_bindgen(js_name=warningRim)]
 pub fn warning_rim(c: &Context, e: J, fraction: f64) {
+    let hue = answer_hue(&e);
     if ((scalar(&e, "kind") != 6.0) && (!crate::flag(&e, "leader")))
         && (scalar(&e, "move") != (crate::attack::SLAM as f64))
     {
@@ -4237,7 +4254,7 @@ pub fn warning_rim(c: &Context, e: J, fraction: f64) {
     c.set_stroke_style_str("#210920bc");
     c.set_line_width(0.115);
     c.stroke();
-    c.set_stroke_style(&(if feint { violet() } else { red() }));
+    c.set_stroke_style(&(if feint { violet() } else { hue }));
     c.set_line_width(0.077);
     c.stroke();
     c.begin_path();
@@ -6235,7 +6252,7 @@ impl CanvasArt {
         let source = warning_phase(e.clone(), fraction);
         let f = scalar(&source, "progress");
         let feint: bool = crate::flag(&source, "feint");
-        let hue: J = if feint { violet() } else { red() };
+        let hue: J = if feint { violet() } else { answer_hue(&e) };
         let extent: f64 = if feint { 0.48 } else { 0.65 };
         ctx(&self.c).save();
         ctx(&self.c).scale(extent, extent * 0.205).unwrap_throw();
@@ -6476,7 +6493,8 @@ impl CanvasArt {
             }
         }
         // An ink plate separates the badge from the sun and any stroke behind.
-        self.ellipse(0.0, 0.0, 1.42, 1.42, js("#fff3d2"), J::UNDEFINED);
+        self.ellipse(0.0, 0.0, 1.56, 1.56, js("#1a0d1c"), J::UNDEFINED);
+        self.ellipse(0.0, 0.0, 1.5, 1.5, answer_hue(&e), J::UNDEFINED);
         self.ellipse(0.0, 0.0, 1.32, 1.32, js("#1a0d1c"), J::UNDEFINED);
         let reach: f64 = 72.0 / 46.0;
         ctx(&self.c)

@@ -17,7 +17,7 @@ A skill pressed in the last 0.4 seconds of its cooldown fires as soon as it is r
 
 ## One answer per strike
 
-Every keeper warning has one right skill, and it only works in the **last half-second**.
+Every keeper warning has one safe skill, and it only works in the **last half-second**.
 
 | Answer | Strikes |
 | --- | --- |
@@ -31,11 +31,25 @@ Every keeper warning has one right skill, and it only works in the **last half-s
 - **The wrong guard.** An active Dash or shield that doesn’t match lets 40% of the blow through and breaks the shield.
 - **No answer.** The strike lands in full and the keeper gives no opening.
 
+Tide answers on contact. The hero braces and the keeper opens up when the blow meets the blade.
+
+### Riskier answers
+
+Three other plays work on a keeper as long as you press nothing else after its warning begins. They leave no room for a late press.
+
+| Play | When | Payoff and cost |
+| --- | --- | --- |
+| Slip | **Dash** in the last quarter-second of any strike | Heals 8% of maximum health and earns a fox. Any opening left lasts about 1 second instead of 1.7. It leaves the second hit of a ×2. |
+| Stand firm | **Tide** in the last quarter-second of a Rush, Feint or Blink strike | The longest opening, up to 2.4 seconds. Cancels a ×2. |
+| Break the windup | **Bolt** on a soaked keeper between 0.5 and 0.9 seconds before the blow | Cancels the strike and opens the keeper. Spends the soak. |
+
+The two last-moment plays land a deep cut that often breaks the seal at once and add 12 signature charge. The keeper has no strength left for its extra strike either. That makes them the fastest line against keepers with single strikes. The safe answer has the wider window, returns half the skill’s cooldown and cancels a ×2.
+
 A keeper’s first three strikes show its stances in order. After that it mixes them and varies the length of each warning, so watch the countdown. A countered keeper on its last seal strikes once more with a move that needs another skill. From gate 4 this covers the last two seals and from gate 7 all three.
 
 ### Prompts
 
-The first time a move appears, the panel at the top names the skill and the moment to watch for, such as **Dash as it lunges**. The key lights when its window opens. After one clean answer to a move the advice goes and only the key remains. After two, the panel shows just the move’s name. A Feint is announced as a Rush until its false step. One mistake brings the full prompt back. On roads 1–3 it also warns of heavy blows from road foes, and road 1 points out chances to strike. An unanswered heavy blow names the skill you needed. Turn on **Always show counters** in How to play or Pause to keep every prompt with an exact countdown.
+The first time a move appears, the panel at the top names the skill and the moment to watch for, such as **Dash as it lunges**. The key lights when its window opens. After one clean answer to a move the key and advice go, and the panel mentions the riskier answer. After two, only the countdown remains and you read the keeper’s pose. The skill bar stops pointing at the answer too. The warning badge and the ring under your feet keep the color of the skill that answers: orange for Dash, blue for Tide and green for Bloom. A Feint is announced as a Rush until its false step. One mistake brings the full prompt back. On roads 1–3 it also warns of heavy blows from road foes, and road 1 points out chances to strike. An unanswered heavy blow names the skill you needed. Turn on **Always show counters** in How to play or Pause to keep every prompt with an exact countdown.
 
 ## Gate Trials
 
@@ -44,6 +58,10 @@ Choose **Gate Trials** on the title screen to duel any of the nine keepers immed
 The timer starts when the keeper enters and stops at the final blow. Break three seals for **bronze**. Beat or match the displayed time or finish without taking damage for **silver**. Do both for **gold**. A blocked hit keeps your clean streak. Healing does not erase a hit. The gold times are 11, 11, 10, 12, 11, 12, 13, 12 and 12 seconds from the first gate to the ninth.
 
 Choose **Retry** for the same duel or **Choose keeper** for a different one. The gallery saves your best medal and fastest time separately in this browser. Records from the earlier combat rules stay in their own save and appear as **Earlier rules** without counting toward current medals. Trials award no Mastery XP and create no road checkpoint. Reloading ends the attempt.
+
+## Defeat
+
+When health runs out the world lets go. Attacks stop, inputs do nothing and the fall plays for 1.6 seconds before the results appear.
 
 ## Call the Fox Spirit
 
@@ -78,6 +96,8 @@ A sword swing adds 1 charge and a kill adds 2. A dodge, a Tide parry in the last
 
 ## Read the road
 
+A right answer puts you **in stride** for three seconds. You run over half again as fast, swing sooner, meet the next pack earlier and earn 2 bonus run XP. The distance counter glows while it lasts. Taking damage makes you stumble for just under a second, slower than a normal run.
+
 Imps slash up close. Wolves and bats pounce from farther out. Ogres leap into a heavy slam and monks fire spirit orbs. Three more enemies join the road packs as you advance.
 
 | From road | Foe | Warning and response |
@@ -102,7 +122,7 @@ The first road teaches Pack leap, Shield wall and Lantern barrage in order. Late
 
 ## Break three seals at each gate
 
-Guarded keepers take reduced damage and keep the last point of each seal. Break one seal per opening. Answer the Red Oni’s first slam with **Tide** as the countdown ends, then tap **Bolt** within 0.6 seconds. Your automatic counter only opens the wound, so each seal needs a deliberate punish. Each cleared gate restores 25% of maximum health.
+Guarded keepers take reduced damage and keep the last point of each seal. Break one seal per opening. Answer the Red Oni’s first slam with **Tide** as the countdown ends, then tap **Bolt** while the keeper reels. Your automatic counter only opens the wound, so each seal needs a deliberate punish. Each cleared gate restores 25% of maximum health.
 
 When **×2** appears, counter the first hit with the highlighted skill to cancel both. A different defense softens the first hit and leaves a second warning. **Winter Seal** can interrupt the entire sequence during the windup.
 
@@ -150,7 +170,7 @@ Honed steel, Spirit arts and Foxfire each reach rank 100. Once fewer than three 
 
 WebGL 2 renders the hero, enemies and keepers as live 3D models over the painted scenery. Browsers without WebGL 2 use the 2D sprite renderer with the same combat rules.
 
-Reload in the same browser to resume at a paused checkpoint. **Journal version 7** follows the current combat rules. A run saved under earlier rules would replay into a different fight, so it cannot resume. Mastery, talent choices and best distance carry over in separate saves. Clearing site data removes local progress.
+Reload in the same browser to resume at a paused checkpoint. **Journal version 8** follows the current combat rules. A run saved under earlier rules would replay into a different fight, so it cannot resume. Mastery, talent choices and best distance carry over in separate saves. Clearing site data removes local progress.
 
 Checkpoint replay supports up to 24 hours of active game time in one run. Time spent paused doesn’t count.
 
@@ -167,7 +187,7 @@ npm run build
 npm run serve
 ```
 
-`src/decisions.rs` guards the difficulty. Its players see only what the HUD shows. **Idle** never acts, **Blind** and **Mash** press skills without reading, **Novice** is slow and often wrong, **Human** reacts in about 300 ms with some mistakes and **Expert** reads everything. The tests fail if blind play beats a keeper too often, if reading stops paying off or if a first warning leaves under 450 ms to react. Print the full table for all nine keepers and roads 1–10 with:
+`src/decisions.rs` guards the difficulty. Its players see only what the HUD shows. **Idle** never acts, **Blind** and **Mash** press skills without reading, **Novice** is slow and often wrong, **Human** reacts in about 300 ms with some mistakes and **Expert** reads everything and **Bold** prefers the riskier answers. The tests fail if blind play beats a keeper too often, if reading stops paying off or if a first warning leaves under 450 ms to react. Print the full table for all nine keepers and roads 1–10 with:
 
 ```sh
 cargo test --release --lib report --manifest-path games/ashen-vow/Cargo.toml -- --ignored --nocapture

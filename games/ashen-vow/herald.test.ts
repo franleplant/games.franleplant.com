@@ -4,13 +4,13 @@ import { gate } from "./sim.ts";
 import { herald, portrait } from "./herald.ts";
 
 test("challenge leaves the screen for combat and never steals the first warning", () => {
-  const s = { tick: 100, stage: 5, travel: gate - 330, bossId: 4 };
+  const s = { tick: 100, stage: 5, travel: gate - 232, bossId: 4 };
   assert.equal(herald(s, undefined, true, false), undefined);
   s.travel += 7;
   const challenge = herald(s, undefined, true, false);
   assert.equal(challenge?.keeper, 4);
   s.travel = gate;
-  s.tick += 46;
+  s.tick += 34;
   assert.equal(herald(s, challenge, true, false), challenge);
   assert.equal(herald(s, challenge, false, false), undefined);
   s.tick += 6;

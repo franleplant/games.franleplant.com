@@ -108,6 +108,8 @@ mod outcome {
     pub const CLEAN: i32 = 64;
     pub const MISREAD: i32 = 128;
     pub const PERFECT: i32 = 256;
+    pub const NERVE: i32 = 512;
+    pub const STAGGER: i32 = 1024;
 }
 
 mod canvas;

@@ -204,7 +204,7 @@ impl Stance {
             return if rush { LUNGE } else { SLAM_FRAME };
         }
         if self.retreat != 0.0 {
-            return if self.retreat > 11.0 {
+            return if self.retreat > 8.0 {
                 FLINCH
             } else if self.retreat > 3.0 {
                 LEAP

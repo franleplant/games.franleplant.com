@@ -71,6 +71,9 @@ pub fn reaction(key: &str) -> Option<String> {
             "late" => "Too late",
             "spent" => "Not ready",
             "wrong" => "Wrong counter",
+            "slip" => "Slipped through · +8% life",
+            "stand" => "Held firm · Long opening",
+            "stagger" => "Windup broken",
             _ => return None,
         }
         .into(),
@@ -214,6 +217,9 @@ fn windup(s: &Run, e: &Foe) -> Cue {
     let answer = e.answer();
     if answer == 1 && s.dash > e.tell {
         return message("Dodging");
+    }
+    if s.brace > e.tell && (answer == 2 || e.lunge()) {
+        return message("Bracing");
     }
     if answer == 4 && s.guard > e.tell {
         return message("Reflecting");

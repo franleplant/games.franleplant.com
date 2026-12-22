@@ -630,6 +630,30 @@ nav {
   font-size: 1.05em;
   line-height: 1.25;
 }
+/* A learned counter leaves the reading to the pose and the colour. */
+#duel.learned :is(kbd, #tip) {
+  display: none;
+}
+#duel.learned:not(.mastered, [data-gamble=""])::after {
+  content: attr(data-gamble);
+  color: #f3e6cc;
+  font-size: 0.82em;
+}
+#duel.mastered #phase {
+  visibility: hidden;
+}
+#hud.stride #meters {
+  color: var(--gold);
+}
+#hud.stride #meters::after {
+  content: " »";
+}
+#hud.warned .spell.fox:not(.prompt) {
+  filter: saturate(0.35) brightness(0.75);
+}
+#hud.warned .spell.fox:not(.prompt) em {
+  visibility: hidden;
+}
 #duel kbd:empty + #tip:not(:empty)::before {
   content: "·";
   margin-right: 0.6em;

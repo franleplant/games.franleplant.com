@@ -13,6 +13,7 @@ pub mod trials;
 
 use wasm_bindgen::prelude::*;
 pub const GATE_DISTANCE: i32 = GATE;
+pub(crate) const FALL_TICKS: i32 = FALL;
 
 /// Core slot (0–3) that answers a move, or none for a ritual.
 pub(crate) fn answer_slot(attack: i32, chain: i32) -> Option<usize> {
@@ -61,7 +62,7 @@ pub fn start_trial(keeper: i32) -> Option<usize> {
 #[wasm_bindgen]
 pub fn advance(skill: i32) {
     GAME.with_borrow_mut(|g| {
-        if g.hp > 0 {
+        if g.hp > 0 || g.fallen < FALL {
             g.step(if g.trial && g.travel < GATE {
                 usize::MAX
             } else {
@@ -108,7 +109,7 @@ mod tests {
         assert_eq!(start_trial(9), None);
         for id in 0..9 {
             assert!(start_trial(id).is_some());
-            for _ in 0..45 {
+            for _ in 0..30 {
                 advance(0);
             }
             GAME.with_borrow(|g| assert_eq!((g.travel, g.boss_id, g.dash), (GATE, id, 0)));

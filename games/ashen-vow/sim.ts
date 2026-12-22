@@ -2,7 +2,9 @@
 // player input journal so the next encounter, upgrades and criticals agree.
 export const fps = 30,
   gate = 8400,
-  foxWindow = 75;
+  foxWindow = 75,
+  // Ticks from the killing blow until the result panel may open.
+  fallTicks = 48;
 export const move = {
   slash: 1,
   pounce: 2,
@@ -109,7 +111,7 @@ export const fx = {
   fang: 23,
 } as const;
 export type Run = {
-  version: 7;
+  version: 8;
   talents: number[];
   seed: number;
   ticks: number;
@@ -149,7 +151,11 @@ export type Enemy = {
 export function canTarget(e: Enemy, skill: number) {
   if (e.hp <= 0 || e.x > 665 || (e.leader > 0 && !e.tell)) return false;
   if (e.kind !== 6 || e.open || skill === 0) return true;
-  return e.hp % (e.maxHp / 3) !== 1 || (skill === 1 && e.tell > 0);
+  return (
+    e.hp % (e.maxHp / 3) !== 1 ||
+    (skill === 1 && e.tell > 0) ||
+    (skill === 2 && e.tell > 15 && e.soaked > 0)
+  );
 }
 type FoxState = Pick<State, "hp"> &
   Partial<Pick<State, "foxSlot" | "foxTicks">>;
@@ -193,6 +199,9 @@ export const outcome = {
   misread: 128,
   // A Dash pressed in the last quarter second.
   perfect: 256,
+  // The bold second answer, and a windup broken by Bolt.
+  nerve: 512,
+  stagger: 1024,
 } as const;
 const header = 48,
   stride = 19,
@@ -200,9 +209,9 @@ const header = 48,
   outcomeOffset = eventOffset + 1 + 128 * 5;
 const maxReplayTicks = 24 * 60 * 60 * fps;
 // The free follow-up is a distinct input. A queued core cast remains a core
-// cast even if the fox lights up in the meantime. Version 7 changed the combat
+// cast even if the fox lights up in the meantime. Version 8 changed the combat
 // rules, so older journals would replay into a different fight.
-const version = 7,
+const version = 8,
   casts = 8,
   width = casts + 3;
 export function battle(bytes: Uint8Array<ArrayBuffer>) {
@@ -214,7 +223,7 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
     talents: number[];
   let trial = false;
   function frame(address: number) {
-    return new Int32Array(engine.memory.buffer, address, outcomeOffset + 5);
+    return new Int32Array(engine.memory.buffer, address, outcomeOffset + 8);
   }
   function startTrial(keeper: number) {
     if (!Number.isInteger(keeper) || keeper < 0 || keeper >= bossNames.length)
@@ -233,7 +242,11 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
   }
   reset(1);
   function advance(skill = -1) {
-    if (!data[5]) return;
+    // The defeat plays out for a moment with every input ignored.
+    if (!data[5]) {
+      if (data[outcomeOffset + 6] < fallTicks) engine.step(-1);
+      return;
+    }
     if (!Number.isInteger(skill) || skill < 0 || skill >= casts) skill = -1;
     if (trial && data[2] < gate) skill = -1;
     if (!trial && skill >= 0) actions.push(data[0] * width + skill);
@@ -383,6 +396,9 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
       rattled: data[outcomeOffset + 2],
       lastSkill: data[outcomeOffset + 3],
       guard: data[outcomeOffset + 4],
+      brace: data[outcomeOffset + 5],
+      fallen: data[outcomeOffset + 6],
+      stride: data[outcomeOffset + 7],
       enemies,
       effects,
     };

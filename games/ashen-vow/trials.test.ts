@@ -10,90 +10,92 @@ const bytes = readFileSync(new URL("engine.wasm", import.meta.url));
 // its key (1–7). Retaps use the same keys as their corresponding spell.
 const routes: [number, number][][] = [
   [
-    [102, 2],
-    [110, 3],
-    [178, 4],
-    [253, 1],
-    [285, 4],
+    [72, 2],
+    [87, 3],
+    [128, 4],
+    [143, 3],
+    [196, 1],
+    [228, 4],
+    [244, 3],
   ],
   [
-    [98, 4],
-    [113, 3],
-    [169, 1],
-    [199, 1],
-    [244, 4],
-    [276, 1],
-  ],
-  [
-    [87, 1],
-    [102, 3],
-    [148, 4],
+    [68, 4],
+    [83, 3],
+    [130, 1],
+    [185, 4],
     [217, 1],
-    [249, 4],
-    [264, 3],
+    [233, 3],
   ],
   [
-    [94, 2],
-    [102, 3],
-    [158, 4],
-    [190, 1],
-    [205, 3],
-    [269, 2],
-    [286, 4],
-    [301, 3],
+    [66, 1],
+    [121, 4],
+    [136, 3],
+    [182, 1],
+    [214, 4],
+    [230, 3],
   ],
   [
-    [82, 1],
-    [97, 3],
-    [142, 4],
-    [174, 1],
-    [189, 3],
-    [232, 1],
-    [264, 4],
-    [279, 3],
+    [69, 2],
+    [84, 3],
+    [130, 4],
+    [162, 1],
+    [177, 3],
+    [226, 2],
+    [258, 4],
+    [273, 3],
   ],
   [
-    [91, 4],
-    [106, 3],
-    [169, 2],
-    [186, 4],
-    [201, 3],
+    [63, 1],
+    [79, 3],
+    [118, 4],
+    [150, 1],
+    [165, 3],
+    [203, 1],
+    [235, 4],
+    [250, 3],
+  ],
+  [
+    [66, 4],
+    [81, 3],
+    [128, 2],
+    [160, 4],
+    [175, 3],
+    [213, 1],
+    [245, 4],
+    [260, 3],
+  ],
+  [
+    [68, 2],
+    [99, 4],
+    [114, 3],
+    [166, 1],
+    [197, 4],
+    [212, 3],
+    [256, 4],
+    [287, 1],
+    [302, 3],
+  ],
+  [
+    [64, 1],
+    [95, 4],
+    [110, 3],
+    [152, 4],
+    [177, 1],
+    [192, 3],
+    [235, 4],
     [266, 1],
-    [298, 4],
-    [313, 3],
+    [281, 3],
   ],
   [
-    [94, 2],
-    [110, 4],
-    [125, 3],
-    [190, 1],
-    [221, 4],
-    [236, 3],
-    [296, 4],
-    [327, 1],
-    [342, 3],
-  ],
-  [
-    [86, 1],
-    [117, 4],
-    [132, 3],
-    [174, 4],
-    [205, 1],
-    [220, 3],
-    [272, 4],
-    [303, 1],
-    [318, 3],
-  ],
-  [
-    [88, 4],
-    [119, 1],
-    [134, 3],
-    [172, 1],
-    [203, 4],
-    [218, 3],
-    [270, 2],
-    [286, 4],
-    [301, 3],
+    [69, 4],
+    [100, 1],
+    [115, 3],
+    [150, 1],
+    [181, 4],
+    [196, 3],
+    [236, 2],
+    [267, 4],
+    [282, 3],
   ],
 ];
 
@@ -132,7 +134,7 @@ test("All nine keepers can be cleared cleanly for gold with human-spaced inputs"
     assert.equal(seals, 2);
     assert.equal(run.hits, 0);
     assert.equal(run.medal, 3, bossNames[id]);
-    assert.equal(run.time, run.victory - 45);
+    assert.equal(run.time, run.victory - 30);
     assert.equal(g.read().stage, id + 1);
     assert.equal(g.read().enemies.length, 0);
   }
@@ -148,10 +150,10 @@ test("Every trial punishes idle play. Retry resets all damage and road progress 
   for (let id = 0; id < bossNames.length; id++) {
     g.startTrial(id);
     const first = g.read();
-    for (let t = 0; t < 45; t++) g.advance(0);
+    for (let t = 0; t < 30; t++) g.advance(0);
     assert.equal(g.read().dash, 0);
     assert.equal(g.read().travel, gate);
-    for (let t = 45; t < 500; t++) g.advance();
+    for (let t = 30; t < 500; t++) g.advance();
     assert.equal(g.read().hp, 0);
     if (id === 8) assert.ok(g.read().charge < 100); // Eclipse drains charge.
     assert.throws(() => g.save(), /checkpoint/);

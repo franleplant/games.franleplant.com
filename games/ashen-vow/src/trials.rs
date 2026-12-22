@@ -298,7 +298,7 @@ mod tests {
             a.step();
         }
         assert_eq!(a.medal, 3);
-        assert_eq!(a.time, a.victory - 45);
+        assert_eq!(a.time, a.victory - 30);
     }
 
     #[test]

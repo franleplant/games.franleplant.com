@@ -122,6 +122,9 @@ function read(data: Int32Array<ArrayBuffer>): State {
     rattled: data[outcomeOffset + 2],
     lastSkill: data[outcomeOffset + 3],
     guard: data[outcomeOffset + 4],
+    brace: data[outcomeOffset + 5],
+    fallen: data[outcomeOffset + 6],
+    stride: data[outcomeOffset + 7],
     enemies,
     effects,
   };

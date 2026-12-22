@@ -8,6 +8,7 @@ import {
   canCast,
   canFox,
   canTarget,
+  fallTicks,
   foxWindow,
   fps,
   fx,
@@ -213,13 +214,13 @@ test("a journal replays exactly, and one recorded under earlier combat rules is 
   g.choose(2);
   g.advance(3);
   const saved = g.save();
-  assert.equal(saved.version, 7);
+  assert.equal(saved.version, 8);
   const copy = create();
   assert.ok(copy.restore(saved));
   assert.deepEqual(copy.save(), saved);
   assert.deepEqual(copy.read(), g.read());
   // The same inputs would play out as a different fight.
-  for (const version of [5, 6]) {
+  for (const version of [5, 6, 7]) {
     const old = { ...saved, version } as unknown as typeof saved;
     assert.equal(create().restore(old), false);
   }
@@ -254,9 +255,12 @@ test("a charged Bolt breaks one exposed seal and forces a new stance, never a wh
   assert.equal(boss.move, move.slam);
   assert.ok(boss.x > 400 && boss.windup > fps);
   game.advance(1);
-  assert.ok(game.read().effects.some((e) => e.kind === fx.parry));
-  assert.ok(game.read().outcomes & outcome.clean);
-  assert.equal(game.read().cooldown[1], 90 / 2);
+  // The blade waits. Nothing is parried until the club arrives.
+  assert.ok(!game.read().effects.some((e) => e.kind === fx.parry));
+  assert.ok(keeper(game.read()).tell > 0);
+  const met = until(game, (s) => !!(s.outcomes & outcome.clean), 16);
+  assert.ok(met.effects.some((e) => e.kind === fx.parry));
+  assert.ok(keeper(met).x < 300);
   for (let i = 0; i < 14; i++) game.advance();
   game.advance(2);
   const result = game.read();
@@ -331,9 +335,9 @@ test("a guarded seal turns Bolt away, and Tide still parries the windup", () => 
   game.startTrial(0);
   // Bolt, Dash and Blood Moon wear the first seal down before the slam.
   for (const [tick, slot] of [
-    [45, 2],
-    [46, 0],
-    [47, 4],
+    [30, 2],
+    [31, 0],
+    [32, 4],
   ]) {
     while (game.read().tick < tick) game.advance();
     game.advance(slot);
@@ -343,7 +347,7 @@ test("a guarded seal turns Bolt away, and Tide still parries the windup", () => 
   assert.equal(boss.hp, (boss.maxHp * 2) / 3 + 1);
   assert.equal(canTarget(boss, 2), false);
   game.advance(1);
-  assert.ok(game.read().effects.some((e) => e.kind === fx.break));
+  until(game, (s) => s.effects.some((e) => e.kind === fx.break), 40);
   assert.ok(game.read().cooldown[1] > 0);
 });
 test("Bloom reflects an advancing flame wave and protects its caster", () => {
@@ -413,8 +417,19 @@ test("all three gates cycle into a harder run, with deterministic recovery and a
   assert.equal(other.restore({ ...saved, actions: [-1] }), false);
   assert.equal(other.restore({ ...saved, ticks: Infinity }), false);
   const end = until(game, (s) => s.hp === 0, 10000);
+  // The fall plays out for 1.6 s. Inputs do nothing and nobody attacks.
+  for (let i = 1; i <= fallTicks; i++) {
+    game.advance(3);
+    const s = game.read();
+    assert.equal(s.fallen, i);
+    assert.equal(s.tick, end.tick + i);
+    assert.equal(s.distance, end.distance);
+    assert.equal(s.hp + s.shield + s.effects.length, 0);
+    assert.ok(s.enemies.every((e) => !e.tell && e.shot < 0));
+  }
+  const settled = game.read();
   game.advance(3);
-  assert.deepEqual(game.read(), end);
+  assert.deepEqual(game.read(), settled);
   assert.equal(other.restore(game.save()), false);
 });
 test("each keeper shows a distinct sequence with two seal breaks and a full KO interval", () => {
@@ -493,7 +508,7 @@ test("a clear stretch separates the final pack and the gatekeeper's entrance", (
       const s = game.read();
       if (s.enemies.some((e) => e.kind === 6)) {
         assert.equal(s.enemies.length, 1);
-        assert.ok(s.tick - lastFoe >= 23);
+        assert.ok(s.tick - lastFoe >= 15);
         break;
       }
       if (s.enemies.length) lastFoe = s.tick;
@@ -520,13 +535,13 @@ test("matching the Thorn Matron's counter skips its second attack, any other gua
   const replay = game.save();
   until(game, (s) => lord(s).tell === 15);
   game.advance(1);
-  assert.ok(lord(game.read()).open);
+  until(game, (s) => lord(s).open > 0, 16);
   assert.equal(lord(game.read()).tell, 0);
   assert.ok(game.restore(replay));
-  until(game, (s) => lord(s).tell === 1);
+  until(game, (s) => lord(s).tell === 12);
   game.advance(0);
-  const counter = game.read();
-  assert.ok(counter.outcomes & outcome.misread);
+  assert.ok(game.read().outcomes & outcome.misread);
+  const counter = until(game, (s) => s.hp < start.hp, 14);
   assert.ok(counter.hp < start.hp);
   assert.equal(lord(counter).open, 0);
   assert.equal(lord(counter).chain, 0);
@@ -534,7 +549,7 @@ test("matching the Thorn Matron's counter skips its second attack, any other gua
   assert.ok(lord(counter).tell >= 25);
   // The follow-up is a volley. Its own counter still ends the exchange.
   assert.equal(lord(counter).move, move.volley);
-  until(game, (s) => canCast(s, 3));
+  until(game, (s) => canCast(s, 3) && lord(s).tell <= 10);
   game.advance(3);
   const end = until(game, (s) => lord(s).tell === 0, 12);
   assert.ok(end.outcomes & outcome.clean);
@@ -637,8 +652,11 @@ test("Tide knocks the ogre through its sheltered followers", () => {
 });
 test("barrage can be reflected with Bloom or overloaded with a Tide and Bolt combo", () => {
   const game = create(1);
-  while (!game.read().enemies.some((e) => e.move === move.barrage && e.tell))
-    follow(game);
+  const armed = (s: State) =>
+    canCast(s, 1) &&
+    canCast(s, 2) &&
+    s.enemies.some((e) => e.move === move.barrage && e.tell > 30);
+  for (let i = 0; i < 3000 && !armed(game.read()); i++) follow(game);
   const lead = formation(game, move.barrage);
   assert.equal(lead.kind, 5);
   const ready = game.save();
@@ -691,8 +709,9 @@ test("overlapping high-level attacks leave at least half of full health over hal
     assert.ok(result.peak <= 0.48);
     // The faster rotation lets the optimized build avoid every early hit.
     assert.ok(result.peak > 0);
-    if (policy !== "optimized") assert.ok(result.earlyHits > 0);
-    else {
+    // Steady guarding can now see an early road through as well.
+    if (policy === "spam") assert.ok(result.earlyHits > 0);
+    if (policy === "optimized") {
       assert.equal(result.earlyHits, 0);
       assert.ok(result.gates >= 9);
     }
@@ -821,7 +840,7 @@ test("Crossfire rewards Bolt after launch, Dark ritual accepts a signature or Ti
     assert.ok(s.hp);
     if (s.bank) g.choose(0);
     const lead = s.enemies.find((e) => e.id === e.leader && e.tell);
-    if (lead?.move === move.crossfire && !crossfire) {
+    if (lead?.move === move.crossfire && !crossfire && canCast(s, 2)) {
       const journal = g.save();
       assert.ok(lead.tell > 24);
       g.advance(2);
@@ -950,4 +969,69 @@ test("the last two upgrades exhaust the pool while levels keep advancing", () =>
   assert.equal(header[14], 0);
   assert.equal(header[7], 327);
   assert.equal(header[6], maxHp + 12);
+});
+
+test("a last-moment Dash slips any strike for life and a short opening", () => {
+  const game = duel(0, 8);
+  assert.equal(keeper(game.read()).move, move.slam);
+  game.advance(0);
+  const met = until(game, (s) => !!(s.outcomes & outcome.nerve), 12);
+  assert.ok(met.effects.some((e) => e.kind === fx.evade));
+  const slip = keeper(met).open;
+  assert.ok(slip > 0 && slip <= 32);
+  assert.ok(met.foxTicks > 0);
+  // The safe Tide pays with a longer opening and half its cooldown.
+  const safe = duel(0, 15);
+  safe.advance(1);
+  const parried = until(safe, (s) => keeper(s).open > 0, 16);
+  assert.ok(!(parried.outcomes & outcome.nerve));
+  assert.ok(keeper(parried).open > slip);
+  // Pressed any earlier, the same Dash is a misread.
+  const early = duel(0, 14);
+  early.advance(0);
+  assert.ok(early.read().outcomes & outcome.misread);
+});
+
+test("a last-moment Tide stands firm against a lunge for the longest opening", () => {
+  const game = duel(2, 8);
+  assert.equal(keeper(game.read()).move, move.rush);
+  game.advance(1);
+  const met = until(game, (s) => !!(s.outcomes & outcome.nerve), 12);
+  assert.ok(keeper(met).open > 60);
+  assert.equal(met.hp, met.maxHp);
+  const early = duel(2, 14);
+  early.advance(1);
+  assert.ok(early.read().outcomes & outcome.misread);
+});
+
+test("bold answers need a calm hand: a skill pressed since the warning spoils them", () => {
+  const game = duel(0, 30);
+  game.advance(3);
+  until(game, (s) => keeper(s).tell === 8);
+  game.advance(0);
+  for (let i = 0; i < 12; i++) {
+    game.advance();
+    assert.ok(!(game.read().outcomes & outcome.nerve));
+  }
+});
+
+test("a right answer on the road quickens the run and a blow makes the runner stumble", () => {
+  const game = create(3);
+  const seen = { stride: 0, plain: 0 };
+  for (let i = 0; i < 900 && !(seen.stride && seen.plain); i++) {
+    const before = game.read();
+    follow(game);
+    const s = game.read();
+    if (s.stage !== 1 || s.travel >= gate - 300) break;
+    if (before.stride > 1 && s.stride > 0)
+      seen.stride = s.travel - before.travel;
+    if (before.stride === 0 && s.stride === 0)
+      seen.plain = s.travel - before.travel;
+  }
+  assert.ok(seen.plain > 0);
+  assert.ok(seen.stride > seen.plain * 1.5);
+  const hurt = create(3);
+  const hit = until(hurt, (s) => s.stride < 0, 1200);
+  hurt.advance();
+  assert.ok(hurt.read().travel - hit.travel < seen.plain);
 });

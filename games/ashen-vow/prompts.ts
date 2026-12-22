@@ -32,7 +32,7 @@ type Combat = Pick<
   | "storm"
   | "frost"
 > &
-  Partial<Pick<State, "rattled" | "guard">>;
+  Partial<Pick<State, "rattled" | "guard" | "brace">>;
 
 wasm.ensureWasm();
 export const moves = moveNames.map((_, id) => wasm.moveName(id)!);
@@ -44,6 +44,9 @@ export const reactions = {
   seal: wasm.reaction("seal")!,
   early: wasm.reaction("early")!,
   late: wasm.reaction("late")!,
+  slip: wasm.reaction("slip")!,
+  stand: wasm.reaction("stand")!,
+  stagger: wasm.reaction("stagger")!,
   wrong: wasm.reaction("wrong")!,
 };
 
@@ -115,6 +118,7 @@ export function promptFor(s: Combat, boss?: Enemy): Cue {
   data.set([s.charge, s.fury, s.frost, s.storm], 38);
   data[wasm.outcomeOffset + 2] = s.rattled ?? 0;
   data[wasm.outcomeOffset + 4] = s.guard ?? 0;
+  data[wasm.outcomeOffset + 5] = s.brace ?? 0;
   const cue = wasm.promptFor();
   const { message, action, slot, wait } = cue;
   cue.free();

@@ -1575,6 +1575,9 @@ impl Scene {
             -(ox / body - 0.88).clamp(0.25, 0.75)
         } else if rain {
             1.05
+        } else if scalar(&e, "move") == crate::attack::MIRROR as f64 {
+            // The masks fly past him; their owner keeps her distance.
+            1.9
         } else {
             (foes::guard(kind(&e) as usize, self.boss_id as usize, true, false) + if kind(&e) == 6 { 1.65 } else { 1. }).min((w - ox) / body - 0.6)
         };
@@ -2045,7 +2048,7 @@ impl Scene {
             kind(m) == fx::EVADE && t >= scalar(m, "start") && t - scalar(m, "start") < 0.19
         });
         // A slam displaces the hero on contact, then settles into normal recovery.
-        let room = (self.layout.ox / body - 0.88).clamp(0.15, 1.);
+        let room = (self.layout.ox / body - 0.98).clamp(0.15, 1.);
         let knock = if reduced || skeletal && since_hit > 0.7 {
             0.
         } else {

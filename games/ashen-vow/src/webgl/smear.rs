@@ -28,12 +28,12 @@ const HAIRS: [(f64, f64, f64, f64, &str); 18] = [
     (0.37, 0.008, 0.05, 1.40, "#8fa0cc"),
 ];
 
-/// Clear road, in hero heights, between two standing bodies: the hero on the
-/// near side of a foe, and past its back with whatever trails there.
+/// Clear road, in foe heights, from the spine of a foe to the hero in front
+/// of it, and behind it with whatever trails there.
 fn room(key: u32) -> (f64, f64) {
     match key {
-        100.. => (1.12, 1.02),
-        2 | 4 => (0.95, 0.95),
+        100.. => (0.95, 0.9),
+        2 | 4 => (0.8, 0.8),
         _ => (0.7, 0.7),
     }
 }
@@ -47,8 +47,8 @@ pub(super) struct Smear {
 
 impl Smear {
     /// Follow the hero to `x`, `y` and decide whether a foe is in the way.
-    /// `foes` holds each model with its place and height.
-    pub(super) fn follow(&mut self, t: f64, x: f64, y: f64, passing: bool, foes: impl Iterator<Item = (u32, f64, f64)>) {
+    /// `foes` holds each model with the span of its spine and its height.
+    pub(super) fn follow(&mut self, t: f64, x: f64, y: f64, passing: bool, foes: impl Iterator<Item = (u32, [f64; 2], f64)>) {
         if self.path.last().is_some_and(|p| p.0 > t || t - p.0 > 0.12) {
             self.path.clear();
         }
@@ -60,9 +60,9 @@ impl Smear {
             self.path.remove(0);
         }
         self.veiled = passing
-            && foes.into_iter().any(|(key, at, size)| {
+            && foes.into_iter().any(|(key, [lo, hi], size)| {
                 let (near, far) = room(key);
-                x > at - near * size && x < at + far * size
+                x > lo - near * size && x < hi + far * size
             });
         if self.veiled {
             self.last = t;
@@ -121,7 +121,7 @@ mod tests {
     #[test]
     fn he_is_a_stroke_only_while_a_body_is_in_the_way() {
         let mut s = Smear::default();
-        let keeper = || [(100, 1.6, 1.)].into_iter();
+        let keeper = || [(100, [1.5, 1.7], 1.)].into_iter();
         for (i, (x, veiled)) in [(0., false), (0.4, false), (1., true), (2.4, true), (3.1, false), (1.6, true), (0., false)]
             .into_iter()
             .enumerate()

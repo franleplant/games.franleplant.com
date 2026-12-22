@@ -2067,7 +2067,14 @@ impl ModelStage {
         }
         // Two solid bodies never share a place on the road.
         a.low = dash_age < 0.29;
-        let foes = self.active.iter().filter(|o| o.r.key > 0).map(|o| (o.r.key, o.r.root.pos.x, o.r.root.scale.y));
+        // A foe that flies clear over his head is not in the way.
+        let over = |o: &Actor| o.r.has("hips") && o.socket("hips").y + 0.6 * o.r.root.scale.y < y - size;
+        let foes = self.active.iter().filter(|o| o.r.key > 0 && !over(o)).map(|o| {
+            // Where the body is drawn, not where the road has it.
+            let at = ["hips", "torso", "head"].into_iter().filter(|n| o.r.has(n)).map(|n| o.socket(n).x);
+            let (lo, hi) = at.fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+            (o.r.key, if lo > hi { [o.r.root.pos.x; 2] } else { [lo, hi] }, o.r.root.scale.y)
+        });
         a.smear.follow(time, x, y, dash && !menu, foes);
         self.footing(&mut a, y, false, 0., 0., !menu);
         if self.drawing && (dash || salute || cut_age <= FOLLOW) {

@@ -87,12 +87,12 @@ fn sprint(phase: f64, stride: f64) -> Key {
     let late = (TAU * (phase - 0.05)).cos();
     Key {
         x: 0.03,
-        y: 0.452 + 0.036 * bounce,
+        y: 0.448 + 0.042 * bounce,
         hip_yaw: -0.18 + 0.4 * turn,
         hip_lean: 0.62,
         hip_bank: 0.09 * (TAU * (phase - 0.15)).cos(),
         chest_yaw: -0.3 - 0.82 * late,
-        chest_lean: 1.17 - 0.1 * bounce,
+        chest_lean: 1.15 - 0.15 * bounce,
         chest_bank: -0.16 * turn,
         head_yaw: -0.2,
         head_pitch: 0.2 + 0.03 * bounce,
@@ -403,7 +403,7 @@ fn stagger(t: f64, overhead: bool, low: bool, force: f64) -> Key {
             right: -0.16, right_pitch: 0.1, left: 0.25, left_y: 0.1, left_pitch: -0.55, ..O
         }
     };
-    let snap = O.mix(snap, 0.35 + 0.8 * force);
+    let snap = O.mix(snap, 0.55 + 0.6 * force);
     let drift = Key { x: snap.x - 0.07, head_pitch: snap.head_pitch - 0.5, ..snap };
     let catch_step = Key {
         x: -0.08, y: 0.345, hip_yaw: -0.7, chest_yaw: -0.65, chest_lean: 0.5, head_pitch: 0.2,
@@ -495,7 +495,7 @@ fn fall(t: f64, blow: f64) -> Key {
         &[
             (0., hit), (0.12, hit), (0.27, thrown),
             (0.44, Key { right_y: 0.2, right_pitch: -0.9, left_y: 0.3, left_pitch: -1., ..back }),
-            (0.51, Key { y: 0.11, chest_lean: -1.4, right_y: 0.12, left_y: 0.18, ..back }),
+            (0.51, Key { y: 0.17, hip_lean: -1.3, chest_lean: -1.2, head_pitch: -1.2, right_y: 0.12, left_y: 0.18, ..back }),
             (0.6, Key { left: 0.36, left_y: 0.03, left_pitch: -0.5, chest_lean: -1.44, ..back }),
             (0.76, back), (0.9, Key { head_yaw: -0.8, ..back }),
         ],
@@ -738,7 +738,7 @@ pub(super) fn hero_stance(f: HeroFrame, time: f64, menu: bool) -> Stance {
         return p;
     }
     // A cut that starts after the blow answers it at once.
-    let answers = |since: f64| live && f.cut >= -0.1 && f.cut < since;
+    let answers = |since: f64| live && f.cut >= -0.075 && f.cut < since;
     let force = clamp(fallback(f.force, 0.5));
     let recoils = f.stagger < 0.27 * (0.75 + 1.05 * force)
         && !answers(f.stagger)

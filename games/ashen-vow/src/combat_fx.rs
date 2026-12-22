@@ -6496,7 +6496,7 @@ impl CanvasArt {
                 ctx(&self.c).restore();
             }
         }
-        // A keeper's badge points at the keeper it warns about.
+        // The badge points at whoever it warns about.
         if let Some(owner) = get(&p, "ownerX").as_f64() {
             let angle = (scalar(&p, "ownerY") - y).atan2(owner - x);
             ctx(&self.c).save();

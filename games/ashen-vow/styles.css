@@ -751,14 +751,12 @@ nav {
   grid-row: 2;
 }
 #duel,
+#cue,
 .reaction {
   grid-area: 3 / 1;
 }
-#rules[hidden] ~ :is(#duel, .reaction) {
+#rules[hidden] ~ :is(#duel, #cue, .reaction) {
   grid-row: 2;
-}
-#cue {
-  grid-row: 4;
 }
 #duel,
 #cue,
@@ -1764,8 +1762,9 @@ h2,
   background: radial-gradient(ellipse, #070a13b0, transparent 72%);
 }
 #panel[data-page="result"] .trialResult .trialMedal {
-  width: clamp(64px, 15dvh, 150px);
-  font-size: clamp(52px, 12dvh, 122px);
+  width: clamp(104px, 27dvh, 290px);
+  font-size: clamp(100px, 26dvh, 280px);
+  animation: stamp 0.45s 0.25s cubic-bezier(0.2, 1.5, 0.4, 1) backwards;
 }
 #panel[data-page="result"]:has(.trialMedal) .trialResult p {
   color: var(--paper);
@@ -2405,7 +2404,8 @@ body:has(#panel[data-page="result"][open] .trialMedal) #hud {
   #dock #signatures .spellLabel,
   #dock .spell kbd,
   #rankPips,
-  .lip .track {
+  #dock :is(.lifeHeading, #chargeHeading),
+  .lip .secondary {
     display: none;
   }
   .lip {

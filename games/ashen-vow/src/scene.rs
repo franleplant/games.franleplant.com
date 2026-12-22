@@ -269,7 +269,7 @@ impl Layout {
         let floor = h * if portrait {
             0.66
         } else if compact {
-            0.76
+            0.745
         } else {
             0.704
         };
@@ -3520,16 +3520,15 @@ impl Scene {
                         goal
                     };
                     self.badge.set((id, step, t));
-                    center + step
+                    // Never over the hero's face.
+                    (center + step).max(0.72)
                 };
-                if boss || drop > 0. || center != x {
+                {
                     warning = copy(p);
                     put(&warning, "x", center);
                     put(&warning, "y", y + drop);
-                    if boss {
-                        put(&warning, "ownerX", x);
-                        put(&warning, "ownerY", y - 0.8 * size);
-                    }
+                    put(&warning, "ownerX", x);
+                    put(&warning, "ownerY", y - if boss { 0.8 } else { 0.6 } * size);
                 }
                 occupied.push(LabelBox {
                     x: center,
@@ -3869,9 +3868,9 @@ mod tests {
     #[test]
     fn landscape_uses_css_height_for_mobile_breakpoint() {
         let mobile = Layout::new(844., 390., 2.);
-        assert_eq!(mobile.floor, 780. * 0.76);
+        assert_eq!(mobile.floor, 780. * 0.745);
         assert_eq!(mobile.body, 780. * 0.37);
-        assert_eq!(Layout::new(1024., 520., 1.).floor, 520. * 0.76);
+        assert_eq!(Layout::new(1024., 520., 1.).floor, 520. * 0.745);
         assert_eq!(Layout::new(1024., 521., 1.).floor, 521. * 0.704);
         assert_eq!(Layout::new(390., 844., 1.).floor, 844. * 0.66);
     }

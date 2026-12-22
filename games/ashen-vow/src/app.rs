@@ -775,6 +775,10 @@ struct App {
     tutor: bool,
     /// The road hint on show: its lesson and the skill it names.
     hint: Option<(usize, usize)>,
+    /// The skill the last prompt named. A verdict must not name another.
+    cued: Option<usize>,
+    /// Fox Spirit offers explained so far.
+    offers: usize,
     book: Mastery,
     selected: usize,
     records: TrialRecords,
@@ -1004,6 +1008,7 @@ impl App {
             if let Some(slot) =
                 foe.and_then(|e| answer_slot(int(&e, "move"), int(&e, "chain")))
             {
+                let slot = self.cued.filter(|&i| i < 4).unwrap_or(slot);
                 // The blow that just landed outranks anything still on show.
                 f.pending.clear();
                 f.reaction_at = None;
@@ -1061,7 +1066,12 @@ impl App {
             let news = d
                 .el("reaction")
                 .get_attribute("data-kind")
-                .is_some_and(|k| matches!(k.as_str(), "hurry" | "slow" | "load" | "mend"));
+                .is_some_and(|k| {
+                    matches!(
+                        k.as_str(),
+                        "hurry" | "slow" | "load" | "mend" | "seal" | "last"
+                    )
+                });
             (s.tick - t) * 100 >= FPS * 90
                 || news && warns(s.keeper())
                 || s.tick - t >= 10 && warns(s.keeper()) && !warns(prev.keeper())
@@ -1434,6 +1444,7 @@ impl App {
             let danger = matches!(cue.action.as_deref(), Some("Dodge" | "Parry" | "Guard"));
             (if danger { ROAD } else { CHANCE } + slot, slot)
         });
+        self.cued = cue.slot.filter(|_| cue.wait != Some(true));
         let quiet = self.quiet(lead, &cue);
         self.duel(lead, &cue, flag(&state, "broken"), quiet);
         // What the panel no longer says, the skill bar must not give away.
@@ -1537,7 +1548,8 @@ impl App {
         }
         // Bonus tips give way to any attack that is on its way.
         let threat = s.enemies.iter().any(|e| int(&e, "tell") > 0);
-        let versed = s.fox() && self.foxes >= 3 && !d.prompts().checked();
+        // The lit tile says enough after the first two.
+        let versed = s.fox() && (self.foxes >= 2 || self.offers > 2) && !d.prompts().checked();
         d.hide(
             "cue",
             s.hp == 0 || gate || threat || versed || !d.el("duel").hidden() && quiet < 2,
@@ -2374,6 +2386,7 @@ impl App {
             .collect();
         self.feedback(&prev, &delays);
         self.learn(&prev, skill);
+        self.offers += usize::from(self.s.fox() && !prev.fox());
         audio::score(&self.s.raw, Some(delays));
         if self.s.hp == 0 {
             // Hold the road while the runner falls. Nothing covers it yet.
@@ -2952,6 +2965,8 @@ pub fn start_app(sim: Battle, view: Renderer, count_play: Function, bridge: AppB
         lessons,
         tutor: false,
         hint: None,
+        cued: None,
+        offers: 0,
         book,
         selected: 0,
         records,

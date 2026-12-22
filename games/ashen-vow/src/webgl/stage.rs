@@ -150,6 +150,9 @@ struct Actor {
     fall: Option<(Pose, f64)>,
     /// The joints of a keeper as the last blow found them.
     frozen: Option<Frozen>,
+    /// Seconds into the fall, and the clearance below the body at its start.
+    down: f64,
+    top: f64,
     /// Where the road stops its body: age, place and weight.
     thuds: Vec<(f64, f64, f64, f64)>,
     trail: Trail,
@@ -198,6 +201,8 @@ impl Actor {
             pose: None,
             fall: None,
             frozen: None,
+            down: 0.,
+            top: 0.,
             thuds: vec![],
             trail: Trail::default(),
             gait: None,
@@ -267,6 +272,8 @@ pub struct ModelStage {
     queue: Vec<(i32, f64, i32)>,
     /// Where a keeper stands while it gives a warning.
     warning: Option<f64>,
+    /// Where the living keeper stands.
+    keeper_x: Option<f64>,
     frame: u32,
     time: f64,
     last: f64,
@@ -427,6 +434,7 @@ impl ModelStage {
             standing: vec![],
             queue: vec![],
             warning: None,
+            keeper_x: None,
             frame: 0,
             time: 0.,
             last: f64::NAN,
@@ -506,6 +514,11 @@ impl ModelStage {
             .active
             .iter()
             .find(|a| a.fall.is_none() && a.r.key >= 100 && a.warns)
+            .map(|a| a.x);
+        self.keeper_x = self
+            .active
+            .iter()
+            .find(|a| a.fall.is_none() && a.r.key >= 100)
             .map(|a| a.x);
         self.pool.append(&mut self.active);
         self.boss = J::UNDEFINED;
@@ -611,8 +624,8 @@ impl ModelStage {
         for a in &mut self.active {
             let p = a.pose.as_ref().unwrap();
             a.r.cloth(&p.p, &p.c, a.clock, dt);
-            if let Some(f) = &a.frozen {
-                f.drape(&mut a.r);
+            if let Some(f) = &mut a.frozen {
+                f.drape(&mut a.r, a.down);
             }
             a.r.sync();
             call!(&self.light, "apply", &a.r.shader, a.x, a.y);
@@ -994,6 +1007,10 @@ impl ModelStage {
                 let u = (tell - fraction - 14.) / (n(&e, "windup") - 14.).max(1.);
                 to += 0.7 * (std::f64::consts::PI * u.clamp(0., 1.)).sin();
             }
+            if let Some(keeper) = self.keeper_x.filter(|_| matches!(k, 5 | 9)) {
+                // A helper of the keeper floats behind it, never through it.
+                to = to.max((keeper + 1.15).min(self.gpu.left + self.gpu.width - 0.45));
+            }
             if let Some(keeper) = self.warning {
                 to = clear_of(k, to, x + a.dodge, keeper);
             }
@@ -1203,8 +1220,8 @@ impl ModelStage {
         } else {
             n(&p, "y")
         };
-        let y = if k == 6 && !locked && key != 106 {
-            // The top of a leap or a retreat stays below the keeper's name and seals.
+        let y = if (k == 6 && key != 106 || matches!(k, 5 | 9)) && !locked {
+            // The top of a leap, a retreat or a hover stays below the keeper's name and seals.
             let road = lane(&p, &e);
             let tall = if key == 103 { 1.2 } else { 1.05 };
             let room = (road - self.gpu.top - 0.46 - tall * size).max(0.12);
@@ -1489,6 +1506,8 @@ impl ModelStage {
             }
             if k == 6 && a.pose.is_some() && !self.reduced {
                 a.frozen = Some(Frozen::new(&a.r));
+                let floor = (pitch() * a.r.root.pos.z - n(&p, "depth") - a.shift) / rise();
+                a.top = fall::clearance(&a.r, floor);
             }
             let from = n(&p, "x");
             a.room = self
@@ -1538,7 +1557,12 @@ impl ModelStage {
                 fx::DASH | fx::SHATTER | fx::STAR => 1.18,
                 _ => 1.,
             };
-            fall::finish(key, id as f64, fall, force, (depth + clear - a.shift - n(&p, "y")) / size)
+            let up = if keeper == 6 && k == 6 && a.frozen.is_some() {
+                a.top
+            } else {
+                (depth + clear - a.shift - n(&p, "y")) / size
+            };
+            fall::finish(key, id as f64, fall, force, up)
         });
         if let Some(f) = &body {
             // Ease into the limit, so a short throw keeps its arc.
@@ -1556,8 +1580,7 @@ impl ModelStage {
             y = depth - f.up * size;
             if k == 6 {
                 // Its last rise stays on the canvas too.
-                let tall = if keeper == 6 { 1.5 } else { 0.95 };
-                y = y.max(self.gpu.top + 0.4 + tall * size).min(depth.max(y));
+                y = y.max(self.gpu.top + 0.4 + 0.95 * size).min(depth.max(y));
             }
             // The road's dead turn to cinder at once, a wolf's fire first,
             // so that they never read as another living body.
@@ -1663,6 +1686,7 @@ impl ModelStage {
             let floor = (pitch() * z - depth) / rise();
             if scripted {
                 let mut frozen = a.frozen.take().unwrap();
+                a.down = fall;
                 let at = V::new(x, 0., a.r.root.pos.z);
                 frozen.pose(&mut a.r, fall, at, floor);
                 a.frozen = Some(frozen);

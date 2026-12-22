@@ -130,7 +130,7 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
         // Wyrm: rears against the blow, then ploughs in head first.
         106 => Fall {
             away: 0.36 * slide(0.3) + 0.1 * smooth((s - 0.3) / 0.3),
-            up: sink(0.2, 0.52) + 0.24 * (PI * unit(s / 0.44)).sin(),
+            up: sink(0.2, 0.52) + 0.1 * (PI * unit(s / 0.44)).sin(),
             roll: -0.75 * smooth(s / 0.2) * (1. - smooth((s - 0.24) / 0.24))
                 + 1.2 * smooth((s - 0.26) / 0.28),
             side: 0.2 * smooth((s - 0.36) / 0.24),
@@ -201,11 +201,22 @@ pub(super) fn lay(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
     if flat {
         low += (lowest(&BODY[..2]) - low) * rest;
     }
-    let blend = smooth(s / 0.07);
+    // The wyrm starts from its measured height above the road.
+    let blend = if r.key == 106 { 1. } else { smooth(s / 0.07) };
     r.root.pos.y += (floor + f.up * size - low) * blend;
     // Bodies lie behind every live foe without leaving their own shadow.
     r.root.pos.y -= f.near * pitch() / rise();
     r.root.pos.z -= f.near;
+}
+/// Height of the lowest joint of a body above the road, in body heights.
+pub(super) fn clearance(r: &Rig, floor: f64) -> f64 {
+    let size = r.root.scale.y;
+    let low = BODY
+        .iter()
+        .filter(|(n, _)| r.has(n))
+        .map(|(n, pad)| r.point(n).y - pad * size)
+        .fold(f64::INFINITY, f64::min);
+    ((low - floor) / size).max(0.)
 }
 /// A dead limb sinks to the road once the trunk lies still.
 pub(super) fn relax(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
@@ -219,6 +230,10 @@ pub(super) fn relax(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
     let mut along = r.point("hips") - r.point("torso");
     along.y = 0.;
     let along = along.normalize_or(-V::X);
+    if r.key == 106 {
+        // The skull lies along the stones too, not on its snout.
+        super::collapse::bend(r, "head", -1.25 * w);
+    }
     let inverse = r.root.local().inverse();
     for (joint, end) in [
         ("neck", "head"),

@@ -98,19 +98,19 @@ const THORN: Death = Death {
         k(0.92, 0, [0.34, 0.12], 1.55, 0., 0., [0.84, 0.05], [0.92, 0.05], [-0.05, 0.05], [-0.09, 0.05]),
     ],
 };
-// Spun round by the cut. Kneels with his back to the hero, then drops on his face.
+// The sword goes first. Both knees, a hand put out too late, and he rolls onto
+// his shoulder with his face to the player.
 const RONIN: Death = Death {
-    drop: 0.54,
-    spin: [0.04, 0.32, PI],
-    side: [0.; 3],
+    drop: 0.3,
+    spin: [0.42, 0.8, 0.9],
+    side: [0.46, 0.8, 0.3],
     keys: &[
-        k(0.12, 0, [0.06, 0.38], 0.24, 0., -0.2, [0.1, 0.6], [-0.2, 0.7], [0.22, 0.05], [-0.14, 0.08]),
-        k(0.28, 0, [0.16, 0.36], 0.1, 0., 0.1, [0.26, 0.4], [0.3, 0.42], [0.3, 0.05], [0., 0.05]),
-        k(0.4, 1, [0.18, 0.2], 0.04, 0.12, 0.3, [0.3, 0.24], [0.26, 0.26], [-0.04, 0.05], [-0.06, 0.05]),
-        k(0.6, 0, [0.18, 0.21], 0.06, 0.16, 0.5, [0.3, 0.22], [0.24, 0.22], [-0.04, 0.05], [-0.06, 0.05]),
-        k(0.82, 2, [0.26, 0.1], 1.5, 0., 0., [0.36, 0.05], [0.8, 0.05], [-0.08, 0.06], [-0.1, 0.05]),
-        k(0.87, 0, [0.26, 0.12], 1.47, 0., -0.05, [0.36, 0.06], [0.8, 0.07], [-0.08, 0.08], [-0.1, 0.06]),
-        k(0.93, 0, [0.26, 0.1], 1.52, 0., 0., [0.36, 0.05], [0.8, 0.05], [-0.08, 0.05], [-0.1, 0.05]),
+        k(0.14, 0, [0.08, 0.38], 0.3, -0.1, -0.2, [0.2, 0.5], [-0.1, 0.6], [0.24, 0.05], [-0.14, 0.05]),
+        k(0.36, 1, [0.14, 0.2], 0.12, 0.2, 0.4, [0.24, 0.24], [0.12, 0.34], [0.4, 0.05], [0.36, 0.05]),
+        k(0.54, 0, [0.13, 0.21], -0.24, 0.3, 0.5, [-0.12, 0.2], [0.1, 0.34], [0.4, 0.05], [0.36, 0.05]),
+        k(0.8, 2, [0.14, 0.11], -1.44, 0.2, 0.3, [-0.42, 0.05], [0.02, 0.1], [0.5, 0.05], [0.4, 0.1]),
+        k(0.86, 0, [0.14, 0.13], -1.4, 0.2, 0.2, [-0.42, 0.07], [0.02, 0.12], [0.5, 0.07], [0.4, 0.12]),
+        k(0.93, 0, [0.14, 0.11], -1.48, 0.2, 0.3, [-0.42, 0.05], [0., 0.06], [0.5, 0.05], [0.42, 0.05]),
     ],
 };
 // Sits down hard, rolls over on the round back, and the boots come down last.
@@ -191,6 +191,9 @@ pub(super) fn impacts(key: u32) -> Vec<(f64, f64, f64)> {
     all
 }
 
+/// Seconds from the struck pose to the script.
+const BLEND: f64 = 0.27;
+
 fn sample(d: &Death, s: f64) -> Key {
     let i = d.keys.iter().position(|k| k.t > s);
     let Some(i) = i else {
@@ -233,6 +236,8 @@ pub(super) struct Frozen {
     loose: Option<(f64, Mat, V)>,
     /// How far the trunk has turned from the pose the cloth is made for.
     turned: f64,
+    /// The folds of the cape as the body comes to rest.
+    folds: Vec<Quat>,
 }
 impl Frozen {
     pub fn new(r: &Rig) -> Self {
@@ -242,6 +247,7 @@ impl Frozen {
             q: r.root.q,
             loose: None,
             turned: 0.,
+            folds: vec![],
         }
     }
     /// Pose the rig `s` seconds after the blow. `at` is where the body stands,
@@ -259,12 +265,25 @@ impl Frozen {
         r.root.q = self.q;
         r.root.pos = V::new(at.x, self.pos.y, at.z);
         let size = r.root.scale.y;
-        let key = sample(d, s);
-        let w = smooth(s / d.keys[0].t);
+        let mut key = sample(d, s);
+        // The script takes over from the struck pose through several drawings.
+        let w = smooth(s / BLEND);
         let from_hips = r.point("hips");
         let up = r.point("neck") - from_hips;
         let start = up.x.atan2(up.y);
         let limbs = ["hand", "offHand", "foot", "offFoot"].map(|n| r.point(n));
+        // Nobody stands up to die: until the knees give, a joint rises no more
+        // than the blow can lift it.
+        let slack = 0.8 * smooth((s - 0.3) / 0.3);
+        for (to, now, lift) in [
+            (&mut key.hips, from_hips, 0.05),
+            (&mut key.hand, limbs[0], 0.16),
+            (&mut key.off_hand, limbs[1], 0.16),
+            (&mut key.foot, limbs[2], 0.05),
+            (&mut key.off_foot, limbs[3], 0.05),
+        ] {
+            to[1] = to[1].min((now.y - floor) / size + lift + slack);
+        }
         let turn_in = |v: [f64; 3]| v[2] * smooth((s - v[0]) / (v[1] - v[0]).max(1e-6));
         // The trunk first, about the hips.
         let tilt = start + (key.tilt - start) * w;
@@ -326,11 +345,50 @@ impl Frozen {
     }
     /// Hair hangs from the head whichever way the head lies. A cape stays on
     /// the back and only sags.
-    pub fn drape(&self, r: &mut Rig) {
+    pub fn drape(&mut self, r: &mut Rig, s: f64) {
         // The disc and the second mask are not hair.
         let hair = if matches!(r.key, 107 | 108) { 0. } else { 0.9 };
         for (name, share) in [("hair", hair), ("scarf", 0.8 * hair), ("mantle1", 0.4), ("train1", 0.4)] {
             bend(r, name, share * self.turned);
+        }
+        // Once he lies still, the cloth lies along the back and sinks.
+        let w = smooth((s - 0.6) / 0.28);
+        if w <= 0. || !r.has("neck") {
+            return;
+        }
+        if self.folds.is_empty() {
+            self.folds = r.bones.iter().map(|b| b.q).collect();
+        }
+        for (b, q) in r.bones.iter_mut().zip(&self.folds) {
+            if b.name.starts_with("mantle") || b.name.starts_with("train") {
+                b.q = b.q.slerp(*q, smooth((s - 0.6) / 0.1));
+            }
+        }
+        let mut along = r.point("hips") - r.point("neck");
+        along.y = 0.;
+        let along = (along.normalize_or(-V::X) + V::NEG_Y * 0.12).normalize();
+        for i in 0..r.bones.len() {
+            let name = r.bones[i].name.clone();
+            if !name.starts_with("mantle") && !name.starts_with("train") {
+                continue;
+            }
+            // Swing the whole panel from its first joint. Its folds stay.
+            let first = r.bones[i].parent.is_none_or(|j| {
+                let up = &r.bones[j].name;
+                !up.starts_with("mantle") && !up.starts_with("train")
+            });
+            let mut end = i;
+            while let Some(next) = r.bones.iter().position(|b| b.parent == Some(end)) {
+                end = next;
+            }
+            if !first || end == i {
+                continue;
+            }
+            let from = r.point(&name);
+            let child = r.bones[end].name.clone();
+            let long = (r.point(&child) - from).length();
+            let goal = r.root.local().inverse().transform_point3(from + along * long);
+            turn(r, &name, end, goal, w);
         }
     }
     /// The weapon leaves the hand, falls on its own and rings once on the road.
@@ -365,7 +423,7 @@ impl Frozen {
     }
 }
 /// Turn one joint in the plane of the picture. Positive folds to the left.
-fn bend(r: &mut Rig, name: &str, a: f64) {
+pub(super) fn bend(r: &mut Rig, name: &str, a: f64) {
     if a == 0. || !r.has(name) {
         return;
     }

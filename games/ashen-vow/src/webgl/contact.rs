@@ -280,7 +280,7 @@ impl Clash {
         let size = r.root.scale.y;
         // A hammer or an iron club has a head to fit in front of the blade.
         let head = match r.key {
-            105 => 0.58,
+            105 => 0.74,
             100 => 0.42,
             _ => 0.3,
         };

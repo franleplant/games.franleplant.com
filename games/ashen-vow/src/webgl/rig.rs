@@ -630,8 +630,12 @@ impl Rig {
     /// Returns what is shown now.
     pub fn ease(&mut self, last: &[Quat], most: f64) -> Vec<Quat> {
         let slow = |i: usize, name: &str, q: Quat| {
-            // The turns of the trunk add up, so its parts share one limit.
-            let most = if matches!(name, "root" | "hips" | "torso") { most / 3. } else { most };
+            // Turns add up along the trunk and along an arm, so they share.
+            let most = match name {
+                "root" | "hips" | "torso" => most / 3.,
+                "arm" | "elbow" | "hand" => most / 2.,
+                _ => most,
+            };
             match last.get(i) {
                 Some(&old) if old.angle_between(q) > most => old.slerp(q, most / old.angle_between(q)),
                 _ => q,

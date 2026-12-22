@@ -882,6 +882,13 @@ impl ModelStage {
                 feet.apply(&mut a.r, floor, self.scroll, self.time, true);
                 a.feet = feet;
             }
+            if wolf && !self.reduced && !(flag(&e, "leader") && flag(&e, "slot")) && !flag(&e, "stun") {
+                // The pack takes its places first. Then the jaws close on time.
+                let struck = if tell != 0. { (fraction - tell) / FPS } else { incoming };
+                let mut reach = a.reach;
+                reach.land(&mut a.r, attack_id(&e), struck, self.duel, false);
+                a.reach = reach;
+            }
             if a.r.key == 4 {
                 let mut reach = a.reach;
                 reach.apply(&mut a.r, 0, 1., self.duel, Haul::Trail, 0., None, None, false);
@@ -1251,16 +1258,10 @@ impl ModelStage {
             && !self.reduced
             && a.pose.is_some()
             && mv != attack::BLINK
+            && wound > 0.05
             // A beaten keeper falls onto the sword, which does not wait.
             && !(n(&m, "doom") > 0.)
             && !(contact::melee(mv) && (-0.3..0.12).contains(&due));
-        let x = if free && a.stood.is_finite() {
-            let most = 7. * (self.time - last).clamp(0., 0.12);
-            x.clamp(a.stood - most, a.stood + most)
-        } else {
-            x
-        };
-        a.stood = x;
         let cut_age = lord_cut_age_js(&m);
         let odachi = cut_age.is_some();
         let y = if (odachi || lord && flag(&e, "retreat")) && !flag(&e, "leap") {
@@ -1433,6 +1434,17 @@ impl ModelStage {
         }
         let dt = (time - last).clamp(0., 0.1);
         if k == 6 {
+            // The pose locks its boots to the road and lets go of them at once,
+            // so the limit is on the hips that are seen, not on the root.
+            let hips = a.r.point("hips").x;
+            let windup = contact::melee(mv) && due < -0.02;
+            let glides = (free || windup && wound > 0.05 && !locked && !self.reduced && mv != attack::BLINK)
+                && a.stood.is_finite()
+                && dt > 0.;
+            let most = if free { 9. } else { 22. } * dt;
+            let shown = if glides { hips.clamp(a.stood - most, a.stood + most) } else { hips };
+            a.r.root.pos.x += shown - hips;
+            a.stood = shown;
             // No limb turns faster than a body can throw it, so one move grows
             // out of the other. Blows and fresh wounds keep their snap.
             let held = free && wound > 0.1 && clash.is_none();
@@ -1487,7 +1499,7 @@ impl ModelStage {
         let marching = !air && !keeper && walk && incoming >= if odachi { 0.52 } else { 0.31 };
         if !air && k != 2 && !marching {
             let leap = aloft || falling;
-            let lunging = blow != 0 && contact::melee(mv) && tell != 0. && tell - fraction < 9.;
+            let lunging = blow != 0 && contact::melee(mv) && tell != 0. && tell - fraction < 3.;
             let step = !self.reduced && k == 6 && (!walk || backing) && !leap && !lunging;
             let floor = a.r.root.pos.y;
             let mut feet = a.feet;
@@ -1514,7 +1526,8 @@ impl ModelStage {
         }
         if !locked && !self.reduced && k != 2 {
             let on = if blow != 0 && contact::melee(mv) {
-                1. - smooth((struck + 0.12) / 0.05) * (1. - smooth((struck - 0.1) / 0.1))
+                // The follow-through is one arc. The guard comes later.
+                1. - smooth((struck + 0.12) / 0.05) * (1. - smooth((struck - 0.35) / 0.25))
             } else {
                 1.
             };

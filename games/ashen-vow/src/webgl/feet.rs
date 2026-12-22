@@ -75,12 +75,14 @@ impl Feet {
             goal[1].x += pull;
             moved = true;
         }
+        // Too fast to walk: one hop, both boots under the body.
+        let hop = step && self.back > 0.3 && self.speed > 2.6 * size;
         for i in 0..2 {
             let other = self.feet[1 - i].start.is_some();
             let p = goal[i];
             let f = &mut self.feet[i];
             let x = p.x + scroll;
-            if step && p.y < floor + 0.17 * size {
+            if step && !hop && p.y < floor + 0.17 * size {
                 if !f.planted {
                     *f = Foot { at: x, planted: true, off: f.off, ..Foot::default() };
                 }
@@ -102,13 +104,18 @@ impl Feet {
                         f.start = None;
                     }
                 }
-                f.at = x - (x - f.at).clamp(-0.4 * size, 0.4 * size);
+                let far = (0.4 - 0.08 * self.back) * size;
+                f.at = x - (x - f.at).clamp(-far, far);
                 f.off = f.at - x;
                 goal[i].y = goal[i].y.max(floor + SOLE * size) + lift;
             } else {
                 f.planted = false;
                 f.start = None;
                 f.off *= (-dt * 18.).exp();
+                if hop {
+                    goal[i].y = goal[i].y.max(floor + SOLE * size) + 0.07 * size;
+                    moved = true;
+                }
             }
             goal[i].x += f.off;
             goal[i].y = goal[i].y.max(floor + SOLE * size);
@@ -119,7 +126,7 @@ impl Feet {
         }
         // A knee that cannot fold further raises the hips a little.
         r.root.pos.y += 0.5 * sink;
-        if step {
+        if step && r.key >= 100 {
             // A leg that cannot reach its boot pulls the hips down to it.
             let mut over: f64 = 0.;
             for (leg, goal) in LEGS.iter().zip(&goal) {
@@ -129,7 +136,7 @@ impl Feet {
                 let high = (long * long - flat).max(0.05 * long * long).sqrt();
                 over = over.max(hip.y - goal.y - high);
             }
-            r.root.pos.y -= over.min(0.3 * size);
+            r.root.pos.y -= over.min((0.3 - 0.06 * self.back) * size);
         }
         let inverse = r.root.local().inverse();
         for (leg, goal) in LEGS.iter().zip(goal) {

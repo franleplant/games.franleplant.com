@@ -219,7 +219,7 @@ impl Foe {
         }
         if !matches!(self.key, 2 | 3 | 5 | 9 | 101 | 103 | 106 | 108) {
             let floor = r.root.pos.y;
-            let lunging = super::contact::melee(attack) && tell != 0. && left < 9.;
+            let lunging = super::contact::melee(attack) && tell != 0. && left < 3.;
             self.feet.apply(r, floor, 0., time, self.key >= 100 && !lunging && p.y > -0.01);
         }
         let dt = self.last.as_ref().map_or(0., |l| time - l.1);

@@ -601,7 +601,7 @@ impl Reach {
         }
         let turned = (want - self.dodge.0) * (1. - (-dt * 22.).exp());
         // Heavy iron gives way slowly.
-        let fast = if club { 7. } else { 40. } * dt;
+        let fast = if club { 7. } else { 14. } * dt;
         self.dodge.0 += turned.clamp(-fast, fast);
         if self.dodge.0.abs() < 1e-3 {
             support(r, held);

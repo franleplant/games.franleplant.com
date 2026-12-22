@@ -277,13 +277,17 @@ fn sweep(mut look: impl FnMut(u32, &'static str, f64, &Foe, [f64; 2])) {
 
 #[test]
 fn bodies_stay_apart_from_the_damage_tick_on() {
+    let mut close = vec![];
     sweep(|key, attack, t, f, hero| {
         let gap = trunk(&f.skin())[0] - hero[1];
         println!("{key} {attack} {t:.3} gap {gap:.2}");
         // A wolf bites and the wyrm butts, so only their heads come close.
         let least = match key { 2 => 0.04, 3 => 0.15, _ => 0.25 };
-        assert!(gap > least, "{key} {attack} at {t:.3}: {gap:.2} between the bodies");
+        if gap <= least {
+            close.push(format!("{key} {attack} at {t:.3}: {gap:.2} of {least}"));
+        }
     });
+    assert!(close.is_empty(), "bodies too close: {close:#?}");
 }
 
 #[test]

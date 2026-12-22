@@ -63,19 +63,19 @@ pub(crate) fn wolf_phase(id: f64, phase: f64) -> f64 {
 /// Distance from the hero's root to a melee attacker on the damage tick.
 /// Long bodies stop further out. The weapon covers the rest of the gap.
 pub(crate) fn guard(kind: usize, boss: usize, rush: bool, captain: bool) -> f64 {
-    const SLAM: [f64; 9] = [1.36, 1.17, 1.22, 1.17, 1.22, 1.22, 1.4, 1.12, 1.52];
-    const RUSH: [f64; 9] = [1.62, 1.55, 1.66, 1.53, 1.7, 1.64, 1.28, 1.36, 1.83];
+    const SLAM: [f64; 9] = [1.36, 1.17, 1.22, 1.17, 1.22, 1.22, 1.4, 1.12, 1.58];
+    const RUSH: [f64; 9] = [1.62, 1.55, 1.66, 1.53, 1.7, 1.64, 1.33, 1.36, 1.83];
     match kind {
         6 if rush => RUSH[boss.min(8)],
         6 => SLAM[boss.min(8)],
         2 if captain => 0.94,
-        2 => 0.78,
-        3 => 0.48,
+        2 => 0.83,
+        3 => 0.52,
         4 if captain => 1.1,
         4 => 1.,
         8 => 0.9,
         5 | 9 => 1.28,
-        _ => 0.62,
+        _ => 0.7,
     }
 }
 
@@ -1030,8 +1030,8 @@ mod tests {
     #[test]
     fn melee_edges_close_to_the_guard_even_during_recoil() {
         for (kind, attack, captain, x) in [
-            (1, SLASH, false, 0.62),
-            (2, POUNCE, false, 0.78),
+            (1, SLASH, false, 0.7),
+            (2, POUNCE, false, 0.83),
             (2, HOWL, true, 0.94),
             (4, SLAM, false, 1.0),
             (4, WALL, true, 1.1),
@@ -1101,7 +1101,7 @@ mod tests {
         let p = contact(3, POUNCE, false);
         assert_eq!((p.sprite, p.frame, p.size, p.angle), (2, 0, 0.62, -0.43));
         assert!((p.y + 0.43).abs() < 1e-12);
-        assert!((p.x - 0.48).abs() < 1e-12);
+        assert!((p.x - 0.52).abs() < 1e-12);
     }
     #[test]
     fn oni_wave_reset_transfers_weight_before_leaving_the_slam_mark() {

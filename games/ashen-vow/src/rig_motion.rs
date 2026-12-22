@@ -1379,7 +1379,6 @@ pub(crate) mod probe {
         q
     }
     pub(crate) fn hero(time: f64, x: f64, stagger: f64, cut: f64, combo: f64) -> MotionPose {
-        let mut vault = f64::NAN;
         MotionPose::new(hero_stance(
             HeroFrame {
                 x,
@@ -1388,7 +1387,6 @@ pub(crate) mod probe {
                 pace: 0.,
                 cut,
                 combo,
-                attack_y: 0.,
                 windup: 0.,
                 stagger,
                 dash: -1.,
@@ -1398,8 +1396,6 @@ pub(crate) mod probe {
             },
             time,
             false,
-            true,
-            &mut vault,
         ))
     }
     pub(crate) fn defeat(m: Mark, base: &MotionPose, c: &[f64], time: f64) -> MotionPose {

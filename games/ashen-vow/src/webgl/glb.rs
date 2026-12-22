@@ -357,7 +357,10 @@ fn normalize(a: &mut Asset, key: u32, standing: Option<f64>) -> Result<()> {
         basis.w_axis = glam::DVec4::W;
         *m = Mat::from_quat(axes[*i]) * basis * *m;
     }
-    seat_haft(a);
+    // A bow is held at its middle, with the tip socket on the arrow line.
+    if key != 7 {
+        seat_haft(a);
+    }
     Ok(())
 }
 // The solver swings the weapon along its tip socket. Turn a mesh that was

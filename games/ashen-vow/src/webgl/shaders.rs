@@ -398,8 +398,11 @@ const FRAGMENT: &str = r#"
     
     #ifdef HULL
       #ifdef FLAME
-        // Keep the eye sockets inked. Fire has no opaque black border.
-        if (vHead < .5) discard;
+        // Keep the eye sockets inked. A weapon's fire has no opaque border.
+        // A wolf's does, so the flames of a pack stay separate animals.
+        #ifndef EMBERS
+          if (vHead < .5) discard;
+        #endif
       #endif
       vec3 ink = mix(vec3(.004,.002,.012),vec3(.042,.017,.031),vKey);
       ink = mix(ink,vec3(.014,.022,.064),vMane);
@@ -417,6 +420,9 @@ const FRAGMENT: &str = r#"
       #endif
       #ifdef PORCELAIN
         ink = mix(ink,vec3(.005,.003,.017),vHead);
+      #endif
+      #ifdef EMBERS
+        ink = mix(vec3(.085,.004,.022),ink,vHead);
       #endif
     #else
       vec3 normal=normalize(vNormal)*(gl_FrontFacing?1.:-1.);
@@ -591,6 +597,11 @@ const FRAGMENT: &str = r#"
       float tufts = sin(phase)*(1.-smoothstep(1.35,3.14,fwidth(phase)));
       float threads = sin(fine)*(1.-smoothstep(1.35,3.14,fwidth(fine)));
       float fibers = smoothstep(-.46,.22,tufts+.77*threads);
+      #if defined(PORCELAIN) && !defined(ODACHI)
+        // The hero's locks are small on the road. Broken strands there
+        // read as speckle, so keep the painted planes whole.
+        fibers = mix(fibers,.8,.8);
+      #endif
       halo += .043*tilt+.026*tufts+.013*threads;
       float sheen = stripe(halo,ribbon)*fibers
         *(1.-.64*smoothstep(.16,.58,abs(tilt-.12)));

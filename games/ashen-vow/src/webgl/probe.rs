@@ -430,7 +430,7 @@ fn bodies_lie_still_before_they_turn_to_ash() {
         let at = |t: f64| super::fall::finish(key, 12., t, 1., 0.4);
         let f = at(1.);
         assert_eq!(super::fall::ash(&f, key >= 100, f.settled), 0., "{key}");
-        assert_eq!(super::fall::ash(&f, key >= 100, 1.6), 1., "{key}");
+        assert_eq!(super::fall::ash(&f, key >= 100, 1.7), 1., "{key}");
         let (a, b) = (at(f.settled), at(f.settled + 0.2));
         for (a, b) in [(a.away, b.away), (a.up, b.up), (a.roll, b.roll), (a.spin, b.spin), (a.side, b.side)] {
             assert!((a - b).abs() < 0.06, "{key} still moves: {a} {b}");
@@ -615,6 +615,103 @@ fn deaths() {
             s.draw(&f.skin(), ox, oy, k, Vec3::new(0.8, 0.35, 0.25), clip);
             s.line(clip[0], clip, [0.; 3]);
         }
+    }
+    s.save(&std::env::var("PROBE_OUT").unwrap());
+}
+/// Every keeper through its whole fall, from the stances it can die in.
+fn falls(key: u32, attack: i32, before: f64, times: &[f64], mut look: impl FnMut(f64, &Foe, f64)) {
+    let mut f = Foe::new(key, attack, 40);
+    for i in 0..20 { f.at(before - (20 - i) as f64 / 60., 1.); }
+    let z = -0.02;
+    let floor = crate::stage::pitch() * z / crate::stage::rise();
+    f.rig.root.pos.z = z;
+    f.rig.root.pos.x = 0.;
+    let mut frozen = super::collapse::Frozen::new(&f.rig);
+    let cloth: Vec<_> = f.rig.bones.iter().map(|b| (b.pos, b.q)).collect();
+    let mut s: f64 = 0.;
+    for &t in times {
+        loop {
+            s = (s + 1. / 60.).min(t);
+            for (b, &(p, q)) in f.rig.bones.iter_mut().zip(&cloth) { (b.pos, b.q) = (p, q); }
+            frozen.pose(&mut f.rig, s, V::new(0., 0., z), floor);
+            frozen.drape(&mut f.rig, s);
+            if s >= t { break }
+        }
+        look(t, &f, floor);
+    }
+}
+/// World height above the road and reach along it of every vertex of a fallen
+/// keeper, in body heights.
+fn extent(f: &Foe, floor: f64) -> Vec<(Part, V)> {
+    let s = f.skin();
+    let (c, r) = (crate::stage::pitch(), crate::stage::rise());
+    let k = c * c + r * r;
+    s.points.iter().zip(&s.part).map(|(p, &part)| {
+        let y = (p.z * c - p.y * r) / k;
+        (part, V::new(p.x, y - floor, (p.y * c + p.z * r) / k) / f.size)
+    }).collect()
+}
+#[test]
+fn a_fallen_keeper_rises_whole_for_the_next_fight() {
+    for key in 100..109 {
+        let mut f = Foe::new(key, SLAM, 40);
+        for i in 0..20 { f.at(i as f64 / 60., 1.); }
+        let old: Vec<_> = f.rig.bones.iter().map(|b| (b.pos, b.q, b.scale)).collect();
+        let mut frozen = super::collapse::Frozen::new(&f.rig);
+        for i in 0..70 {
+            frozen.pose(&mut f.rig, i as f64 / 60., V::ZERO, 0.);
+            frozen.drape(&mut f.rig, i as f64 / 60.);
+        }
+        frozen.restore(&mut f.rig);
+        for (b, (p, q, s)) in f.rig.bones.iter().zip(old) {
+            assert!(b.pos == p && b.q == q && b.scale == s, "{key} {}", b.name);
+        }
+    }
+}
+#[test]
+fn fallen_keepers_stay_on_the_road_and_inside_their_span() {
+    let times: Vec<f64> = (0..36).map(|i| i as f64 / 30.).collect();
+    let mut bad = vec![];
+    for key in 100..109 {
+        let [lo, hi] = super::collapse::span(key).unwrap();
+        for attack in [SLAM, RUSH, ORB, WAVE] {
+            let mut worst = [(0f64, 0.); 3];
+            falls(key, attack, -0.3, &times, |t, f, floor| {
+                let all = extent(f, floor);
+                let mut deep: Vec<f64> = all.iter().filter(|(p, _)| *p != Part::Weapon).map(|(_, v)| v.y).collect();
+                deep.sort_by(f64::total_cmp);
+                let under = -deep[deep.len() / 200];
+                let left = lo - all.iter().map(|(_, v)| v.x).fold(9., f64::min);
+                let right = all.iter().map(|(_, v)| v.x).fold(-9., f64::max) - hi;
+                for (w, v) in worst.iter_mut().zip([under, left, right]) { if t > 0.3 && v > w.0 { *w = (v, t) } }
+            });
+            println!("{key} {:6} under {:.2}@{:.2} left {:.2}@{:.2} right {:.2}@{:.2}", name(attack), worst[0].0, worst[0].1, worst[1].0, worst[1].1, worst[2].0, worst[2].1);
+            if worst[0].0 > 0.12 || worst[1].0 > 0.05 || worst[2].0 > 0.05 { bad.push((key, name(attack), worst)) }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+/// PROBE_KEYS="100,..." PROBE_ATTACK=n PROBE_T="0,0.1" PROBE_OUT=file.ppm
+#[test]
+#[ignore = "draws the keepers' falls for an artist"]
+fn keeper_falls() {
+    let var = |n: &str, d: &str| std::env::var(n).unwrap_or(d.into());
+    let keys: Vec<u32> = var("PROBE_KEYS", "100,101,102,103,104,105,106,107,108").split(',').map(|k| k.parse().unwrap()).collect();
+    let times: Vec<f64> = var("PROBE_T", "0,0.07,0.14,0.25,0.36,0.46,0.56,0.7,0.82,0.9,1.04,1.3").split(',').map(|x| x.parse().unwrap()).collect();
+    let attack: i32 = var("PROBE_ATTACK", &ORB.to_string()).parse().unwrap();
+    let (cw, ch, k) = (330, 230, 95.);
+    let mut s = Sheet::new(cw * times.len(), ch * keys.len());
+    for (j, &key) in keys.iter().enumerate() {
+        let mut i = 0;
+        falls(key, attack, -0.3, &times, |_, f, floor| {
+            let clip = [i * cw, j * ch, (i + 1) * cw, (j + 1) * ch];
+            let (ox, oy) = (clip[0] as f64 + 165., clip[3] as f64 - 40.);
+            s.draw(&f.skin(), ox, oy, k, Vec3::new(0.85, 0.4, 0.28), clip);
+            let y = (oy + projected(V::new(0., floor, -0.02)).y * k) as usize;
+            for x in clip[0]..clip[2] { let p = &mut s.px[y * s.w + x]; if p[3] < -1e8 { *p = [0.5, 0.5, 0.5, -1e9] } }
+            s.line(clip[0], clip, [0.; 3]);
+            i += 1;
+        });
     }
     s.save(&std::env::var("PROBE_OUT").unwrap());
 }

@@ -427,7 +427,7 @@ fn paint(g: &mut Geometry, bones: &[Bone], palette: &[(usize, Mat)], frame: Mat,
             .any(|s| n.to_ascii_lowercase().contains(s));
         let drape = n.starts_with("train") || n == "scarf";
         let blade = matches!(key, 0 | 1 | 4 | 102) && matches!(n, "weapon" | "tip");
-        let head = n == "head";
+        let head = matches!(n, "head" | "mane");
         let hair = n == "hair";
         if blade {
             sections.entry(station(p)).or_default().add(p);
@@ -479,7 +479,7 @@ fn paint(g: &mut Geometry, bones: &[Bone], palette: &[(usize, Mat)], frame: Mat,
         );
         seam[i] = if matches!(key, 0 | 100 | 102) {
             match n {
-                "neck" | "torso" | "lumbar" | "hips" | "head" => 1.,
+                "neck" | "torso" | "lumbar" | "hips" | "head" | "mane" => 1.,
                 "arm" | "elbow" | "offArm" | "offElbow" => 2.,
                 "thigh" | "knee" | "foot" | "offThigh" | "offKnee" | "offFoot" => 3.,
                 _ => 0.,
@@ -645,7 +645,7 @@ mod tests {
     }
     #[test]
     fn oni() {
-        check("oni", 100, 22)
+        check("oni", 100, 23)
     }
     #[test]
     fn lord() {
@@ -657,27 +657,27 @@ mod tests {
     }
     #[test]
     fn bell() {
-        check("bell", 105, 25)
+        check("bell", 105, 26)
     }
     #[test]
     fn thorn() {
-        check("thorn", 103, 31)
+        check("thorn", 103, 32)
     }
     #[test]
     fn river() {
-        check("river", 101, 33)
+        check("river", 101, 38)
     }
     #[test]
     fn ronin() {
-        check("ronin", 104, 25)
+        check("ronin", 104, 26)
     }
     #[test]
     fn twin() {
-        check("twin", 107, 26)
+        check("twin", 107, 27)
     }
     #[test]
     fn sun() {
-        check("sun", 108, 22)
+        check("sun", 108, 24)
     }
     #[test]
     fn monk() {

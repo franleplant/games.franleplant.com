@@ -127,17 +127,7 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
             settled: 0.62,
             ..Default::default()
         },
-        // Wyrm: rears against the blow, then ploughs in head first.
-        106 => Fall {
-            away: 0.36 * slide(0.3) + 0.1 * smooth((s - 0.3) / 0.3),
-            up: sink(0.2, 0.52) + 0.1 * (PI * unit(s / 0.44)).sin(),
-            roll: -0.75 * smooth(s / 0.2) * (1. - smooth((s - 0.24) / 0.24))
-                + 1.2 * smooth((s - 0.26) / 0.28),
-            side: 0.2 * smooth((s - 0.36) / 0.24),
-            settled: 0.64,
-            ..Default::default()
-        },
-        // Keepers with knees have a drawing for every beat.
+        // Keepers have a drawing for every beat. See `collapse`.
         _ => Fall { settled: super::collapse::settled(key).unwrap_or_default(), ..Default::default() },
     }
 }
@@ -201,9 +191,7 @@ pub(super) fn lay(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
     if flat {
         low += (lowest(&BODY[..2]) - low) * rest;
     }
-    // The wyrm starts from its measured height above the road.
-    let blend = if r.key == 106 { 1. } else { smooth(s / 0.07) };
-    r.root.pos.y += (floor + f.up * size - low) * blend;
+    r.root.pos.y += (floor + f.up * size - low) * smooth(s / 0.07);
     // Bodies lie behind every live foe without leaving their own shadow.
     r.root.pos.y -= f.near * pitch() / rise();
     r.root.pos.z -= f.near;
@@ -230,21 +218,8 @@ pub(super) fn relax(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
     let mut along = r.point("hips") - r.point("torso");
     along.y = 0.;
     let along = along.normalize_or(-V::X);
-    if r.key == 106 {
-        // The skull lies along the stones too, not on its snout.
-        super::collapse::bend(r, "head", -1.25 * w);
-    }
     let inverse = r.root.local().inverse();
     for (joint, end) in [
-        ("neck", "head"),
-        // Wings and tail lie back along the body.
-        ("arm", "wrist1"),
-        ("tail", "spine0"),
-        ("spine0", "spine1"),
-        ("spine1", "spine2"),
-        ("offArm", "wrist-1"),
-        ("wrist1", "fan1"),
-        ("wrist-1", "fan-1"),
         ("arm", "elbow"),
         ("elbow", "hand"),
         ("offArm", "offElbow"),
@@ -254,11 +229,7 @@ pub(super) fn relax(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
         ("offThigh", "offKnee"),
         ("offKnee", "offFoot"),
     ] {
-        let wing = end.starts_with("wrist") || end.starts_with("fan") || end.starts_with("spine");
-        if joint == "neck" && r.key != 106 {
-            continue;
-        }
-        if !r.has(joint) || !r.has(end) || r.key == 106 && end.to_lowercase().ends_with("elbow") {
+        if !r.has(joint) || !r.has(end) {
             continue;
         }
         let from = r.point(joint);
@@ -272,11 +243,8 @@ pub(super) fn relax(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
         let drop = (from.y - low).clamp(-0.5 * reach, 0.5 * reach);
         let mut flat = to - from;
         flat.y = 0.;
-        if wing || joint.ends_with("high") || joint.ends_with("nee") {
+        if joint.ends_with("high") || joint.ends_with("nee") {
             flat = along * reach + flat * 0.3;
-        }
-        if joint == "neck" {
-            flat = -along;
         }
         flat = flat.normalize_or(V::X) * (reach * reach - drop * drop).max(0.).sqrt();
         to = V::new(from.x + flat.x, from.y - drop, from.z + flat.z);

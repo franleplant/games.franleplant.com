@@ -1,6 +1,7 @@
-//! Nine keepers, nine deaths. Each one is a short list of drawings: where the
-//! hips, the trunk, the hands and the feet are. The body leaves the exact
-//! joints of the killing blow, so nobody stands up to die.
+//! Nine keepers, nine deaths. Each is a short list of drawings on the keeper's
+//! own joints. The body leaves the exact pose of the killing blow, one joint
+//! stays on its spot of the road through every phase, and whatever is lowest
+//! carries the weight. Hair, cloth and weapon come to rest after the body.
 use super::{contact::turn, rig::Rig, world, Mat, V};
 use glam::DQuat as Quat;
 use std::f64::consts::PI;
@@ -9,153 +10,202 @@ fn smooth(v: f64) -> f64 {
     let v = v.clamp(0., 1.);
     v * v * (3. - 2. * v)
 }
-type P = [f64; 2];
-/// Lengths in body heights from the spot of the blow, x away from the hero.
+/// One drawing. Angles are degrees in the picture, seen with the keeper
+/// facing right: a trunk leans forward, a limb swings forward from hanging.
 #[derive(Clone, Copy)]
 struct Key {
     t: f64,
-    hips: P,
-    /// Trunk from upright. Positive falls away from the hero.
-    tilt: f64,
-    /// Rounding of the back, towards the chest.
-    curl: f64,
-    nod: f64,
-    hand: P,
-    off_hand: P,
-    foot: P,
-    off_foot: P,
     /// The road stops it here: 1 is a knee, 2 the whole trunk.
     hit: u8,
+    /// The joint that keeps its spot on the road on the way to this drawing.
+    pin: &'static str,
+    /// Travel away from the hero on the way, and height above the road.
+    slide: f64,
+    air: f64,
+    /// Turn towards the camera, and roll about the spine the same way.
+    yaw: f64,
+    roll: f64,
+    /// Lean of the hips, chest and head, and the head's turn to the camera.
+    trunk: [f64; 4],
+    /// Upper bone, lower bone, hand or sole, spread to the side.
+    arm: [f64; 4],
+    off_arm: [f64; 4],
+    leg: [f64; 4],
+    off_leg: [f64; 4],
+    /// Height left in the skirt of a robe, and its swing.
+    robe: [f64; 2],
 }
-#[allow(clippy::too_many_arguments)]
-const fn k(t: f64, hit: u8, hips: P, tilt: f64, curl: f64, nod: f64, hand: P, off_hand: P, foot: P, off_foot: P) -> Key {
-    Key { t, hips, tilt, curl, nod, hand, off_hand, foot, off_foot, hit }
+const STAND: Key = Key {
+    t: 0.,
+    hit: 0,
+    pin: "foot",
+    slide: 0.,
+    air: 0.,
+    yaw: 12.,
+    roll: 0.,
+    trunk: [0.; 4],
+    arm: [0., 10., 0., 12.],
+    off_arm: [0., 10., 0., 12.],
+    leg: [0., 0., 0., 4.],
+    off_leg: [0., 0., 0., 4.],
+    robe: [1., 0.],
+};
+const KNEEL: [f64; 4] = [8., -84., -150., 8.];
+const HEELS: [f64; 4] = [62., -86., -160., 12.];
+/// Where the weapon ends up, in body heights from the spot of the blow.
+struct Drop {
+    /// When the fist opens and how long the weapon falls.
+    at: f64,
+    fall: f64,
+    /// Rest of its middle: along the road and towards the camera.
+    to: [f64; 2],
+    /// Its tip points to the hero or away from him. Zero keeps it upright.
+    tip: f64,
+    /// Half its thickness as it lies.
+    lie: f64,
 }
+/// How the loose parts follow: joint name, share of the turn they refuse, and
+/// how far they sink to the road once the body is down.
+type Hang = (&'static str, f64, f64);
 struct Death {
     keys: &'static [Key],
-    /// When the fist opens.
-    drop: f64,
-    /// Turn about the spine: start, end, angle.
-    spin: [f64; 3],
-    /// Roll onto the flank once down.
-    side: [f64; 3],
+    drop: Option<Drop>,
+    /// A part that breaks off the back.
+    part: Option<(&'static str, Drop)>,
+    hang: &'static [Hang],
+    /// Reach of body and weapon through the whole fall, in body heights.
+    span: [f64; 2],
 }
-// Both knees, a long sway, then the whole mountain on its face.
+// Both knees, a long sway, then the mountain folds over its own fists.
 const ONI: Death = Death {
-    drop: 0.1,
-    spin: [0.; 3],
-    side: [0.; 3],
+    drop: Some(Drop { at: 0.1, fall: 0.3, to: [-0.6, 0.28], tip: -1., lie: 0.12 }),
+    part: None,
+    span: [-1.1, 0.75],
+    hang: &[("mane", 0.7, 0.2), ("hair", 0.7, 0.2)],
     keys: &[
-        k(0.12, 0, [0.12, 0.4], 0.4, -0.2, -0.3, [0.34, 0.62], [-0.2, 0.72], [0.34, 0.05], [-0.16, 0.06]),
-        k(0.26, 0, [0.2, 0.37], 0.12, 0.1, 0.1, [0.3, 0.3], [0.06, 0.3], [0.42, 0.05], [-0.02, 0.05]),
-        k(0.4, 1, [0.18, 0.2], -0.05, 0.25, 0.4, [0.22, 0.14], [0.04, 0.16], [0.42, 0.05], [0.4, 0.05]),
-        k(0.56, 0, [0.18, 0.21], -0.2, 0.4, 0.5, [0.16, 0.12], [-0.02, 0.12], [0.42, 0.05], [0.4, 0.05]),
-        k(0.8, 2, [0.1, 0.11], -1.5, 0., 0., [-0.4, 0.05], [-0.2, 0.05], [0.44, 0.06], [0.42, 0.05]),
-        k(0.86, 0, [0.1, 0.13], -1.46, 0., -0.1, [-0.4, 0.08], [-0.2, 0.07], [0.44, 0.08], [0.42, 0.06]),
-        k(0.93, 0, [0.1, 0.11], -1.52, 0., 0., [-0.4, 0.05], [-0.2, 0.05], [0.44, 0.05], [0.42, 0.05]),
+        Key { t: 0.14, trunk: [-8., -20., -28., 0.], arm: [-20., 30., 0., 40.], off_arm: [-30., 10., 0., 40.], leg: [72., -24., 0., 12.], off_leg: [14., -80., -50., 12.], ..STAND },
+        Key { t: 0.36, hit: 1, trunk: [18., 32., 50., 0.], arm: [16., 30., 0., 24.], off_arm: [6., 30., 0., 24.], leg: [34., -84., -150., 12.], off_leg: [30., -84., -150., 12.], ..STAND },
+        Key { t: 0.52, pin: "knee", trunk: [8., 14., 26., 8.], arm: [-6., 14., 0., 24.], off_arm: [-12., 10., 0., 24.], leg: [44., -88., -160., 12.], off_leg: [42., -88., -160., 12.], ..STAND },
+        Key { t: 0.82, hit: 2, pin: "knee", trunk: [52., 82., 96., 20.], arm: [38., 80., 0., 30.], off_arm: [46., 86., 0., 30.], leg: HEELS, off_leg: HEELS, ..STAND },
+        Key { t: 0.9, pin: "knee", trunk: [49., 78., 90., 22.], arm: [36., 78., 0., 31.], off_arm: [44., 84., 0., 31.], leg: HEELS, off_leg: HEELS, ..STAND },
+        Key { t: 1.02, pin: "knee", trunk: [52., 83., 98., 24.], arm: [38., 82., 0., 30.], off_arm: [46., 87., 0., 30.], leg: HEELS, off_leg: HEELS, ..STAND },
     ],
 };
-// The float fails. She sinks, folds, and spreads out in a bow.
-const RIVER: Death = Death {
-    drop: 0.34,
-    spin: [0.; 3],
-    side: [0.; 3],
-    keys: &[
-        k(0.14, 0, [0.08, 0.66], 0.5, -0.3, -0.4, [-0.1, 1.05], [-0.18, 0.95], [-0.06, 0.24], [-0.02, 0.28]),
-        k(0.32, 0, [0.14, 0.48], 0.2, 0., 0., [-0.1, 0.8], [-0.14, 0.7], [0.1, 0.1], [0.12, 0.12]),
-        k(0.5, 1, [0.16, 0.16], 0., 0.2, 0.3, [-0.02, 0.4], [-0.06, 0.34], [0.36, 0.05], [0.34, 0.05]),
-        k(0.62, 0, [0.16, 0.17], -0.25, 0.5, 0.6, [-0.1, 0.2], [-0.14, 0.16], [0.36, 0.05], [0.34, 0.05]),
-        k(0.84, 2, [0.16, 0.15], -1.28, 0.3, 0.1, [-0.5, 0.04], [-0.46, 0.04], [0.36, 0.05], [0.34, 0.05]),
-        k(0.93, 0, [0.16, 0.15], -1.32, 0.25, 0.1, [-0.52, 0.04], [-0.48, 0.04], [0.36, 0.05], [0.34, 0.05]),
-    ],
-};
-// Down on one knee, held up by the odachi. The grip slips and he goes over.
+// One knee, both hands on the planted blade, and he does not fall.
 const LORD: Death = Death {
-    drop: 0.5,
-    spin: [0.; 3],
-    side: [0.6, 0.86, -0.5],
+    drop: None,
+    part: None,
+    span: [-1.12, 1.1],
+    hang: &[("hair", 0.6, 0.), ("train", 0.75, 0.3), ("scarf", 0.5, 0.)],
     keys: &[
-        k(0.1, 0, [0.1, 0.37], 0.34, -0.2, -0.3, [0.06, 0.56], [-0.06, 0.5], [0.34, 0.05], [-0.2, 0.06]),
-        k(0.28, 1, [0.12, 0.23], -0.2, 0.25, 0.3, [-0.16, 0.34], [0., 0.42], [0.38, 0.05], [-0.12, 0.05]),
-        k(0.46, 0, [0.12, 0.24], -0.12, 0.34, 0.6, [-0.17, 0.32], [0.02, 0.4], [0.38, 0.05], [-0.12, 0.05]),
-        k(0.6, 0, [0.18, 0.21], 0.4, 0., -0.1, [0., 0.3], [0.1, 0.5], [0.34, 0.05], [-0.14, 0.05]),
-        k(0.82, 2, [0.24, 0.1], 1.5, 0., -0.1, [0.3, 0.05], [0.82, 0.05], [0.04, 0.05], [-0.16, 0.05]),
-        k(0.88, 0, [0.24, 0.125], 1.45, 0., 0.05, [0.3, 0.07], [0.82, 0.09], [0.02, 0.06], [-0.18, 0.05]),
-        k(0.95, 0, [0.24, 0.1], 1.52, 0., 0., [0.3, 0.05], [0.8, 0.05], [0., 0.05], [-0.2, 0.05]),
+        Key { t: 0.14, trunk: [-6., -16., -26., 0.], leg: [66., -16., 0., 10.], off_leg: [0., -70., -50., 10.], ..STAND },
+        Key { t: 0.4, hit: 1, trunk: [6., 14., 30., 6.], leg: [82., -4., 0., 10.], off_leg: [-6., -88., -120., 8.], ..STAND },
+        Key { t: 0.56, trunk: [2., 2., 4., 10.], leg: [84., -2., 0., 12.], off_leg: [-2., -88., -120., 8.], ..STAND },
+        Key { t: 0.84, trunk: [14., 30., 46., 14.], leg: [80., -6., 0., 12.], off_leg: [-10., -88., -120., 8.], ..STAND },
+        Key { t: 1.02, trunk: [14., 29., 44., 14.], leg: [80., -6., 0., 12.], off_leg: [-10., -88., -120., 8.], ..STAND },
     ],
 };
-// Goes rigid with her arms up, stands a moment like a dead tree, and is felled.
+// Rears against the blow, comes down on its chest, and the neck lies out last.
+const WYRM: Death = Death {
+    drop: None,
+    part: None,
+    span: [-0.75, 1.6],
+    hang: &[("tail", 0.4, 0.8), ("spine", 0.1, 1.), ("wrist", 0., 1.), ("hair", 0.2, 0.)],
+    keys: &[
+        Key { t: 0.2, pin: "hips", air: 0.22, yaw: 14., trunk: [-34., -40., -30., 0.], arm: [0., 0., 0., 50.], off_arm: [0., 0., 0., 50.], leg: [30., -20., -20., 10.], off_leg: [10., -30., -30., 10.], ..STAND },
+        Key { t: 0.52, hit: 2, pin: "hips", yaw: 14., trunk: [50., 56., 20., 0.], arm: [0., 0., 0., 20.], off_arm: [0., 0., 0., 30.], leg: [20., -70., -60., 20.], off_leg: [0., -80., -70., 20.], ..STAND },
+        Key { t: 0.62, pin: "hips", air: 0.02, yaw: 14., trunk: [54., 58., 6., 6.], arm: [0., 0., 0., 26.], off_arm: [0., 0., 0., 36.], leg: [20., -70., -60., 20.], off_leg: [0., -80., -70., 20.], ..STAND },
+        Key { t: 0.86, hit: 1, pin: "hips", yaw: 14., trunk: [80., 92., 4., 14.], arm: [0., 0., 0., 24.], off_arm: [0., 0., 0., 14.], leg: [-30., -94., -150., 30.], off_leg: [-44., -98., -150., 30.], ..STAND },
+        Key { t: 1.04, pin: "hips", yaw: 14., trunk: [82., 95., 8., 18.], arm: [0., 0., 0., 22.], off_arm: [0., 0., 0., 12.], leg: [-34., -94., -150., 32.], off_leg: [-48., -98., -150., 32.], ..STAND },
+    ],
+};
+// The float fails. The robe sinks into itself and she folds into a last bow.
+const RIVER: Death = Death {
+    drop: Some(Drop { at: 0.26, fall: 0.32, to: [-0.55, 0.24], tip: -1., lie: 0.04 }),
+    part: None,
+    span: [-1.08, 0.9],
+    hang: &[("scarf", 0.2, 0.), ("tide", 0.5, 0.9), ("ofuda", 0.95, 0.), ("lantern", 0., 0.)],
+    keys: &[
+        Key { t: 0.16, pin: "hips", air: 0.08, trunk: [-10., -22., -20., 0.], arm: [30., 70., 0., 30.], off_arm: [-20., 20., 0., 40.], robe: [1., 8.], ..STAND },
+        Key { t: 0.46, hit: 1, pin: "hips", trunk: [4., 6., 14., 0.], arm: [24., 50., 0., 16.], off_arm: [16., 50., 0., 16.], robe: [0.56, 0.], ..STAND },
+        Key { t: 0.6, pin: "hips", trunk: [0., 4., 10., 10.], arm: [16., 60., 0., 12.], off_arm: [12., 60., 0., 12.], robe: [0.5, 0.], ..STAND },
+        Key { t: 0.9, hit: 2, pin: "hips", trunk: [30., 62., 62., 16.], arm: [48., 82., 0., 18.], off_arm: [56., 86., 0., 18.], robe: [0.34, 0.], ..STAND },
+        Key { t: 1.03, pin: "hips", trunk: [32., 66., 68., 16.], arm: [48., 84., 0., 18.], off_arm: [56., 87., 0., 18.], robe: [0.32, 0.], ..STAND },
+    ],
+};
+// Arms up like a dead tree. The roots give, and she hangs back over her vines.
 const THORN: Death = Death {
-    drop: 0.16,
-    spin: [0.; 3],
-    side: [0.; 3],
+    drop: Some(Drop { at: 0.05, fall: 0.38, to: [-0.62, 0.24], tip: -1., lie: 0.05 }),
+    part: None,
+    span: [-1.12, 1.1],
+    hang: &[("scarf", 0.6, 0.6), ("hair", 0.5, 0.), ("vine", 0.2, 0.95)],
     keys: &[
-        k(0.14, 0, [0.04, 0.56], 0.3, -0.3, -0.5, [0.24, 1.02], [-0.2, 1.05], [0., 0.12], [-0.04, 0.14]),
-        k(0.28, 1, [0.06, 0.41], -0.14, -0.1, -0.2, [0.16, 0.96], [-0.24, 0.94], [0.1, 0.04], [0., 0.04]),
-        k(0.42, 0, [0.06, 0.42], 0.08, -0.15, -0.3, [0.2, 0.98], [-0.14, 0.98], [0.1, 0.04], [0., 0.04]),
-        k(0.76, 2, [0.32, 0.12], 1.54, -0.06, -0.1, [0.86, 0.05], [0.94, 0.05], [-0.06, 0.05], [-0.1, 0.06]),
-        k(0.83, 0, [0.33, 0.17], 1.46, 0.1, 0.1, [0.86, 0.12], [0.94, 0.14], [-0.05, 0.05], [-0.09, 0.05]),
-        k(0.92, 0, [0.34, 0.12], 1.55, 0., 0., [0.84, 0.05], [0.92, 0.05], [-0.05, 0.05], [-0.09, 0.05]),
+        Key { t: 0.16, pin: "hips", air: 0.04, trunk: [-4., -12., -22., 0.], arm: [76., 118., 0., 40.], off_arm: [-120., -165., 0., 40.], robe: [0.84, 0.], ..STAND },
+        Key { t: 0.4, hit: 1, pin: "hips", trunk: [4., 10., 14., 4.], arm: [66., 100., 0., 42.], off_arm: [-110., -150., 0., 42.], robe: [0.6, 0.], ..STAND },
+        Key { t: 0.54, pin: "hips", trunk: [0., 0., -4., 8.], arm: [72., 114., 0., 44.], off_arm: [-116., -160., 0., 44.], robe: [0.54, 0.], ..STAND },
+        Key { t: 0.86, hit: 2, pin: "hips", trunk: [-26., -52., -70., 24.], arm: [-20., -10., 0., 40.], off_arm: [-50., -30., 0., 50.], robe: [0.34, 6.], ..STAND },
+        Key { t: 0.93, pin: "hips", trunk: [-24., -48., -60., 26.], arm: [-24., -14., 0., 42.], off_arm: [-50., -34., 0., 50.], robe: [0.36, 6.], ..STAND },
+        Key { t: 1.03, pin: "hips", trunk: [-26., -53., -74., 28.], arm: [-26., -12., 0., 42.], off_arm: [-50., -30., 0., 50.], robe: [0.33, 6.], ..STAND },
     ],
 };
-// The sword goes first. Both knees, a hand put out too late, and he rolls onto
-// his shoulder with his face to the player.
+// The sword goes first. Both knees, and he pitches onto his chest with his
+// face turned to the player.
 const RONIN: Death = Death {
-    drop: 0.05,
-    spin: [0.42, 0.8, 0.9],
-    side: [0.46, 0.8, 0.3],
+    drop: Some(Drop { at: 0.05, fall: 0.32, to: [-0.62, 0.24], tip: -1., lie: 0.04 }),
+    part: None,
+    span: [-1.17, 0.88],
+    hang: &[("scarf", 0.2, 0.), ("mantle", 0.12, 0.), ("hair", 0.4, 0.9), ("scabbard", 0.9, 0.9)],
     keys: &[
-        k(0.14, 0, [0.08, 0.38], 0.3, -0.1, -0.2, [0.2, 0.5], [-0.1, 0.6], [0.24, 0.05], [-0.14, 0.05]),
-        k(0.36, 1, [0.14, 0.2], 0.12, 0.2, 0.4, [0.24, 0.24], [0.12, 0.34], [0.4, 0.05], [0.36, 0.05]),
-        k(0.54, 0, [0.13, 0.21], -0.24, 0.3, 0.5, [-0.12, 0.2], [0.1, 0.34], [0.4, 0.05], [0.36, 0.05]),
-        k(0.8, 2, [0.14, 0.11], -1.44, 0.2, 0.3, [-0.42, 0.05], [0.02, 0.1], [0.5, 0.05], [0.4, 0.1]),
-        k(0.86, 0, [0.14, 0.13], -1.4, 0.2, 0.2, [-0.42, 0.07], [0.02, 0.12], [0.5, 0.07], [0.4, 0.12]),
-        k(0.93, 0, [0.14, 0.11], -1.48, 0.2, 0.3, [-0.42, 0.05], [0., 0.06], [0.5, 0.05], [0.42, 0.05]),
+        Key { t: 0.14, trunk: [-4., -14., -20., 0.], arm: [-30., 20., 0., 30.], off_arm: [-40., 0., 0., 30.], leg: [74., -24., 0., 8.], off_leg: [14., -80., -50., 8.], ..STAND },
+        Key { t: 0.36, hit: 1, trunk: [14., 26., 42., 0.], arm: [0., 20., 0., 14.], off_arm: [20., 70., 0., 10.], leg: [32., -84., -150., 8.], off_leg: [28., -84., -150., 8.], ..STAND },
+        Key { t: 0.52, pin: "knee", trunk: [6., 10., 24., 14.], arm: [-6., 10., 0., 14.], off_arm: [16., 80., 0., 8.], leg: [36., -88., -160., 8.], off_leg: [34., -88., -160., 8.], ..STAND },
+        Key { t: 0.82, hit: 2, pin: "knee", trunk: [84., 86., 78., 50.], arm: [70., 84., 0., 40.], off_arm: [-60., -84., 0., 30.], leg: [-78., -88., -170., 8.], off_leg: [-80., -90., -170., 8.], ..STAND },
+        Key { t: 0.9, pin: "knee", trunk: [80., 80., 68., 56.], arm: [68., 82., 0., 40.], off_arm: [-60., -82., 0., 32.], leg: [-78., -98., -170., 8.], off_leg: [-80., -96., -170., 8.], ..STAND },
+        Key { t: 1.03, pin: "knee", trunk: [84., 88., 82., 60.], arm: [72., 85., 0., 42.], off_arm: [-62., -86., 0., 34.], leg: [-80., -88., -170., 8.], off_leg: [-82., -89., -170., 8.], ..STAND },
     ],
 };
-// Sits down hard, rolls over on the round back, and the boots come down last.
+// Sits down so hard that the road rings, and the helmet sinks on his chest.
 const BELL: Death = Death {
-    drop: 0.12,
-    spin: [0.; 3],
-    side: [0.; 3],
+    drop: Some(Drop { at: 0.1, fall: 0.34, to: [-0.7, 0.28], tip: -1., lie: 0.13 }),
+    part: None,
+    span: [-1.13, 0.85],
+    hang: &[("scarf", 0.3, 0.), ("mantle", 0.8, 0.6)],
     keys: &[
-        k(0.12, 0, [0.12, 0.38], 0.36, 0., -0.3, [0.2, 0.8], [-0.14, 0.78], [0.14, 0.05], [-0.2, 0.1]),
-        k(0.3, 2, [0.26, 0.15], 0.12, 0.3, 0.4, [0.44, 0.2], [0.02, 0.3], [-0.1, 0.07], [-0.14, 0.06]),
-        k(0.36, 0, [0.27, 0.18], 0.2, 0.1, 0., [0.46, 0.26], [0.04, 0.36], [-0.09, 0.1], [-0.13, 0.12]),
-        k(0.44, 0, [0.28, 0.15], 0.1, 0.35, 0.5, [0.46, 0.16], [0.1, 0.2], [-0.08, 0.06], [-0.13, 0.05]),
-        k(0.7, 2, [0.3, 0.16], 1.5, 0., 0., [0.64, 0.07], [0.7, 0.2], [0.12, 0.54], [0.02, 0.5]),
-        k(0.78, 0, [0.3, 0.17], 1.4, 0., 0.1, [0.64, 0.06], [0.74, 0.08], [0.06, 0.5], [-0.02, 0.44]),
-        k(0.9, 1, [0.3, 0.14], 1.52, 0., 0., [0.62, 0.05], [0.72, 0.05], [-0.1, 0.05], [-0.12, 0.05]),
-        k(0.94, 0, [0.3, 0.14], 1.52, 0., 0., [0.62, 0.05], [0.72, 0.05], [-0.1, 0.05], [-0.12, 0.05]),
+        Key { t: 0.14, trunk: [-4., -12., -18., 0.], arm: [-10., 30., 0., 40.], off_arm: [-20., 20., 0., 40.], leg: [68., -28., 0., 10.], off_leg: [14., -76., -40., 10.], ..STAND },
+        Key { t: 0.44, hit: 2, pin: "hips", slide: 0.14, trunk: [-14., -2., 18., 0.], arm: [-10., 30., 0., 30.], off_arm: [-10., 30., 0., 30.], leg: [84., 54., 60., 16.], off_leg: [80., 46., 56., 16.], robe: [0.62, 34.], ..STAND },
+        Key { t: 0.54, pin: "hips", air: 0.03, trunk: [-18., -12., -14., 6.], arm: [0., 40., 0., 40.], off_arm: [0., 40., 0., 40.], leg: [88., 60., 70., 18.], off_leg: [84., 54., 66., 18.], robe: [0.66, 34.], ..STAND },
+        Key { t: 0.64, hit: 1, pin: "hips", trunk: [-14., 0., 16., 8.], arm: [-6., 34., 0., 30.], off_arm: [-6., 34., 0., 30.], leg: [84., 58., 62., 18.], off_leg: [80., 50., 58., 18.], robe: [0.6, 36.], ..STAND },
+        Key { t: 0.88, hit: 1, pin: "hips", trunk: [-8., 18., 52., 14.], arm: [6., 44., 0., 26.], off_arm: [6., 40., 0., 26.], leg: [82., 70., 70., 20.], off_leg: [78., 60., 64., 20.], robe: [0.42, 44.], ..STAND },
+        Key { t: 1.03, pin: "hips", trunk: [-8., 16., 48., 16.], arm: [6., 42., 0., 26.], off_arm: [6., 38., 0., 26.], leg: [82., 72., 72., 20.], off_leg: [78., 62., 66., 20.], robe: [0.42, 44.], ..STAND },
     ],
 };
-// Two blind steps at the hero, then the knees go and the body turns over.
+// Turns on his heel to show the other face, and goes over backwards.
 const TWIN: Death = Death {
-    drop: 0.42,
-    spin: [0.6, 0.84, 0.7],
-    side: [0.6, 0.84, 0.35],
+    drop: Some(Drop { at: 0.12, fall: 0.32, to: [-0.5, 0.26], tip: -1., lie: 0.04 }),
+    part: Some(("offWeapon", Drop { at: 0.16, fall: 0.32, to: [-0.36, -0.24], tip: -1., lie: 0.04 })),
+    span: [-0.9, 1.15],
+    hang: &[("scarf", 0.1, 0.), ("mantle", 0.3, 0.6)],
     keys: &[
-        k(0.12, 0, [0.08, 0.39], 0.34, 0., -0.2, [0.1, 0.72], [-0.16, 0.7], [0.24, 0.05], [-0.1, 0.05]),
-        k(0.26, 0, [0., 0.38], -0.3, 0.1, 0.2, [-0.24, 0.42], [-0.2, 0.5], [0.22, 0.05], [-0.2, 0.05]),
-        k(0.42, 0, [-0.1, 0.35], -0.36, 0.2, 0.3, [-0.34, 0.24], [-0.3, 0.3], [-0.26, 0.05], [0.06, 0.05]),
-        k(0.54, 1, [-0.12, 0.2], -0.1, 0.3, 0.5, [-0.26, 0.14], [-0.22, 0.2], [0.1, 0.05], [0.12, 0.05]),
-        k(0.64, 0, [-0.1, 0.21], 0.1, 0.2, 0.2, [-0.16, 0.16], [-0.04, 0.3], [0.08, 0.05], [0.1, 0.05]),
-        k(0.86, 2, [0., 0.11], 1.44, 0.1, 0.2, [0.16, 0.05], [0.5, 0.05], [-0.26, 0.05], [-0.2, 0.05]),
-        k(0.95, 0, [0., 0.11], 1.5, 0.1, 0.2, [0.16, 0.05], [0.5, 0.05], [-0.28, 0.05], [-0.22, 0.05]),
+        Key { t: 0.14, trunk: [-4., -14., -18., 0.], arm: [-20., 20., 0., 36.], off_arm: [-30., 10., 0., 36.], leg: [76., -22., 0., 8.], off_leg: [16., -82., -50., 8.], ..STAND },
+        Key { t: 0.38, hit: 1, yaw: 24., trunk: [14., 26., 42., 10.], arm: [0., 26., 0., 20.], off_arm: [0., 26., 0., 30.], leg: [36., -84., -150., 8.], off_leg: [32., -84., -150., 8.], ..STAND },
+        Key { t: 0.54, pin: "knee", yaw: 28., trunk: [-8., -14., -20., 16.], arm: [-10., 16., 0., 26.], off_arm: [-14., 14., 0., 40.], leg: [42., -88., -160., 12.], off_leg: [40., -88., -160., 12.], ..STAND },
+        Key { t: 0.84, hit: 2, pin: "hips", yaw: 28., trunk: [-82., -84., -80., 30.], arm: [60., 80., 0., 46.], off_arm: [70., 84., 0., 60.], leg: [98., -74., -150., 14.], off_leg: [92., -78., -155., 22.], ..STAND },
+        Key { t: 0.92, pin: "hips", yaw: 28., trunk: [-80., -78., -68., 32.], arm: [60., 80., 0., 50.], off_arm: [70., 84., 0., 64.], leg: [102., -72., -150., 14.], off_leg: [96., -76., -155., 22.], ..STAND },
+        Key { t: 1.03, pin: "hips", yaw: 28., trunk: [-84., -87., -84., 34.], arm: [66., 84., 0., 50.], off_arm: [74., 86., 0., 64.], leg: [98., -74., -150., 16.], off_leg: [92., -78., -155., 24.], ..STAND },
     ],
 };
-// Reaches for the disc, hangs, and falls out of the sky. The disc pulls him over.
+// Falls out of the sky onto his knees. The disc sets on the road behind him.
 const SUN: Death = Death {
-    drop: 0.05,
-    spin: [0.; 3],
-    side: [0.62, 0.86, 0.95],
+    drop: Some(Drop { at: 0.05, fall: 0.4, to: [-0.45, 0.24], tip: -1., lie: 0.04 }),
+    part: Some(("disc", Drop { at: 0.44, fall: 0.26, to: [0.42, -0.2], tip: 0., lie: 0.27 })),
+    span: [-1., 0.85],
+    hang: &[],
     keys: &[
-        k(0.16, 0, [0.04, 0.54], -0.16, -0.2, -0.5, [0.14, 1.02], [-0.12, 1.04], [0.06, 0.12], [0., 0.16]),
-        k(0.32, 0, [0.06, 0.55], 0.1, -0.1, -0.4, [0.12, 1.01], [-0.06, 1.05], [0.08, 0.13], [0.02, 0.17]),
-        k(0.52, 1, [0.1, 0.2], -0.16, 0.3, 0.5, [0.14, 0.4], [-0.1, 0.4], [0.32, 0.05], [0.3, 0.05]),
-        k(0.62, 0, [0.12, 0.22], 0.16, 0., 0., [0.2, 0.3], [0., 0.34], [0.3, 0.05], [0.28, 0.05]),
-        k(0.84, 2, [0.2, 0.12], 1.46, 0., 0., [0.36, 0.05], [0.6, 0.05], [0.02, 0.05], [-0.04, 0.05]),
-        k(0.94, 0, [0.2, 0.12], 1.5, 0., 0., [0.36, 0.05], [0.58, 0.05], [0., 0.05], [-0.06, 0.05]),
+        Key { t: 0.18, pin: "hips", air: 0.24, trunk: [-12., -26., -36., 0.], arm: [100., 130., 0., 50.], off_arm: [110., 140., 0., 50.], robe: [1., 10.], ..STAND },
+        Key { t: 0.44, hit: 1, pin: "hips", trunk: [4., 8., 16., 0.], arm: [30., 60., 0., 40.], off_arm: [30., 60., 0., 40.], robe: [0.54, 0.], ..STAND },
+        Key { t: 0.58, pin: "hips", trunk: [-2., -8., -14., 10.], arm: [6., 20., 0., 30.], off_arm: [6., 20., 0., 30.], robe: [0.5, 0.], ..STAND },
+        Key { t: 0.88, hit: 2, pin: "hips", trunk: [16., 40., 56., 18.], arm: [-6., 34., 0., 30.], off_arm: [14., 60., 0., 26.], robe: [0.34, 0.], ..STAND },
+        Key { t: 1.03, pin: "hips", trunk: [16., 38., 52., 20.], arm: [-10., 30., 0., 30.], off_arm: [12., 62., 0., 26.], robe: [0.33, 0.], ..STAND },
     ],
 };
 fn script(key: u32) -> Option<&'static Death> {
@@ -166,63 +216,117 @@ fn script(key: u32) -> Option<&'static Death> {
         103 => &THORN,
         104 => &RONIN,
         105 => &BELL,
+        106 => &WYRM,
         107 => &TWIN,
         108 => &SUN,
-        // The wyrm has no knees to give way. See `fall`.
         _ => return None,
     })
 }
-/// Seconds until the body lies still.
+/// Seconds until body and weapon lie still.
 pub(super) fn settled(key: u32) -> Option<f64> {
     script(key).map(|d| d.keys[d.keys.len() - 1].t)
 }
 /// Every time the road stops it: when, where, and how hard.
 pub(super) fn impacts(key: u32) -> Vec<(f64, f64, f64)> {
     let Some(d) = script(key) else {
-        return if key == 106 { vec![(0.46, -0.1, 1.), (0.6, 0.3, 0.7)] } else { vec![] };
+        return vec![];
     };
-    let mut all: Vec<_> = d
-        .keys
-        .iter()
-        .filter(|k| k.hit > 0)
-        .map(|k| (k.t, k.hips[0] + 0.35 * k.tilt.sin(), if k.hit == 2 { 1. } else { 0.55 }))
-        .collect();
-    all.push((d.drop + 0.24, -0.25, 0.4));
+    let mut x = 0.;
+    let mut all = vec![];
+    for k in d.keys {
+        x += k.slide;
+        if k.hit > 0 {
+            let reach = 0.3 * k.trunk[1].to_radians().sin();
+            all.push((k.t, x - reach, if k.hit == 2 { 1. } else { 0.55 }));
+        }
+    }
+    if let Some(w) = &d.drop {
+        all.push((w.at + w.fall, w.to[0], 0.4));
+    }
     all
 }
+/// How far the body and its weapon reach to each side while it falls and when
+/// it lies, in body heights.
+pub(super) fn span(key: u32) -> Option<[f64; 2]> {
+    script(key).map(|d| d.span)
+}
 
-/// Seconds from the struck pose to the script.
-const BLEND: f64 = 0.27;
-
-fn sample(d: &Death, s: f64) -> Key {
-    let i = d.keys.iter().position(|k| k.t > s);
-    let Some(i) = i else {
-        return d.keys[d.keys.len() - 1];
+const BODY: [&str; 17] = [
+    "hips", "lumbar", "torso", "neck", "head", "arm", "elbow", "hand", "offArm", "offElbow", "offHand",
+    "thigh", "knee", "foot", "offThigh", "offKnee", "offFoot",
+];
+/// What can touch the road, and how far the flesh reaches below the joint.
+const TOUCH: [(&str, f64); 13] = [
+    ("hips", 0.09),
+    ("torso", 0.1),
+    ("neck", 0.07),
+    ("head", 0.09),
+    ("elbow", 0.035),
+    ("offElbow", 0.035),
+    ("hand", 0.035),
+    ("offHand", 0.035),
+    ("knee", 0.05),
+    ("offKnee", 0.05),
+    ("foot", 0.045),
+    ("offFoot", 0.045),
+    ("arm", 0.06),
+];
+fn z(a: f64) -> Quat {
+    Quat::from_rotation_z(a.to_radians())
+}
+fn y(a: f64) -> Quat {
+    Quat::from_rotation_y(-a.to_radians())
+}
+/// Turns of the root and of every joint of BODY, each relative to its parent.
+fn turns(k: &Key, wings: bool) -> (Quat, [Quat; 17]) {
+    let [h, c, n, face] = k.trunk;
+    let limb = |v: [f64; 4], near: f64, sole: bool| {
+        let out = |a: f64| Quat::from_rotation_x(-near * a.to_radians());
+        if wings && !sole {
+            // A wing beats about the spine.
+            let up = z(v[0]) * out(v[3]);
+            return [up, up * out(v[1]), up * out(v[1])];
+        }
+        let up = z(v[0]) * out(v[3]);
+        let low = z(v[1]) * out(0.4 * v[3]);
+        [up, low, if sole { z(v[2]) } else { low * z(v[2]) }]
     };
-    if i == 0 {
-        return d.keys[0];
+    let hips = z(-h);
+    let chest = z(-c);
+    let (a, b) = (limb(k.arm, 1., false), limb(k.off_arm, -1., false));
+    let (l, m) = (limb(k.leg, 1., true), limb(k.off_leg, -1., true));
+    let whole = [
+        hips, z(-0.5 * (h + c)), chest, if wings { chest } else { z(-0.5 * (c + n)) }, z(-n) * y(face), a[0], a[1], a[2], b[0], b[1], b[2], l[0], l[1], l[2], m[0], m[1], m[2],
+    ];
+    const FROM: [usize; 17] = [0, 0, 1, 2, 3, 2, 5, 6, 2, 8, 9, 0, 11, 12, 0, 14, 15];
+    let mut local = whole;
+    for i in 1..17 {
+        local[i] = whole[FROM[i]].inverse() * whole[i];
     }
-    let (a, b) = (d.keys[i - 1], d.keys[i]);
-    let u = (s - a.t) / (b.t - a.t);
-    // Weight speeds up until the road stops it dead.
-    let u = match (a.hit > 0, b.hit > 0) {
-        (_, true) => u.powf(if b.hit == 2 { 2.3 } else { 1.8 }),
+    (y(k.yaw) * z(-h) * y(k.roll) * z(h), local)
+}
+fn between(a: &Key, b: &Key, u: f64) -> Key {
+    let m = |a: f64, b: f64| a + (b - a) * u;
+    let v = |a: [f64; 4], b: [f64; 4]| std::array::from_fn(|i| m(a[i], b[i]));
+    Key {
+        air: m(a.air, b.air),
+        yaw: m(a.yaw, b.yaw),
+        roll: m(a.roll, b.roll),
+        trunk: v(a.trunk, b.trunk),
+        arm: v(a.arm, b.arm),
+        off_arm: v(a.off_arm, b.off_arm),
+        leg: v(a.leg, b.leg),
+        off_leg: v(a.off_leg, b.off_leg),
+        robe: [m(a.robe[0], b.robe[0]), m(a.robe[1], b.robe[1])],
+        ..*b
+    }
+}
+/// Weight speeds up until the road stops it dead.
+fn pace(a: u8, b: u8, u: f64) -> f64 {
+    match (a > 0, b > 0) {
+        (_, true) => u.powf(if b == 2 { 2. } else { 1.7 }),
         (true, _) => 1. - (1. - u) * (1. - u),
         _ => smooth(u),
-    };
-    let m = |a: f64, b: f64| a + (b - a) * u;
-    let p = |a: P, b: P| [m(a[0], b[0]), m(a[1], b[1])];
-    Key {
-        t: s,
-        hips: p(a.hips, b.hips),
-        tilt: m(a.tilt, b.tilt),
-        curl: m(a.curl, b.curl),
-        nod: m(a.nod, b.nod),
-        hand: p(a.hand, b.hand),
-        off_hand: p(a.off_hand, b.off_hand),
-        foot: p(a.foot, b.foot),
-        off_foot: p(a.off_foot, b.off_foot),
-        hit: 0,
     }
 }
 
@@ -230,25 +334,97 @@ fn sample(d: &Death, s: f64) -> Key {
 #[derive(Clone)]
 pub(super) struct Frozen {
     joints: Vec<(V, Quat)>,
+    scales: Vec<V>,
     pos: V,
     q: Quat,
-    /// The weapon as the fist lets it go: when, and its place in the stage.
-    loose: Option<(f64, Mat, V)>,
-    /// How far the trunk has turned from the pose the cloth is made for.
-    turned: f64,
-    /// The folds of the cape as the body comes to rest.
-    folds: Vec<Quat>,
+    /// Root and pinned joint at the start of every phase, from the blow.
+    pins: Vec<f64>,
+    clear: f64,
+    /// The weapon as the fist lets it go, from the spot of the blow.
+    loose: [Option<Mat>; 2],
+    /// Loose parts on the last drawing, as they hang in the picture.
+    hung: Vec<Option<Quat>>,
+    wrist: Quat,
+    at: f64,
+    floor: f64,
 }
 impl Frozen {
     pub fn new(r: &Rig) -> Self {
         Self {
             joints: r.bones.iter().map(|b| (b.pos, b.q)).collect(),
+            scales: r.bones.iter().map(|b| b.scale).collect(),
             pos: r.root.pos,
             q: r.root.q,
-            loose: None,
-            turned: 0.,
-            folds: vec![],
+            pins: vec![],
+            clear: 0.,
+            loose: [None; 2],
+            hung: vec![None; r.bones.len()],
+            wrist: Quat::IDENTITY,
+            at: 0.,
+            floor: 0.,
         }
+    }
+    /// Hand the joints back as they were for the next fight.
+    pub fn restore(&self, r: &mut Rig) {
+        for ((b, &(p, q)), &s) in r.bones.iter_mut().zip(&self.joints).zip(&self.scales) {
+            (b.pos, b.q, b.scale) = (p, q, s);
+        }
+    }
+    /// The root's turn as if the keeper faced right.
+    fn unmirror(r: &Rig, q: Quat) -> Quat {
+        if r.root.scale.x < 0. { Quat::from_xyzw(q.x, -q.y, -q.z, q.w) } else { q }
+    }
+    /// Joints and root turn of phase `i`, `u` of the way through.
+    fn set(&self, r: &mut Rig, d: &Death, i: usize, u: f64) {
+        let wings = r.key == 106;
+        let (root, local, w) = if i == 0 {
+            let (root, local) = turns(&d.keys[0], wings);
+            (root, local, u)
+        } else {
+            let (root, local) = turns(&between(&d.keys[i - 1], &d.keys[i], u), wings);
+            (root, local, 1.)
+        };
+        r.root.q = Self::unmirror(r, Self::unmirror(r, self.q).slerp(root, w));
+        if r.has("skirt") {
+            // Cloth that sinks spreads out.
+            let start = i.checked_sub(1).map_or([1., 0.], |j| d.keys[j].robe);
+            let [k, swing] = [0, 1].map(|n| start[n] + (d.keys[i].robe[n] - start[n]) * u);
+            let wide = 1. + 0.3 * (1. - k);
+            let b = r.edit("skirt");
+            (b.scale, b.q) = (V::new(wide, k, wide), z(swing));
+            if r.key != 105 {
+                for leg in ["thigh", "offThigh"] {
+                    r.edit(leg).scale = V::new(1., k, 1.);
+                }
+            }
+        }
+        for (name, q) in BODY.iter().zip(local) {
+            if r.has(name) {
+                let j = r.index(name);
+                r.bones[j].q = self.joints[j].1.slerp(q, w);
+            }
+        }
+    }
+    fn lowest(r: &Rig) -> f64 {
+        let size = r.root.scale.y;
+        // A robe stands on its hem. What is under it does not hold it up.
+        let hem = match r.key {
+            101 => 0.53,
+            103 => 0.51,
+            108 => 0.37,
+            _ => 0.,
+        };
+        let robe = hem > 0.;
+        let joints = TOUCH
+            .iter()
+            .filter(|(n, _)| r.has(n) && !(r.key == 106 && matches!(*n, "arm" | "elbow" | "offElbow" | "hand" | "offHand" | "foot" | "offFoot")) && !(robe && !matches!(*n, "torso" | "neck" | "head")))
+            .map(|(n, pad)| r.point(n).y - pad * size);
+        let toes = ["foot", "offFoot"]
+            .into_iter()
+            .filter(|n| r.has(n) && !robe)
+            .map(|n| r.matrix(n).transform_point3(V::new(0.11, -0.02, 0.)).y - 0.02 * size);
+        let hem = robe.then(|| r.matrix("skirt").transform_point3(V::new(-0.04, -hem, 0.)).y);
+        joints.chain(toes).chain(hem).fold(f64::INFINITY, f64::min)
     }
     /// Pose the rig `s` seconds after the blow. `at` is where the body stands,
     /// `floor` the road below it.
@@ -262,138 +438,194 @@ impl Frozen {
                 (b.pos, b.q) = (p, q);
             }
         }
-        r.root.q = self.q;
-        r.root.pos = V::new(at.x, self.pos.y, at.z);
         let size = r.root.scale.y;
-        let mut key = sample(d, s);
-        // The script takes over from the struck pose through several drawings.
-        let w = smooth(s / BLEND);
-        let from_hips = r.point("hips");
-        let up = r.point("neck") - from_hips;
-        let start = up.x.atan2(up.y);
-        let limbs = ["hand", "offHand", "foot", "offFoot"].map(|n| r.point(n));
-        // Nobody stands up to die: until the knees give, a joint rises no more
-        // than the blow can lift it.
-        let slack = 0.8 * smooth((s - 0.3) / 0.3);
-        for (to, now, lift) in [
-            (&mut key.hips, from_hips, 0.05),
-            (&mut key.hand, limbs[0], 0.16),
-            (&mut key.off_hand, limbs[1], 0.16),
-            (&mut key.foot, limbs[2], 0.05),
-            (&mut key.off_foot, limbs[3], 0.05),
-        ] {
-            to[1] = to[1].min((now.y - floor) / size + lift + slack);
-        }
-        let turn_in = |v: [f64; 3]| v[2] * smooth((s - v[0]) / (v[1] - v[0]).max(1e-6));
-        // The trunk first, about the hips.
-        let tilt = start + (key.tilt - start) * w;
-        self.turned = tilt - start;
-        let q = Quat::from_rotation_x(turn_in(d.side))
-            * Quat::from_rotation_z(-tilt)
-            * Quat::from_rotation_y(turn_in(d.spin))
-            * Quat::from_rotation_z(start);
-        r.root.q = q * r.root.q;
-        r.root.pos = from_hips + q * (r.root.pos - from_hips);
-        let place = |p: P, z: f64| V::new(at.x + p[0] * size, floor + p[1] * size, z);
-        let hips = from_hips.lerp(place(key.hips, from_hips.z), w);
-        r.root.pos += hips - from_hips;
-        // Backs round towards the chest, whichever way it was spun.
-        let facing = turn_in(d.spin).cos();
-        for (name, a) in [("lumbar", 0.5 * key.curl), ("torso", 0.5 * key.curl), ("neck", key.nod)] {
-            bend(r, name, facing * a * w);
-        }
-        // No part of the trunk goes into the road.
-        let deep = [("hips", 0.1), ("torso", 0.1), ("neck", 0.06), ("head", 0.09)]
-            .iter()
-            .map(|(n, pad)| floor + pad * size - r.point(n).y)
-            .fold(0., f64::max);
-        r.root.pos.y += deep * w;
-        let front = q * V::new(-1., 0.25, 0.);
-        for (i, (names, to)) in [
-            (["arm", "elbow", "hand"], key.hand),
-            (["offArm", "offElbow", "offHand"], key.off_hand),
-            (["thigh", "knee", "foot"], key.foot),
-            (["offThigh", "offKnee", "offFoot"], key.off_foot),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let arm = i < 2;
-            let to = limbs[i].lerp(place(to, limbs[i].z), w);
-            let pole = if arm { -front + V::NEG_Y * 0.4 + V::Z * if i == 0 { 0.5 } else { -0.5 } } else { front };
-            // Bodies that lie keep their joints on the road, not under it.
-            reach(r, names, to, pole, floor + 0.05 * size, w);
-        }
-        if s < d.drop && r.has("tip") {
-            // A planted blade props him up. Any other stays above the road.
-            let tip = r.point("tip");
-            let hand = r.point("hand");
-            let long = (tip - hand).length();
-            let low = floor + 0.04 * size;
-            let drop = (hand.y - low).clamp(0., 0.98 * long);
-            let ahead = V::new(hand.x - (long * long - drop * drop).sqrt(), low, hand.z + 0.1 * size);
-            let to = if r.key == 102 { tip.lerp(ahead, w) } else { V::new(tip.x, tip.y.max(low), tip.z) };
-            let goal = r.root.local().inverse().transform_point3(to);
-            let tip = r.index("tip");
-            for _ in 0..3 {
-                turn(r, "hand", tip, goal, 1.);
+        self.floor = floor;
+        if self.pins.is_empty() {
+            r.root.q = self.q;
+            r.root.pos = V::new(0., self.pos.y, 0.);
+            self.clear = ((Self::lowest(r) - floor) / size).max(0.);
+            let mut x = 0.;
+            for (i, k) in d.keys.iter().enumerate() {
+                // Where the pinned joint stands as the phase begins.
+                r.root.pos.x = x;
+                self.pins.push(r.point(k.pin).x);
+                self.set(r, d, i, 1.);
+                r.root.pos.x = 0.;
+                x = self.pins[i] - r.point(k.pin).x + k.slide * size;
             }
         }
-        if s >= d.drop && r.has("weapon") && r.has("tip") {
-            self.let_go(r, d.drop, s, floor);
+        let last = d.keys.len() - 1;
+        let i = d.keys.iter().position(|k| k.t > s).unwrap_or(last);
+        let (k, before) = (&d.keys[i], i.checked_sub(1).map(|j| &d.keys[j]));
+        let from = before.map_or(0., |b| b.t);
+        let u = ((s - from) / (k.t - from)).clamp(0., 1.);
+        let u = pace(before.map_or(0, |b| b.hit), k.hit, u);
+        self.set(r, d, i, u);
+        r.root.pos = V::new(0., 0., at.z);
+        r.root.pos.x = at.x + self.pins[i] - r.point(k.pin).x + k.slide * size * u;
+        let air = before.map_or(self.clear, |b| b.air);
+        r.root.pos.y = floor - Self::lowest(r) + (air + (k.air - air) * u) * size;
+        r.root.pos.z += at.z - r.point("hips").z;
+        if r.key == 107 {
+            self.wrist = r.bone("offHand").q;
+        }
+        if r.key == 102 {
+            self.lean_on_sword(r, s, at, floor);
+        }
+        if let Some(w) = &d.drop {
+            if s >= w.at && r.has("weapon") {
+                self.let_go(r, 0, "weapon", w, s - w.at, at, floor);
+            }
+        }
+        if let Some((name, w)) = &d.part {
+            if s >= w.at && r.has(name) {
+                self.let_go(r, 1, name, w, s - w.at, at, floor);
+            }
         }
     }
-    /// Hair hangs from the head whichever way the head lies. A cape stays on
-    /// the back and only sags.
+    /// The Lord dies on one knee with both hands on the planted blade.
+    fn lean_on_sword(&self, r: &mut Rig, s: f64, at: V, floor: f64) {
+        let size = r.root.scale.y;
+        let w = smooth(s / 0.26);
+        let tip = V::new(at.x - 0.98 * size, floor + 0.01 * size, at.z + 0.1 * size);
+        let give = 0.05 * smooth((s - 0.5) / 0.3);
+        let hilt = V::new(at.x - (0.44 - give) * size, floor + (0.56 - 1.2 * give) * size, at.z + 0.1 * size);
+        let i = r.index("tip");
+        let long = (r.point("tip") - r.point("hand")).length();
+        let hilt = tip + (hilt - tip).normalize() * long;
+        let hand = r.point("hand").lerp(hilt, w);
+        reach(r, ["arm", "elbow", "hand"], hand, V::new(0.4, -1., 0.7), floor, 1.);
+        let goal = r.root.local().inverse().transform_point3(r.point("tip").lerp(tip, w));
+        for _ in 0..4 {
+            turn(r, "hand", i, goal, 1.);
+        }
+        let below = r.point("hand") + (r.point("tip") - r.point("hand")).normalize() * -0.12 * size;
+        let off = r.point("offHand").lerp(below, w);
+        reach(r, ["offArm", "offElbow", "offHand"], off, V::new(0.4, -1., -0.7), floor, 1.);
+    }
+    /// Loose parts keep hanging as gravity had them, whichever way the body
+    /// below them turns, and come to rest on the road.
     pub fn drape(&mut self, r: &mut Rig, s: f64) {
-        // The disc and the second mask are not hair.
-        let hair = if matches!(r.key, 107 | 108) { 0. } else { 0.9 };
-        for (name, share) in [("hair", hair), ("scarf", 0.8 * hair), ("mantle1", 0.4), ("train1", 0.4)] {
-            bend(r, name, share * self.turned);
-        }
-        // The Lord lies still from here, and so do his long mane and cape.
-        let w = smooth((s - 0.62) / 0.08);
-        if w <= 0. || r.key != 102 {
+        let Some(d) = script(r.key) else {
             return;
+        };
+        let size = r.root.scale.y;
+        let dt = (s - self.at).max(0.);
+        self.at = s;
+        let root = Self::unmirror(r, r.root.q);
+        let was = Self::unmirror(r, self.q);
+        let end = d.keys[d.keys.len() - 1].t;
+        // What has come to rest stays as it lies.
+        let follow = (1. - (-dt * 16.).exp()) * (1. - smooth((s - end + 0.12) / 0.16));
+        if r.key == 107 {
+            // The second blade follows the hair in life, and the arm in death.
+            let j = r.index("offHand");
+            r.bones[j].q = self.wrist;
         }
-        if self.folds.is_empty() {
-            self.folds = r.bones.iter().map(|b| b.q).collect();
-        }
-        for (b, q) in r.bones.iter_mut().zip(&self.folds) {
-            if ["hair", "scarf", "mantle", "train"].iter().any(|n| b.name.starts_with(n)) {
-                b.q = b.q.slerp(*q, w);
+        let base: Vec<Quat> = r.bones.iter().map(|b| b.q).collect();
+        for i in 0..r.bones.len() {
+            let name = r.bones[i].name.clone();
+            let Some(&(_, share, sink)) = d.hang.iter().find(|h| name.starts_with(h.0)) else {
+                continue;
+            };
+            let (mut now, mut alive) = (Quat::IDENTITY, Quat::IDENTITY);
+            let mut j = r.bones[i].parent;
+            while let Some(k) = j {
+                now = r.bones[k].q * now;
+                let loose = d.hang.iter().any(|h| r.bones[k].name.starts_with(h.0));
+                alive = if loose { base[k] } else { self.joints[k].1 } * alive;
+                j = r.bones[k].parent;
             }
+            let (parent, alive) = ((root * now).normalize(), (was * alive * base[i]).normalize());
+            let goal = (parent * base[i]).slerp(alive, share);
+            // The Twin comes down on his cape and pins it.
+            let pinned = r.key == 107 && name.starts_with("mantle");
+            let follow = if pinned { follow * (1. - smooth((s - 0.6) / 0.14)) } else { follow };
+            let mut q = self.hung[i].map_or(goal, |old| old.slerp(goal, follow));
+            // Its far end lands on the road, never under it.
+            r.bones[i].q = (parent.inverse() * q).normalize();
+            let far = tail(r, i);
+            let m = r.root.local() * world(&r.bones, i);
+            let (a, b) = (m.w_axis.truncate(), m.transform_point3(far));
+            let cape = name.starts_with("train") || name.starts_with("mantle");
+            let pad = if cape { 0.1 } else if name.starts_with("wrist") { 0.26 } else { 0.03 };
+            let low = self.floor + pad * size;
+            let down = b.y + (low - b.y) * sink * smooth((s - 0.45 * end) / (0.55 * end));
+            let to = down.max(low);
+            let long = (b - a).length();
+            // The Lord's cape stays behind him as he bows. The Twin's spreads
+            // out past his heads as he goes over.
+            let back = -r.root.scale.x.signum();
+            let lag = (b.x - a.x) * back;
+            let over = r.key == 107 && name.starts_with("mantle") && s > 0.5;
+            let trails = over || r.key == 102 && name.starts_with("train");
+            let (behind, steep) = if over {
+                (lag.max(0.92 * long), 0.35)
+            } else if trails {
+                (lag.max(0.7 * long), 0.7) } else { (lag, 0.98) };
+            if ((to - b.y).abs() > 1e-4 || trails) && long > 1e-3 {
+                let dy = (to - a.y).clamp(-steep * long, steep * long);
+                let flat = V::new(behind * back, 0., b.z - a.z);
+                let side = flat.normalize_or(V::X) * (long * long - dy * dy).sqrt();
+                let turn = Quat::from_rotation_arc((b - a) / long, (side + V::Y * dy) / long);
+                q = (Self::unmirror(r, turn) * q).normalize();
+                r.bones[i].q = (parent.inverse() * q).normalize();
+            }
+            self.hung[i] = Some(q);
         }
     }
     /// The weapon leaves the hand, falls on its own and rings once on the road.
-    fn let_go(&mut self, r: &mut Rig, start: f64, s: f64, floor: f64) {
+    #[allow(clippy::too_many_arguments)]
+    fn let_go(&mut self, r: &mut Rig, slot: usize, name: &str, w: &Drop, age: f64, at: V, floor: f64) {
         let size = r.root.scale.y;
-        let (start, from, tip) = *self.loose.get_or_insert_with(|| {
-            (start, r.matrix("weapon"), r.point("tip") - r.point("weapon"))
-        });
-        let grip = from.w_axis.truncate();
-        // The middle of the haft falls, the ends turn about it.
-        let mid = grip + tip * 0.45;
-        let rest = floor + 0.045 * size;
-        let fall = (2. * (mid.y - rest).max(0.02 * size) / 24.).sqrt().max(0.12);
-        let age = s - start;
-        let u = (age / fall).min(1.);
-        let b = ((age - fall) / 0.17).clamp(0., 1.);
+        let home = V::new(at.x, 0., at.z);
+        let from = *self.loose[slot].get_or_insert_with(|| Mat::from_translation(-home) * r.matrix(name));
+        let from = Mat::from_translation(home) * from;
+        let long = if w.tip == 0. { V::ZERO } else { r.bone("tip").pos };
+        let tip = from.transform_vector3(long);
+        let mid = from.w_axis.truncate() + tip * 0.45;
+        let u = (age / w.fall).min(1.);
+        let b = ((age - w.fall) / 0.16).clamp(0., 1.);
         let hop = 4. * b * (1. - b);
-        let flat = V::new(tip.x.signum() * tip.truncate().length().max(0.5 * tip.length()), 0., 0.35 * tip.z + 0.1 * size).normalize();
-        let step = Quat::IDENTITY.slerp(Quat::from_rotation_arc(tip.normalize(), flat), smooth(u));
-        let step = Quat::from_rotation_z(0.16 * hop * tip.x.signum()) * step;
+        let flat = V::new(w.tip, 0., 0.12).normalize();
+        let turn = if w.tip == 0. {
+            // What stands upright leans back as it settles.
+            Quat::from_rotation_z(-0.16) } else { Quat::from_rotation_arc(tip.normalize(), flat) };
+        let step = Quat::from_rotation_z(0.12 * hop * w.tip) * Quat::IDENTITY.slerp(turn, smooth(u));
+        let rest = V::new(at.x + w.to[0] * size, floor + w.lie * size, at.z + w.to[1] * size);
+        let side = 1. - (1. - u) * (1. - u);
         let to = V::new(
-            mid.x + 0.1 * size * u * tip.x.signum() + 0.05 * size * b,
-            mid.y + (rest - mid.y) * u * u + 0.07 * size * hop,
-            mid.z + 0.12 * size * u,
+            mid.x + (rest.x - mid.x) * u,
+            mid.y + (rest.y - mid.y) * u * u + 0.05 * size * hop,
+            mid.z + (rest.z - mid.z) * side,
         );
         let want = Mat::from_translation(to) * Mat::from_quat(step) * Mat::from_translation(-mid) * from;
-        let i = r.index("weapon");
+        let i = r.index(name);
         let parent = r.bones[i].parent.map_or(Mat::IDENTITY, |j| world(&r.bones, j));
         let local = (r.root.local() * parent).inverse() * want;
         let (_, q, p) = local.to_scale_rotation_translation();
         (r.bones[i].q, r.bones[i].pos) = (q.normalize(), p);
+    }
+}
+/// The far end of a loose part, in its own frame.
+fn tail(r: &Rig, i: usize) -> V {
+    if let Some(b) = r.bones.iter().find(|b| b.parent == Some(i) && b.flex[0] != 0. && b.pos != V::ZERO) {
+        return b.pos;
+    }
+    match r.bones[i].name.as_str() {
+        "mantle3" => V::new(-0.17, -0.12, 0.),
+        "train3" => V::new(-0.22, -0.1, 0.),
+        "spine2" => V::new(-0.2, 0.2, 0.),
+        "vine02" => V::new(-0.08, 0.12, 0.03),
+        "vine12" => V::new(-0.08, 0.09, 0.03),
+        "vine22" => V::new(-0.08, 0.05, 0.03),
+        "hair" | "mane" => V::new(-0.35, -0.1, 0.),
+        "lantern" => V::new(0., -0.24, 0.),
+        "scabbard" => V::new(-0.56, 0.03, 0.),
+        n if n.starts_with("tide") => V::new(-0.45, -0.1, 0.),
+        n if n.starts_with("ofuda") => V::new(0., -0.13, 0.),
+        n if n.starts_with("wrist") => V::new(-0.7, 0., 0.45 * r.bones[i].wing),
+        _ => V::ZERO,
     }
 }
 /// Turn one joint in the plane of the picture. Positive folds to the left.
@@ -432,20 +664,6 @@ pub(super) fn reach(r: &mut Rig, names: [&str; 3], to: V, pole: V, low: f64, w: 
     }
 }
 
-/// How far the lying body reaches to each side, in body heights.
-pub(super) fn span(key: u32) -> Option<[f64; 2]> {
-    let k = script(key)?.keys.last()?;
-    let head = k.hips[0] + 0.62 * k.tilt.sin();
-    // Armour and the bulk of a round body reach past the joints.
-    let bulk = match key {
-        105 => 0.42,
-        107 => 0.52,
-        108 => 0.3,
-        _ => 0.16,
-    };
-    let x = [k.hips[0], head, k.hand[0], k.off_hand[0], k.foot[0], k.off_foot[0]];
-    Some([x.iter().fold(9., |a: f64, b| a.min(*b)) - 0.1, x.iter().fold(-9., |a: f64, b| a.max(*b)) + bulk])
-}
 /// Road dust under a falling weight: two low clouds roll outwards, with chips.
 pub(super) fn dust(c: &crate::canvas::Context, x: f64, y: f64, age: f64, force: f64) {
     use wasm_bindgen::UnwrapThrowExt;

@@ -322,6 +322,9 @@ impl ModelStage {
         if a.id != id || a.seen + 1 < self.frame || a.last > self.time {
             call!(&self.light, "reset", &a.r.shader);
             a.r.reset();
+            if let Some(f) = &a.frozen {
+                f.restore(&mut a.r);
+            }
             a = Actor::new(a.r, id, self.time);
         }
         a.seen = self.frame;

@@ -1,9 +1,11 @@
-//! The hero in passing. While his path crosses a body he is drawn as one
-//! brush stroke along that path, and as a figure again once he is clear.
+//! Dry-brush strokes behind the hero while he moves fast. They only trail
+//! him: the figure itself is always drawn, over them.
 use web_sys::CanvasRenderingContext2d as Context;
 
 /// How long a stroke takes to dry behind the brush.
 const TAIL: f64 = 0.1;
+/// And how long it stays once he slows down.
+const DRY: f64 = 0.05;
 
 /// The bristles: height on the body, half width, reach ahead of him, share of
 /// the tail and ink. Coat, hakama, hair, then the scarf and the steel.
@@ -28,27 +30,14 @@ const HAIRS: [(f64, f64, f64, f64, &str); 18] = [
     (0.37, 0.008, 0.05, 1.40, "#8fa0cc"),
 ];
 
-/// Clear road, in foe heights, from the spine of a foe to the hero in front
-/// of it, and behind it with whatever trails there.
-fn room(key: u32) -> (f64, f64) {
-    match key {
-        100.. => (0.95, 0.9),
-        2 | 4 => (0.8, 0.8),
-        _ => (0.7, 0.7),
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Smear {
     path: Vec<(f64, f64, f64)>,
-    pub(super) veiled: bool,
     last: f64,
 }
 
 impl Smear {
-    /// Follow the hero to `x`, `y` and decide whether a foe is in the way.
-    /// `foes` holds each model with the span of its spine and its height.
-    pub(super) fn follow(&mut self, t: f64, x: f64, y: f64, passing: bool, foes: impl Iterator<Item = (u32, [f64; 2], f64)>) {
+    pub(super) fn follow(&mut self, t: f64, x: f64, y: f64, fast: bool) {
         if self.path.last().is_some_and(|p| p.0 > t || t - p.0 > 0.12) {
             self.path.clear();
         }
@@ -59,24 +48,17 @@ impl Smear {
         while self.path.len() > 2 && self.path[1].0 < t - TAIL {
             self.path.remove(0);
         }
-        self.veiled = passing
-            && foes.into_iter().any(|(key, [lo, hi], size)| {
-                let (near, far) = room(key);
-                x > lo - near * size && x < hi + far * size
-            });
-        if self.veiled {
+        if fast {
             self.last = t;
-        } else if !passing && t - self.last > TAIL {
-            self.last = f64::NEG_INFINITY;
         }
     }
 
-    /// The stroke still wet behind a figure that has just come clear.
+    /// Whether any ink is still wet.
     pub(super) fn wet(&self, t: f64) -> bool {
-        !self.veiled && self.last > 0. && t - self.last < 0.07
+        self.last > 0. && (0. ..DRY).contains(&(t - self.last))
     }
 
-    pub(super) fn paint(&self, c: &Context, t: f64, size: f64, low: bool) {
+    pub(super) fn paint(&self, c: &Context, t: f64, size: f64) {
         let Some(&(_, x, y)) = self.path.last() else { return };
         let since = t - TAIL;
         let tail = match self.path.windows(2).find(|w| w[1].0 >= since) {
@@ -88,11 +70,15 @@ impl Smear {
         };
         let (dx, dy) = (x - tail.0, y - tail.1);
         let way = if dx < 0. { -1. } else { 1. };
-        let length = (dx.abs() / size).max(0.45);
-        let tall = if low { 0.72 } else { 0.95 };
-        let fade = if self.veiled { 1. } else { 1. - (t - self.last) / 0.07 };
+        // No travel, no stroke.
+        let length = dx.abs() / size;
+        if length < 0.2 {
+            return;
+        }
+        let tall = 0.8;
+        let fade = ((length - 0.2) / 0.3).min(1.) * (1. - (t - self.last) / DRY);
         c.save();
-        c.set_global_alpha(c.global_alpha() * fade.clamp(0., 1.) * 0.95);
+        c.set_global_alpha(c.global_alpha() * fade.clamp(0., 1.) * 0.6);
         for (h, half, lead, share, ink) in HAIRS {
             let half = half * 0.8 * tall * size;
             let run = (length * share + 0.15) * size;
@@ -119,17 +105,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn he_is_a_stroke_only_while_a_body_is_in_the_way() {
+    fn the_stroke_dries_as_soon_as_he_slows() {
         let mut s = Smear::default();
-        let keeper = || [(100, [1.5, 1.7], 1.)].into_iter();
-        for (i, (x, veiled)) in [(0., false), (0.4, false), (1., true), (2.4, true), (3.1, false), (1.6, true), (0., false)]
-            .into_iter()
-            .enumerate()
-        {
-            s.follow(1. + i as f64 / 60., x, 0., true, keeper());
-            assert_eq!(s.veiled, veiled, "at {x}");
-        }
-        s.follow(1.2, 1.6, 0., false, keeper());
-        assert!(!s.veiled, "only a dash crosses a body");
+        s.follow(1., 0., 0., true);
+        assert!(s.wet(1.));
+        s.follow(1.03, 0.4, 0., false);
+        assert!(s.wet(1.03));
+        assert!(!s.wet(1.06));
     }
 }

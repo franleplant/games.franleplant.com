@@ -353,39 +353,32 @@ struct Step {
 
 /// From a dodged blow to the release of the cut that answers it.
 const ANSWER: f64 = 0.12;
-/// The killing blow holds him before he drops.
-const FALL_HOLD: f64 = 0.12;
+/// The killing blow bites before it throws him.
+const FALL_HOLD: f64 = 0.05;
 
+/// A dodge: he slips back out of reach and answers from the front.
 #[derive(Clone, Copy)]
 struct Evasion {
     /// When the dash began and when the blow it answers lands.
     start: f64,
     strike: f64,
-    /// Vault back out of reach, or stay behind the attacker.
-    back: bool,
-    /// Out from under a falling blow, and cutting from there.
-    free: bool,
-    /// Signed distance from home at the strike.
+    /// A warned blow, or only a guess at when it is safe to step back in.
+    warned: bool,
+    /// Signed distance from home, at the start and out of reach.
+    from: f64,
     x: f64,
 }
 impl Evasion {
-    /// The dash drawing's clock. It only bends time, so the damage the dash
-    /// deals and the simulation's guard window stay where they are.
+    /// Seconds in the slip. He is down and set before the blow arrives.
+    fn ahead(&self) -> bool {
+        self.x > 0.
+    }
+    /// The forward dash's drawing clock: down into the skid, and held there.
     fn clock(&self, age: f64) -> f64 {
-        let s = self.strike - self.start;
-        let end = if self.back { (s - 0.012).min(0.47) } else { 0.49 };
-        let keys = if self.back {
-            [(0., 0.), (0.05, 0.056), (0.6 * end, motion::LANDING), (0.66 * end, motion::RETURN_START), (end, motion::RETURN_END)]
-        } else {
-            let there = motion::LANDING.min((s - 0.01).max(0.025));
-            [(0., 0.), (0.056f64.min(0.2 * there), 0.056), (there, motion::LANDING), (s + 0.09, motion::RETURN_START), (end.max(s + 0.19), motion::RETURN_END)]
-        };
-        let i = keys.iter().rposition(|k| k.0 <= age).unwrap_or(0);
-        if i == keys.len() - 1 {
-            return motion::RETURN_END + age - keys[i].0;
-        }
-        let (a, b) = (keys[i], keys[i + 1]);
-        mix(a.1, b.1, (age - a.0) / (b.0 - a.0))
+        motion::LANDING * clamp(age / self.slip())
+    }
+    fn slip(&self) -> f64 {
+        (self.strike - self.start - 0.005).clamp(0.06, 0.17)
     }
 }
 
@@ -1546,15 +1539,15 @@ impl Scene {
             .rev()
             .find(|a| {
                 let start = scalar(a, "start");
-                let long = self.evasion.filter(|e| !e.back && e.start == start).map_or(0., |e| e.strike - start + 0.2);
-                kind(a) == fx::DASH && age(t, a) < long.max(0.5)
+                let slip = self.evasion.is_some_and(|e| e.start == start);
+                kind(a) == fx::DASH && (slip || age(t, a) < 0.5)
             })
-            // A dodge back out of reach ends on the blow, free to answer it.
+            // A dodge ends on the blow, free to answer it.
             .filter(|a| !self.fled(t) || self.evasion.is_none_or(|e| e.start != scalar(a, "start")))
     }
 
     fn fled(&self, t: f64) -> bool {
-        self.evasion.is_some_and(|e| (e.back || e.free) && t >= e.strike - 1e-9)
+        self.evasion.is_some_and(|e| t >= e.strike - 1e-9)
     }
 
     /// The step in that answers a dodged blow, until he is back on the road.
@@ -1570,7 +1563,8 @@ impl Scene {
         let Some(start) = self.dash(tick).map(|a| scalar(&a, "start")) else {
             return;
         };
-        if tick - start > 0.17 || flag(s, "frost") || self.evasion.is_some_and(|e| e.start == start) {
+        let known = self.evasion.filter(|e| e.start == start);
+        if tick - start > 0.17 || known.is_some_and(|e| e.warned) {
             return;
         }
         let steady = scalar(s, "rattled") > 0.;
@@ -1579,32 +1573,37 @@ impl Scene {
             let answer = crate::engine::answer_slot(scalar(e, "move") as i32, scalar(e, "chain") as i32);
             ticks_left(scalar(e, "tell"), if kind(e) == 6 && answer == Some(0) && !steady { away } else { 0. })
         };
-        let blow = items(&get(s, "enemies"))
+        let keeper = items(&get(s, "enemies")).any(|e| kind(&e) == 6 && scalar(&e, "hp") > 0.);
+        let strike = items(&get(s, "enemies"))
             .filter(|e| {
                 let tell = left(e);
+                let attack = scalar(e, "move");
                 tell > 0.
                     && tick + tell / FPS - start < 0.5
-                    && (bodily(scalar(e, "move")) || scalar(e, "move") == crate::attack::RAIN as f64)
+                    && (keeper || bodily(attack) || attack == crate::attack::RAIN as f64)
                     && !(flag(e, "leader") && flag(e, "slot"))
             })
-            .min_by(|a, b| left(a).total_cmp(&left(b)));
-        let Some(e) = blow else { return };
-        let Layout { w, ox, body, .. } = self.layout;
-        let strike = tick + left(&e) / FPS;
-        // The sky falls on his mark from behind, so the way out is ahead.
-        let rain = scalar(&e, "move") == crate::attack::RAIN as f64;
-        let back = strike - start > 0.32 && !rain;
-        let x = if back {
-            -(ox / body - 0.88).clamp(0.25, 0.75)
-        } else if rain {
-            1.05
-        } else if scalar(&e, "move") == crate::attack::MIRROR as f64 {
-            // The masks fly past him; their owner keeps her distance.
-            1.9
-        } else {
-            (foes::guard(kind(&e) as usize, self.boss_id as usize, true, false) + if kind(&e) == 6 { 1.65 } else { 1. }).min((w - ox) / body - 0.6)
-        };
-        self.evasion = Some(Evasion { start, strike, back, free: false, x });
+            .map(|e| (tick + left(&e) / FPS, scalar(&e, "move") == crate::attack::RAIN as f64))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        // A keeper leaves no road to dash along, warned or not.
+        if strike.is_none() && (!keeper || known.is_some()) {
+            return;
+        }
+        let Layout { ox, body, .. } = self.layout;
+        // The sky falls on his mark from behind and its caller keeps far off,
+        // so that one time the way out is ahead.
+        let x = if strike.is_some_and(|s| s.1) { 1. } else { -(ox / body - 0.8).clamp(0.25, 0.85) };
+        self.evasion = Some(Evasion {
+            start,
+            strike: strike.map_or(start + 9. / FPS, |s| s.0),
+            warned: strike.is_some(),
+            from: known.map_or(self.at.get(), |e| e.from),
+            x,
+        });
+        if let Some(cast) = self.dash(tick) {
+            // Everything the dash leaves on the road belongs where he lands.
+            put(&cast, "end", x);
+        }
     }
 
     fn spell(&self, t: f64) -> Option<J> {
@@ -1641,7 +1640,7 @@ impl Scene {
                 self.carry = (left, tick);
             }
         }
-        let fled = self.evasion.filter(|e| (e.back || e.free) && (tick - e.strike).abs() < 1e-6);
+        let fled = self.evasion.filter(|e| (tick - e.strike).abs() < 1e-6);
         let enemies: Vec<_> = items(&get(s, "enemies")).collect();
         let imminent = || {
             let positions: Vec<_> = enemies
@@ -1658,30 +1657,26 @@ impl Scene {
             motion::imminent_swing(scalar(s, "swing"), scalar(s, "dash"), &positions)
         };
         if let Some(impact) = impact.filter(|_| !busy) {
-            let over = fled.is_some_and(|e| e.back);
-            if over {
-                // The dodged weapon is still out there. Answer over the top of it.
-                self.attack_y = self.attack_y.min(-0.94);
+            if self.approach.filter(|a| a.preview).is_none_or(|a| tick - a.start < 0.1) && items(&get(s, "enemies")).any(|e| kind(&e) == 6) {
+                // No coil was drawn for this cut, so his feet stay on the road.
+                self.attack_y = self.attack_y.max(-0.92);
             }
-            let mut to = self.contact_step(
+            let to = self.contact_step(
                 self.reach * self.layout.unit / self.layout.body,
                 self.attack_y,
                 self.combo,
                 self.girth,
             );
-            if over {
-                to.lift = to.lift.max(0.62);
-            }
             self.approach = Some(Approach {
-                from: fled.map_or_else(|| self.step_at(swing, previous), |e| Step { x: if e.back { e.x } else { left }, lift: 0. }),
+                from: if fled.is_some() { Step { x: left, lift: 0. } } else { self.step_at(swing, previous) },
                 to,
                 start: if fled.is_some() { tick } else { swing },
                 impact,
                 preview: false,
             })
-        } else if let Some(e) = fled {
+        } else if fled.is_some() {
             // Nothing to answer: stand off for a beat, then step back in.
-            let x = Step { x: e.x, lift: 0. };
+            let x = Step { x: left, lift: 0. };
             self.approach = Some(Approach { from: x, to: x, start: tick, impact: tick + 0.06, preview: false });
         } else if !busy && tick >= self.hurt + 0.135 && imminent() {
             // Predict the crossing once, carrying the actual offset through release.
@@ -1802,13 +1797,10 @@ impl Scene {
             .filter(|e| scalar(e, "target") < 0. && kind(e) != fx::BANISH)
             .collect();
         kills.sort_by(|a, b| scalar(a, "x").total_cmp(&scalar(b, "x")));
-        if let Some(e) = self.evasion.as_mut().filter(|e| !e.back && (e.strike - tick).abs() < 1e-6) {
-            e.free = e.x == 1.05 && effects.iter().any(|a| matches!(kind(a), fx::CUT | fx::FINISH | fx::RIPOSTE));
-        }
         // A cut that answers a hit or a dodge keeps a drawn coil.
         let swing = tick
             .max(self.hurt + 0.15 + 0.2 * self.force)
-            .max(self.evasion.filter(|e| (e.back || e.free) && e.strike <= tick + 1e-9).map_or(tick, |e| e.strike + ANSWER));
+            .max(self.evasion.filter(|e| e.strike <= tick + 1e-9).map_or(tick, |e| e.strike + ANSWER));
         if let Some(spell) = effects
             .iter()
             .find(|e| matches!(kind(e),fx::DASH..=fx::BLOOM|fx::FURY..=fx::STORM))
@@ -1841,6 +1833,14 @@ impl Scene {
                 ("crest", crest),
                 ("lift", lift.min(0.87))
             ));
+        }
+        if let Some(cast) = self.casts.iter().last().filter(|c| kind(c) == fx::DASH && scalar(c, "start") == tick) {
+            // He runs through what falls and pulls up in front of what stands.
+            let wall = items(&get(s, "enemies"))
+                .filter(|e| scalar(e, "hp") > 0.)
+                .map(|e| scalar(&self.pose(&e, stage, tick, 1., &J::UNDEFINED), "x") - if kind(&e) == 4 { 1.2 } else { 0.95 })
+                .fold(f64::MAX, f64::min);
+            put(&cast, "end", scalar(&cast, "end").min(wall.max(0.3)));
         }
         self.plan_evasion(s, tick);
         let dash = self.dash(tick);
@@ -1899,6 +1899,11 @@ impl Scene {
             let mut start = if blade { swing } else { tick };
             let mut flight = J::UNDEFINED;
             start += match k {
+                // Slipping away, he throws the cut from the end of the blade.
+                fx::DASH if self.evasion.is_some_and(|e| e.start == tick) => {
+                    flight = js(start + 0.03);
+                    0.03 + (distance * 0.036).clamp(0.04, 0.15)
+                }
                 fx::DASH if dash.is_some() => {
                     motion::cut_time(distance, scalar(dash.as_ref().unwrap_throw(), "end"))
                 }
@@ -2132,19 +2137,20 @@ impl Scene {
         } else if let Some(dash) = &dash {
             let plan = self.evasion.filter(|e| e.start == scalar(dash, "start"));
             let phase = t - scalar(dash, "start");
-            let phase = plan.map_or(phase, |e| e.clock(phase));
             let cast = motion::Cast::read(dash);
             let p = motion::dash_pose(cast, phase, reduced);
             (x, y, turn) = (p.x, p.y, p.turn);
-            match plan {
-                Some(e) if e.back => x += e.x * motion::dash_phase(phase).hop,
-                Some(e) if e.x > 0. => x *= e.x / cast.end.clamp(0.3, motion::MAX_PASS),
-                _ => {}
+            if let Some(e) = plan {
+                let (share, lift) = motion::slip(phase / e.slip());
+                (x, y, turn) = (mix(e.from, e.x, share), -lift, 0.);
+                if e.ahead() {
+                    x = mix(e.from, e.x, clamp((e.clock(phase) - motion::LAUNCH) / motion::TRAVERSE));
+                }
             }
-            if phase > 0.235 && phase < 0.364 {
+            if plan.is_none() && phase > 0.235 && phase < 0.364 {
                 call!(v, "glow", x, -0.36, 0.8, GOLD);
             }
-            if !skeletal && !reduced && phase > 0.055 && phase < 0.47 {
+            if !skeletal && !reduced && plan.is_none() && phase > 0.055 && phase < 0.47 {
                 c.save();
                 for i in [4., 3., 2., 1.] {
                     let tail = motion::dash_pose(cast, phase - i * 0.014, false);
@@ -2308,23 +2314,29 @@ impl Scene {
             y = 0.;
         }
         // However far a dodge or a blow throws him, he stays in the picture.
-        x = x.max(0.9 - self.layout.ox / body);
+        x = x.max(0.8 - self.layout.ox / body);
         self.at.set(x);
-        let dash_age = dash.as_ref().map_or(-1., |m| {
-            let start = scalar(m, "start");
-            self.evasion.filter(|e| e.start == start).map_or(t - start, |e| e.clock(t - start))
-        });
+        let slip = dash.as_ref().filter(|_| !beaten && !stagger).and_then(|m| self.evasion.filter(|e| e.start == scalar(m, "start")));
+        let ahead = slip.filter(Evasion::ahead).map(|e| e.clock(t - e.start));
+        let slip = slip.filter(|e| !e.ahead());
+        let dash_age = ahead.unwrap_or_else(|| dash.as_ref().filter(|_| slip.is_none()).map_or(-1., |m| t - scalar(m, "start")));
+        // A dodge ends whatever cut it broke off; only its answer is drawn.
+        let stale = self.evasion.is_some_and(|e| self.last_cut < e.strike && t < e.strike + 0.5);
         let shift = x - step.x;
         record!(
             ("x", x),
             ("y", y),
-            ("evade", self.evasion.filter(|e| e.back).map_or(J::UNDEFINED, |e| js(t - e.strike))),
+            ("evade", self.evasion.map_or(J::UNDEFINED, |e| js(t - e.strike))),
+            ("slip", slip.map_or(J::UNDEFINED, |e| js(t - e.start))),
+            ("slipTime", slip.map_or(0., |e| e.slip())),
+            ("slipFrom", slip.map_or(0., |e| e.from)),
+            ("slipTo", self.evasion.map_or(0., |e| e.x)),
             ("fall", if beaten { js(since_hit) } else { J::UNDEFINED }),
             ("blow", self.blow),
             ("force", self.force),
             ("stride", stride),
             ("pace", stride_length / 0.94),
-            ("cut", if beaten { 9. } else { age }),
+            ("cut", if beaten || slip.is_some() || stale { 9. } else { age }),
             ("combo", combo),
             ("reach", self.reach * unit / body),
             ("attackY", attack_y),
@@ -2467,7 +2479,10 @@ impl Scene {
                     dash_pose(a, phase, reduced)
                 });
             if blade_strike(k) && tip.is_truthy() && !flag(m, "launch") {
-                put(m, "launch", tip)
+                // Never from a blade that trails behind his back.
+                let from = copy(tip);
+                put(&from, "x", scalar(tip, "x").max(self.at.get() + 0.4));
+                put(m, "launch", from)
             }
             let launch = get(m, "launch");
             let sx = get(&launch, "x")
@@ -3664,6 +3679,18 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dodge_only_gives_ground_and_is_set_before_the_blow() {
+        for ticks in 3..15 {
+            let e = Evasion { start: 1., strike: 1. + ticks as f64 / FPS, warned: true, from: 0., x: -0.75 };
+            let at = |age: f64| mix(e.from, e.x, motion::slip(age / e.slip()).0);
+            let steps: Vec<_> = (0..=60).map(|i| at((e.strike - e.start) * i as f64 / 60.)).collect();
+            assert!(steps.windows(2).all(|w| w[1] <= w[0] + 1e-12), "{ticks}: {steps:?}");
+            assert!((steps[60] - e.x).abs() < 1e-9);
+            assert!(motion::slip(1.).1.abs() < 1e-9);
+        }
+    }
 
     #[test]
     fn a_dash_draws_the_lunge_out() {

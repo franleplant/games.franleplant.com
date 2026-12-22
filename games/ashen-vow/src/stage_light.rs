@@ -955,6 +955,7 @@ impl StageLight {
             if (((scalar(&a, "kind") == (crate::fx::DASH as f64)) && (!self.reduced))
                 && (age > 0.056))
                 && (age < 0.32)
+                && (scalar(&a, "end") > 0.)
             {
                 // Sample by cast time so the echoes survive skipped display frames.
                 for i in steps_from(3.0, 1.0, -1.0, true) {

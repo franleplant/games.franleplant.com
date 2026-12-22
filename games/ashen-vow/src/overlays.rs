@@ -431,7 +431,7 @@ impl Overlays {
                         ember(),
                     );
                 }
-            } else {
+            } else if age >= 0.27 {
                 let land: f64 = crate::combat_fx::clamp((age - 0.27) / 0.22);
                 self.reflect(scalar(&a, "end"), 0.62, 0.36 * (1.0 - land), ember());
                 method(

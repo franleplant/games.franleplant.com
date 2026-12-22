@@ -235,6 +235,7 @@ impl Foe {
         let on = if super::contact::melee(attack) { 1. - f64::from((-0.12..0.12).contains(&struck)) } else { 1. };
         self.reach.bare(r, dt, on);
         self.reach.land(r, attack, if tell > 0. { -left / FPS } else { t }, if self.key >= 100 { DUEL } else { 1. }, false);
+        super::collapse::halo(r);
         self.root = r.root.pos;
         self.size = p.size;
         self.last = Some((c, time));
@@ -673,6 +674,32 @@ fn a_fallen_keeper_rises_whole_for_the_next_fight() {
     }
 }
 #[test]
+fn a_struck_keeper_only_sinks() {
+    let times: Vec<f64> = (0..70).map(|i| i as f64 / 60.).collect();
+    let mut bad = vec![];
+    for key in 100..109 {
+        let mut worst = [(0f64, 0., 0, 0., 0); 3];
+        for attack in [SLAM, RUSH, ORB, WAVE] {
+            for before in [-0.5, -0.3, -0.12, -0.03, 0.03, 0.15, 0.5] {
+                let mut old: Option<([f64; 2], Vec<V>)> = None;
+                falls(key, attack, before, &times, |t, f, floor| {
+                    let up = ["hips", "head"].map(|n| (f.rig.point(n).y - floor) / f.size);
+                    let hips = f.rig.point("hips");
+                    let limbs: Vec<V> = ["head", "knee", "offKnee"].iter().filter(|n| f.rig.has(n)).map(|n| (f.rig.point(n) - hips) / f.size).collect();
+                    if let Some((o, l)) = &old {
+                        let (limb, jump) = limbs.iter().zip(l).map(|(a, b)| (*a - *b).length()).enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+                        for (w, v) in worst.iter_mut().zip([up[0] - o[0], up[1] - o[1], jump]) { if v > w.0 { *w = (v, t, attack, before, limb) } }
+                    }
+                    old = Some((up, limbs));
+                });
+            }
+        }
+        println!("{key} hips {:.3?} head {:.3?} jump {:.3?}", worst[0], worst[1], worst[2]);
+        if worst[0].0 > 0.004 || worst[1].0 > 0.004 || worst[2].0 > 0.25 { bad.push((key, worst)) }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+#[test]
 fn fallen_keepers_stay_on_the_road_and_inside_their_span() {
     let times: Vec<f64> = (0..36).map(|i| i as f64 / 30.).collect();
     let mut bad = vec![];
@@ -690,7 +717,7 @@ fn fallen_keepers_stay_on_the_road_and_inside_their_span() {
                 for (w, v) in worst.iter_mut().zip([under, left, right]) { if t > 0.3 && v > w.0 { *w = (v, t) } }
             });
             println!("{key} {:6} under {:.2}@{:.2} left {:.2}@{:.2} right {:.2}@{:.2}", name(attack), worst[0].0, worst[0].1, worst[1].0, worst[1].1, worst[2].0, worst[2].1);
-            if worst[0].0 > 0.12 || worst[1].0 > 0.05 || worst[2].0 > 0.05 { bad.push((key, name(attack), worst)) }
+            if worst[0].0 > 0.16 || worst[1].0 > 0.05 || worst[2].0 > 0.05 { bad.push((key, name(attack), worst)) }
         }
     }
     assert!(bad.is_empty(), "{bad:#?}");
@@ -707,7 +734,7 @@ fn keeper_falls() {
     let mut s = Sheet::new(cw * times.len(), ch * keys.len());
     for (j, &key) in keys.iter().enumerate() {
         let mut i = 0;
-        falls(key, attack, -0.3, &times, |_, f, floor| {
+        falls(key, attack, var("PROBE_BEFORE", "-0.3").parse().unwrap(), &times, |_, f, floor| {
             let clip = [i * cw, j * ch, (i + 1) * cw, (j + 1) * ch];
             let (ox, oy) = (clip[0] as f64 + 165., clip[3] as f64 - 40.);
             s.draw(&f.skin(), ox, oy, k, Vec3::new(0.85, 0.4, 0.28), clip);

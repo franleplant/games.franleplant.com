@@ -35,7 +35,7 @@ A keeper’s first three strikes show its stances in order. After that it mixes 
 
 ### Prompts
 
-The panel at the top names the skill and counts down to its window. After one clean answer to a move the countdown goes and the key lights only when its window opens. After two, the panel shows just the move’s name. A Feint is announced as a Rush until its false step. One mistake brings the full prompt back. On roads 1–3 it also warns of heavy blows from road foes. Turn on **Always show counters** in How to play or Pause to keep every prompt.
+The first time a move appears, the panel at the top names the skill and the moment to watch for, such as **Dash as it lunges**. The key lights when its window opens. After one clean answer to a move the advice goes and only the key remains. After two, the panel shows just the move’s name. A Feint is announced as a Rush until its false step. One mistake brings the full prompt back. On roads 1–3 it also warns of heavy blows from road foes, and road 1 points out chances to strike. An unanswered heavy blow names the skill you needed. Turn on **Always show counters** in How to play or Pause to keep every prompt with an exact countdown.
 
 ## Gate Trials
 

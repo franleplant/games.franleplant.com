@@ -558,10 +558,10 @@ const LEARNED: u8 = 2;
 // has landed a few times, steps back, and returns after a mistake. Slot zero
 // tracks the punish that breaks a seal.
 #[derive(Clone, PartialEq, Debug)]
-struct Lessons([u8; 24]);
+struct Lessons([u8; 26]);
 impl Default for Lessons {
     fn default() -> Self {
-        Self([0; 24])
+        Self([0; 26])
     }
 }
 impl Lessons {
@@ -593,9 +593,45 @@ impl Lessons {
     }
 }
 
-// Praise marks a real stretch of play: kills in a row without being hurt.
+// Mirror dance looks the same whichever skill answers it, so each version is
+// taught on its own.
+fn lesson(lead: &J) -> usize {
+    match (int(lead, "move"), int(lead, "chain")) {
+        (crate::attack::MIRROR, 2) => 24,
+        (crate::attack::MIRROR, 4) => 25,
+        (id, _) => id as usize,
+    }
+}
+
+// Point a first-time player at the fighter instead of a countdown.
+fn sign(attack: i32, answer: usize) -> Option<&'static str> {
+    use crate::attack::*;
+    Some(match (attack, answer) {
+        (RUSH, _) => "Dash as it lunges",
+        (FEINT, _) => "Wait for the lunge",
+        (BLINK, _) => "Dash as it dives",
+        (RAIN, _) => "Dash as the sky falls",
+        (SLAM, _) => "Tide as it drops",
+        (ROOTS, _) => "Tide as thorns rise",
+        (BLIZZARD, _) => "Tide as the ice falls",
+        (ORB, _) => "Bloom as the orb nears",
+        (WAVE, _) => "Bloom as the wave nears",
+        (VOLLEY, _) => "Bloom as shots near",
+        (TOLL, _) => "Bloom as the rings near",
+        (ECLIPSE, _) => "Bloom at full dark",
+        (HOWL, _) => "Dash as they leap",
+        (WALL, _) => "Tide as they charge",
+        (CROSSFIRE, _) => "Bolt once they fire",
+        (MIRROR, 0) => "Dash breaks this mirror",
+        (MIRROR, 1) => "Tide breaks this mirror",
+        (MIRROR, 3) => "Bloom breaks this mirror",
+        _ => return None,
+    })
+}
+
+// Praise marks a real stretch of play: answers in a row without being hurt.
 fn streak_call(before: i32, now: i32) -> Option<String> {
-    [(100, "Legendary"), (50, "Unstoppable"), (25, "Untouched")]
+    [(50, "Legendary"), (25, "Unstoppable"), (10, "Untouched")]
         .into_iter()
         .find(|&(n, _)| before < n && now >= n)
         .map(|(n, name)| format!("{name} ×{n}"))
@@ -629,7 +665,11 @@ struct Feedback {
     gate_hits: i32,
     streak_until: i32,
     pending: Vec<&'static str>,
+    /// The skill that would have answered the last unanswered blow.
+    missed: usize,
     reaction_at: Option<i32>,
+    /// When a mistimed or wrong skill was last explained.
+    misread_at: Option<i32>,
     seal_at: Option<i32>,
     opening: i32,
     cancel_at: i32,
@@ -836,13 +876,16 @@ impl App {
     }
     fn feedback(&mut self, prev: &Frame, delays: &[f64]) {
         let (s, f, d) = (&self.s, &mut self.feedback, &self.dom);
-        let kills = s.kills - prev.kills;
+        let answered = s.outcomes & outcome::CLEAN != 0
+            || [fx::EVADE, fx::PARRY, fx::REFLECT, fx::ROUT]
+                .into_iter()
+                .any(|k| s.has(k));
         let hurt = s
             .effects
             .iter()
             .any(|e| int(&e, "kind") == fx::HIT && int(&e, "damage") > 0);
         let before = f.chain;
-        f.chain = if hurt { 0 } else { before + kills };
+        f.chain = if hurt { 0 } else { before + i32::from(answered) };
         if s.travel < GATE {
             f.gate_hits = 0
         } else if hurt {
@@ -871,7 +914,10 @@ impl App {
         }
         // Routine refunds and combos show on the skill bar. The banner is for
         // broken seals, and for telling the player why a counter failed.
-        if s.outcomes & outcome::MISREAD != 0 {
+        let since = |at: Option<i32>| at.is_some_and(|t| s.tick - t < FPS * 3 / 2);
+        let (recent, told) = (since(f.reaction_at), since(f.misread_at));
+        if s.outcomes & outcome::MISREAD != 0 && (s.rattled > prev.rattled || !told) {
+            f.misread_at = Some(s.tick);
             let lead = prev.keeper().or_else(|| s.keeper());
             let answer = lead.and_then(|e| answer_slot(int(&e, "move"), int(&e, "chain")));
             let early = if s.rattled > prev.rattled {
@@ -883,6 +929,23 @@ impl App {
             f.pending.clear();
             f.reaction_at = None;
             f.push(if early { "early" } else { "wrong" });
+        }
+        // An unanswered blow names the skill that was missing.
+        if s.outcomes & outcome::MISREAD == 0 && !recent {
+            let blow = s.effects.iter().find(|e| {
+                int(&e, "kind") == fx::HIT && int(&e, "damage") * 100 >= s.max_hp * 7
+            });
+            let foe = blow.and_then(|b| {
+                prev.enemies
+                    .iter()
+                    .find(|e| int(&e, "id") == int(&b, "id"))
+            });
+            if let Some(slot) =
+                foe.and_then(|e| answer_slot(int(&e, "move"), int(&e, "chain")))
+            {
+                f.missed = slot;
+                f.push("late");
+            }
         }
         let impact = |i: usize| s.tick + (delays[i] * FPS as f64).round() as i32;
         if let Some(i) = s
@@ -897,7 +960,15 @@ impl App {
         }
         if let Some(key) = f.reaction(s.tick) {
             attr(d.el("reaction"), "data-kind", key);
-            d.write("reactionLabel", prompts::reaction(key).unwrap());
+            let text = prompts::reaction(key).unwrap();
+            d.write(
+                "reactionLabel",
+                if key == "late" {
+                    format!("{text} · {}", self.names[f.missed])
+                } else {
+                    text
+                },
+            );
             if !self.reduced.matches() {
                 animate(
                     d.el("reaction"),
@@ -910,7 +981,7 @@ impl App {
             }
         } else if f
             .reaction_at
-            .is_some_and(|t| (s.tick - t) * 100 >= FPS * 135)
+            .is_some_and(|t| (s.tick - t) * 100 >= FPS * 90)
         {
             d.write("reactionLabel", "")
         }
@@ -999,22 +1070,23 @@ impl App {
         let defeated = !boss && s.travel == GATE;
         // Single heavy blows on the first roads use the same panel, so the
         // player learns one language for packs and keepers.
+        // The very first road also points out chances to strike.
+        let danger = matches!(cue.action.as_deref(), Some("Dodge" | "Parry" | "Guard"));
         let road = !boss
             && !defeated
             && cue.slot.is_some()
-            && matches!(cue.action.as_deref(), Some("Dodge" | "Parry" | "Guard"))
-            && (s.stage <= 3 || d.prompts().checked());
+            && (s.stage <= if danger { 3 } else { 1 } || d.prompts().checked());
         d.hide("duel", !boss && !defeated && !road);
         if road {
             let slot = cue.slot.unwrap();
             css(d.el("duel"), "--answer", ACCENTS[slot]);
             for (class, on) in [
                 ("opening", false),
-                ("warning", true),
+                ("warning", danger),
                 ("chain", false),
                 ("waiting", false),
                 ("answered", true),
-                ("go", true),
+                ("go", danger),
             ] {
                 d.class("duel", class, on)
             }
@@ -1026,7 +1098,7 @@ impl App {
                     (slot + 1).to_string()
                 },
             );
-            d.write("phase", "Incoming");
+            d.write("phase", if danger { "Incoming" } else { "Chance" });
             d.write("tip", &cue.message);
             d.fill("clock", 0.);
             return;
@@ -1145,22 +1217,26 @@ impl App {
         if !self.dom.prompts().checked() && lead.is_truthy() {
             let tell = flag(lead, "tell");
             let known = if tell {
-                self.lessons.known(int(lead, "move") as usize)
+                self.lessons.known(lesson(lead))
             } else {
                 flag(lead, "open") && self.lessons.known(0)
             };
             // Leave the reading to the player. Status lines still show.
             let wait = get(&value, "wait").is_truthy();
-            let id = int(lead, "move") as usize;
+            let id = lesson(lead);
             if known && (slot.is_some() || wait) || tell && wait && self.lessons.seen(id) {
                 return Cue::default();
             }
-            if tell && wait && int(lead, "move") == crate::attack::FEINT {
-                return Cue {
-                    message: "Wait for the lunge".into(),
-                    wait: Some(true),
-                    ..Cue::default()
-                };
+            let attack = int(lead, "move");
+            let sign = answer_slot(attack, int(lead, "chain")).and_then(|i| sign(attack, i));
+            if tell && wait && self.s.rattled == 0 && int(lead, "tell") > FPS / 2 {
+                if let Some(text) = sign {
+                    return Cue {
+                        message: text.into(),
+                        wait: Some(true),
+                        ..Cue::default()
+                    };
+                }
             }
         }
         if self.s.fox() && slot == Some(self.s.fox_slot as usize) {
@@ -2209,9 +2285,9 @@ impl App {
         });
         let known = self.lessons.clone();
         if landed || s.outcomes & outcome::MISREAD != 0 {
-            self.lessons.mark(int(&lead, "move") as usize, false)
+            self.lessons.mark(lesson(&lead), false)
         } else if s.outcomes & outcome::CLEAN != 0 || (flag(&lead, "leader") && event(fx::ROUT)) {
-            self.lessons.mark(int(&lead, "move") as usize, true)
+            self.lessons.mark(lesson(&lead), true)
         }
         if known != self.lessons {
             self.store()
@@ -2710,9 +2786,9 @@ mod tests {
     #[test]
     fn praise_waits_for_long_unhurt_streaks() {
         assert_eq!(streak_call(3, 5), None);
-        assert_eq!(streak_call(24, 26).unwrap(), "Untouched ×25");
+        assert_eq!(streak_call(9, 10).unwrap(), "Untouched ×10");
         assert_eq!(streak_call(26, 27), None);
-        assert_eq!(streak_call(99, 101).unwrap(), "Legendary ×100");
+        assert_eq!(streak_call(49, 50).unwrap(), "Legendary ×50");
     }
     #[test]
     fn prompts_fade_after_two_answers_and_return_after_a_mistake() {

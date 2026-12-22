@@ -68,6 +68,7 @@ pub fn reaction(key: &str) -> Option<String> {
             "blossom" => "Counter Blossom!",
             "seal" => "Seal Shattered!",
             "early" => "Too early",
+            "late" => "Too late",
             "wrong" => "Wrong counter",
             _ => return None,
         }
@@ -211,10 +212,10 @@ fn windup(s: &Run, e: &Foe) -> Cue {
     let double = e.chain != 0;
     let answer = e.answer();
     if answer == 1 && s.dash > e.tell {
-        return message(if double { "Dodging both" } else { "Dodging" });
+        return message("Dodging");
     }
     if answer == 4 && s.guard > e.tell {
-        return message(if double { "Reflecting both" } else { "Reflecting" });
+        return message("Reflecting");
     }
     let (slot, text, action) = match (answer, double) {
         (2, true) => (1, "Tide now", "Parry ×2"),
@@ -351,7 +352,7 @@ pub(super) fn prompt(s: &Run, boss: Option<&Foe>) -> Cue {
             return c;
         }
         if s.can_cast(2) && s.enemies().any(|e| e.soaked > 1 && Run::targetable(e, 2)) {
-            return cast(2, &text, "Combo");
+            return cast(2, "Bolt to overload", "Combo");
         }
         if s.can_cast(4) {
             let pack = s
@@ -364,6 +365,13 @@ pub(super) fn prompt(s: &Run, boss: Option<&Foe>) -> Cue {
             if n >= 4 || pack.filter(|e| e.soaked > 1).count() >= 2 {
                 return cast(6, "Starfall", "Storm");
             }
+        }
+        // Nothing is about to land, so spend the combo on a dry crowd.
+        let dry = s
+            .enemies()
+            .filter(|e| e.leader == 0 && e.soaked <= 1 && Run::targetable(e, 1));
+        if s.can_cast(1) && s.cooldown[2] < 10 && dry.count() >= 3 {
+            return cast(1, "Tide to soak", "Soak");
         }
     }
     message(&text)

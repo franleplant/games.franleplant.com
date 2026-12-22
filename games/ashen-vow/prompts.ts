@@ -43,6 +43,7 @@ export const reactions = {
   blossom: wasm.reaction("blossom")!,
   seal: wasm.reaction("seal")!,
   early: wasm.reaction("early")!,
+  late: wasm.reaction("late")!,
   wrong: wasm.reaction("wrong")!,
 };
 

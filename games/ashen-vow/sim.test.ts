@@ -373,7 +373,11 @@ test("Bloom heals and guards against an incoming hit", () => {
   const game = create();
   const before = until(
     game,
-    (s) => s.hp < s.maxHp && s.swing > 1 && s.enemies.some((e) => e.tell === 1),
+    (s) =>
+      s.hp < s.maxHp &&
+      s.swing > 1 &&
+      s.enemies.some((e) => e.tell === 1) &&
+      s.enemies.every((e) => !e.leader),
   );
   game.advance(3);
   const after = game.read();
@@ -605,8 +609,12 @@ test("wolf line holds until the leap, then the right Dash sweeps every slot", ()
 });
 test("Tide knocks the ogre through its sheltered followers", () => {
   const game = create(17);
-  while (!game.read().enemies.some((e) => e.move === move.wall && e.tell))
-    follow(game);
+  // Arrive with both skills ready.
+  const ready = (s: State) =>
+    canCast(s, 1) &&
+    canCast(s, 2) &&
+    s.enemies.some((e) => e.move === move.wall && e.tell > 30);
+  for (let i = 0; i < 3000 && !ready(game.read()); i++) follow(game);
   // Tide only breaks the wall once it is close to charging.
   const early = formation(game, move.wall);
   const before = game.save();
@@ -657,6 +665,8 @@ test("barrage can be reflected with Bloom or overloaded with a Tide and Bolt com
 });
 test("missing a formation exposes the entire line for automatic ripostes", () => {
   const game = create(16);
+  while (!game.read().enemies.some((e) => e.move === move.howl && e.tell))
+    follow(game);
   const lead = formation(game, move.howl, 1);
   game.advance();
   const state = game.read();

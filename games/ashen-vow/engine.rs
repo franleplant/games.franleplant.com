@@ -994,10 +994,12 @@ impl Run {
         } else {
             ((self.stage - 1) / 3).min(6)
         } + if self.rule(HUNT) { 4 } else { 0 };
+        // The first road gives new players a little longer to look.
+        let grace = if self.stage == 1 && f.kind != LORD { 6 } else { 0 };
         let e = &mut self.foes[i];
         e.chain = chain;
         e.attack = attack;
-        e.windup = (frames - haste).max(if e.kind == LORD { 27 } else { 14 });
+        e.windup = (frames + grace - haste).max(if e.kind == LORD { 27 } else { 14 });
         e.tell = e.windup;
     }
 
@@ -1653,6 +1655,10 @@ impl Run {
             self.last_skill = 3;
             self.sustain(self.bloom_heal());
             self.guard = COUNTER + 3;
+            if keeper.is_some_and(|e| e.answer() == 4 && e.tell > self.guard) {
+                // Too soon to reflect. Say so now, not when the blow lands.
+                self.outcomes |= MISREAD;
+            }
             self.shield = 60 + 30 * self.talent(3);
             self.bloom_reward = true;
             for i in 0..3 {

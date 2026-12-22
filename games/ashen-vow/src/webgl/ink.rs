@@ -44,7 +44,6 @@ fn gate(kind: &str) -> [f64; 3] {
         "slam" => [-0.024, 0., 20.],
         "odachi" => [-0.016, 0.027, 18.],
         "sickle" => [-0.05, 0.02, 6.],
-        "salute" => [0.548, 0.648, 3.],
         _ => [0.025, 0.042, 24.],
     }
 }
@@ -109,7 +108,6 @@ impl Trail {
                 self.held = (self.held + dt).min(0.06);
             }
             let threshold = match kind {
-                "salute" => 2.,
                 "rising" => 3.,
                 _ => 5.,
             };
@@ -208,7 +206,7 @@ impl Trail {
         let points: Vec<(P, P)> = if radius < 2.5 * travel {
             let angle = |p: P| (p.y - center.y).atan2(p.x - center.x);
             let turn = area.signum();
-            let sweep = ((angle(a) - angle(z)) * -turn).rem_euclid(TAU).min(if self.kind == "salute" { 1.9 } else { 3.4 });
+            let sweep = ((angle(a) - angle(z)) * -turn).rem_euclid(TAU).min(3.4);
             (0..=N)
                 .map(|i| {
                     let t = angle(z) - turn * sweep * (1. - i as f64 / N as f64);
@@ -229,7 +227,7 @@ impl Trail {
         let dye = match self.kind {
             _ if matches!(self.kind, "slam" | "odachi" | "sickle") => EMBER,
             _ if self.crimson => BLOOD,
-            "spin" | "salute" => GOLD,
+            "spin" => GOLD,
             _ => STEEL,
         };
         // The live end lies along the steel, from the tip towards the grip.
@@ -245,7 +243,7 @@ impl Trail {
                 ((p.x, p.y), (n.x, n.y))
             })
             .collect();
-        let width = (travel * if self.kind == "salute" { 0.07 } else if heavy { 0.12 } else { 0.14 }).min(0.25);
+        let width = (travel * if heavy { 0.12 } else { 0.14 }).min(0.25);
         // A heavy weapon leaves its stroke behind fast. Dry it sooner.
         let life = if matches!(self.kind, "slam" | "odachi") { 0.3 * STROKE_LIFE } else { STROKE_LIFE };
         let fade = 1. - (time - head) / life;

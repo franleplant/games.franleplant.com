@@ -183,7 +183,8 @@ fn movement(
             {
                 kick(age - 0.246, 3.7, 2.67, 40.);
             }
-            if !reduced && (0.0..0.6).contains(&age) {
+            // Slipping back he stays on the road, so there is no vault to frame.
+            if !reduced && cast.end >= 0. && (0.0..0.6).contains(&age) {
                 let (vault, height) = cast.dash(age);
                 shot.vault = shot
                     .vault
@@ -221,6 +222,8 @@ fn movement(
         }
     }
     let duel = smooth(1. - (GATE_DISTANCE as f64 - travel) / 280.);
+    // In a duel the picture holds still, or a step back leaves it.
+    dash *= 1. - duel;
     let finish = shot.finishing * if portrait { 0.243 } else { 0.349 };
     let invoke = invoking * if portrait { 0.131 } else { 0.178 };
     shot.zoom = 1.

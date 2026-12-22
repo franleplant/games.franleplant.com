@@ -2153,12 +2153,8 @@ impl ModelStage {
             && stagger >= 0.135
             && cut >= -0.018
             && cut_age <= FOLLOW;
-        let victory = n(&f, "victory");
-        let salute = victory > 0.521 && victory < 0.712;
         let style = if dash {
             "dash"
-        } else if salute {
-            "salute"
         } else if heavy {
             "spin"
         } else if combo == 2 {
@@ -2171,19 +2167,17 @@ impl ModelStage {
             && if dash {
                 dash_age >= 0.056 - EXPOSURE && dash_age <= 0.246
             } else {
-                cutting || salute
+                cutting
             };
         let dt = time - a.last;
         let age = if dash {
             dash_age
-        } else if salute {
-            victory
         } else {
             cut
         };
         let fury = flag(&f, "fury");
         // Sample the wrist up to contact, splitting a dash exactly at launch.
-        if self.drawing && (dash || cutting) && !salute && a.pose.is_some() && dt > 0. && dt <= 0.08
+        if self.drawing && (dash || cutting) && a.pose.is_some() && dt > 0. && dt <= 0.08
         {
             let r = &mut a.r;
             let origin = r.root.pos;
@@ -2318,7 +2312,7 @@ impl ModelStage {
         });
         a.smear.follow(time, x, y, dash && !menu, foes);
         self.footing(&mut a, y, false, 0., 0., !menu);
-        if self.drawing && (dash || salute || cut_age <= FOLLOW) {
+        if self.drawing && (dash || cut_age <= FOLLOW) {
             a.trail
                 .record(&a.r, style, time - age, fury, time, time, self.frame);
         } else if menu || block || spell || stagger < 0.135 {

@@ -1517,11 +1517,11 @@ impl Scene {
         self.evasion.is_some_and(|e| (e.back || e.free) && t >= e.strike - 1e-9)
     }
 
-    /// The step in that answers a dodged blow, up to its contact.
+    /// The step in that answers a dodged blow, until he is back on the road.
     fn answering(&self, t: f64) -> bool {
         self.fled(t)
             && self.evasion.is_some_and(|e| {
-                (self.last_cut - e.strike - ANSWER).abs() < 1e-6 && t < self.last_cut + 0.1
+                (self.last_cut - e.strike - ANSWER).abs() < 1e-6 && t < self.last_cut + 0.34
             })
     }
 
@@ -1743,7 +1743,7 @@ impl Scene {
                 .max_by(|a, b| scalar(a, "damage").total_cmp(&scalar(b, "damage")))
                 .unwrap_throw();
             self.blow = scalar(&find_enemy(previous, blow), "move");
-            self.force = clamp((scalar(previous, "hp") - scalar(s, "hp")) / scalar(s, "maxHp").max(1.) / 0.3);
+            self.force = clamp((scalar(previous, "hp") - scalar(s, "hp")) / scalar(s, "maxHp").max(1.) / 0.44);
             // The blow takes him where he stands, mid-step or not.
             self.carry = (self.at.get(), tick);
         }
@@ -1758,7 +1758,7 @@ impl Scene {
         }
         // A cut that answers a hit or a dodge keeps a drawn coil.
         let swing = tick
-            .max(self.hurt + 0.17 + 0.13 * self.force)
+            .max(self.hurt + 0.15 + 0.2 * self.force)
             .max(self.evasion.filter(|e| (e.back || e.free) && e.strike <= tick + 1e-9).map_or(tick, |e| e.strike + ANSWER));
         if let Some(spell) = effects
             .iter()
@@ -2023,13 +2023,13 @@ impl Scene {
         });
         // A slam displaces the hero on contact, then settles into normal recovery.
         let room = (self.layout.ox / body - 0.62).clamp(0.15, 1.);
-        let knock = if reduced || skeletal && since_hit > 0.55 {
+        let knock = if reduced || skeletal && since_hit > 0.7 {
             0.
         } else {
             let heavy = if t - heavy_hit < 0.55 { 0.1 } else { 0. };
-            (0.06 + 0.62 * self.force + heavy).min(room)
+            (0.04 + 0.72 * self.force + heavy).min(room)
                 * ease((since_hit - 0.02) / 0.09)
-                * (1. - ease((since_hit - 0.2) / 0.3))
+                * (1. - ease((since_hit - 0.1 - 0.2 * self.force) / 0.3))
         };
         let carried = self.carry.0 * (1. - ease((t - self.carry.1) / 0.16));
         let follow = ease(age / BLADE_CONTACT) * (1.0 - ease((age - 0.1) / 0.18));

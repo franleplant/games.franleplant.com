@@ -387,7 +387,7 @@ fn block(t: f64, overhead: bool) -> Key {
 
 fn stagger(t: f64, overhead: bool, low: bool, force: f64) -> Key {
     // A graze is a flinch; a heavy blow takes longer to walk off.
-    let t = t / (1. + 0.7 * force);
+    let t = t / (0.75 + 1.05 * force);
     let snap = if overhead {
         Key {
             x: -0.07, y: 0.3, hip_lean: 0.16, chest_yaw: -0.2, chest_lean: 0.8, chest_bank: 0.15,
@@ -403,7 +403,7 @@ fn stagger(t: f64, overhead: bool, low: bool, force: f64) -> Key {
             right: -0.16, right_pitch: 0.1, left: 0.25, left_y: 0.1, left_pitch: -0.55, ..O
         }
     };
-    let snap = O.mix(snap, 0.45 + 0.65 * force);
+    let snap = O.mix(snap, 0.35 + 0.8 * force);
     let drift = Key { x: snap.x - 0.07, head_pitch: snap.head_pitch - 0.5, ..snap };
     let catch_step = Key {
         x: -0.08, y: 0.345, hip_yaw: -0.7, chest_yaw: -0.65, chest_lean: 0.5, head_pitch: 0.2,
@@ -740,7 +740,7 @@ pub(super) fn hero_stance(f: HeroFrame, time: f64, menu: bool) -> Stance {
     // A cut that starts after the blow answers it at once.
     let answers = |since: f64| live && f.cut >= -0.1 && f.cut < since;
     let force = clamp(fallback(f.force, 0.5));
-    let recoils = f.stagger < 0.27 * (1. + 0.7 * force)
+    let recoils = f.stagger < 0.27 * (0.75 + 1.05 * force)
         && !answers(f.stagger)
         && !(active(f.windup) && f.stagger > 0.13);
     if f.fall >= 0. {

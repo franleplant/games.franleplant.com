@@ -163,6 +163,9 @@ struct Actor {
     /// Road position on the last frame, and how much it is backing away.
     was: f64,
     back: f64,
+    /// Where the last picture had the body and how it was turned.
+    stood: f64,
+    turned: Vec<Quat>,
     /// Where the road stops its body: age, place and weight.
     thuds: Vec<(f64, f64, f64, f64)>,
     trail: Trail,
@@ -219,6 +222,8 @@ impl Actor {
             at_y: 0.,
             was: f64::NAN,
             back: 0.,
+            stood: f64::NAN,
+            turned: vec![],
             thuds: vec![],
             trail: Trail::default(),
             smear: Default::default(),
@@ -1239,6 +1244,23 @@ impl ModelStage {
         }
         let size = n(&p, "size");
         let x = n(&p, "x") + q.c[23] * size;
+        // Until the blow lets go a keeper crosses ground, it does not jump.
+        let due = if tell != 0. { (fraction - tell) / FPS } else { incoming };
+        let free = k == 6
+            && !locked
+            && !self.reduced
+            && a.pose.is_some()
+            && mv != attack::BLINK
+            // A beaten keeper falls onto the sword, which does not wait.
+            && !(n(&m, "doom") > 0.)
+            && !(contact::melee(mv) && (-0.3..0.12).contains(&due));
+        let x = if free && a.stood.is_finite() {
+            let most = 7. * (self.time - last).clamp(0., 0.12);
+            x.clamp(a.stood - most, a.stood + most)
+        } else {
+            x
+        };
+        a.stood = x;
         let cut_age = lord_cut_age_js(&m);
         let odachi = cut_age.is_some();
         let y = if (odachi || lord && flag(&e, "retreat")) && !flag(&e, "leap") {
@@ -1410,6 +1432,12 @@ impl ModelStage {
             );
         }
         let dt = (time - last).clamp(0., 0.1);
+        if k == 6 {
+            // No limb turns faster than a body can throw it, so one move grows
+            // out of the other. Blows and fresh wounds keep their snap.
+            let held = free && wound > 0.1 && clash.is_none();
+            a.turned = a.r.ease(&a.turned, if held { 15. * dt } else { f64::INFINITY });
+        }
         // Backing off, whatever the reason: the drawn body moves away.
         let at = a.r.root.pos.x + self.scroll;
         if dt > 0. {

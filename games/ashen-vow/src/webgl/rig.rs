@@ -626,6 +626,24 @@ impl Rig {
             };
         }
     }
+    /// Turns the root and the joints from `last` by at most `most` radians.
+    /// Returns what is shown now.
+    pub fn ease(&mut self, last: &[Quat], most: f64) -> Vec<Quat> {
+        let slow = |i: usize, q: Quat| match last.get(i) {
+            Some(&old) if old.angle_between(q) > most => old.slerp(q, most / old.angle_between(q)),
+            _ => q,
+        };
+        self.root.q = slow(0, self.root.q);
+        let mut out = vec![self.root.q];
+        for n in &JOINTS[..18] {
+            let q = if self.has(n) { slow(out.len(), self.bone(n).q) } else { Quat::IDENTITY };
+            if self.has(n) {
+                self.edit(n).q = q;
+            }
+            out.push(q);
+        }
+        out
+    }
     pub fn pose(&mut self, p: &MotionPose, c: &[f64], time: f64, tremor: f64) {
         self.yaw = c[2] * self.root.scale.x.signum();
         self.root.q = Quat::from_rotation_y(self.yaw);

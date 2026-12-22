@@ -84,16 +84,16 @@ fn sprint(phase: f64, stride: f64) -> Key {
     let step = frac(2. * phase);
     let bounce = (TAU * (step - 0.81)).cos();
     let turn = (TAU * (phase - 0.02)).cos();
-    let late = (TAU * (phase - 0.07)).cos();
+    let late = (TAU * (phase - 0.05)).cos();
     Key {
         x: 0.03,
         y: 0.452 + 0.036 * bounce,
-        hip_yaw: -0.18 + 0.36 * turn,
-        hip_lean: 0.5,
-        hip_bank: 0.07 * (TAU * (phase - 0.15)).cos(),
-        chest_yaw: -0.3 - 0.62 * late,
-        chest_lean: 0.95 - 0.07 * bounce,
-        chest_bank: -0.1 * turn,
+        hip_yaw: -0.18 + 0.4 * turn,
+        hip_lean: 0.62,
+        hip_bank: 0.09 * (TAU * (phase - 0.15)).cos(),
+        chest_yaw: -0.3 - 0.82 * late,
+        chest_lean: 1.17 - 0.1 * bounce,
+        chest_bank: -0.16 * turn,
         head_yaw: -0.2,
         head_pitch: 0.2 + 0.03 * bounce,
         hand_x: -0.09 - 0.17 * late,
@@ -102,8 +102,8 @@ fn sprint(phase: f64, stride: f64) -> Key {
         pitch: 3.42 + 0.27 * (TAU * (phase - 0.22)).cos() - 0.08 * (TAU * (step - 0.95)).cos(),
         sweep: 0.2,
         grip: 0.,
-        off_x: 0.07 + 0.21 * late,
-        off_y: -0.17 + 0.1 * late,
+        off_x: 0.07 + 0.29 * late,
+        off_y: -0.15 + 0.13 * late,
         off_z: -0.12 + 0.05 * late,
         right: near.0,
         right_y: near.1,
@@ -435,7 +435,7 @@ fn fall(t: f64, blow: f64) -> Key {
         x: 0., y: 0.085, hip_yaw: -1.25, hip_lean: -1.5, chest_yaw: -1.0, chest_lean: -1.5, chest_bank: 0.,
         head_yaw: -0.9, head_pitch: -1.6, hand_x: 0.02, hand_y: -0.06, hand_z: 0.3, pitch: 0.04, sweep: 0.35,
         grip: 0., off_x: 0.1, off_y: -0.02, off_z: -0.28, open: 0.8,
-        right: 0.4, right_y: 0.03, right_pitch: -1.1, left: 0.49, left_y: 0.02, left_pitch: -1.3, ..O
+        right: 0.47, right_y: 0.0, right_pitch: -0.9, left: 0.27, left_y: 0., left_pitch: 0., ..O
     };
     let front = Key {
         x: 0., y: 0.08, hip_yaw: -1.15, hip_lean: 1.52, chest_yaw: -0.8, chest_lean: 1.56,
@@ -496,8 +496,8 @@ fn fall(t: f64, blow: f64) -> Key {
             (0., hit), (0.12, hit), (0.27, thrown),
             (0.44, Key { right_y: 0.2, right_pitch: -0.9, left_y: 0.3, left_pitch: -1., ..back }),
             (0.51, Key { y: 0.11, chest_lean: -1.4, right_y: 0.12, left_y: 0.18, ..back }),
-            (0.6, Key { left_y: 0.06, ..back }),
-            (0.72, back), (0.9, Key { head_yaw: -0.8, ..back }),
+            (0.6, Key { left: 0.36, left_y: 0.03, left_pitch: -0.5, chest_lean: -1.44, ..back }),
+            (0.76, back), (0.9, Key { head_yaw: -0.8, ..back }),
         ],
         t,
     )

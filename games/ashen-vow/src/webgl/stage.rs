@@ -148,6 +148,7 @@ struct Actor {
     pose: Option<Pose>,
     fall: Option<(Pose, f64)>,
     trail: Trail,
+    smear: super::smear::Smear,
     gait: Option<Gait>,
     pack: Option<(J, f64)>,
     soles: [Plant; 4],
@@ -156,6 +157,8 @@ struct Actor {
     combo: u32,
     tell: f64,
     slam: bool,
+    /// Passing low, not on the hop home.
+    low: bool,
     reach: Reach,
     room: f64,
     /// Height and speed of a body whose leap was broken off, and when it
@@ -188,6 +191,7 @@ impl Actor {
             pose: None,
             fall: None,
             trail: Trail::default(),
+            smear: Default::default(),
             gait: None,
             pack: None,
             soles: [Plant::default(); 4],
@@ -196,6 +200,7 @@ impl Actor {
             combo: 0,
             tell: 0.,
             slam: false,
+            low: false,
             reach: Reach::default(),
             room: f64::INFINITY,
             alt: 0.,
@@ -638,11 +643,17 @@ impl ModelStage {
             self.gpu.draw(FOX, mesh, r, false);
         }
         for transparent in [false, true] {
-            for a in &mut self.active {
+            for a in self.active.iter_mut().filter(|a| !a.smear.veiled) {
                 self.gpu
                     .draw(a.r.key, &self.meshes[&a.r.key], &a.r, transparent);
             }
         }
+        let stroke = |wet: bool| {
+            for a in self.active.iter().filter(|a| if wet { a.smear.wet(self.time) } else { a.smear.veiled }) {
+                a.smear.paint(&self.c, self.time, a.r.root.scale.y, a.low);
+            }
+        };
+        stroke(true);
         let g = &self.gpu;
         self.c
             .draw_image_with_html_canvas_element_and_dw_and_dh(
@@ -653,6 +664,7 @@ impl ModelStage {
                 g.top - g.bottom,
             )
             .unwrap_throw();
+        stroke(false);
         // The crescent is a drawing over the cel, like the ink outline.
         for a in &mut self.active {
             a.trail.paint(&self.c, self.time);
@@ -2053,6 +2065,10 @@ impl ModelStage {
                 meet(&mut a, Some(&self.active[i]), p, weight);
             }
         }
+        // Two solid bodies never share a place on the road.
+        a.low = dash_age < 0.29;
+        let foes = self.active.iter().filter(|o| o.r.key > 0).map(|o| (o.r.key, o.r.root.pos.x, o.r.root.scale.y));
+        a.smear.follow(time, x, y, dash && !menu, foes);
         self.footing(&mut a, y, false, 0., 0., !menu);
         if self.drawing && (dash || salute || cut_age <= FOLLOW) {
             a.trail

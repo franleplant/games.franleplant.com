@@ -11,6 +11,7 @@ mod ink;
 mod probe;
 mod rig;
 mod shaders;
+mod smear;
 mod stage;
 
 #[derive(Clone, Default)]

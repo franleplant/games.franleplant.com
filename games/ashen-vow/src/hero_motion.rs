@@ -558,7 +558,7 @@ pub(crate) fn hit_phase(age: f64) -> HitPhase {
 // The scene owns a 500 ms cast. Reserve the last 20 ms for landing.
 // Limit the physical pass even on wide arenas with distant targets.
 pub(crate) const LANDING: f64 = LAUNCH + TRAVERSE;
-const MAX_PASS: f64 = 1.94;
+pub(crate) const MAX_PASS: f64 = 1.94;
 // With the pass capped, 20 ms of linear braking costs at most
 // 0.103 heights. The remaining 24 ms belong to the planted knee.
 const BRAKE_TIME: f64 = 0.020;

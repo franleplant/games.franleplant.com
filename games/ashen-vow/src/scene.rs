@@ -378,7 +378,7 @@ impl Evasion {
             [(0., 0.), (0.05, 0.056), (0.6 * end, motion::LANDING), (0.66 * end, motion::RETURN_START), (end, motion::RETURN_END)]
         } else {
             let there = motion::LANDING.min((s - 0.01).max(0.025));
-            [(0., 0.), (0.056f64.min(0.2 * there), 0.056), (there, motion::LANDING), (s + 0.07, motion::RETURN_START), (end.max(s + 0.17), motion::RETURN_END)]
+            [(0., 0.), (0.056f64.min(0.2 * there), 0.056), (there, motion::LANDING), (s + 0.09, motion::RETURN_START), (end.max(s + 0.19), motion::RETURN_END)]
         };
         let i = keys.iter().rposition(|k| k.0 <= age).unwrap_or(0);
         if i == keys.len() - 1 {
@@ -387,6 +387,20 @@ impl Evasion {
         let (a, b) = (keys[i], keys[i + 1]);
         mix(a.1, b.1, (age - a.0) / (b.0 - a.0))
     }
+}
+
+/// Ticks until a warning strikes. A dash draws a keeper's lunge out: the
+/// simulation runs its last half second at double speed while he is away.
+fn ticks_left(tell: f64, away: f64) -> f64 {
+    let (mut tell, mut ticks) = (tell, 0.);
+    while tell > 1. {
+        ticks += 1.;
+        tell -= 1.;
+        if tell > 2. && tell <= 15. && ticks < away {
+            tell -= 1.;
+        }
+    }
+    ticks + tell.max(0.)
 }
 
 /// Blows that travel through the hero's mark.
@@ -1509,7 +1523,7 @@ impl Scene {
             .rev()
             .find(|a| {
                 let start = scalar(a, "start");
-                let long = self.evasion.filter(|e| !e.back && e.start == start).map_or(0., |e| e.strike - start + 0.18);
+                let long = self.evasion.filter(|e| !e.back && e.start == start).map_or(0., |e| e.strike - start + 0.2);
                 kind(a) == fx::DASH && age(t, a) < long.max(0.5)
             })
             // A dodge back out of reach ends on the blow, free to answer it.
@@ -1536,27 +1550,33 @@ impl Scene {
         if tick - start > 0.17 || flag(s, "frost") || self.evasion.is_some_and(|e| e.start == start) {
             return;
         }
+        let steady = scalar(s, "rattled") > 0.;
+        let away = scalar(s, "dash");
+        let left = |e: &J| {
+            let answer = crate::engine::answer_slot(scalar(e, "move") as i32, scalar(e, "chain") as i32);
+            ticks_left(scalar(e, "tell"), if kind(e) == 6 && answer == Some(0) && !steady { away } else { 0. })
+        };
         let blow = items(&get(s, "enemies"))
             .filter(|e| {
-                let tell = scalar(e, "tell");
+                let tell = left(e);
                 tell > 0.
                     && tick + tell / FPS - start < 0.5
                     && (bodily(scalar(e, "move")) || scalar(e, "move") == crate::attack::RAIN as f64)
                     && !(flag(e, "leader") && flag(e, "slot"))
             })
-            .min_by(|a, b| scalar(a, "tell").total_cmp(&scalar(b, "tell")));
+            .min_by(|a, b| left(a).total_cmp(&left(b)));
         let Some(e) = blow else { return };
         let Layout { w, ox, body, .. } = self.layout;
-        let strike = tick + scalar(&e, "tell") / FPS;
+        let strike = tick + left(&e) / FPS;
         // The sky falls on his mark from behind, so the way out is ahead.
         let rain = scalar(&e, "move") == crate::attack::RAIN as f64;
         let back = strike - start > 0.32 && !rain;
         let x = if back {
-            -(ox / body - 0.62).clamp(0.25, 0.85)
+            -(ox / body - 0.88).clamp(0.25, 0.75)
         } else if rain {
             1.05
         } else {
-            (foes::guard(kind(&e) as usize, self.boss_id as usize, true, false) + 0.8).min((w - ox) / body - 0.6)
+            (foes::guard(kind(&e) as usize, self.boss_id as usize, true, false) + if kind(&e) == 6 { 1.65 } else { 1. }).min((w - ox) / body - 0.6)
         };
         self.evasion = Some(Evasion { start, strike, back, free: false, x });
     }
@@ -2025,7 +2045,7 @@ impl Scene {
             kind(m) == fx::EVADE && t >= scalar(m, "start") && t - scalar(m, "start") < 0.19
         });
         // A slam displaces the hero on contact, then settles into normal recovery.
-        let room = (self.layout.ox / body - 0.62).clamp(0.15, 1.);
+        let room = (self.layout.ox / body - 0.88).clamp(0.15, 1.);
         let knock = if reduced || skeletal && since_hit > 0.7 {
             0.
         } else {
@@ -2075,7 +2095,7 @@ impl Scene {
             (x, y, turn) = (p.x, p.y, p.turn);
             match plan {
                 Some(e) if e.back => x += e.x * motion::dash_phase(phase).hop,
-                Some(e) if e.x > cast.end => x *= e.x / cast.end.max(0.3),
+                Some(e) if e.x > 0. => x *= e.x / cast.end.clamp(0.3, motion::MAX_PASS),
                 _ => {}
             }
             if phase > 0.235 && phase < 0.364 {
@@ -2238,8 +2258,10 @@ impl Scene {
         x += carried;
         if beaten {
             // One long skid from wherever the blow found him.
-            let slide = if reduced { 0.2 } else { (0.3 + 0.35 * self.force).min(room) };
-            x = self.carry.0 - slide * ease((since_hit - FALL_HOLD) / 0.5);
+            // It stops with his head, a body length behind his feet, in view.
+            let slide = if reduced { 0.2 } else { 0.3 + 0.35 * self.force };
+            let rest = (self.carry.0 - slide).max(1.2 - self.layout.ox / body).min(self.carry.0);
+            x = mix(self.carry.0, rest, ease((since_hit - FALL_HOLD) / 0.5));
             y = 0.;
         }
         self.at.set(x);
@@ -3569,6 +3591,13 @@ impl Scene {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_dash_draws_the_lunge_out() {
+        assert_eq!(ticks_left(9., 0.), 9.);
+        assert_eq!(ticks_left(9., 15.), 6.);
+        assert_eq!(ticks_left(17., 15.), 10.);
+        assert_eq!(ticks_left(0., 15.), 0.);
+    }
     #[test]
     fn landscape_uses_css_height_for_mobile_breakpoint() {
         let mobile = Layout::new(844., 390., 2.);

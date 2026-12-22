@@ -172,43 +172,57 @@ impl Trail {
             let base = arc[0].2;
             arc.iter_mut().for_each(|p| p.2 -= base);
         }
+        // An enemy's long weapon would otherwise paint its whole windup.
+        if matches!(self.kind, "slam" | "odachi" | "sickle") {
+            let end = arc.last().map_or(0., |p| p.2);
+            let from = arc.iter().rposition(|p| p.1.y > 0.1 || p.0.y > 0.1 || end - p.2 > 1.25);
+            arc.drain(..from.map_or(0, |i| i + 1));
+            let base = arc.first().map_or(0., |p| p.2);
+            arc.iter_mut().for_each(|p| p.2 -= base);
+        }
         let travel = arc.last().map_or(0., |p| p.2);
-        if arc.len() < 3 || travel < if heavy { 0.3 } else { 0.14 } {
+        if arc.len() < 3 || travel < if heavy { 0.5 } else { 0.32 } {
             return;
         }
+        // One true curve through the start, middle and live end of the pass.
+        // Whatever the wrist did between them, the brush made a single arc.
         const N: usize = 48;
-        let mut points = Vec::with_capacity(N + 1);
-        let mut j = 1;
-        for i in 0..=N {
-            let d = travel * i as f64 / N as f64;
-            while j < arc.len() - 1 && arc[j].2 < d {
-                j += 1;
-            }
-            let (a, b) = (arc[j - 1], arc[j]);
-            let u = clamp((d - a.2) / (b.2 - a.2).max(1e-6));
-            points.push((a.0.lerp(b.0, u), a.1.lerp(b.1, u), mix(a.3, b.3, u)));
+        let (a, z) = (arc[0].0, arc[arc.len() - 1].0);
+        let half = arc.iter().position(|p| p.2 >= 0.5 * travel).unwrap_or(1);
+        let mid = arc[half].0;
+        let grip = arc[half].1;
+        let (u, v) = (mid - a, z - a);
+        let area = u.x * v.y - u.y * v.x;
+        let center = a + P::new(
+            v.y * u.length_squared() - u.y * v.length_squared(),
+            u.x * v.length_squared() - v.x * u.length_squared(),
+        ) / (2. * if area.abs() < 1e-9 { 1e-9 } else { area });
+        let radius = center.distance(z);
+        if radius >= 2.5 * travel && matches!(self.kind, "slam" | "odachi") {
+            // A heavy blade that has not turned yet has no arc to show.
+            return;
         }
-        // Two passes of a binomial filter leave the ends in place.
-        for _ in 0..3 {
-            for i in 1..N {
-                let (a, b, d) = (points[i - 1], points[i], points[i + 1]);
-                points[i] = (
-                    (a.0 + b.0 * 2. + d.0) * 0.25,
-                    (a.1 + b.1 * 2. + d.1) * 0.25,
-                    (a.2 + b.2 * 2. + d.2) * 0.25,
-                );
-            }
-        }
-        if dash {
-            for i in 0..=N {
-                let d = points[(i + 1).min(N)].0 - points[i.saturating_sub(1)].0;
-                points[i].1 = points[i].0 + d.perp() * 0.3 / d.length().max(1e-6);
-            }
-        }
-        let sweep: Vec<_> = points
-            .iter()
-            .map(|(t, g, w)| ((t.x, t.y), (g.x, g.y), (0.35 + 0.65 * w).min(1.)))
-            .collect();
+        let points: Vec<(P, P)> = if radius < 2.5 * travel {
+            let angle = |p: P| (p.y - center.y).atan2(p.x - center.x);
+            let turn = area.signum();
+            let sweep = ((angle(a) - angle(z)) * -turn).rem_euclid(TAU).min(if self.kind == "salute" { 1.9 } else { 3.4 });
+            (0..=N)
+                .map(|i| {
+                    let t = angle(z) - turn * sweep * (1. - i as f64 / N as f64);
+                    let out = P::new(t.cos(), t.sin());
+                    (center + out * radius, -out)
+                })
+                .collect()
+        } else {
+            // Nearly straight: a lens on the side of the grip.
+            let side = (z - a).perp().normalize_or_zero();
+            let side = if (grip - mid).dot(side) < 0. { -side } else { side };
+            (0..=N).map(|i| (a.lerp(z, i as f64 / N as f64), side)).collect()
+        };
+        // The brush never passes under the paving.
+        let from = points.iter().rposition(|p| p.0.y > 0.1).map_or(0, |i| i + 1);
+        let points = &points[from..];
+        let travel = travel * points.len() as f64 / (N + 1) as f64;
         let dye = match self.kind {
             _ if matches!(self.kind, "slam" | "odachi" | "sickle") => EMBER,
             _ if self.crimson => BLOOD,
@@ -216,18 +230,12 @@ impl Trail {
             "dash" => EMBER,
             _ => STEEL,
         };
-        let reach = match self.kind {
-            "dash" => 0.62,
-            "salute" => 0.34,
-            "sickle" => 0.5,
-            "slam" => 0.52,
-            _ if heavy => 0.74,
-            _ => 0.62,
-        };
+        let arc: Vec<_> = points.iter().map(|(p, n)| ((p.x, p.y), (n.x, n.y))).collect();
+        let width = (travel * if dash { 0.035 } else if self.kind == "salute" { 0.07 } else if heavy { 0.12 } else { 0.14 }).min(0.25);
         // A heavy weapon leaves its stroke behind fast. Dry it sooner.
-        let life = if matches!(self.kind, "slam" | "odachi") { 0.3 * STROKE_LIFE } else { STROKE_LIFE };
+        let life = if matches!(self.kind, "slam" | "odachi" | "dash") { 0.3 * STROKE_LIFE } else { STROKE_LIFE };
         let fade = 1. - (time - head) / life;
-        crescent(c, &sweep, reach, fade, dye);
+        crescent(c, &arc, width, fade, dye);
     }
 }
 
@@ -294,7 +302,7 @@ impl Shadow {
         let lift = (floor - y).max(0.);
         let h = lift + (r.bone("hips").pos.y - 0.48).max(0.) * size;
         let f = (1. - fade) / (1. + h * 1.32 + h * h * 0.68);
-        let cast = scalar(&r.shader, "direction") * 0.83 / (1. + 1.48 * h);
+        let cast = scalar(&r.shader, "direction") * 0.26 / (1. + 1.48 * h);
         let spread = 0.105 / (1. + 1.76 * h);
         let project = |p: V| {
             let z = ((p.y - r.root.pos.y) * rise() + lift).max(0.);
@@ -321,6 +329,10 @@ impl Shadow {
                 }
             }
         }
+        // The darkest part lies under the weight, so the feet always meet it.
+        let under = P::new(r.point("hips").x, floor);
+        let half = P::new(size * if wolf { 0.3 } else { 0.17 }, 0.);
+        self.draw(under - half, under + half, size * 0.075 + pen, f * 0.62);
         self.draw(pelvis, head, size * 0.12 + pen, f * 0.55);
         self.draw(P::new(x, floor), pelvis, size * 0.077 + pen, f * 0.27);
         if air {

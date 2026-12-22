@@ -63,46 +63,45 @@ pub(crate) fn stroke(c: &Context, a: Point, b: Point, width: f64, belly: f64, co
     c.fill();
 }
 
-/// The surface swept by a whole blade. `sweep` runs from the tail to the
-/// live edge as (tip, grip, pressure). `fade` is one while the blade moves.
-pub(crate) fn crescent(c: &Context, sweep: &[(Point, Point, f64)], reach: f64, fade: f64, d: Dye) {
-    let n = sweep.len();
-    if n < 3 || fade <= 0. {
+/// A tapered moon along the tip's path. Each entry is a point on the leading
+/// edge and the unit direction toward the inside of the curve. `fade` is one
+/// while the blade moves. The stroke then dries from its tail.
+pub(crate) fn crescent(c: &Context, arc: &[(Point, Point)], width: f64, fade: f64, d: Dye) {
+    let n = arc.len();
+    if n < 8 || fade <= 0. || width <= 0. {
         return;
     }
-    // What is left of a drying stroke thins with its length.
-    let run: f64 = sweep.windows(2).map(|p| (p[1].0.0 - p[0].0.0).hypot(p[1].0.1 - p[0].0.1)).sum();
-    let short = clamp(run / 0.95);
-    let edge = |i: usize, s: f64| {
-        let (tip, grip, _) = sweep[i];
-        (mix(tip.0, grip.0, s), mix(tip.1, grip.1, s))
+    let from = ((1. - fade) * 0.6 * n as f64) as usize;
+    let width = width * (0.3 + 0.7 * fade);
+    // Both ends close to a point. The belly sits behind the live edge.
+    let belly = |i: usize| {
+        let u = (i - from) as f64 / (n - 1 - from) as f64;
+        width * (PI * u.powf(1.7)).sin().max(0.).powf(0.8)
     };
-    let width = |i: usize| {
-        let u = i as f64 / (n - 1) as f64;
-        let tip = 1. - (0.72 + 0.26 * (1. - fade)) * u.powi(6);
-        reach * short * u.powf(0.82) * tip * sweep[i].2 * (0.35 + 0.65 * fade)
-    };
-    let band = |from: usize, outer: f64, inner: f64, lip: f64, color: &str| {
-        let near = (from..n).map(|i| {
-            let u = (i - from) as f64 / (n - 1 - from).max(1) as f64;
-            edge(i, outer * width(i) - lip * u.min(1.))
-        });
-        let far = (from..n).rev().map(|i| edge(i, inner * width(i)));
-        fill(c, color, near.chain(far));
+    let band = |a: f64, b: f64, pad: f64, color: &str| {
+        let at = |i: usize, s: f64, pad: f64| {
+            let ((x, y), (nx, ny)) = arc[i];
+            let w = belly(i);
+            let r = s * w + pad * (w / width).min(1.);
+            (x + nx * r, y + ny * r)
+        };
+        fill(
+            c,
+            color,
+            (from..n)
+                .map(|i| at(i, a, -pad))
+                .chain((from..n).rev().map(|i| at(i, b, pad))),
+        );
     };
     c.save();
-    c.set_line_join("round");
     let alpha = c.global_alpha();
-    c.set_global_alpha(alpha * fade.sqrt() * 0.86);
-    band(0, 0., 1., 0.045, d.ink);
     c.set_global_alpha(alpha * fade.sqrt());
-    band(n / 12, 0.03, 0.74, 0., d.body);
-    band(n / 4, 0.05, 0.4, 0., d.hot);
-    // Dry bristles: the ink breaks into separate hairs toward the tail.
-    for (from, s, w) in [(0.05, 0.83, 0.05), (0.22, 0.6, 0.035), (0.4, 0.93, 0.04)] {
-        let from = (from * n as f64) as usize;
-        band(from, s, s + w, 0., if s < 0.7 { d.ink } else { d.hot });
-    }
+    band(0., 1., 0.02, d.ink);
+    band(0.02, 0.78, 0., d.body);
+    band(0.05, 0.4, 0., d.hot);
+    // Dry hairs inside the belly.
+    band(0.52, 0.57, 0., d.ink);
+    band(0.86, 0.91, 0., d.body);
     c.restore();
 }
 
@@ -227,7 +226,7 @@ pub(crate) fn impact(c: &Context, m: &J, at: Point, axis: f64, age: f64, reduced
     let f = force(m);
     let d = pigment(m, f);
     let seed = scalar(m, "id") * 3.7 + scalar(m, "tick") * 1.3;
-    let size = 0.5 + 0.5 * f.power;
+    let size = (0.5 + 0.5 * f.power) * if f.finisher { 0.82 } else { 1. };
     c.save();
     c.translate(at.0, at.1).unwrap_throw();
     c.rotate(axis).unwrap_throw();
@@ -284,9 +283,39 @@ pub(crate) fn impact(c: &Context, m: &J, at: Point, axis: f64, age: f64, reduced
             );
         }
     }
-    if (f.critical || f.finisher) && age < 0.24 {
-        enso(c, seed, age / 0.24, size, d);
+    c.restore();
+}
+
+/// The large part of a decisive blow. It belongs behind the bodies, so the
+/// struck one stays readable in front of it.
+pub(crate) fn backing(c: &Context, m: &J, at: Point, age: f64, reduced: bool) {
+    let f = force(m);
+    let kind = scalar(m, "kind") as i32;
+    if !(0.0..0.3).contains(&age) || kind == fx::HIT || kind == fx::EVADE || !(f.critical || f.finisher) {
+        return;
     }
+    let d = pigment(m, f);
+    let seed = scalar(m, "id") * 3.7 + scalar(m, "tick") * 1.3;
+    let u = age / 0.3;
+    let size = if f.finisher { 1.55 } else { 1. };
+    c.save();
+    c.translate(at.0, at.1).unwrap_throw();
+    if reduced {
+        c.set_global_alpha(0.4 * c.global_alpha());
+    } else if f.finisher {
+        // Ink rays start past the outline of the body.
+        for i in 0..15 {
+            let h = |k: f64| hash(seed, i as f64 * 2.7 + k);
+            let a = (i as f64 + 0.7 * h(1.)) * TAU / 15.;
+            let near = 0.7 + 0.6 * ease(u) + 0.2 * h(2.);
+            let far = near + (0.35 + 0.85 * h(3.)) * (1. - u);
+            let p = |r: f64| (r * a.cos(), r * a.sin());
+            let w = 0.03 * (1. - u);
+            stroke(c, p(near), p(far), w * 1.8, 0.22, d.ink);
+            stroke(c, p(near), p(far), w, 0.22, if i % 3 == 0 { d.hot } else { d.body });
+        }
+    }
+    enso(c, seed, u, size, d);
     c.restore();
 }
 
@@ -442,9 +471,32 @@ pub(crate) fn bolt(c: &Context, from: Point, to: Point, seed: f64, width: f64, d
     }
 }
 
+/// What a keeper's wave is made of: the outline color, three pigments from
+/// dark to light, the hottest streak and the shape of its tongues.
+struct Wave {
+    dyes: [&'static str; 5],
+    tall: f64,
+    lean: f64,
+    thin: f64,
+}
+fn wave(keeper: i32) -> Wave {
+    let w = |dyes, tall, lean, thin| Wave { dyes, tall, lean, thin };
+    match keeper {
+        // The Lord's black blade throws upright crimson sheets.
+        2 => w(["#1c0510", "#6d0a1d", "#c81a2c", "#ff5a34", "#ffd9a0"], 1.32, 0.45, 0.72),
+        // The Ronin cuts low violet reeds of dusk.
+        4 => w(["#160a35", "#3d1d86", "#7c45e0", "#c08bff", "#f6e9ff"], 0.74, 1.65, 0.66),
+        // The Bell Keeper rolls bronze sound along the stones.
+        5 => w(["#2c1508", "#7c430f", "#d48a1c", "#ffd05a", "#fff6cf"], 0.24, 0.7, 1.),
+        // Foxfire for the Twin Mask.
+        7 => w(["#0b1640", "#1d4a9e", "#2f9be0", "#ff7fc0", "#ffe9f6"], 0.86, 1.25, 0.9),
+        _ => w(["#3a0f14", "#c22a1a", "#ff6420", "#ffb43c", "#ffe7ab"], 1., 1., 1.),
+    }
+}
+
 /// A running wall of fire. The front edge is at `x` and moves left.
 /// `spent` runs from 0 to 1 as the wall breaks apart.
-pub(crate) fn blaze(c: &Context, x: f64, size: f64, t: f64, spent: f64) {
+pub(crate) fn blaze(c: &Context, x: f64, size: f64, t: f64, spent: f64, keeper: i32) {
     // Each tongue is one stroke that rises, then streams back with the wind.
     // Foot, height, lean, weight.
     const TONGUES: [(f64, f64, f64, f64); 9] = [
@@ -458,34 +510,37 @@ pub(crate) fn blaze(c: &Context, x: f64, size: f64, t: f64, spent: f64) {
         (0.26, 1.1, 0.46, 0.16),
         (0.1, 0.58, 0.44, 0.12),
     ];
+    let style = wave(keeper);
+    let dyes = style.dyes;
     let left = 1. - spent;
     let alpha = c.global_alpha();
     c.save();
     c.translate(x, 0.).unwrap_throw();
-    // Warm light on the wet stones.
+    // Light on the wet stones.
     c.save();
     c.scale(1., 0.2).unwrap_throw();
     c.translate(0.7 * size, 0.1).unwrap_throw();
     let g = c.create_radial_gradient(0., 0., 0., 0., 0., 1.7 * size).unwrap_throw();
-    g.add_color_stop(0., "#ff8a2ecc").unwrap_throw();
-    g.add_color_stop(1., "#ff5a1400").unwrap_throw();
+    g.add_color_stop(0., &format!("{}cc", dyes[2])).unwrap_throw();
+    g.add_color_stop(1., &format!("{}00", dyes[2])).unwrap_throw();
     c.set_fill_style_canvas_gradient(&g);
     c.set_global_alpha(alpha * left * 0.7);
     c.fill_rect(-2. * size, -2. * size, 4. * size, 4. * size);
     c.restore();
+    c.set_global_alpha(alpha * left.sqrt());
     let tongue = |i: usize, weight: f64, grow: f64, color: &str| {
         let (foot, tall, lean, half) = TONGUES[i];
         let k = i as f64;
         // Tongues climb and drop out of step, so the outline never repeats.
         let lick = 0.6 * f64::sin(t * 9. + k * 2.4) + 0.4 * f64::sin(t * 17. + k * 4.1);
-        let h = size * tall * (1. + 0.3 * lick) * (0.35 + 0.65 * left) + grow;
-        let w = size * half * weight * left;
+        let h = size * tall * style.tall * (1. + 0.3 * lick) * (0.35 + 0.65 * left) + grow;
+        let w = size * half * style.thin * weight * left;
         if h <= 0.02 || w <= 0. {
             return;
         }
         let drift = spent * size * 0.5 * (hash(3., k) - 0.3);
         let (l, r) = (size * foot + drift - w, size * foot + drift + w);
-        let tip = size * (foot + lean * (1. + 0.25 * lick)) + drift + grow;
+        let tip = size * (foot + lean * style.lean * (1. + 0.25 * lick)) + drift + grow;
         // Feet sit at different depths on the road.
         let base = 0.05 * (hash(5., k) - 0.35) - 0.3 * spent * hash(9., k);
         c.begin_path();
@@ -496,12 +551,26 @@ pub(crate) fn blaze(c: &Context, x: f64, size: f64, t: f64, spent: f64) {
         c.set_fill_style_str(color);
         c.fill();
     };
-    c.set_global_alpha(alpha * left.sqrt());
-    for (weight, grow, color, from) in
-        [(1.3, 0.03, "#3a0f14", 0), (1.12, 0.012, "#c22a1a", 0), (0.78, -0.04, EMBER.body, 1), (0.42, -0.12, "#ffb43c", 3), (0.17, -0.2, EMBER.hot, 5)]
+    for ((weight, grow, from), color) in
+        [(1.3, 0.03, 0), (1.12, 0.012, 0), (0.78, -0.04, 1), (0.42, -0.12, 3), (0.17, -0.2, 5)].into_iter().zip(dyes)
     {
         for i in from..TONGUES.len() {
-            tongue(i, weight, grow, color);
+            tongue(i, weight, grow * size.min(1.), color);
+        }
+    }
+    if keeper == 5 {
+        // Upright rings of struck bronze, the nearest one largest.
+        for i in (0..3).rev() {
+            let k = i as f64;
+            let r = size * (0.8 - 0.17 * k) * (0.94 + 0.06 * f64::sin(t * 21. + k * 2.)) * (0.5 + 0.5 * left);
+            let arc: Vec<_> = (0..=30)
+                .map(|j| {
+                    let a = -PI * (0.04 + 0.92 * j as f64 / 30.) - PI * 0.5;
+                    let (s, q) = (a.cos(), a.sin());
+                    ((size * (0.36 + 0.5 * k) + 0.5 * r * s, -0.9 * r + r * q), (-s, -q))
+                })
+                .collect();
+            crescent(c, &arc, 0.24 * r, 1., Dye { ink: dyes[0], body: dyes[2], hot: dyes[4] });
         }
     }
     // Dry hairs lift off the tips, and sparks run ahead of the wind.
@@ -510,7 +579,135 @@ pub(crate) fn blaze(c: &Context, x: f64, size: f64, t: f64, spent: f64) {
         let p = (t * 1.9 + hash(1., k)).fract();
         let (sx, sy) = (size * (0.2 + 1.5 * hash(2., k) + 0.6 * p), -size * (0.35 + 0.95 * p * (0.6 + hash(4., k))));
         let s = size * 0.13 * (1. - p);
-        stroke(c, (sx, sy), (sx + 1.6 * s, sy - s), 0.3 * s, 0.4, if i % 3 == 0 { "#3a0f14" } else { EMBER.body });
+        stroke(c, (sx, sy), (sx + 1.6 * s, sy - s), 0.3 * s, 0.4, if i % 3 == 0 { dyes[0] } else { dyes[2] });
+    }
+    c.restore();
+}
+
+/// A hostile shot with a wet brush tail. `dir` is the heading.
+/// The Thorn Matron throws a barbed bud, the Bell Keeper a small bronze bell
+/// and the Twin Mask a whorl of foxfire.
+pub(crate) fn hex(c: &Context, at: Point, dir: f64, r: f64, spin: f64, keeper: i32) {
+    let thorn = keeper == 3;
+    let d = if thorn {
+        dye("#0d2417", "#3f9a45", "#e9ff9a")
+    } else if keeper == 5 {
+        dye("#2c1508", "#d48a1c", "#fff6cf")
+    } else { dye("#1b0a33", "#e0356f", "#ffe3ee")
+    };
+    c.save();
+    c.translate(at.0, at.1).unwrap_throw();
+    c.rotate(dir).unwrap_throw();
+    for (k, w, long, col) in [(0., 1.5, 3.6, d.ink), (0., 1.05, 3.1, d.body), (0.35, 0.3, 2.4, d.hot), (-0.6, 0.35, 2.8, d.body)] {
+        let sway = 0.3 * r * f64::sin(spin * 9. + 3. * k);
+        stroke(c, (r * 0.4, k * r), (-long * r, k * r * 1.4 + sway), w * r, 0.16, col);
+    }
+    c.rotate(spin * if thorn { 5. } else { 9. }).unwrap_throw();
+    if thorn {
+        for (s, col) in [(1.25, d.ink), (1., d.body)] {
+            fill(c, col, (0..14).map(|i| {
+                let a = i as f64 * TAU / 14.;
+                let q = s * r * if i % 2 == 0 { 1.35 } else { 0.78 };
+                (q * a.cos(), q * a.sin())
+            }));
+        }
+        for i in 0..3 {
+            let a = i as f64 * TAU / 3.;
+            stroke(c, (0., 0.), (0.8 * r * a.cos(), 0.8 * r * a.sin()), 0.5 * r, 0.6, "#ff5fa2");
+        }
+        stroke(c, (-0.3 * r, 0.), (0.3 * r, 0.), 0.3 * r, 0.5, d.hot);
+    } else if keeper == 5 {
+        // A small bronze bell, mouth first, rocking on its crown.
+        c.rotate(-spin * 9. + 0.35 * f64::sin(spin * 12.)).unwrap_throw();
+        let half = [(-1.25, 0.), (-1.2, 0.3), (-0.85, 0.62), (0.45, 0.78), (0.95, 1.12), (1.15, 1.1)];
+        for (s, col) in [(1.22, d.ink), (1., d.body)] {
+            let low = half.iter().rev().map(|p| (s * r * p.0, -s * r * p.1));
+            fill(c, col, half.iter().map(|p| (s * r * p.0, s * r * p.1)).chain(low));
+        }
+        stroke(c, (-0.8 * r, -0.36 * r), (0.85 * r, -0.66 * r), 0.26 * r, 0.5, d.hot);
+        stroke(c, (0.5 * r, 0.85 * r), (0.5 * r, -0.85 * r), 0.16 * r, 0.5, d.ink);
+        stroke(c, (1.1 * r, 1.05 * r), (1.1 * r, -1.05 * r), 0.3 * r, 0.5, d.ink);
+    } else {
+        // Three curls of foxfire chase one another round the middle.
+        for (s, col) in [(1.3, d.ink), (1., d.body), (0.5, d.hot)] {
+            for i in 0..3 {
+                let turn = i as f64 * TAU / 3.;
+                let edge = |side: f64| {
+                    (0..=10).map(move |j| {
+                        let u = if side > 0. { j as f64 / 10. } else { 1. - j as f64 / 10. };
+                        let q = r * (0.3 + 1.15 * u);
+                        let wide = s * r * 0.5 * (1. - u).powf(0.7) * side;
+                        let at = turn + 1.7 * u;
+                        (q * at.cos() - wide * at.sin(), q * at.sin() + wide * at.cos())
+                    })
+                };
+                fill(c, col, edge(1.).chain(edge(-1.)));
+            }
+        }
+    }
+    c.restore();
+}
+
+/// An opening blossom printed in three passes.
+pub(crate) fn rose(c: &Context, at: Point, r: f64, phase: f64) {
+    c.save();
+    c.translate(at.0, at.1).unwrap_throw();
+    c.rotate(phase).unwrap_throw();
+    for (ring, scale, base) in [(0., 1., "#a81d58"), (0.63, 0.62, "#ea4d8b")] {
+        for (grow, color) in [(1.12, "#2a0819"), (1., base)] {
+            for i in 0..5 {
+                let a = ring + i as f64 * TAU / 5.;
+                let (r, w) = (r * scale * grow, 0.42 * r * scale * grow);
+                let p = |along: f64, side: f64| {
+                    (along * a.cos() - side * a.sin(), along * a.sin() + side * a.cos())
+                };
+                let (tl, tr, notch) = (p(r, -0.6 * w), p(r * 0.94, 0.7 * w), p(0.84 * r, 0.));
+                let (l, m) = (p(0.5 * r, -1.25 * w), p(0.45 * r, 1.25 * w));
+                c.begin_path();
+                c.move_to(0., 0.);
+                c.quadratic_curve_to(l.0, l.1, tl.0, tl.1);
+                c.line_to(notch.0, notch.1);
+                c.line_to(tr.0, tr.1);
+                c.quadratic_curve_to(m.0, m.1, 0., 0.);
+                c.set_fill_style_str(color);
+                c.fill();
+                if grow == 1. {
+                    stroke(c, p(0.16 * r, 0.), p(0.74 * r, -0.12 * w), 0.16 * w, 0.4, "#ffc3da");
+                }
+            }
+        }
+    }
+    for i in 0..5 {
+        let a = 0.3 + i as f64 * TAU / 5.;
+        stroke(c, (0., 0.), (0.3 * r * a.cos(), 0.3 * r * a.sin()), 0.05 * r, 0.8, "#ffe48a");
+    }
+    c.restore();
+}
+
+/// A dart of ink with loose petals: a spell going back to its caster.
+/// It is no sword cut, so it never takes the shape of a crescent.
+pub(crate) fn returned(c: &Context, from: Point, to: Point, f: f64, size: f64, d: Dye) {
+    let f = clamp(f);
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let length = dx.hypot(dy);
+    if length < 0.05 {
+        return;
+    }
+    let long = (length * f).min(1.3);
+    c.save();
+    c.translate(from.0 + dx * f, from.1 + dy * f).unwrap_throw();
+    c.rotate(dy.atan2(dx)).unwrap_throw();
+    for (w, col, trim, y) in [(0.17, d.ink, 1., 0.), (0.11, d.body, 0.93, 0.), (0.05, d.hot, 0.6, 0.), (0.035, d.body, 1.15, 0.1), (0.03, d.ink, 0.9, -0.09)] {
+        stroke(c, (-long * trim, 1.6 * y * size), (0.1 * size * trim, 0.4 * y * size), w * size, 0.86, col);
+    }
+    for i in 0..5 {
+        let k = i as f64;
+        let x = -long * (0.18 + 0.17 * k);
+        let y = 0.3 * size * f64::sin(k * 2.3 + f * 7.);
+        for (s, col) in [(1.35, d.ink), (1., if i % 2 == 0 { d.body } else { d.hot })] {
+            let q = 0.075 * size * s;
+            stroke(c, (x - q, y + 0.5 * q), (x + q, y - 0.5 * q), 0.5 * q, 0.5, col);
+        }
     }
     c.restore();
 }

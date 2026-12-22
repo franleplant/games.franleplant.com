@@ -795,7 +795,13 @@ const FRAGMENT: &str = r#"
       // Preserve the dark plate under the flare, especially on greaves
       // far below the wound. Let the local lamp supply the bright accent.
       hit *= 1.-armor*(.3+.2*greave);
-      ink = mix(ink,vec3(1.,.86,.69),flash*hit*(1.-.35*head));
+      // Print the blow in two solid tones. The shaded planes drop toward ink
+      // and the lit ones go to hot paper, so every fold stays drawn and the
+      // body never washes into the sky behind it.
+      float blowTone = dot(ink,vec3(.213,.715,.072));
+      float blowPlate = smoothstep(.1,.2,blowTone*(.7+.6*lit)+.1*rim);
+      vec3 blowInk = mix(ink*vec3(.42,.2,.26),vec3(1.12,.88,.5)+.25*ink,blowPlate);
+      ink = mix(ink,blowInk,min(1.,flash*(1.-.25*hit)));
     #endif
     if (dissolve > 0.) {
       // Compress even emissive paint and white hair into the same range

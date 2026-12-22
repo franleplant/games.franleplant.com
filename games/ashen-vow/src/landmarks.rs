@@ -2,9 +2,6 @@
 #![allow(clippy::approx_constant, deprecated)]
 use crate::canvas::*;
 
-// The dragon's eye, the pair of masks and the eclipse each have a different
-// vanishing point. Pan around those points, keeping the landmarks below the
-// phone's boss gauge and above the moving silhouettes.
 #[wasm_bindgen(js_name=landmark)]
 pub fn landmark(
     c: &Context,
@@ -20,42 +17,26 @@ pub fn landmark(
     let glow = get(&source, "glow");
     let star = get(&source, "star");
     let portrait: bool = w < h;
-    let anchor: f64 = if area == 6.0 {
-        0.535
+    // Each painting carries a giant portrait of its own keeper. Frame the
+    // country beside it, so the keeper is the only one of its kind on screen.
+    let (x0, x1, y0): (f64, f64, f64) = if area == 6.0 {
+        (0.0, 0.485, 0.2)
     } else if area == 7.0 {
-        0.356
+        (0.575, 1.0, 0.08)
     } else {
-        0.641
+        (0.0, 0.555, 0.17)
     };
-    let sky_h: f64 = f64::max(
-        h * (if portrait { 0.542 } else { 0.674 }),
-        (w * f64::from(bg.height())) / f64::from(bg.width()),
-    );
-    let sky_w: f64 = (sky_h * f64::from(bg.width())) / f64::from(bg.height());
-    let drift: f64 = 0.047 * sin(scroll * 0.00072);
-    let left: f64 = -f64::max(
-        0.0,
-        f64::min(sky_w - w, (sky_w * anchor) - (w * (0.5 + drift))),
-    );
-    let top: f64 = (if portrait {
-        if area == 7.0 {
-            0.161
-        } else if (area == 8.0) && ((w / h) > 0.53) {
-            0.238
-        } else {
-            0.202
-        }
-    } else if area == 7.0 {
-        0.035
-    } else {
-        0.113
-    }) * h;
+    let ratio = f64::from(bg.width()) / f64::from(bg.height());
+    let sky_w = f64::max(w / (x1 - x0) * 1.04, h * ratio * if portrait { 1.1 } else { 1.0 });
+    let sky_h = sky_w / ratio;
+    let slack = (x1 - x0) * sky_w - w;
+    let drift: f64 = 0.45 * sin(scroll * 0.00072);
+    let left = -x0 * sky_w - slack * (0.5 + drift);
+    let top = -y0 * sky_h;
     // Hide the top edge under a soft falloff behind the status panel.
-    c.set_fill_style_str("#090b1a");
-    c.fill_rect(0.0, 0.0, w, top + 1.0);
     c.draw_image_with_html_image_element_and_dw_and_dh(&bg, left, top, sky_w, sky_h)
         .unwrap_throw();
-    let shadow = js(c.create_linear_gradient(0.0, top, 0.0, top + (0.118 * h)));
+    let shadow = js(c.create_linear_gradient(0.0, 0.0, 0.0, 0.118 * h));
     gradient(&shadow)
         .add_color_stop(0.0_f32, "#090b1a")
         .unwrap_throw();
@@ -63,7 +44,7 @@ pub fn landmark(
         .add_color_stop(1.0_f32, "#090b1a00")
         .unwrap_throw();
     c.set_fill_style(&shadow);
-    c.fill_rect(0.0, top, w, 0.12 * h);
+    c.fill_rect(0.0, 0.0, w, 0.12 * h);
     c.save();
     c.set_global_composite_operation("lighter").unwrap_throw();
     c.translate(left, top).unwrap_throw();

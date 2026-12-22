@@ -939,20 +939,7 @@ impl Overlays {
         ctx(&self.c).restore();
     }
     fn rose(&self, x: f64, y: f64, r: f64, phase: f64) {
-        ctx(&self.c).save();
-        ctx(&self.c).translate(x, y).unwrap_throw();
-        ctx(&self.c).scale(r, r).unwrap_throw();
-        ctx(&self.c).rotate(phase).unwrap_throw();
-        for _ in 0..5 {
-            self.fill(self.petal.clone(), bloom());
-            invoke(&self.line, &[self.petal.clone(), js("#ffd4f0"), js(0.034)]);
-            ctx(&self.c).rotate(TAU / 5.0).unwrap_throw();
-        }
-        invoke(
-            &self.star,
-            &[js(0.0), js(0.0), js(0.59), pearl(), js(phase)],
-        );
-        ctx(&self.c).restore();
+        crate::strike_fx::rose(ctx(&self.c), (x, y), 1.25 * r, phase);
     }
     // Bake the carved faces, fluted bronze and incandescent gas once. Local
     // coordinates on each plate cover [-1.5, 1.5] on both axes.
@@ -1278,7 +1265,7 @@ impl Overlays {
     }
     // The source tracks the caster until release. Every projectile below is
     // driven by enemy.tell, which pauses under Winter Seal and never free-runs.
-    fn hostile(&self, e: J, p: J, fraction: f64) {
+    fn hostile(&self, e: J, p: J, fraction: f64, hero: f64) {
         let left = scalar(&e, "tell") - fraction;
         let flight: f64 = spell_flight(scalar(&e, "move"), left);
         let u: f64 = crate::combat_fx::clamp(1.0 - (left / scalar(&e, "windup")));
@@ -1287,7 +1274,17 @@ impl Overlays {
         let size = scalar(&p, "size");
         let x: f64 = f64::max(0.61, scalar(&p, "x") - (size * 0.31));
         let y = scalar(&p, "y") - (size * 0.56);
-        let px: f64 = crate::combat_fx::mix(x, 0.05, flight);
+        // A blade or a mask stops at his guard. Only the contact mark on the
+        // damage tick may touch him.
+        let reach = match scalar(&e, "move") as i32 {
+            crate::attack::BLINK | crate::attack::MIRROR => 0.62 + f64::max(0., hero),
+            _ => 0.05,
+        };
+        let px: f64 = crate::combat_fx::mix(x, reach, flight);
+        // Nothing is left to throw once he has dashed up to the caster.
+        if reach > 0.5 && truth(flight) && x < reach + 0.2 {
+            return;
+        }
         let py: f64 = crate::combat_fx::mix(y, -0.48, flight);
         let swell: f64 = crate::combat_fx::ease(u * 2.4);
         ctx(&self.c).save();
@@ -1371,6 +1368,15 @@ impl Overlays {
                 if !crate::flag(&e, "slot") {
                     self.rune(px, h, r * 1.54, purple(), (-spin) * 1.65, js(1.0));
                 }
+                let keeper = scalar(&p, "keeper") as i32;
+                if scalar(&e, "kind") == 6. && matches!(keeper, 3 | 7) {
+                    let next = (flight + 0.04).min(1.0);
+                    let rise = -(sin(next * PI) - sin(flight * PI)) * arch + (-0.48 - y) * (next - flight);
+                    let dir = if truth(flight) { atan2(rise, (0.05 - x) * (next - flight)) } else { PI };
+                    crate::strike_fx::hex(ctx(&self.c), (px, h), dir, r * 0.86, spin, keeper);
+                    ctx(&self.c).restore();
+                    return;
+                }
                 invoke(&self.glow, &[js(px), js(h), js(r * 2.1), purple()]);
                 ctx(&self.c).translate(px, h).unwrap_throw();
                 ctx(&self.c)
@@ -1404,24 +1410,12 @@ impl Overlays {
                         if !truth(flight) {
                             self.rune(x, y, 0.4 * swell, purple(), -spin, js(1.0));
                         }
-                        let length: f64 = if truth(flight) { 0.93 } else { 0.37 };
                         let alpha: f64 = if truth(flight) { 1.0 } else { 0.53 };
                         ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * alpha);
-                        for j in 0..3 {
-                            let j = f64::from(j);
-                            let lift: f64 = (j - 1.0) * 0.137;
-                            self.ray(
-                                ax + (lift * 0.26),
-                                ay + lift,
-                                length,
-                                (-length) * 0.25,
-                                0.023,
-                                purple(),
-                            );
-                        }
-                        invoke(&self.glow, &[js(ax), js(ay), js(0.26), purple()]);
                         if truth(flight) {
-                            self.split(ax - 0.17, ay, 0.69, 0.3, purple());
+                            crate::strike_fx::flying_cut(ctx(&self.c), (x, y), (ax, ay), flight, 0.42, crate::strike_fx::STORM);
+                        } else {
+                            invoke(&self.glow, &[js(ax), js(ay), js(0.26), purple()]);
                         }
                     } else {
                         if scalar(&e, "move") == (crate::attack::TOLL as f64) {
@@ -1840,7 +1834,7 @@ impl Overlays {
             let e = get(&source, "e");
             let p = get(&source, "p");
             if (scalar(&e, "move") >= (crate::attack::SNIPE as f64)) && crate::flag(&e, "tell") {
-                self.hostile(e.clone(), p.clone(), scalar(&f, "fraction"));
+                self.hostile(e.clone(), p.clone(), scalar(&f, "fraction"), scalar(&get(&f, "hero"), "x"));
             }
         }
         ctx(&self.c).restore();

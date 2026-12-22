@@ -412,6 +412,13 @@ fn ticks_left(tell: f64, away: f64) -> f64 {
     ticks + tell.max(0.)
 }
 
+/// How much of a cut's step is left `ticks` before a warned blow. A keeper
+/// comes in over ten ticks, so he backs off in front of it, in full view.
+fn homeward(ticks: f64, keeper: bool) -> f64 {
+    let (home, away) = if keeper { (2., 10.) } else { (0., 4.) };
+    motion::clip_arc(ticks, home, away, 0., 1., 0., 0.)
+}
+
 /// Blows that travel through the hero's mark.
 fn bodily(attack: f64) -> bool {
     use crate::attack::*;
@@ -1548,15 +1555,7 @@ impl Scene {
             let fraction = t * FPS - scalar(s, "tick");
             for e in items(&get(s, "enemies")) {
                 if flag(&e, "tell") && !(flag(&e, "leader") && flag(&e, "slot")) {
-                    let hurry = motion::clip_arc(
-                        scalar(&e, "tell") - fraction,
-                        0.,
-                        2.,
-                        0.,
-                        1.,
-                        0.,
-                        0.,
-                    );
+                    let hurry = homeward(scalar(&e, "tell") - fraction, kind(&e) == 6 && bodily(scalar(&e, "move")));
                     settle = settle.min(hurry);
                     drop = drop.min(hurry);
                 }
@@ -3965,6 +3964,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn he_backs_off_before_a_keeper_arrives() {
+        // Longest step of a cut, in hero heights, at thirty pictures a second.
+        let mut last = 1.48;
+        for i in 0..=12 {
+            let at = 1.48 * homeward(12. - i as f64, true);
+            assert!(last - at < 0.4, "{} ticks: {last} to {at}", 12 - i);
+            last = at;
+        }
+        assert!(homeward(2., true) < 1e-9);
+    }
     #[test]
     fn a_dash_draws_the_lunge_out() {
         assert_eq!(ticks_left(9., 0.), 9.);

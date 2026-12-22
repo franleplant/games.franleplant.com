@@ -1077,7 +1077,7 @@ impl Scene {
                 });
             self.shadow(x, size, lane, f64::max(0.0, lane - y));
         }
-        if boss && sprite == 3.0 && !flag(e, "open") {
+        if boss && !skeletal && sprite == 3.0 && !flag(e, "open") {
             let pulse = if reduced {
                 1.0
             } else {
@@ -1399,18 +1399,34 @@ impl Scene {
         .into();
         if boss {
             // A leap stays under the HUD, with room for the raised weapon.
-            let ceiling = 1.42 * scalar(&live, "size") - 0.86 * self.layout.floor / self.layout.body;
+            let tall = if matches!(self.boss_id as i32, 1 | 3 | 6 | 8) { 1.6 } else { 1.42 };
+            let ceiling = tall * scalar(&live, "size") - 0.86 * self.layout.floor / self.layout.body;
             let y = scalar(&live, "y");
             if y < ceiling.min(-0.2) {
                 put(&live, "y", ceiling.min(-0.2) + 0.12 * (y - ceiling.min(-0.2)));
             }
             // Keepers are wide. Ease a distant stance in from the frame edge.
             let Layout { w, ox, body, .. } = self.layout;
-            let edge = (0.985 * w - ox) / body - 0.52 * scalar(&live, "size");
+            let half = if self.boss_id == 6. { 0.8 } else { 0.56 };
+            let edge = (0.985 * w - ox) / body - half * scalar(&live, "size");
             let x = scalar(&live, "x");
             if x > edge {
                 put(&live, "x", edge + 0.45 * (x - edge));
             }
+        }
+        if self.escort && !boss && matches!(scalar(&live, "sprite") as i32, 2 | 4) {
+            // Fliers wait beside the name plate and under the frame's edge.
+            let Layout { w, h, ox, body, floor, portrait, .. } = self.layout;
+            let caster = scalar(&live, "sprite") == 4.;
+            let plate = (0.72 * w - ox) / body + 0.4;
+            if caster && !portrait {
+                put(&live, "x", scalar(&live, "x").max(plate));
+            }
+            let clear = clamp((scalar(&live, "x") - plate + 0.6) / 0.6);
+            let top = if portrait { 0.31 } else { mix(0.21, 0.09, clear) };
+            let tall = if caster { 1.25 } else { 1. };
+            let ceiling = tall - (floor - top * h) / body;
+            put(&live, "y", scalar(&live, "y").max(ceiling.min(-0.5)));
         }
         if !self.skeletal && boss {
             let walk = !prev.is_truthy() || scalar(prev, "x") > scalar(e, "x");
@@ -1899,7 +1915,7 @@ impl Scene {
                 // Past the sword's lunge the cut leaves the blade and has to
                 // cross the gap. Damage waits for the ink to arrive.
                 _ if blade && dash.is_none() && distance > BLADE_REACH => {
-                    flight = js(start + 0.6 * BLADE_CONTACT);
+                    flight = js(start + BLADE_CONTACT);
                     BLADE_CONTACT + (distance * 0.026).clamp(0.05, 0.155)
                 }
                 _ if blade => BLADE_CONTACT + (0.052 * order).min(0.146),
@@ -2291,6 +2307,8 @@ impl Scene {
             x = mix(self.carry.0, rest, ease((since_hit - FALL_HOLD) / 0.5));
             y = 0.;
         }
+        // However far a dodge or a blow throws him, he stays in the picture.
+        x = x.max(0.9 - self.layout.ox / body);
         self.at.set(x);
         let dash_age = dash.as_ref().map_or(-1., |m| {
             let start = scalar(m, "start");
@@ -2433,9 +2451,7 @@ impl Scene {
             return;
         }
         let flight = scalar(m, "flight");
-        // A lunge that lands without a flight still shows its cut crossing.
-        let lunge = get(m, "flight").as_f64().is_none() && blade_strike(k) && age >= 0.;
-        if (t >= flight || lunge) && age < 0.11 {
+        if t >= flight && age < 0. {
             let f = clamp((t - scalar(m, "flight")) / (scalar(m, "start") - scalar(m, "flight")));
             let origin = self
                 .casts
@@ -2478,7 +2494,6 @@ impl Scene {
                 });
             let dye = match k as i32 {
                 _ if scalar(m, "cause") as i32 == fx::FURY => strike_fx::BLOOD,
-                fx::REFLECT => strike_fx::JADE,
                 fx::RIPOSTE | fx::EMBER => strike_fx::GOLD,
                 _ => strike_fx::STEEL,
             };
@@ -2486,26 +2501,28 @@ impl Scene {
             // A body already at the sword needs no flight. The crescent is
             // there. Any gap gets a cut that touches on the last drawing.
             let gap = (x - sx).hypot(y - sy);
-            // One tick is too short to follow, so a quick cut keeps its wake
-            // through the first drawings of the stop.
-            let quick = lunge || scalar(m, "start") - flight < 0.08;
-            if gap > 0.72 && (age < 0. || quick && blade_strike(k) && age < 0.05) {
+            if matches!(k as i32, fx::REFLECT | fx::EMBER | fx::RIPOSTE) {
+                // Answers no sword stroke threw fly as darts, not crescents.
+                let dye = if k == fx::REFLECT as f64 { strike_fx::JADE } else { dye };
+                strike_fx::returned(c, (sx, sy), (x, y), f * 1.1, 1., dye);
+            } else if gap > 1.1 && x > sx {
+                // A body he has already dashed past was cut by the sword itself.
                 let size = size * clamp(0.45 + 0.4 * gap);
-                strike_fx::flying_cut(c, (sx, sy), (x, y), if age < 0. { f * 1.18 } else { 1. }, size, dye);
+                strike_fx::flying_cut(c, (sx, sy), (x, y), f * 1.18, size, dye);
             }
         }
         if age < 0.0 {
             return;
         }
         let incoming = k == fx::HIT as f64 || k == fx::EVADE as f64;
-        // The fire breaks over the hero and dies along the road.
+        // The fire breaks on his guard and dies in front of him.
         if incoming
             && scalar(m, "attack") == attack::WAVE as f64
             && scalar(m, "keeper") != 4.
             && age < 0.3
         {
             let clock = if reduced { 0. } else { t };
-            strike_fx::blaze(c, -0.25 - 0.9 * ease(age / 0.3), 0.72, clock, 0.25 + 0.75 * age / 0.3);
+            strike_fx::blaze(c, 0.4 + 0.25 * ease(age / 0.3), 0.6, clock, 0.25 + 0.75 * age / 0.3, scalar(m, "keeper") as i32);
         }
         let lord = combat_fx::lord_contact(m);
         if incoming && age < 0.29 && ground_strike(scalar(m, "attack")) {
@@ -2643,12 +2660,12 @@ impl Scene {
                 c.rotate(1.57 * sin(scalar(m, "id") * 2.73) + age * 2.0)
                     .unwrap_throw();
                 let flare = (if scalar(m, "target") == -6.0 {
-                    0.88
+                    0.46
                 } else {
-                    0.43
+                    0.36
                 }) * (0.4 + 0.6 * ease(age * 18.0));
-                for j in 0..7 {
-                    let a = j as f64 * TAU / 7. + 0.5 * sin(j as f64 * 7.3);
+                for j in 0..5 {
+                    let a = j as f64 * TAU / 5. + 0.5 * sin(j as f64 * 7.3);
                     let r = flare * (0.55 + 0.4 * strike_fx::hash(scalar(m, "id"), j as f64));
                     let to = (r * cos(a), r * sin(a));
                     strike_fx::bolt(c, (0., 0.), to, j as f64, 0.1, strike_fx::STORM);
@@ -2672,36 +2689,6 @@ impl Scene {
                     );
                     call!(v, "star", x, y, 0.14, "#98d4c6", -0.91);
                     c.restore();
-                } else {
-                    if k == fx::BREAK as f64 && age < 0.58 {
-                        c.save();
-                        c.set_global_alpha(clamp(1.0 - age * 1.69));
-                        let r = ease(age * 2.15);
-                        for j in steps_from(0.0, 9.0, 1.0, false) {
-                            let a = (j * TAU) / 9.0 + age * 0.89;
-                            call!(
-                                v,
-                                "ring",
-                                x,
-                                y,
-                                r * 1.38,
-                                GOLD,
-                                0.11 * (1.0 - r) + 0.024,
-                                a,
-                                0.47 - 0.39 * r
-                            );
-                            call!(
-                                v,
-                                "star",
-                                x + r * 1.42 * cos(a),
-                                y + r * 1.42 * sin(a),
-                                0.12,
-                                "#fff4ab",
-                                a
-                            );
-                        }
-                        c.restore();
-                    }
                 }
             }
         }
@@ -3108,6 +3095,9 @@ impl Scene {
                     motion_fraction,
                     &prev,
                 );
+                if kind(&e) == 6 {
+                    put(&p, "keeper", self.boss_id)
+                }
                 let p = self.stride(&e, p, t);
                 Actor { e, p, prev }
             })
@@ -3283,12 +3273,14 @@ impl Scene {
                 continue;
             }
             if let Some(Actor { p, .. }) = actors.iter().find(|a| same(&a.e, &m)) {
-                put(&m, "tagX", scalar(p, "x"));
+                // The rig carries a keeper off its mark. Follow the body.
+                let x = get(p, "drawn").as_f64().unwrap_or(scalar(p, "x"));
+                put(&m, "tagX", x);
                 put(&m, "tagY", scalar(p, "y") - scalar(p, "size"));
                 if age(t, &m) > if target == 6. { 0.21 } else { 0.071 } {
                     continue;
                 }
-                put(&m, "x", scalar(p, "x") / ratio);
+                put(&m, "x", x / ratio);
                 put(&m, "y", scalar(p, "y") - scalar(p, "size") * 0.54);
                 put(&m, "scroll", visual_scroll);
             }
@@ -3420,6 +3412,7 @@ impl Scene {
                 if kind(e) == 6 {
                     put(e, "keeper", self.boss_id);
                 }
+                put(p, "heroX", self.at.get());
                 call!(&self.v, "projectile", e, p, clock, fraction, &self.cinders);
             }
         }
@@ -3619,6 +3612,11 @@ impl Scene {
         );
         call!(&self.layers, "back", &overlay);
         self.spirit.back(c, v, &overlay, reduced);
+        for m in self.marks.iter() {
+            let at = get(&m, "contact");
+            let at = if at.is_truthy() { (scalar(&at, "x"), scalar(&at, "y")) } else { (scalar(&m, "x") * ratio, scalar(&m, "y")) };
+            strike_fx::backing(c, &m, at, age(t, &m), reduced);
+        }
         if skeletal {
             call!(models, "flush", &overlay);
         }

@@ -6370,7 +6370,7 @@ impl CanvasArt {
             let charge: f64 = clamp(f * 2.0);
             let radius: f64 =
                 ((if crate::flag(&e, "leader") { 0.12 } else { 0.2 }) * charge) + 0.034;
-            let x = scalar(&p, "x")
+            let x = get(&p, "drawn").as_f64().unwrap_or(scalar(&p, "x"))
                 - ((if rain {
                     0.0
                 } else if wave {
@@ -6643,22 +6643,17 @@ impl CanvasArt {
             return;
         }
         if wave {
-            let x: f64 = fire_wave_edge(scalar(&p, "x"), a);
+            // It breaks on his guard and never burns across him.
+            let x: f64 = fire_wave_edge(scalar(&p, "x"), a)
+                .max(0.4 + get(&p, "heroX").as_f64().unwrap_or(0.).clamp(0., 1.6));
             let rise: f64 = ease((1.0 - a) * 4.0);
             let size: f64 = (0.41 + (0.47 * rise)) + (0.014 * sin(t * 4.0));
-            crate::strike_fx::blaze(ctx(&self.c), x, 0.84 * size, if self.reduced { 0. } else { t }, 0.);
-            if keeper == 2 {
-                // The banner trails two more folds of flame.
-                for (back, share) in [(0.75, 0.62), (1.35, 0.42)] {
-                    crate::strike_fx::blaze(
-                        ctx(&self.c),
-                        x + back,
-                        share * size,
-                        if self.reduced { 0. } else { t + back },
-                        0.,
-                    );
-                }
-            }
+            // It rises from the caster's feet and only grows once it has left them.
+            let room = (scalar(&p, "x") - 0.36 * scalar(&p, "size") - x) / 1.9;
+            let size = (0.84 * size).min(room.max(0.16));
+            let clock = if self.reduced { 0. } else { t };
+            let keeper = if scalar(&e, "kind") == 6. { scalar(&p, "keeper") as i32 } else { 0 };
+            crate::strike_fx::blaze(ctx(&self.c), x, size, clock, 0., keeper);
             ctx(&self.c).restore();
             return;
         }
@@ -6677,6 +6672,13 @@ impl CanvasArt {
         ctx(&self.c).translate(x, y).unwrap_throw();
         if barrage {
             ctx(&self.c).scale(0.71, 0.71).unwrap_throw();
+        }
+        let keeper = scalar(&p, "keeper") as i32;
+        if scalar(&e, "kind") == 6. && matches!(keeper, 3 | 5 | 7) {
+            let spin = if self.reduced { 0. } else { 1.2 * (1. - a) };
+            crate::strike_fx::hex(ctx(&self.c), (0.16, 0.), PI, 0.17, spin, keeper);
+            ctx(&self.c).restore();
+            return;
         }
         // The forward cusp is the hit point. Keep the trailing ink behind it.
         let flick: f64 = if self.reduced {

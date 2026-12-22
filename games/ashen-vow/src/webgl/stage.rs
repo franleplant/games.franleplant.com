@@ -1224,7 +1224,8 @@ impl ModelStage {
         if matches!(key, 101 | 103..=108) {
             // Keepers are heavy. A broken seal moves them half a body at most.
             q.c[22] *= 0.45;
-            q.c[23] *= 0.6;
+            // Wings, hats and briars reach far behind, so those three move less.
+            q.c[23] *= if matches!(key, 101 | 103 | 106) { 0.3 } else { 0.6 };
         }
         let size = n(&p, "size");
         let x = n(&p, "x") + q.c[23] * size;
@@ -1352,14 +1353,30 @@ impl ModelStage {
             z,
             size,
             clock,
-            // Hold the flash with the stop, then let it go in two drawings.
-            clamp(1. - (n(&m, "wound") - 0.55 * hold) / 0.055)
-                * if k == 6 { 0.4 } else { 0.7 }
+            // Two drawings, then the recoil reads in full color.
+            clamp(1. - (n(&m, "wound") - 0.034) / 0.03)
+                * if k == 6 { 0.85 } else { 0.95 }
                 * if recent { 0.2 } else { 1. },
             0.,
             locked,
             tremor,
         );
+        if k == 6 {
+            // A struck keeper recoils inside the picture, wings and all.
+            let half = size * match key {
+                106 => 1.05,
+                101 | 103 => 0.78,
+                _ => 0.55,
+            };
+            let over = a.socket("torso").x + half - (self.gpu.left + self.gpu.width);
+            if over > 0. && !self.reduced {
+                let shift = 0.85 * over * (1. - smooth((wound - 0.7) / 0.5));
+                a.r.root.pos.x -= shift;
+                a.x -= shift;
+            }
+            // The stance itself can carry him off his mark.
+            put(&shared, "drawn", a.socket("torso").x);
+        }
         if k != 2 {
             if k == 7 && !flag(&e, "stun") && !flag(&e, "retreat") {
                 let w = clamp(if tell != 0. {
@@ -2201,6 +2218,14 @@ impl ModelStage {
             false,
             tremor,
         );
+        if !menu {
+            // However far a dodge throws him, he stays in the picture.
+            let out = self.gpu.left + 1.15 - a.socket("torso").x;
+            if out > 0. {
+                a.r.root.pos.x += out;
+                a.x += out;
+            }
+        }
         if let Some(i) = other.filter(|_| weight != 0.) {
             if let Some(p) = target {
                 meet(&mut a, None, p, weight)

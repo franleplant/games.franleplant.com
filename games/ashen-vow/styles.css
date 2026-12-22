@@ -658,6 +658,10 @@ nav {
 #duel.mastered #phase {
   visibility: hidden;
 }
+/* The runner has outgrown this hint. */
+#journey:not(.boss) #duel.mastered {
+  visibility: hidden;
+}
 #hud.stride #meters {
   color: var(--gold);
 }
@@ -741,16 +745,52 @@ nav {
 .reaction:is([data-kind="early"], [data-kind="wrong"]) {
   color: #ff9a86;
 }
-/* Every verdict has one place, right under the banner. The sky there stays
-   clear of the hero, the keeper and the point where their weapons meet. */
+/* Every caption has one place and one look: a brush stroke right under the
+   rail. A verdict takes the line over from the move or the opening. */
+#rules {
+  grid-row: 2;
+}
+#duel,
+#cue,
 .reaction {
-  position: fixed;
-  left: 46vw;
-  top: max(16dvh, 66px);
-  font-size: clamp(12px, 1.45vw, 22px);
-  translate: -50% 0;
+  grid-area: 3 / 1;
+}
+#rules[hidden] ~ :is(#duel, #cue, .reaction) {
+  grid-row: 2;
+}
+#duel,
+#cue,
+.reaction {
+  font-size: clamp(13px, 2.6dvh, 25px);
+  letter-spacing: 0.06em;
+  font-weight: 800;
+  isolation: isolate;
+  padding: 0.12em 0.45em;
+  text-transform: uppercase;
   transform-origin: center;
   white-space: nowrap;
+}
+#duel::before,
+#cue::before {
+  content: "";
+  position: absolute;
+  inset: 0 -9%;
+  z-index: -1;
+  background: #070d18cc;
+  mask: url("./brush.svg") center/100% 100% no-repeat;
+  transform: rotate(-2deg);
+}
+.reaction::before {
+  transform: rotate(-2deg);
+}
+#duel.mastered::before {
+  display: none;
+}
+#journey:has(.reaction span:not(:empty)) :is(#duel, #cue) {
+  visibility: hidden;
+}
+#journey:has(.reaction span:not(:empty)) #clock {
+  visibility: visible;
 }
 .spell.offer em:not(:empty) {
   bottom: calc(100% + 3px);
@@ -1661,11 +1701,79 @@ h2,
   min-height: var(--control);
   font-size: clamp(15px, 2.35dvh, 21px);
 }
+/* The win plays out on the stage. The medal hangs over it, in the open sky,
+   and the road stays in view behind the two buttons. */
 #panel[data-page="result"]:has(.trialMedal) {
-  background:
-    var(--edge) top/100% 1px no-repeat,
-    radial-gradient(ellipse at 50% 0, #e2953e26, transparent 65%),
-    var(--panel);
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  padding: max(3dvh, var(--top)) var(--side) max(2.5dvh, var(--bottom));
+  overflow: hidden;
+  border: 0;
+  box-shadow: none;
+  background: linear-gradient(
+    #070a13b8,
+    #070a1366 30%,
+    transparent 46% 72%,
+    #04070cd9
+  );
+  animation: win 0.45s ease-out;
+}
+@keyframes win {
+  from {
+    opacity: 0;
+  }
+}
+#panel[data-page="result"]:has(.trialMedal)::backdrop {
+  background: none;
+  backdrop-filter: none;
+}
+#panel[data-page="result"]:has(.trialMedal)::before,
+#panel[data-page="result"]:has(.trialMedal)::after {
+  display: none;
+}
+#panel[data-page="result"]:has(.trialMedal) .paper {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+#panel[data-page="result"]:has(.trialMedal) #panelScroll {
+  overflow: visible;
+}
+#panel[data-page="result"]:has(.trialMedal) #heading {
+  font-size: clamp(38px, 11dvh, 118px);
+  letter-spacing: 0.09em;
+  animation: stamp 0.4s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+@keyframes stamp {
+  from {
+    scale: 1.5;
+    opacity: 0;
+  }
+}
+#panel[data-page="result"] .trialResult:has(.trialMedal) {
+  width: fit-content;
+  margin-inline: auto;
+  padding: 0.6em 2em;
+  border: 0;
+  background: radial-gradient(ellipse, #070a13b0, transparent 72%);
+}
+#panel[data-page="result"] .trialResult .trialMedal {
+  width: clamp(104px, 27dvh, 290px);
+  font-size: clamp(100px, 26dvh, 280px);
+  animation: stamp 0.45s 0.25s cubic-bezier(0.2, 1.5, 0.4, 1) backwards;
+}
+#panel[data-page="result"]:has(.trialMedal) .trialResult p {
+  color: var(--paper);
+}
+#panel[data-page="result"]:has(.trialMedal) .trialTip {
+  text-shadow: var(--readout);
+}
+body:has(#panel[data-page="result"][open] .trialMedal) #hud {
+  opacity: 0;
 }
 #panel[data-page="result"]:not(:has(.trialMedal)) #heading {
   background-image: linear-gradient(#fff4e7, #ffaf88 64%, #e15341);
@@ -2265,13 +2373,48 @@ h2,
     padding-inline: 0.8em;
     letter-spacing: 0.05em;
   }
+  /* One slim row. Core names sit on their icons, and the pace moves to the
+     corner beside the dock. */
   #dock {
-    --cell: min(calc(var(--safe) / 10.4), clamp(56px, 16dvh, 74px));
-    --orb: calc(var(--cell) * 1.28);
-    --size: calc(var(--cell) * 0.73);
-    --gap: 9px;
-    row-gap: 3px;
-    padding: 7px 0 max(5px, var(--bottom));
+    --cell: min(calc(var(--safe) / 13), clamp(46px, 13dvh, 60px));
+    --orb: calc(var(--cell) * 1.12);
+    --size: calc(var(--cell) * 0.94);
+    --gap: 0px;
+    grid-template-areas: "life skills charge";
+    row-gap: 0;
+    padding: 5px 0 max(5px, var(--bottom));
+  }
+  #dock :is(#core, #signatures) {
+    column-gap: 5px;
+  }
+  #dock .spellLabel {
+    grid-area: 1 / 1;
+    align-self: end;
+    z-index: 1;
+    padding: 0 0.3em 1px;
+    font-size: 10px;
+    text-shadow:
+      0 0 3px #000,
+      0 1px 2px #000,
+      0 0 5px #000;
+  }
+  #dock .icon {
+    grid-area: 1 / 1;
+  }
+  #dock #signatures .spellLabel,
+  #dock .spell kbd,
+  #rankPips,
+  #dock :is(.lifeHeading, #chargeHeading),
+  .lip .secondary {
+    display: none;
+  }
+  .lip {
+    position: absolute;
+    left: calc(100% + 10px);
+    bottom: max(8px, var(--bottom));
+    flex-direction: column;
+    align-items: start;
+    gap: 3px;
   }
   .touch #dock {
     --gap: 4px;

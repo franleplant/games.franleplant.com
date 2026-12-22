@@ -53,7 +53,7 @@ test("Overload splashes dry arrivals and refunds both Dash and Tide in a duel", 
 
 test("a Bloom block shocks the pack, adds charge and refunds other spells once", () => {
   const g = battle(bytes);
-  g.reset(7);
+  g.reset(3);
   // Let the second pack approach so the first block lands while Tide
   // still has more than a full Blossom refund left after Resonance.
   for (let i = 0; i < 57; i++) g.advance();

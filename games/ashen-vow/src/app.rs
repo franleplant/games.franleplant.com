@@ -301,8 +301,8 @@ impl Dom {
             ("key", "#duel kbd"),
             ("chain", "#streak strong"),
             ("chainLabel", "#streak strong span"),
-            ("reaction", "#streak .reaction"),
-            ("reactionLabel", "#streak .reaction span"),
+            ("reaction", "#journey .reaction"),
+            ("reactionLabel", "#journey .reaction span"),
             ("masteryBar", "#tree .mastery i"),
             ("baseSpell", "#tree .baseSpell"),
         ] {
@@ -563,10 +563,15 @@ const LEARNED: u8 = 2;
 // has landed a few times, steps back, and returns after a mistake. Slot zero
 // tracks the punish that breaks a seal.
 #[derive(Clone, PartialEq, Debug)]
-struct Lessons([u8; 26]);
+struct Lessons([u8; 38]);
+// Lessons past the moves: stopping a drenched windup, answering the single
+// foes of the road by skill, and taking each chance the road offers.
+const BREAKS: usize = 26;
+const ROAD: usize = 27;
+const CHANCE: usize = 31;
 impl Default for Lessons {
     fn default() -> Self {
-        Self([0; 26])
+        Self([0; 38])
     }
 }
 impl Lessons {
@@ -589,7 +594,7 @@ impl Lessons {
     }
     /// Has any strike with this answer been met cleanly?
     fn reads(&self, slot: usize) -> bool {
-        (1..self.0.len()).any(|id| {
+        (1..BREAKS).any(|id| {
             let answer = match id {
                 24 => Some(1),
                 25 => Some(3),
@@ -766,6 +771,14 @@ struct App {
     queue: Vec<usize>,
     feedback: Feedback,
     lessons: Lessons,
+    /// The very first trial still spells out each answer once.
+    tutor: bool,
+    /// The road hint on show: its lesson and the skill it names.
+    hint: Option<(usize, usize)>,
+    /// The skill the last prompt named. A verdict must not name another.
+    cued: Option<usize>,
+    /// Fox Spirit offers explained so far.
+    offers: usize,
     book: Mastery,
     selected: usize,
     records: TrialRecords,
@@ -950,7 +963,8 @@ impl App {
         let (recent, told) = (since(f.reaction_at), since(f.misread_at));
         if s.outcomes & outcome::MISREAD != 0 && (s.rattled > prev.rattled || !told) {
             f.misread_at = Some(s.tick);
-            let lead = prev.keeper().or_else(|| s.keeper());
+            let captain = Some(self.bridge.encounter(&prev.enemies)).filter(|e| e.is_truthy());
+            let lead = prev.keeper().or_else(|| s.keeper()).or(captain);
             let answer = lead.and_then(|e| answer_slot(int(&e, "move"), int(&e, "chain")));
             let early = if s.rattled > prev.rattled {
                 answer == Some(int(&s.raw, "coreCast") as usize)
@@ -994,6 +1008,7 @@ impl App {
             if let Some(slot) =
                 foe.and_then(|e| answer_slot(int(&e, "move"), int(&e, "chain")))
             {
+                let slot = self.cued.filter(|&i| i < 4).unwrap_or(slot);
                 // The blow that just landed outranks anything still on show.
                 f.pending.clear();
                 f.reaction_at = None;
@@ -1022,7 +1037,11 @@ impl App {
         }
         if let Some(key) = f.reaction(s.tick) {
             attr(d.el("reaction"), "data-kind", key);
-            let text = prompts::reaction(key).unwrap();
+            let text = if key == "slow" && self.lessons.seen(BREAKS) {
+                "Drenched".into()
+            } else {
+                prompts::reaction(key).unwrap()
+            };
             d.write(
                 "reactionLabel",
                 if matches!(key, "late" | "spent" | "wrong") && f.missed < self.names.len() {
@@ -1044,7 +1063,17 @@ impl App {
         } else if f.reaction_at.is_some_and(|t| {
             // A verdict on the last strike never sits beside the next one.
             let warns = |e: Option<J>| e.is_some_and(|e| flag(&e, "tell"));
+            let news = d
+                .el("reaction")
+                .get_attribute("data-kind")
+                .is_some_and(|k| {
+                    matches!(
+                        k.as_str(),
+                        "hurry" | "slow" | "load" | "mend" | "seal" | "last"
+                    )
+                });
             (s.tick - t) * 100 >= FPS * 90
+                || news && warns(s.keeper())
                 || s.tick - t >= 10 && warns(s.keeper()) && !warns(prev.keeper())
         }) {
             d.write("reactionLabel", "")
@@ -1144,6 +1173,7 @@ impl App {
         // The key stays in the document for assistive tools and captures.
         d.class("duel", "learned", quiet > 0);
         d.class("duel", "mastered", quiet > 1);
+        let taught = quiet > 0 || self.lessons.seen(BREAKS);
         if road {
             let slot = cue.slot.unwrap();
             css(d.el("duel"), "--answer", ACCENTS[slot]);
@@ -1261,18 +1291,19 @@ impl App {
             "Guarded".into()
         };
         d.write("phase", phase);
-        let shaped = tell && edge & 7 != 0;
+        let shaped = tell && edge & 2 != 0;
         let hint = if shaped {
-            match edge {
-                // The prompt already says so once the moment comes.
-                e if e & 2 != 0 && cue.slot == Some(2) => "",
-                e if e & 2 != 0 => "or Bolt breaks it",
-                e if e & 4 != 0 => "Loaded",
-                _ => "Provoked",
+            // The prompt already says so once the moment comes.
+            if taught || cue.slot == Some(2) {
+                ""
+            } else {
+                "or Bolt breaks it"
             }
         } else {
             answer
-                .filter(|_| quiet == 1 && tell && self.lessons.seen(lesson(lead)))
+                .filter(|_| {
+                    quiet == 1 && tell && self.trial.is_none() && self.lessons.seen(lesson(lead))
+                })
                 .map_or("", |i| gamble(int(lead, "move"), i))
         };
         d.class("duel", "shaped", shaped && !hint.is_empty());
@@ -1362,13 +1393,21 @@ impl App {
     /// How much of the prompt the player has outgrown: nothing, the key and
     /// advice, or the name of the move as well.
     fn quiet(&self, lead: &J, cue: &Cue) -> u8 {
+        if self.dom.prompts().checked() {
+            return 0;
+        }
+        if !lead.is_truthy() {
+            let Some((id, _)) = self.hint else { return 0 };
+            return u8::from(id < CHANCE && self.lessons.seen(id))
+                + 2 * u8::from(self.lessons.known(id));
+        }
         let advice = cue.slot.is_some() || cue.wait.unwrap_or(false);
-        if self.dom.prompts().checked() || !lead.is_truthy() || !advice {
+        if !advice && !flag(lead, "tell") {
             return 0;
         }
         // A duel is read from the keeper. Its briefing has given the answers,
         // and a wrong one is explained afterwards.
-        let duel = self.trial.is_some() && flag(lead, "tell");
+        let duel = self.trial.is_some() && !self.tutor && flag(lead, "tell");
         let id = if flag(lead, "tell") {
             lesson(lead)
         } else if flag(lead, "open") {
@@ -1401,6 +1440,11 @@ impl App {
             "Fox Spirit"
         };
         let cue = self.cue(lead, int(&state, "pending"), fox_name);
+        self.hint = cue.slot.filter(|_| !lead.is_truthy()).map(|slot| {
+            let danger = matches!(cue.action.as_deref(), Some("Dodge" | "Parry" | "Guard"));
+            (if danger { ROAD } else { CHANCE } + slot, slot)
+        });
+        self.cued = cue.slot.filter(|_| cue.wait != Some(true));
         let quiet = self.quiet(lead, &cue);
         self.duel(lead, &cue, flag(&state, "broken"), quiet);
         // What the panel no longer says, the skill bar must not give away.
@@ -1504,10 +1548,11 @@ impl App {
         }
         // Bonus tips give way to any attack that is on its way.
         let threat = s.enemies.iter().any(|e| int(&e, "tell") > 0);
-        let versed = s.fox() && self.foxes >= 3 && !d.prompts().checked();
+        // The lit tile says enough after the first two.
+        let versed = s.fox() && (self.foxes >= 2 || self.offers > 2) && !d.prompts().checked();
         d.hide(
             "cue",
-            s.hp == 0 || gate || threat || versed || !d.el("duel").hidden(),
+            s.hp == 0 || gate || threat || versed || !d.el("duel").hidden() && quiet < 2,
         );
         if s.fox() {
             let prefix = ["Dodge", "Parry", "Bolt", "Counter"][s.fox_slot as usize];
@@ -2180,6 +2225,8 @@ impl App {
             self.prefer_landscape()
         }
         self.trial = keeper.and_then(trials::attempt);
+        self.tutor = keeper == Some(0) && (0..9).all(|id| self.records.get(id).is_none());
+        self.hint = None;
         self.dom.class("hud", "trial", keeper.is_some());
         self.dom.el("skills").set_inert(false);
         if let Some(id) = keeper {
@@ -2338,7 +2385,8 @@ impl App {
             .map(|v| v.as_f64().unwrap_or_default())
             .collect();
         self.feedback(&prev, &delays);
-        self.learn(&prev);
+        self.learn(&prev, skill);
+        self.offers += usize::from(self.s.fox() && !prev.fox());
         audio::score(&self.s.raw, Some(delays));
         if self.s.hp == 0 {
             // Hold the road while the runner falls. Nothing covers it yet.
@@ -2453,7 +2501,30 @@ impl App {
         }
         self.hud();
     }
-    fn learn(&mut self, prev: &Frame) {
+    fn learn(&mut self, prev: &Frame, skill: Option<usize>) {
+        let s = &self.s;
+        let known = self.lessons.clone();
+        if s.outcomes & outcome::STAGGER != 0 {
+            self.lessons.mark(BREAKS, true)
+        }
+        if let Some((id, slot)) = self.hint {
+            if id >= CHANCE {
+                if skill == Some(slot) {
+                    self.lessons.mark(id, true)
+                }
+            } else {
+                let met = [fx::EVADE, fx::PARRY, fx::HIT, fx::REFLECT];
+                let hurt = |e: &J| int(e, "kind") == fx::HIT && int(e, "damage") > 0;
+                if s.effects.iter().any(|e| hurt(&e)) {
+                    self.lessons.mark(id, false)
+                } else if slot != 2 && s.has(met[slot]) {
+                    self.lessons.mark(id, true)
+                }
+            }
+        }
+        if known != self.lessons {
+            self.store()
+        }
         let s = &self.s;
         let lead = self.bridge.encounter(&prev.enemies);
         if !lead.is_truthy() || !flag(&lead, "tell") {
@@ -2495,6 +2566,16 @@ impl App {
             while self.fraction >= 1. && self.page == Playing {
                 self.fraction -= 1.;
                 self.tick()
+            }
+            self.view.paint(&self.s.raw, self.fraction, dt);
+        } else if self.page == Result && self.trial.as_ref().is_some_and(|t| t.victory != 0) {
+            // The stage lives on behind the medal. The record is already set.
+            self.fraction += dt * FPS as f64;
+            while self.fraction >= 1. {
+                self.fraction -= 1.;
+                self.sim.advance(-1);
+                let prev = std::mem::replace(&mut self.s, Frame::read(&self.sim));
+                self.view.update(&self.s.raw, &prev.raw);
             }
             self.view.paint(&self.s.raw, self.fraction, dt);
         } else if matches!(self.page, Title | Learn) {
@@ -2882,6 +2963,10 @@ pub fn start_app(sim: Battle, view: Renderer, count_play: Function, bridge: AppB
         queue: Vec::new(),
         feedback: Feedback::default(),
         lessons,
+        tutor: false,
+        hint: None,
+        cued: None,
+        offers: 0,
         book,
         selected: 0,
         records,

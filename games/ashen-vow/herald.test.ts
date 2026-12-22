@@ -24,7 +24,7 @@ test("victory follows actual impact and retains the defeated portrait on the nex
   assert.equal(victory?.victory, true);
   const next = { tick: 72, stage: 10, travel: 0, bossId: 1 };
   assert.equal(herald(next, victory, true, false)?.keeper, 8);
-  next.tick += 25;
+  next.tick = 42 + 72;
   assert.equal(herald(next, victory, true, false), undefined);
   assert.equal(portrait(8), "100% 100%");
   assert.equal(portrait(4), "50% 50%");

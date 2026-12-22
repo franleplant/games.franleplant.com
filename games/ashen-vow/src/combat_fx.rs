@@ -6457,6 +6457,21 @@ impl CanvasArt {
                 ctx(&self.c).restore();
             }
         }
+        // The badge points at whoever it warns about.
+        if let Some(owner) = get(&p, "ownerX").as_f64() {
+            let angle = (scalar(&p, "ownerY") - y).atan2(owner - x);
+            ctx(&self.c).save();
+            ctx(&self.c).rotate(angle).unwrap_throw();
+            let tail = js(Path2d::new().unwrap_throw());
+            as_path(&tail).move_to(1.2, -0.85);
+            as_path(&tail).quadratic_curve_to(1.8, -0.2, 2.75, 0.0);
+            as_path(&tail).quadratic_curve_to(1.8, 0.2, 1.2, 0.85);
+            as_path(&tail).close_path();
+            self.line(tail.clone(), js("#1a0d1c"), 0.16);
+            ctx(&self.c).set_fill_style(&answer_hue(&e));
+            ctx(&self.c).fill_with_path_2d(as_path(&tail));
+            ctx(&self.c).restore();
+        }
         // An ink plate separates the badge from the sun and any stroke behind.
         self.ellipse(0.0, 0.0, 1.56, 1.56, js("#1a0d1c"), J::UNDEFINED);
         self.ellipse(0.0, 0.0, 1.5, 1.5, answer_hue(&e), J::UNDEFINED);

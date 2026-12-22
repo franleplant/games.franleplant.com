@@ -269,14 +269,14 @@ impl Layout {
         let floor = h * if portrait {
             0.66
         } else if compact {
-            0.675
+            0.745
         } else {
             0.704
         };
         let ox = w * if portrait { 0.212 } else { 0.218 };
         let unit = w * 0.782 / 685.0;
         let body = if compact {
-            (h * 0.285).min(w * 0.155)
+            (h * 0.37).min(w * 0.175)
         } else if portrait {
             (h * 0.21).min(w * 0.25)
         } else {
@@ -3566,13 +3566,21 @@ impl Scene {
             let [x, y, size] = ["x", "y", "size"].map(|k| scalar(p, k));
             if Some(i) == first {
                 let offset = size + if boss { 0.51 } else { 0.4 };
-                // A keeper's badge has one home, in the clear air behind
-                // the hero's shoulder. No head, halo or raised weapon gets there.
+                // A keeper's badge hangs in the air before its face, high
+                // under the banner, and points back at whoever strikes.
                 let level = hud_bottom + if boss { 0.13 } else { 0.31 } + offset - y;
                 let drop = if boss { level } else { level.max(0.) };
                 let center = if boss {
-                    (self.layout.w * if portrait { 0.13 } else { 0.08 } - scalar(&world, "e"))
-                        / scalar(&world, "a")
+                    let (owner, was, at) = self.badge.get();
+                    let id = scalar(e, "id");
+                    let goal = (x - 0.95 * size - 0.3).max(0.8);
+                    let seat = if owner == id {
+                        was + (goal - was) * (1. - (-9. * (t - at).clamp(0., 0.1)).exp())
+                    } else {
+                        goal
+                    };
+                    self.badge.set((id, seat, t));
+                    seat
                 } else {
                     // A big foe carries its weapon in front, so sit behind it.
                     let behind = if size > 1.15 { 0.3 } else { 0. };
@@ -3601,12 +3609,15 @@ impl Scene {
                         goal
                     };
                     self.badge.set((id, step, t));
-                    center + step
+                    // Never over the hero's face.
+                    (center + step).max(0.72)
                 };
-                if boss || drop > 0. || center != x {
+                {
                     warning = copy(p);
                     put(&warning, "x", center);
                     put(&warning, "y", y + drop);
+                    put(&warning, "ownerX", x);
+                    put(&warning, "ownerY", y - if boss { 0.8 } else { 0.6 } * size);
                 }
                 occupied.push(LabelBox {
                     x: center,
@@ -3964,9 +3975,9 @@ mod tests {
     #[test]
     fn landscape_uses_css_height_for_mobile_breakpoint() {
         let mobile = Layout::new(844., 390., 2.);
-        assert_eq!(mobile.floor, 780. * 0.675);
-        assert_eq!(mobile.body, 780. * 0.285);
-        assert_eq!(Layout::new(1024., 520., 1.).floor, 520. * 0.675);
+        assert_eq!(mobile.floor, 780. * 0.745);
+        assert_eq!(mobile.body, 780. * 0.37);
+        assert_eq!(Layout::new(1024., 520., 1.).floor, 520. * 0.745);
         assert_eq!(Layout::new(1024., 521., 1.).floor, 521. * 0.704);
         assert_eq!(Layout::new(390., 844., 1.).floor, 844. * 0.66);
     }

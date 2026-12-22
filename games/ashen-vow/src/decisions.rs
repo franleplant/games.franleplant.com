@@ -344,6 +344,47 @@ mod tests {
         }
     }
 
+    /// Stretches of the first three roads with no warning up and no blow
+    /// landing on either side: the longest, and the share of road spent in long ones.
+    fn quiet(player: Player, seed: u32) -> (i32, i32, i32) {
+        let mut s = Run::new(seed, 0);
+        let mut hands = Hands::new(player, seed);
+        let (mut run, mut longest, mut long, mut road) = (0, 0, 0, 0);
+        while s.hp > 0 && s.stage <= 3 {
+            if s.bank > 0 {
+                s.grant(0);
+            }
+            let skill = hands.decide(&s);
+            s.step(skill as usize);
+            // The gate clears its own road for the keeper's entrance.
+            if s.travel >= GATE - 600 || s.ko > 0 {
+                run = 0;
+                continue;
+            }
+            road += 1;
+            run = if s.enemies().any(|e| e.tell > 0) || !s.effects().is_empty() || s.frost > 0 {
+                0
+            } else {
+                run + 1
+            };
+            longest = longest.max(run);
+            long += i32::from(run > 30);
+        }
+        (longest, long, road)
+    }
+
+    #[test]
+    fn the_road_never_leaves_the_runner_waiting() {
+        for p in [Human, Expert] {
+            let all: Vec<_> = (1..=100).map(|i| quiet(p, i)).collect();
+            let longest = all.iter().map(|q| q.0).max().unwrap();
+            let long =
+                1000 * all.iter().map(|q| q.1).sum::<i32>() / all.iter().map(|q| q.2).sum::<i32>();
+            println!("{p:?}: longest quiet {longest} ticks, {long} per mille past a second");
+            assert!(longest <= 80 && long <= 8);
+        }
+    }
+
     /// cargo test --release choices -- --ignored --nocapture
     #[test]
     #[ignore = "prints presses and distinct useful choices per won fight"]

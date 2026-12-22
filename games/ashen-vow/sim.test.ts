@@ -219,13 +219,13 @@ test("a journal replays exactly, and one recorded under earlier combat rules is 
   g.choose(2);
   g.advance(3);
   const saved = g.save();
-  assert.equal(saved.version, 10);
+  assert.equal(saved.version, 11);
   const copy = create();
   assert.ok(copy.restore(saved));
   assert.deepEqual(copy.save(), saved);
   assert.deepEqual(copy.read(), g.read());
   // The same inputs would play out as a different fight.
-  for (const version of [5, 6, 7, 8, 9]) {
+  for (const version of [5, 6, 7, 8, 9, 10]) {
     const old = { ...saved, version } as unknown as typeof saved;
     assert.equal(create().restore(old), false);
   }
@@ -861,7 +861,10 @@ test("a full charge buys one signature and restores its exact activation on repl
     );
   }
   const ready = (s: State) =>
-    s.charge === 100 && s.enemies.some((e) => e.leader === 0 && e.x <= 500);
+    s.charge === 100 &&
+    s.swing <= 1 &&
+    s.dash <= 1 &&
+    s.enemies.some((e) => e.leader === 0 && e.x <= 500);
   while (!ready(g.read())) follow(g);
   const charged = g.read();
   assert.equal(charged.stage, 1);

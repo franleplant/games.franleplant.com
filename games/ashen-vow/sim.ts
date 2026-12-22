@@ -111,7 +111,7 @@ export const fx = {
   fang: 23,
 } as const;
 export type Run = {
-  version: 10;
+  version: 11;
   talents: number[];
   seed: number;
   ticks: number;
@@ -211,7 +211,7 @@ const maxReplayTicks = 24 * 60 * 60 * fps;
 // The free follow-up is a distinct input. A queued core cast remains a core
 // cast even if the fox lights up in the meantime. Version 8 changed the combat
 // rules, so older journals would replay into a different fight.
-const version = 10,
+const version = 11,
   casts = 8,
   width = casts + 3;
 export function battle(bytes: Uint8Array<ArrayBuffer>) {

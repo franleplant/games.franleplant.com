@@ -74,10 +74,13 @@ pub(super) fn solve(r: &mut Rig, p: Stance, k: Key, tremor: f64) {
     r.b[HIPS].position = belt.add(V::new(0., k.lift - stage, 0.));
     for i in 0..2 {
         let foot = Q::axis(Y, FOOT_YAW[i]).multiply(Q::axis(Z, -feet[i].2));
+        // Knees point where the belt does. Lying down, that is the sky.
+        let flat = smooth((k.hip_lean.abs() - 1.12) / 0.3);
+        let front = V::new(1., 0., 0.).lerp(V::new(1., 0., 0.).apply_quaternion(hips), flat);
         let pole = V::new(
-            sockets[i].x + 1.,
-            sockets[i].y,
-            sockets[i].z + if i == 0 { 0.3 } else { 0.06 },
+            sockets[i].x + front.x,
+            sockets[i].y + front.y,
+            sockets[i].z + front.z + if i == 0 { 0.3 } else { 0.06 },
         );
         r.limb(
             THIGH + 3 * i,

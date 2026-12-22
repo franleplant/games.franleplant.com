@@ -188,6 +188,12 @@ struct HeroFrame {
     from: f64,
     to: f64,
     rise: f64,
+    // Seconds past a blow he dodged backwards, and past the one that killed.
+    evade: f64,
+    fall: f64,
+    blow: f64,
+    // Weight of the last hit, from a graze to a third of his life.
+    force: f64,
 }
 impl Default for HeroFrame {
     fn default() -> Self {
@@ -220,6 +226,10 @@ impl Default for HeroFrame {
             from: f64::NAN,
             to: f64::NAN,
             rise: f64::NAN,
+            evade: f64::NAN,
+            fall: f64::NAN,
+            blow: f64::NAN,
+            force: f64::NAN,
         }
     }
 }
@@ -257,6 +267,10 @@ impl HeroFrame {
             from: optional(v, "from"),
             to: optional(v, "to"),
             rise: optional(v, "rise"),
+            evade: optional(v, "evade"),
+            fall: optional(v, "fall"),
+            blow: optional(v, "blow"),
+            force: optional(v, "force"),
         }
     }
 }

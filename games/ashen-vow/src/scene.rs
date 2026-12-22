@@ -351,7 +351,49 @@ struct Step {
     lift: f64,
 }
 
-#[derive(Copy, Clone)]
+/// From a dodged blow to the release of the cut that answers it.
+const ANSWER: f64 = 0.12;
+/// The killing blow holds him before he drops.
+const FALL_HOLD: f64 = 0.12;
+
+#[derive(Clone, Copy)]
+struct Evasion {
+    /// When the dash began and when the blow it answers lands.
+    start: f64,
+    strike: f64,
+    /// Vault back out of reach, or stay behind the attacker.
+    back: bool,
+    /// Signed distance from home at the strike.
+    x: f64,
+}
+impl Evasion {
+    /// The dash drawing's clock. It only bends time, so the damage the dash
+    /// deals and the simulation's guard window stay where they are.
+    fn clock(&self, age: f64) -> f64 {
+        let s = self.strike - self.start;
+        let end = if self.back { (s - 0.012).min(0.47) } else { 0.49 };
+        let keys = if self.back {
+            [(0., 0.), (0.05, 0.056), (0.6 * end, motion::LANDING), (0.66 * end, motion::RETURN_START), (end, motion::RETURN_END)]
+        } else {
+            let there = motion::LANDING.min((s - 0.01).max(0.025));
+            [(0., 0.), (0.056f64.min(0.2 * there), 0.056), (there, motion::LANDING), (s + 0.07, motion::RETURN_START), (end.max(s + 0.17), motion::RETURN_END)]
+        };
+        let i = keys.iter().rposition(|k| k.0 <= age).unwrap_or(0);
+        if i == keys.len() - 1 {
+            return motion::RETURN_END + age - keys[i].0;
+        }
+        let (a, b) = (keys[i], keys[i + 1]);
+        mix(a.1, b.1, (age - a.0) / (b.0 - a.0))
+    }
+}
+
+/// Blows that travel through the hero's mark.
+fn bodily(attack: f64) -> bool {
+    use crate::attack::*;
+    matches!(attack as i32, SLASH | POUNCE | SLAM | RUSH | FEINT | HOWL | WALL | BRACE | BLINK)
+}
+
+#[derive(Clone, Copy)]
 struct Approach {
     from: Step,
     to: Step,
@@ -440,6 +482,13 @@ pub struct Scene {
     previous: J,
     road: Road,
     approach: Option<Approach>,
+    evasion: Option<Evasion>,
+    /// Where the hero was last drawn, and the offset an interruption left.
+    at: Cell<f64>,
+    carry: (f64, f64),
+    /// Share of the life bar the last blow took.
+    force: f64,
+    blow: f64,
     lens: stage_camera::Follow,
     headroom: stage_camera::Follow,
     arrival: Cell<(f64, f64)>,
@@ -530,6 +579,11 @@ impl Scene {
             previous: J::UNDEFINED,
             road: Road::default(),
             approach: None,
+            evasion: None,
+            at: Cell::new(0.),
+            carry: (0., -9.),
+            force: 0.,
+            blow: 0.,
             lens: stage_camera::Follow::default(),
             headroom: stage_camera::Follow::default(),
             arrival: Cell::new((-9., 0.)),
@@ -1449,6 +1503,49 @@ impl Scene {
             .iter()
             .rev()
             .find(|a| kind(a) == fx::DASH && age(t, a) < 0.5)
+            // A dodge back out of reach ends on the blow, free to answer it.
+            .filter(|a| !self.fled(t) || self.evasion.is_none_or(|e| e.start != scalar(a, "start")))
+    }
+
+    fn fled(&self, t: f64) -> bool {
+        self.evasion.is_some_and(|e| e.back && t >= e.strike - 1e-9)
+    }
+
+    /// The step in that answers a dodged blow, up to its contact.
+    fn answering(&self, t: f64) -> bool {
+        self.fled(t)
+            && self.evasion.is_some_and(|e| {
+                (self.last_cut - e.strike - ANSWER).abs() < 1e-6 && t < self.last_cut + 0.1
+            })
+    }
+
+    /// Commit the dash to a way out of the first blow it will meet.
+    fn plan_evasion(&mut self, s: &J, tick: f64) {
+        let Some(start) = self.dash(tick).map(|a| scalar(&a, "start")) else {
+            return;
+        };
+        if tick - start > 0.17 || flag(s, "frost") || self.evasion.is_some_and(|e| e.start == start) {
+            return;
+        }
+        let blow = items(&get(s, "enemies"))
+            .filter(|e| {
+                let tell = scalar(e, "tell");
+                tell > 0.
+                    && tick + tell / FPS - start < 0.5
+                    && bodily(scalar(e, "move"))
+                    && !(flag(e, "leader") && flag(e, "slot"))
+            })
+            .min_by(|a, b| scalar(a, "tell").total_cmp(&scalar(b, "tell")));
+        let Some(e) = blow else { return };
+        let Layout { w, ox, body, .. } = self.layout;
+        let strike = tick + scalar(&e, "tell") / FPS;
+        let back = strike - start > 0.32;
+        let x = if back {
+            -(ox / body - 0.62).clamp(0.25, 0.85)
+        } else {
+            (foes::guard(kind(&e) as usize, self.boss_id as usize, true, false) + 0.8).min((w - ox) / body - 0.6)
+        };
+        self.evasion = Some(Evasion { start, strike, back, x });
     }
 
     fn spell(&self, t: f64) -> Option<J> {
@@ -1478,9 +1575,14 @@ impl Scene {
         impact: Option<f64>,
         swing: f64,
     ) {
-        if busy || tick == self.hurt {
-            self.approach = None
+        let left = self.at.get();
+        if (busy && !self.answering(tick)) || tick == self.hurt {
+            // Whatever cut the step short takes over from where he stands.
+            if self.approach.take().is_some() && left.abs() > 0.02 {
+                self.carry = (left, tick);
+            }
         }
+        let fled = self.evasion.filter(|e| e.back && (tick - e.strike).abs() < 1e-6);
         let enemies: Vec<_> = items(&get(s, "enemies")).collect();
         let imminent = || {
             let positions: Vec<_> = enemies
@@ -1497,18 +1599,30 @@ impl Scene {
             motion::imminent_swing(scalar(s, "swing"), scalar(s, "dash"), &positions)
         };
         if let Some(impact) = impact.filter(|_| !busy) {
+            if fled.is_some() {
+                // The dodged weapon is still out there. Answer over the top of it.
+                self.attack_y = self.attack_y.min(-0.94);
+            }
+            let mut to = self.contact_step(
+                self.reach * self.layout.unit / self.layout.body,
+                self.attack_y,
+                self.combo,
+                self.girth,
+            );
+            if fled.is_some() {
+                to.lift = to.lift.max(0.62);
+            }
             self.approach = Some(Approach {
-                from: self.step_at(swing, previous),
-                to: self.contact_step(
-                    self.reach * self.layout.unit / self.layout.body,
-                    self.attack_y,
-                    self.combo,
-                    self.girth,
-                ),
-                start: swing,
+                from: fled.map_or_else(|| self.step_at(swing, previous), |e| Step { x: e.x, lift: 0. }),
+                to,
+                start: if fled.is_some() { tick } else { swing },
                 impact,
                 preview: false,
             })
+        } else if let Some(e) = fled {
+            // Nothing to answer: stand off for a beat, then step back in.
+            let x = Step { x: e.x, lift: 0. };
+            self.approach = Some(Approach { from: x, to: x, start: tick, impact: tick + 0.06, preview: false });
         } else if !busy && tick >= self.hurt + 0.135 && imminent() {
             // Predict the crossing once, carrying the actual offset through release.
             if !self.preview() {
@@ -1611,7 +1725,16 @@ impl Scene {
             .iter()
             .any(|e| kind(e) == fx::HIT && flag(e, "damage"))
         {
-            self.hurt = tick
+            self.hurt = tick;
+            let blow = effects
+                .iter()
+                .filter(|e| kind(e) == fx::HIT && flag(e, "damage"))
+                .max_by(|a, b| scalar(a, "damage").total_cmp(&scalar(b, "damage")))
+                .unwrap_throw();
+            self.blow = scalar(&find_enemy(previous, blow), "move");
+            self.force = clamp((scalar(previous, "hp") - scalar(s, "hp")) / scalar(s, "maxHp").max(1.) / 0.3);
+            // The blow takes him where he stands, mid-step or not.
+            self.carry = (self.at.get(), tick);
         }
         let edge = (w - ox) / body;
         let mut kills: Vec<_> = effects
@@ -1619,7 +1742,10 @@ impl Scene {
             .filter(|e| scalar(e, "target") < 0. && kind(e) != fx::BANISH)
             .collect();
         kills.sort_by(|a, b| scalar(a, "x").total_cmp(&scalar(b, "x")));
-        let swing = tick.max(self.hurt + 0.135);
+        // A cut that answers a hit or a dodge keeps a drawn coil.
+        let swing = tick
+            .max(self.hurt + 0.2)
+            .max(self.evasion.filter(|e| e.back && e.strike <= tick + 1e-9).map_or(tick, |e| e.strike + ANSWER));
         if let Some(spell) = effects
             .iter()
             .find(|e| matches!(kind(e),fx::DASH..=fx::BLOOM|fx::FURY..=fx::STORM))
@@ -1653,6 +1779,7 @@ impl Scene {
                 ("lift", lift.min(0.87))
             ));
         }
+        self.plan_evasion(s, tick);
         let dash = self.dash(tick);
         let delays = Array::new();
         let batch_start = self.marks.length();
@@ -1874,28 +2001,33 @@ impl Scene {
         let since_hit = t - self.hurt;
         let stagger = since_hit < 0.135;
         let dash = self.dash(t);
-        let magic = self.spell(t);
+        let magic = self.spell(t).filter(|_| !self.answering(t));
         let blocked = self.blocked(t);
+        let beaten = scalar(s, "hp") <= 0. && since_hit >= 0.;
         let evade = self.marks.iter().rev().find(|m| {
             kind(m) == fx::EVADE && t >= scalar(m, "start") && t - scalar(m, "start") < 0.19
         });
         // A slam displaces the hero on contact, then settles into normal recovery.
-        let kick = if reduced {
-            0.0
+        let room = (self.layout.ox / body - 0.62).clamp(0.15, 1.);
+        let knock = if reduced || skeletal && since_hit > 0.55 {
+            0.
         } else {
-            0.11 * (1.0 - ease((t - heavy_hit) / 0.12))
+            let heavy = if t - heavy_hit < 0.55 { 0.1 } else { 0. };
+            (0.1 + 0.46 * self.force + heavy).min(room)
+                * ease((since_hit - 0.02) / 0.09)
+                * (1. - ease((since_hit - 0.2) / 0.3))
         };
-        let recoil = ease(since_hit / 0.04) * (1.0 - ease((since_hit - 0.09) / 0.17));
+        let carried = self.carry.0 * (1. - ease((t - self.carry.1) / 0.16));
         let follow = ease(age / BLADE_CONTACT) * (1.0 - ease((age - 0.1) / 0.18));
         let leap = combo == 3.0 || attack_y < -0.93;
-        let busy = stagger || dash.is_some() || blocked || magic.is_some();
+        let busy = stagger || dash.is_some() || blocked || magic.is_some() && self.approach.is_none();
         let step = if busy {
             Step::default()
         } else {
             self.step_at(t, s)
         };
         let jump = step.lift;
-        let mut x = step.x - 0.17 * recoil - kick;
+        let mut x = step.x - knock;
         let mut turn = 0.0;
         let mut y = -jump;
         let sprite = |name: &str, i: f64| at(&get(&self.sprites, name), i);
@@ -1918,10 +2050,17 @@ impl Scene {
             y = 0.;
             (sprite("steps", 3.), 0.91, 0.54)
         } else if let Some(dash) = &dash {
+            let plan = self.evasion.filter(|e| e.start == scalar(dash, "start"));
             let phase = t - scalar(dash, "start");
+            let phase = plan.map_or(phase, |e| e.clock(phase));
             let cast = motion::Cast::read(dash);
             let p = motion::dash_pose(cast, phase, reduced);
             (x, y, turn) = (p.x, p.y, p.turn);
+            match plan {
+                Some(e) if e.back => x += e.x * motion::dash_phase(phase).hop,
+                Some(e) if e.x > cast.end => x *= e.x / cast.end.max(0.3),
+                _ => {}
+            }
             if phase > 0.235 && phase < 0.364 {
                 call!(v, "glow", x, -0.36, 0.8, GOLD);
             }
@@ -1943,7 +2082,7 @@ impl Scene {
                 let m = magic.as_ref().unwrap_throw();
                 motion::spell_pose(scalar(m, "kind"), t - scalar(m, "start"))
             };
-            x = if blocked { -0.045 } else { 0. };
+            if blocked { x = -0.045 }
             y = 0.;
             skill("channeling", frame)
         } else if age >= 0. && age < if leap { 0.345 } else { 0.28 } {
@@ -2079,12 +2218,29 @@ impl Scene {
             }
             c.set_global_alpha(1.0);
         }
+        x += carried;
+        if beaten {
+            // One long skid from wherever the blow found him.
+            let slide = if reduced { 0.2 } else { (0.3 + 0.35 * self.force).min(room) };
+            x = self.carry.0 - slide * ease((since_hit - FALL_HOLD) / 0.5);
+            y = 0.;
+        }
+        self.at.set(x);
+        let dash_age = dash.as_ref().map_or(-1., |m| {
+            let start = scalar(m, "start");
+            self.evasion.filter(|e| e.start == start).map_or(t - start, |e| e.clock(t - start))
+        });
+        let shift = x - step.x;
         record!(
             ("x", x),
             ("y", y),
+            ("evade", self.evasion.filter(|e| e.back).map_or(J::UNDEFINED, |e| js(t - e.strike))),
+            ("fall", if beaten { js(since_hit) } else { J::UNDEFINED }),
+            ("blow", self.blow),
+            ("force", self.force),
             ("stride", stride),
             ("pace", stride_length / 0.94),
-            ("cut", age),
+            ("cut", if beaten { 9. } else { age }),
             ("combo", combo),
             ("reach", self.reach * unit / body),
             ("attackY", attack_y),
@@ -2102,8 +2258,8 @@ impl Scene {
                 "draw",
                 ready.map_or(J::UNDEFINED, |a| js(t - a.impact + BLADE_CONTACT))
             ),
-            ("from", self.approach.map_or(0., |a| a.from.x)),
-            ("to", self.approach.map_or(0., |a| a.to.x)),
+            ("from", shift + self.approach.map_or(0., |a| a.from.x)),
+            ("to", shift + self.approach.map_or(0., |a| a.to.x)),
             ("rise", self.approach.map_or(0., |a| a.to.lift)),
             // Brace a raised guard over the last eight ticks of a tell.
             (
@@ -2121,9 +2277,9 @@ impl Scene {
             ("settle", settling),
             ("victory", victory),
             ("stagger", since_hit),
-            ("block", blocked),
-            ("dash", dash.map_or(-1., |m| t - scalar(&m, "start"))),
-            ("spell", magic.as_ref().map_or(0., |m| scalar(m, "kind"))),
+            ("block", blocked && !beaten),
+            ("dash", if beaten { -1. } else { dash_age }),
+            ("spell", magic.as_ref().filter(|_| !beaten).map_or(0., |m| scalar(m, "kind"))),
             ("cast", magic.map_or(0., |m| t - scalar(&m, "start"))),
             ("fury", flag(s, "fury"))
         )

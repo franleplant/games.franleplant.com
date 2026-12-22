@@ -1081,3 +1081,24 @@ fn a_short_warning_turns_from_rest() {
         }
     }
 }
+
+/// PROBE_OUT=file.ppm
+#[test]
+#[ignore = "draws the floating keepers at rest for an artist"]
+fn hovers() {
+    let (cw, ch, k) = (230, 210, 62.);
+    let mut s = Sheet::new(cw * 10, ch * 2);
+    for (j, calm) in [0., 1.].into_iter().enumerate() {
+        for i in 0..10 {
+            let mut f = Foe::new(108, SLASH, 40);
+            f.path = vec![[0., 400., 0.]; 2];
+            f.at(3., 1.);
+            super::contact::rest(&mut f.rig, 3. + i as f64 * 0.27, calm);
+            let clip = [i * cw, j * ch, (i + 1) * cw, (j + 1) * ch];
+            let (ox, oy) = (clip[0] as f64 + 115. - f.rig.root.pos.x * k, clip[3] as f64 - 25.);
+            s.draw(&f.skin(), ox, oy, k, Vec3::new(0.8, 0.35, 0.25), clip);
+            s.line(clip[0], clip, [0.; 3]);
+        }
+    }
+    s.save(&std::env::var("PROBE_OUT").unwrap());
+}

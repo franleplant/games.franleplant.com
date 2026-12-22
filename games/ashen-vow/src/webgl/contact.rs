@@ -242,11 +242,33 @@ pub(super) fn rest(r: &mut Rig, time: f64, calm: f64) {
     let g = Gesture {
         bow: calm * (0.09 * (time * 3.1).sin() - 0.05 * slow),
         spin: calm * 0.2 * slow,
-        lift: calm * 0.05 * (time * 2.6).sin(),
+        lift: calm * if r.key == 108 { 0.1 } else { 0.05 } * (time * 2.6).sin(),
         weight: 1.,
         ..Default::default()
     };
     embody(r, &g);
+    if r.key == 108 {
+        hover(r, time, calm);
+    }
+}
+/// The Sun Eater treads the air: the near knee is drawn up, the far leg
+/// trails with its toes down, and the spear rides the same slow swell.
+fn hover(r: &mut Rig, time: f64, w: f64) {
+    let swell = (time * 2.6 - 0.7).sin();
+    let lean = |r: &mut Rig, name: &str, by: f64| {
+        let i = r.index(name);
+        let q = (Mat::from_quat(r.root.q) * world(&r.bones, i)).to_scale_rotation_translation().1;
+        let step = Quat::from_axis_angle(q.inverse() * V::Z, by * w);
+        let b = r.edit(name);
+        b.q = (b.q * step).normalize();
+    };
+    lean(r, "thigh", -0.75 - 0.12 * swell);
+    lean(r, "knee", 1.05 + 0.16 * swell);
+    lean(r, "foot", 0.35);
+    lean(r, "offThigh", 0.2 + 0.1 * swell);
+    lean(r, "offKnee", 0.35 - 0.1 * swell);
+    lean(r, "offFoot", 0.55);
+    lean(r, "arm", 0.16 * (time * 1.9 + 0.8).sin());
 }
 /// Bend the trunk over the hips, or tip the whole body of a floating keeper.
 fn embody(r: &mut Rig, g: &Gesture) {
@@ -564,6 +586,14 @@ impl Reach {
         } else {
             // Iron swings up from the road, it does not jump there.
             self.weight *= (-dt * if club { 9. } else { 16. }).exp();
+        }
+        // The ogre's axe goes over his shoulder and comes down from there. It
+        // is never carried in level, at the height of the hero's chest.
+        if r.key == 4 && attack == SLAM && clash.is_none() && (-0.24..0.).contains(&t) {
+            let up = smooth((t + 0.24) / 0.1) * (1. - self.weight.min(w));
+            let u = ((t + 0.12) / 0.12).clamp(0., 1.);
+            let high = V::new(0.15 - 0.6 * u, 1.62 - 0.1 * u, 0.34);
+            solve(r, r.root.pos + high * size, up);
         }
         // A flinch may throw the arm up. A spent club is too heavy to follow
         // it in one frame, so the solve starts from the arm it had before.

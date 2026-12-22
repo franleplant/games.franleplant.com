@@ -792,7 +792,7 @@ pub(crate) fn leaves(c: &Context, t: f64, count: usize, span: f64, height: f64, 
         c.save();
         c.translate(x, y).unwrap_throw();
         c.rotate(0.6 * turn.sin() - 0.4).unwrap_throw();
-        if matches!(keeper, 5 | 6 | 8) {
+        if matches!(keeper, 2 | 5 | 6 | 8) {
             let (long, wide, col) = if keeper == 8 {
                 (1.1 * s, 0.24 * s, if i % 3 == 0 { "#ffe08a" } else { "#ff8a2b" })
             } else {

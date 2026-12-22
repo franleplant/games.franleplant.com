@@ -799,11 +799,10 @@ const FRAGMENT: &str = r#"
         } else if (head > .5 && (oni > .5 || -vRegion.x < .93))
           ink = vec3(1.5,.58,.035) + vec3(.0,.51,.46)*smoothstep(.1,.72,nv);
       #endif
-      // Rime over the solid body: deep blue plates, white on whatever
-      // faces up. The value steps stay wide, so nothing looks like glass.
-      float rime = dot(ink,vec3(.213,.715,.072));
-      vec3 cold = mix(vec3(.02,.075,.2),ink*vec3(.75,1.05,1.4)+vec3(.05,.13,.22),smoothstep(.015,.2,rime));
-      cold = mix(cold,vec3(.62,.86,1.),.8*smoothstep(.3,.62,.8*rim+.55*lit*smoothstep(.06,.34,rime)));
+      // The body keeps its own colours under a cold cast, and snow lies on
+      // whatever faces up. An even blue would read as glass.
+      vec3 cold = ink*vec3(.5,.74,1.1)+vec3(.0,.012,.05);
+      cold = mix(cold,vec3(.8,.93,1.),smoothstep(.62,.8,up));
       ink = mix(ink,cold,frost);
       // Let the gold lamp define contact. Keep dark lacquer between the
       // lit planes instead of bleaching the entire body on a riposte.

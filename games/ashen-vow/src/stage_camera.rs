@@ -247,10 +247,10 @@ fn movement(
 #[derive(Default)]
 pub(crate) struct Follow(std::cell::Cell<Option<(f64, f64)>>);
 impl Follow {
-    pub fn follow(&self, t: f64, right: f64) -> f64 {
+    pub fn follow(&self, t: f64, right: f64, back: f64) -> f64 {
         let next = match self.0.get() {
             Some((at, last)) if (0.0..0.2).contains(&(t - at)) => {
-                let rate = if right > last { 7. } else { 2.6 };
+                let rate = if right > last { 7. } else { back };
                 mix(right, last, (-(t - at) * rate).exp())
             }
             _ => right,

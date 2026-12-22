@@ -201,6 +201,8 @@ struct Actor {
     /// How far it is lifted clear of the controls, and its reach to the right.
     heave: f64,
     wide: f64,
+    /// Its highest reach above the root so far.
+    high: f64,
     x: f64,
     y: f64,
     clock: f64,
@@ -251,6 +253,7 @@ impl Actor {
             sink: 0.,
             heave: 0.,
             wide: 0.,
+            high: 0.,
             x: 0.,
             y: 0.,
             clock: 0.,
@@ -395,9 +398,11 @@ impl ModelStage {
         let size = a.r.root.scale.y;
         let alive = a.fall.is_none();
         a.wide = (b[2] - x).max(if alive { a.wide.max(1.05 * size) } else { 0. });
+        let y = a.r.root.pos.y;
+        a.high = (y - b[1]).max(if alive { a.high.max(if a.r.key == 106 { 1.95 * size } else { 0. }) } else { 0. });
         let room = (x + a.inset - 1.25).max(0.);
         let inset = (a.inset + x + a.wide - (self.gpu.left + self.gpu.width - 0.12)).clamp(0., room);
-        let sink = (a.sink + 0.12 - self.gpu.top - b[1]).clamp(0., 1.2);
+        let sink = (a.sink + 0.16 - self.gpu.top - y + a.high).clamp(0., 1.2);
         // A dropped weapon stays where it fell, so a body moves up no further
         // than the road is deep.
         let heave = (a.heave + b[3] - self.gpu.bar).clamp(0., if alive { 0.6 } else { 0.14 });
@@ -417,7 +422,8 @@ impl ModelStage {
         );
     }
     fn keeper(&self, id: u32) -> f64 {
-        self.duel * if id == 0 { 1.11 } else { 1. }
+        // The hammer and the spear need the height of the picture.
+        self.duel * match id { 0 => 1.11, 5 => 0.93, 8 => 0.95, _ => 1. }
     }
     fn event(&self, m: &J) -> J {
         if !m.is_truthy() {

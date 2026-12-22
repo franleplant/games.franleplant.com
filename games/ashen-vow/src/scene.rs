@@ -2882,7 +2882,7 @@ impl Scene {
         };
         let tag = get(m, "tagX").as_f64();
         let hero = incoming || !flag(m, "target") || k == fx::PARRY as f64;
-        let half = value.chars().count() as f64 * size * 0.34 + 0.024;
+        let half = (value.chars().count() as f64 * size * 0.34 + 0.024) * if crit { 1.35 } else { 1. };
         let left = -scalar(world, "e") / scalar(world, "a") + half;
         let right = (w - scalar(world, "e")) / scalar(world, "a") - half;
         let ceiling = hud_bottom + size;
@@ -2939,6 +2939,11 @@ impl Scene {
             if x < left || x > right || overlaps(x, y).is_some() {
                 x = center;
                 y -= size * 1.35;
+                for _ in 0..2 {
+                    if overlaps(x, y).is_some() {
+                        y -= size * 1.35;
+                    }
+                }
                 if y < ceiling || overlaps(x, y).is_some() {
                     // Numbers can give way. The verdict on a strike cannot.
                     if text.is_empty() {
@@ -2964,7 +2969,7 @@ impl Scene {
         c.set_global_alpha(alpha);
         if crit {
             // A loaded brush dragged once behind the figure.
-            let r = half * 100.;
+            let r = half * 74.;
             c.rotate(-0.09).unwrap_throw();
             strike_fx::stroke(c, (-1.25 * r, 5.), (1.35 * r, -3.), size * 66., 0.4, "#a51424");
             strike_fx::stroke(c, (-0.9 * r, 10.), (1.6 * r, 5.), size * 16., 0.6, "#2a0615");
@@ -3182,7 +3187,7 @@ impl Scene {
                 apex = apex.max(size * 1.3 - scalar(p, "y"));
             }
         }
-        let apex = self.headroom.follow(t, apex);
+        let apex = self.headroom.follow(t, apex, if (0.0..4.).contains(&won) { 2.6 } else { 0.12 });
         put(&shot, "headroom", scalar(&shot, "headroom").max(apex));
 
         for m in self.marks.iter() {
@@ -3190,7 +3195,7 @@ impl Scene {
                 right = right.max((ox + body * (scalar(&get(&m, "pose"), "x") + 0.58)) / w);
             }
         }
-        let right = self.lens.follow(t, right);
+        let right = self.lens.follow(t, right, 2.6);
         let lens = stage_camera::framing(&shot, ox / w, right, floor, body);
         self.c.save();
         self.c
@@ -3419,9 +3424,13 @@ impl Scene {
         for Actor { e, p, .. } in actors {
             self.health_bar(e, p, &mut occupied)
         }
-        for m in self.marks.iter().rev() {
+        // Numbers already on screen keep their place. New ones go round them.
+        let laid = |m: &J| get(m, "laidX").as_f64().is_some();
+        let marks: Vec<J> = self.marks.iter().rev().collect();
+        let (old, new): (Vec<&J>, Vec<&J>) = marks.iter().partition(|m| laid(m));
+        for m in old.into_iter().chain(new) {
             self.label(
-                &m,
+                m,
                 t,
                 visual_scroll,
                 ratio,

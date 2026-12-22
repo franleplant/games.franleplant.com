@@ -853,17 +853,20 @@ impl ModelStage {
             // Runners pass their keeper on the near side of the road, and
             // two side by side split up. All of them close in on the hero.
             let x = n(&p, "x");
-            let mut want = 0.;
+            let base = lane(&p, &e);
+            let (mut want, mut pass): (f64, f64) = (0., 0.);
             for &(other, ox, keeper) in &self.standing {
                 let gap = (x - ox).abs();
                 if keeper {
-                    want += 0.24 * smooth((1.7 - gap) / 0.5);
+                    pass = pass.max(smooth((2.3 - gap) / 0.7));
                 } else if other != id && k != 2 {
                     let side = if id % 2 == 0 { 0.11 } else { -0.09 };
                     want += side * clamp((1.1 - gap) / 0.5);
                 }
             }
-            let want = want.clamp(-0.09, 0.26);
+            // Escorts wait in the far lane. Going past, the whole runner is
+            // nearer than the keeper, so it never threads between the legs.
+            let want = mix(want.clamp(-0.09, 0.11), 0.2 - base, pass);
             a.lane = if a.pose.is_none() {
                 want
             } else {
@@ -876,7 +879,7 @@ impl ModelStage {
                     1.
                 };
             a.shift = a.lane * close;
-            put(&p, "depth", lane(&p, &e) + a.shift);
+            put(&p, "depth", base + a.shift);
             put(&p, "y", n(&p, "y") + a.shift);
         }
         let lord = key == 102;

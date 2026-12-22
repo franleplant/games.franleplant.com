@@ -73,7 +73,7 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
             up: throw(s, 0.3, 0.3 * force) + sink(0., 0.26),
             // One in two is knocked off its feet and skids on its flank.
             roll: if odd > 0. { -2. * PI * smooth(s / 0.42) } else { 0. },
-            spin: if odd > 0. { 0. } else { 0.9 * smooth(s / 0.3) },
+            spin: if odd > 0. { 0. } else { 0.35 * smooth(s / 0.3) },
             side: 1.5 * smooth((s - if odd > 0. { 0.2 } else { 0.03 }) / 0.26),
             settled: 0.52,
             ..Default::default()
@@ -240,6 +240,15 @@ pub(super) fn lay(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
     let rel = r.root.pos - pivot;
     r.root.q = q * r.root.q;
     r.root.pos = pivot + q * rel;
+    if r.key == 2 {
+        // The spine comes to rest level, not propped on the shoulder.
+        let trunk = r.point("hips") - r.point("torso");
+        let slope = (trunk.y.atan2(trunk.x.abs()) + 0.36) * trunk.x.signum();
+        let pivot = r.point("torso");
+        let q = Quat::from_rotation_z(-slope * smooth((s - 0.26) / 0.24));
+        r.root.q = q * r.root.q;
+        r.root.pos = pivot + q * (r.root.pos - pivot);
+    }
     let low = BODY
         .iter()
         .filter(|(n, _)| r.has(n))

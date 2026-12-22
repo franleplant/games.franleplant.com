@@ -514,7 +514,7 @@ fn deaths() {
                 damage: 20., ..Default::default()
             };
             let q = probe::defeat(m, &base, &c, start + t);
-            let g = super::fall::finish(key, 12., t, 1., -y / f.size);
+            let g = super::fall::finish(key, 12. + j as f64, t, 1., -y / f.size);
             let r = &mut f.rig;
             let z = -0.02;
             r.root.pos = V::new(1.1 + g.away * f.size, (g.up * f.size + crate::stage::pitch() * z) / crate::stage::rise(), z);

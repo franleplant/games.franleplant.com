@@ -13,6 +13,15 @@ pub(super) fn defeat_rim(keeper: f64) -> f64 {
     }
 }
 
+/// Bodies that end flat on the road. Their knees never take the weight.
+fn sprawls(m: Mark) -> bool {
+    if m.target == -6. {
+        !matches!(m.keeper as i32, 2 | 5 | 7)
+    } else {
+        !matches!(m.target as i32, -2 | -3)
+    }
+}
+
 pub(super) fn defeat_stance(m: Mark, base: Stance, t: f64, rising: bool, reduced: bool) -> Defeat {
     if t < m.start {
         return Defeat::default();
@@ -75,7 +84,8 @@ pub(super) fn defeat_stance(m: Mark, base: Stance, t: f64, rising: bool, reduced
             ..interrupted
         };
     }
-    let target;
+    let limp = !reduced && sprawls(m);
+    let mut target;
     let travel;
     let land;
     let settled_at;
@@ -256,12 +266,37 @@ pub(super) fn defeat_stance(m: Mark, base: Stance, t: f64, rising: bool, reduced
             wind: 0.39 * shock + 0.16 * drop * (1.0 - bow),
             ..ready()
         };
+        if limp {
+            // The hips give way first, the arms trail and drop last.
+            let fling = smooth(seconds / 0.16);
+            let slack = smooth((seconds - settled_at) / 0.16);
+            let heavy = boss || ogre;
+            target = Stance {
+                lean: -0.42 * shock - 0.16 * fling + 0.1 * slack,
+                look: 0.34 * lag - 0.26 * fling * (1.0 - slack),
+                crouch: if imp { 0.14 * (1.0 - slack) } else { 0.04 },
+                shift: -0.05 * shock,
+                right: -0.12 - 0.05 * fling,
+                left: 0.17 + 0.05 * slack,
+                heel: 0.03 * fling,
+                toe: 0.05 * fling,
+                right_pitch: -0.24 * fling,
+                left_pitch: 0.2 * fling,
+                arm: if heavy { 0.5 } else { 0.9 * fling - 0.4 * slack },
+                elbow: 0.42 + 0.2 * lag,
+                blade: -0.2,
+                off: 0.3 + 1.05 * fling - 0.45 * slack,
+                bend: 0.34 + 0.2 * (1.0 - slack),
+                spread: 0.42,
+                ..target
+            };
+        }
         p.meta.kneel = Kneel {
-            weight: drop,
+            weight: if limp { 0.0 } else { drop },
             both,
             present: true,
         };
-        if boss || ogre {
+        if (boss || ogre) && !limp {
             p.meta.strike = Strike {
                 plant: plant * (1.0 - release),
                 drop: 0.0,

@@ -431,6 +431,7 @@ pub struct Scene {
     heavy_hit: f64,
     combo: f64,
     reach: f64,
+    girth: f64,
     attack_y: f64,
     previous: J,
     road: Road,
@@ -516,6 +517,7 @@ impl Scene {
             heavy_hit: -100.,
             combo: 0.,
             reach: 1.,
+            girth: 0.86,
             attack_y: 0.,
             previous: J::UNDEFINED,
             road: Road::default(),
@@ -1322,10 +1324,10 @@ impl Scene {
     }
     // The painted blade has a shorter reach than the rig. Even ground cuts
     // need a low skip so foot registration permits horizontal root travel.
-    fn contact_step(&self, distance: f64, y: f64, line: f64) -> Step {
+    fn contact_step(&self, distance: f64, y: f64, line: f64, girth: f64) -> Step {
         let air = y < -0.93;
         let gap = if self.skeletal {
-            0.86
+            girth
         } else if air || line == 3. {
             0.66
         } else {
@@ -1441,6 +1443,7 @@ impl Scene {
                     self.reach * self.layout.unit / self.layout.body,
                     self.attack_y,
                     self.combo,
+                    self.girth,
                 ),
                 start: swing,
                 impact,
@@ -1483,12 +1486,14 @@ impl Scene {
                     },
                 );
                 let p = self.pose(&predicted, scalar(s, "stage"), tick, 1., &J::UNDEFINED);
+                let held = foes::impact_age(foe, &self.marks, tick) + ticks / FPS;
                 self.approach = Some(Approach {
                     from: self.step_at(tick, previous),
                     to: self.contact_step(
-                        scalar(&p, "x"),
+                        foes::stand(foe, self.boss_id as usize, scalar(&p, "x"), held),
                         scalar(&p, "y") - scalar(&p, "size") * 0.54,
                         scalar(s, "combo") % 3. + 1.,
+                        foes::girth(kind(foe), self.boss_id as usize),
                     ),
                     start: tick,
                     impact: tick + ticks / FPS + BLADE_CONTACT,
@@ -1612,8 +1617,10 @@ impl Scene {
                 J::UNDEFINED
             };
             let (x, y) = if shape.is_truthy() {
+                let held = foes::impact_age(&source, &self.marks, tick);
+                let stand = foes::stand(&source, self.boss_id as usize, scalar(&shape, "x"), held);
                 (
-                    scalar(&shape, "x") * body / unit,
+                    stand * body / unit,
                     scalar(&shape, "y") - scalar(&shape, "size") * 0.54,
                 )
             } else {
@@ -1681,6 +1688,7 @@ impl Scene {
                     self.last_cut = swing;
                     self.combo = scalar(s, "combo");
                     self.reach = aim;
+                    self.girth = foes::girth(target.abs() as i32, self.boss_id as usize);
                     self.attack_y = aim_y;
                 }
             }

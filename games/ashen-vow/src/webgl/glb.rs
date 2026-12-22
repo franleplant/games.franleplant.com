@@ -345,7 +345,46 @@ fn normalize(a: &mut Asset, key: u32) -> Result<()> {
         basis.w_axis = glam::DVec4::W;
         *m = Mat::from_quat(axes[*i]) * basis * *m;
     }
+    seat_haft(a);
     Ok(())
+}
+// The solver swings the weapon along its tip socket. Turn a mesh that was
+// exported across that axis back onto it, about the grip.
+fn seat_haft(a: &mut Asset) {
+    let (Some(weapon), Some(tip)) = (a.find("weapon"), a.find("tip")) else {
+        return;
+    };
+    let Some(slot) = a.palette.iter().position(|p| p.0 == weapon) else {
+        return;
+    };
+    let m = a.palette[slot].1;
+    let mut far = V::ZERO;
+    for g in &a.groups {
+        let find = |n: &str| g.attrs.iter().find(|v| v.0 == n).map(|v| &v.2);
+        let (Some(p), Some(j), Some(w)) =
+            (find("position"), find("skinIndex"), find("skinWeight"))
+        else {
+            continue;
+        };
+        for i in 0..p.len() / 3 {
+            let held: f32 = (4 * i..4 * i + 4)
+                .filter(|&k| j[k] as usize == slot)
+                .map(|k| w[k])
+                .sum();
+            let v = m.transform_point3(Vec3::from_slice(&p[3 * i..]).as_dvec3());
+            if held > 0.5 && v.length_squared() > far.length_squared() {
+                far = v;
+            }
+        }
+    }
+    let axis = a.bones[tip].pos;
+    if far.length() < 0.2 || axis.length() < 0.2 {
+        return;
+    }
+    if far.angle_between(axis) > 0.6 {
+        let turn = Quat::from_rotation_arc(far.normalize(), axis.normalize());
+        a.palette[slot].1 = Mat::from_quat(turn) * m;
+    }
 }
 #[derive(Clone, Copy)]
 struct Bounds(Vec3, Vec3);
@@ -589,6 +628,10 @@ mod tests {
             }
         }
         for &(i, m) in &asset.palette {
+            // seat_haft turns the ogre's club onto its grip.
+            if key == 4 && asset.bones[i].name == "weapon" {
+                continue;
+            }
             assert!(
                 (world(&asset.bones, i) * m).abs_diff_eq(asset.frame, 0.0001),
                 "{}",

@@ -456,6 +456,9 @@ impl Rig {
         let [e, k] = tags(self.key);
         self.drape = Drape::new(e, k, &self.spec);
     }
+    pub fn index(&self, n: &str) -> usize {
+        self.ids[n]
+    }
     pub fn bone(&self, n: &str) -> &Bone {
         &self.bones[self.ids[n]]
     }
@@ -711,5 +714,27 @@ impl Rig {
         std::mem::swap(&mut self.drape, &mut old.drape);
         let [e, k] = tags(self.key);
         self.drape.rebind(e, k, &self.spec);
+    }
+}
+#[cfg(test)]
+impl Rig {
+    /// Same joints and solver as the browser rig, without shader uniforms or cloth.
+    pub fn offline(key: u32, a: &Asset) -> Self {
+        let bones = a.bones.clone();
+        let [e, k] = tags(key);
+        Self {
+            ids: bones.iter().enumerate().map(|(i, b)| (b.name.clone(), i)).collect(),
+            bones,
+            root: Bone::new("root"),
+            uniforms: J::UNDEFINED,
+            shader: J::UNDEFINED,
+            yaw: 0.,
+            key,
+            links: vec![],
+            drape: Drape::new(e, k, &[]),
+            spec: vec![],
+            fingers: vec![None; 27],
+            sockets: vec![],
+        }
     }
 }

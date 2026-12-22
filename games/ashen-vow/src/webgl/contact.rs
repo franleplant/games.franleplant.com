@@ -1,0 +1,359 @@
+//! Puts the striking edge on the victim on the damage tick. The drawing
+//! leads: this only closes the last few centimetres between the authored
+//! blow and a body of a different size, and gives heavy clubs a road to
+//! drag on between blows.
+use super::{rig::Rig, world, Mat, V};
+use crate::attack::*;
+use crate::stage::{pitch, rise};
+use glam::DQuat as Quat;
+use std::f64::consts::{PI, TAU};
+
+fn smooth(v: f64) -> f64 {
+    let v = v.clamp(0., 1.);
+    v * v * (3. - 2. * v)
+}
+pub(super) fn melee(attack: i32) -> bool {
+    matches!(
+        attack,
+        SLASH | POUNCE | SLAM | RUSH | FEINT | HOWL | WALL | BRACE | BLINK
+    )
+}
+/// Weight of the correction `t` seconds from the damage tick. A head driven
+/// into the road stays there until the arms haul it back.
+fn grip(attack: i32, t: f64) -> f64 {
+    let (hold, out) = if attack == SLAM { (0.3, 0.2) } else { (0.075, 0.13) };
+    smooth((t + 0.045) / 0.044) * (1. - smooth((t - hold) / out))
+}
+/// Where the blow travels, in stage coordinates (y grows downwards).
+pub(super) fn wound(attack: i32, t: f64, hero: f64) -> V {
+    let u = (t / 0.09).clamp(0., 1.);
+    let (x, y) = match attack {
+        // An overhead blow meets the pauldron, slides off and hits the road.
+        SLAM => (-0.06 + 0.24 * u, -0.78 + 0.7 * u.powf(1.4)),
+        // Cuts and thrusts pass through the belt line.
+        SLASH | WALL => (-0.1 - 0.05 * u, -0.62 + 0.12 * u),
+        FEINT => (-0.08, -0.7 + 0.22 * u),
+        _ => (-0.13, -0.6),
+    };
+    V::new(x * hero, y * hero, 0.42)
+}
+
+/// A keeper's body language for one attack: where the weapon points and what
+/// the trunk does, so the counter can be read without the label.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Gesture {
+    /// Weapon tip from the root in body heights, x away from the hero.
+    pub tip: V,
+    pub weight: f64,
+    /// Trunk pitch. Positive bows towards the hero.
+    pub bow: f64,
+    pub lift: f64,
+    pub spin: f64,
+}
+fn keys(t: f64, k: &[(f64, f64)]) -> f64 {
+    let i = k.iter().position(|p| p.0 > t);
+    match i {
+        Some(0) => k[0].1,
+        None => k[k.len() - 1].1,
+        Some(i) => {
+            let (a, b) = (k[i - 1], k[i]);
+            a.1 + (b.1 - a.1) * smooth((t - a.0) / (b.0 - a.0))
+        }
+    }
+}
+/// `t` counts from the release of a cast, or from the damage tick of a blow.
+/// `since` counts from the start of the warning.
+pub(super) fn gesture(key: u32, attack: i32, t: f64, since: f64) -> Option<Gesture> {
+    if key < 101 {
+        return None;
+    }
+    let lord = key == 102;
+    let path = |x: &[(f64, f64)], y: &[(f64, f64)], z: f64| V::new(keys(t, x), keys(t, y), z);
+    let mut end = 0.42;
+    let mut g = match attack {
+        // Draws the charge back to the hip, then pushes it out level.
+        ORB => Gesture {
+            tip: path(&[(-0.5, 0.62), (-0.1, 0.7), (0.03, -1.05), (0.2, -0.95)], &[(-0.1, 0.36), (0.03, 0.62)], 0.3),
+            bow: keys(t, &[(-0.5, -0.14), (-0.1, -0.26), (0.05, 0.34), (0.3, 0.1)]),
+            ..Default::default()
+        },
+        // Takes aim down the shaft and holds dead still. Three hard kicks.
+        VOLLEY => Gesture {
+            tip: path(&[(-0.6, -1.)], &[(-0.6, 0.86), (0., 0.8), (0.05, 1.04), (0.12, 0.8), (0.17, 1.02), (0.24, 0.8), (0.29, 1.), (0.36, 0.8)], 0.22),
+            bow: keys(t, &[(-0.4, 0.16), (0., 0.2), (0.05, -0.12), (0.12, 0.14), (0.17, -0.1), (0.24, 0.12), (0.4, 0.)]),
+            ..Default::default()
+        },
+        // Points at the sky, chest open, and hauls it down.
+        RAIN => Gesture {
+            tip: path(&[(-0.5, 0.12), (0., 0.2), (0.1, -0.8)], &[(-0.7, 1.1), (-0.35, 1.72), (0., 1.78), (0.1, 0.4)], 0.2),
+            bow: keys(t, &[(-0.5, -0.3), (0., -0.4), (0.1, 0.36), (0.4, 0.1)]),
+            lift: keys(t, &[(-0.6, 0.), (-0.05, 0.2), (0.1, 0.)]),
+            ..Default::default()
+        },
+        // Folds low with the edge behind on the stones, then rips it upwards.
+        WAVE => Gesture {
+            tip: path(&[(-0.4, 0.84), (-0.06, 0.9), (0.02, -0.7), (0.12, -0.72), (0.3, -0.3)], &[(-0.4, 0.07), (0.02, 0.07), (0.12, 1.1), (0.3, 1.45)], 0.42),
+            bow: keys(t, &[(-0.4, 0.5), (-0.05, 0.58), (0.12, -0.24), (0.4, 0.)]),
+            lift: keys(t, &[(-0.3, -0.08), (0., -0.1), (0.14, 0.12), (0.35, 0.)]),
+            ..Default::default()
+        },
+        // Raises the haft upright in front and drives it into the ground.
+        ROOTS => {
+            end = 0.6;
+            Gesture {
+                tip: path(&[(-0.5, -0.3), (-0.08, -0.22), (0.02, -0.52)], &[(-0.6, 0.9), (-0.2, 1.55), (-0.05, 1.6), (0.03, 0.02), (0.6, 0.02)], 0.34),
+                bow: keys(t, &[(-0.3, -0.2), (-0.05, -0.28), (0.04, 0.62), (0.45, 0.5)]),
+                lift: keys(t, &[(-0.3, 0.), (-0.06, 0.16), (0.03, -0.12), (0.5, -0.06)]),
+                ..Default::default()
+            }
+        }
+        // Winds all the way round to the rear, swings through and overshoots.
+        TOLL => Gesture {
+            tip: path(&[(-0.6, 0.5), (-0.1, 1.), (0.04, -1.), (0.2, -0.5)], &[(-0.6, 0.6), (-0.1, 0.95), (0.04, 0.55), (0.2, 1.3)], 0.5),
+            bow: keys(t, &[(-0.4, -0.1), (-0.1, -0.3), (0.06, 0.4), (0.3, 0.)]),
+            spin: keys(t, &[(-0.6, 0.), (-0.1, -0.75), (0.05, 0.5), (0.4, 0.)]),
+            ..Default::default()
+        },
+        // Rears up to full height, wings or arms wide, and falls on the wind.
+        BLIZZARD => Gesture {
+            tip: path(&[(-0.6, 0.5), (-0.05, 0.72), (0.08, -0.95)], &[(-0.6, 0.8), (-0.05, 1.4), (0.08, 0.7)], 0.5),
+            bow: keys(t, &[(-0.7, 0.), (-0.15, -0.62), (-0.04, -0.68), (0.1, 0.42), (0.4, 0.1)]),
+            lift: keys(t, &[(-0.7, 0.), (-0.06, 0.34), (0.1, -0.05), (0.4, 0.)]),
+            ..Default::default()
+        },
+        // Shows its back: one slow turn that snaps round at the end.
+        MIRROR => Gesture {
+            tip: path(&[(-0.5, -0.55), (0., -0.6), (0.08, -0.95)], &[(-0.5, 1.2), (0., 1.1), (0.08, 0.6)], 0.4),
+            bow: keys(t, &[(-0.5, -0.1), (0., -0.16), (0.08, 0.3), (0.4, 0.)]),
+            spin: keys(t, &[(-0.9, 0.), (-0.35, PI), (-0.14, PI), (0.03, TAU)]),
+            ..Default::default()
+        },
+        // Climbs until the disc covers the sun, then drops out of it.
+        ECLIPSE => Gesture {
+            tip: path(&[(-0.6, 0.), (0., 0.05), (0.1, -0.85)], &[(-0.8, 1.1), (-0.3, 1.8), (0., 1.85), (0.1, 0.35)], 0.2),
+            bow: keys(t, &[(-0.5, -0.1), (0., -0.22), (0.1, 0.3), (0.4, 0.)]),
+            lift: keys(t, &[(-1., 0.), (-0.1, 0.17), (0., 0.17), (0.12, -0.12), (0.4, 0.)]),
+            ..Default::default()
+        },
+        // Couched like a lance, weight over the front knee.
+        RUSH if !lord => Gesture {
+            tip: path(&[(-0.6, -0.42)], &[(-0.6, 0.62)], 0.34),
+            bow: keys(t, &[(-0.6, 0.3), (-0.1, 0.42), (0., 0.1)]),
+            ..Default::default()
+        },
+        // Hand on the hip, edge hidden behind the body.
+        BLINK if !lord => Gesture {
+            tip: path(&[(-0.6, 0.74)], &[(-0.6, 0.26)], 0.4),
+            bow: keys(t, &[(-0.6, 0.34), (-0.1, 0.46), (0., 0.1)]),
+            spin: keys(t, &[(-0.6, 0.), (-0.3, -0.5), (-0.06, -0.5), (0., 0.)]),
+            ..Default::default()
+        },
+        // The tall lie: overhead and wide open, then it comes in low.
+        FEINT if !lord => Gesture {
+            tip: path(&[(-0.6, 0.3), (-0.2, 0.36), (-0.06, 0.7)], &[(-0.6, 1.62), (-0.2, 1.62), (-0.06, 0.5)], 0.3),
+            bow: keys(t, &[(-0.6, -0.26), (-0.2, -0.3), (-0.05, 0.4), (0., 0.1)]),
+            ..Default::default()
+        },
+        _ => return None,
+    };
+    if key == 106 && attack == RAIN {
+        // The wyrm hangs above the road and spits downwards.
+        g.bow = keys(t, &[(-0.6, 0.), (-0.2, 0.75), (0., 0.85), (0.1, 0.3), (0.4, 0.)]);
+        g.lift = keys(t, &[(-0.7, 0.), (-0.15, 0.24), (0.05, 0.24), (0.35, 0.)]);
+    }
+    let fade = if melee(attack) {
+        1. - smooth((t + 0.085) / 0.06)
+    } else {
+        1. - smooth((t - end) / 0.16)
+    };
+    g.weight = smooth(since / 0.22) * fade;
+    if melee(attack) {
+        g.spin *= g.weight;
+    }
+    (g.weight > 0.).then_some(g)
+}
+/// Bend the trunk over the hips, or tip the whole body of a floating keeper.
+fn embody(r: &mut Rig, g: &Gesture) {
+    let size = r.root.scale.y;
+    let float = matches!(r.key, 101 | 103 | 106 | 108);
+    let w = g.weight;
+    if float {
+        let pivot = r.point("hips");
+        let q = Quat::from_rotation_z(g.bow * 0.62 * w);
+        r.root.pos = pivot + q * (r.root.pos - pivot);
+        r.root.q = q * r.root.q;
+        r.root.pos.y += g.lift * size * w;
+    }
+    if g.spin != 0. {
+        r.root.q = Quat::from_rotation_y(g.spin) * r.root.q;
+    }
+    // The root is mirrored, so a bow towards the hero turns the other way
+    // inside the rig.
+    for (name, share) in [("lumbar", 0.4), ("torso", 0.35), ("neck", -0.3)] {
+        if r.key == 106 || !r.has(name) {
+            continue;
+        }
+        let i = r.index(name);
+        let q = (Mat::from_quat(r.root.q) * world(&r.bones, i))
+            .to_scale_rotation_translation()
+            .1;
+        let axis = V::Z;
+        let step = Quat::from_axis_angle(q.inverse() * axis, -g.bow * share * w);
+        let b = r.edit(name);
+        b.q = (b.q * step).normalize();
+    }
+}
+
+/// How a heavy club travels between blows.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Haul {
+    /// The attack drawing owns the arms.
+    Swing,
+    /// Walking up: the iron head scrapes along behind the heel.
+    Trail,
+    /// Stunned, open or backing off: the head rests on the road in front.
+    Rest,
+}
+/// The weapon correction, carried from frame to frame by one actor.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Reach {
+    weight: f64,
+    /// Relative to the root, in body heights.
+    goal: V,
+    arm: Option<[Quat; 3]>,
+}
+impl Reach {
+    /// `t` is the age of the damage tick, negative during the swing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply(
+        &mut self,
+        r: &mut Rig,
+        attack: i32,
+        t: f64,
+        hero: f64,
+        haul: Haul,
+        dt: f64,
+        pose: Option<Gesture>,
+    ) {
+        let size = r.root.scale.y;
+        let club = matches!(r.key, 4 | 100);
+        let w = if melee(attack) { grip(attack, t) } else { 0. };
+        if let Some(g) = &pose {
+            embody(r, g);
+        }
+        // Jaws, wings and the wyrm's skull strike with the whole body.
+        if matches!(r.key, 2 | 3 | 106) || !r.has("tip") {
+            return;
+        }
+        let ease = 1. - (-dt * 11.).exp();
+        // Hand a spent slam over to the haul before its weight fades.
+        if w > 0. && !(club && haul != Haul::Swing && t > 0.3) {
+            let mut goal = wound(attack, t, hero);
+            // The head scrapes back with the body, never through the knees.
+            if attack == SLAM {
+                goal.x = goal.x.max(r.root.pos.x - 0.98 * size);
+            }
+            goal.y = (pitch() * goal.z - goal.y) / rise();
+            self.goal = (goal - r.root.pos) / size;
+            self.weight = w;
+        } else if let Some(g) = pose {
+            self.goal = g.tip;
+            self.weight = g.weight;
+        } else if club && haul != Haul::Swing {
+            let to = if haul == Haul::Trail {
+                V::new(0.56, 0.05, 0.3)
+            } else {
+                V::new(-0.8, 0.05, 0.24)
+            };
+            if self.weight < 0.05 {
+                self.goal = to;
+            }
+            // Carry the head round the near side, not through the legs.
+            let side = 0.5 * (to.x - self.goal.x).abs().min(0.6);
+            self.goal = self.goal.lerp(to + V::Z * side, ease);
+            self.weight += (1. - self.weight) * ease;
+        } else {
+            self.weight *= (-dt * 16.).exp();
+        }
+        // A flinch may throw the arm up. A spent club is too heavy to follow
+        // it in one frame, so the solve starts from the arm it had before.
+        let spent = club && (t > 0. && w > 0. || haul != Haul::Swing);
+        if let Some(last) = self.arm.filter(|_| spent) {
+            let ease = 1. - (-dt * 7.).exp();
+            for (n, q) in ARM.iter().zip(last) {
+                let b = r.edit(n);
+                b.q = q.slerp(b.q, ease);
+            }
+        }
+        if self.weight > 0.004 {
+            solve(r, r.root.pos + self.goal * size, self.weight);
+        }
+        self.arm = club.then(|| ARM.map(|n| r.bone(n).q));
+    }
+
+    /// The dead hand keeps the club. Its head falls to the road beside him.
+    pub fn drop(&mut self, r: &mut Rig, floor: f64, s: f64) {
+        let size = r.root.scale.y;
+        let hand = r.point("hand");
+        let to = V::new(hand.x - 0.6 * size, floor + 0.06 * size, hand.z + 0.18 * size);
+        let from = r.root.pos + self.goal * size;
+        let f = smooth(s / 0.34);
+        let goal = if self.weight > 0.05 { from.lerp(to, f) } else { to };
+        solve(r, goal, self.weight.max(f));
+    }
+}
+
+fn turn(r: &mut Rig, name: &str, end: usize, goal: V, weight: f64) {
+    let i = r.index(name);
+    let m = world(&r.bones, i);
+    let pivot = m.w_axis.truncate();
+    let from = world(&r.bones, end).w_axis.truncate() - pivot;
+    let to = goal - pivot;
+    if from.length_squared() < 1e-8 || to.length_squared() < 1e-8 {
+        return;
+    }
+    let step = Quat::IDENTITY.slerp(
+        Quat::from_rotation_arc(from.normalize(), to.normalize()),
+        weight,
+    );
+    let q = m.to_scale_rotation_translation().1;
+    let local = r.bones[i].q;
+    r.bones[i].q = (local * q.inverse() * step * q).normalize();
+}
+
+const ARM: [&str; 3] = ["arm", "elbow", "hand"];
+fn solve(r: &mut Rig, goal: V, w: f64) {
+    let goal = r.root.local().inverse().transform_point3(goal);
+    let weapon = r.index("weapon");
+    let tip = r.index("tip");
+    // A second hand on the haft stays on the haft.
+    let held = if r.has("offHand") && r.has("offElbow") {
+        let m = world(&r.bones, weapon).inverse();
+        let p = m.transform_point3(world(&r.bones, r.index("offHand")).w_axis.truncate());
+        let axis = m
+            .transform_point3(world(&r.bones, tip).w_axis.truncate())
+            .normalize_or_zero();
+        ((p - axis * p.dot(axis)).length() < 0.12 && p.dot(axis).abs() < 0.6).then_some(p)
+    } else {
+        None
+    };
+    let arm = ARM;
+    let old = arm.map(|n| r.bone(n).q);
+    for _ in 0..14 {
+        turn(r, arm[2], tip, goal, 0.22);
+        turn(r, arm[1], tip, goal, 0.6);
+        turn(r, arm[0], tip, goal, 1.);
+    }
+    for (n, q) in arm.iter().zip(old) {
+        let b = r.edit(n);
+        b.q = q.slerp(b.q, w);
+    }
+    if let Some(p) = held {
+        let goal = world(&r.bones, weapon).transform_point3(p);
+        let end = r.index("offHand");
+        for _ in 0..10 {
+            turn(r, "offElbow", end, goal, 0.6);
+            turn(r, "offArm", end, goal, 1.);
+        }
+    }
+}

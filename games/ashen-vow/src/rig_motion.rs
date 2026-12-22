@@ -76,7 +76,7 @@ fn sword_action(a: Action) -> Action {
     }
 }
 
-fn cast_frames(k: f64) -> f64 {
+pub(crate) fn cast_frames(k: f64) -> f64 {
     use attack::*;
     match k as i32 {
         WAVE | RAIN | BLIZZARD | ECLIPSE => 21.,
@@ -472,6 +472,10 @@ struct Meta {
     stagger_step: f64,
     kneel: Kneel,
     recoil: Recoil,
+    // 1 shows the authored drawing, 0 leaves the joints to the spring.
+    commit: f64,
+    // The root is on its way to a melee mark. Do not brake it.
+    lunge: bool,
 }
 impl Default for Meta {
     fn default() -> Self {
@@ -491,6 +495,8 @@ impl Default for Meta {
             stagger_step: 0.0,
             kneel: Kneel::default(),
             recoil: Recoil::default(),
+            commit: 0.,
+            lunge: false,
         }
     }
 }
@@ -1368,5 +1374,72 @@ mod tests {
         assert!((phases[2] - 0.31).abs() < 1e-8);
         assert_eq!(phases[3], 0.42);
         assert_eq!(pose(0.).meta.action.clip, motion::ODACHI);
+    }
+}
+
+/// Typed frames for the native contact sweep. The browser reads JS records.
+#[cfg(test)]
+pub(crate) mod probe {
+    use super::*;
+    #[derive(Clone, Copy)]
+    pub(crate) struct Frame {
+        pub e: Enemy,
+        pub p: Pose,
+        pub prev: Enemy,
+        pub boss: f64,
+        pub time: f64,
+        pub fraction: f64,
+        pub incoming: f64,
+        pub wound: f64,
+        pub hit: Mark,
+        pub combo: f64,
+    }
+    pub(crate) fn monster(f: Frame) -> MotionPose {
+        let mut q = MotionPose::new(monster_stance(MonsterFrame {
+            e: f.e,
+            p: f.p,
+            prev: f.prev,
+            boss_id: f.boss,
+            time: f.time,
+            fraction: f.fraction,
+            incoming: f.incoming,
+            wound: f.wound,
+            hit: f.hit,
+            combo: f.combo,
+            ..Default::default()
+        }));
+        q.actor = f.e.id as i32;
+        q
+    }
+    pub(crate) fn hero(time: f64, x: f64, stagger: f64, cut: f64, combo: f64) -> MotionPose {
+        let mut vault = f64::NAN;
+        MotionPose::new(hero_stance(
+            HeroFrame {
+                x,
+                y: 0.,
+                stride: 0.,
+                pace: 0.,
+                cut,
+                combo,
+                attack_y: 0.,
+                windup: 0.,
+                stagger,
+                dash: -1.,
+                spell: 0.,
+                cast: 0.,
+                ..Default::default()
+            },
+            time,
+            false,
+            true,
+            &mut vault,
+        ))
+    }
+    pub(crate) fn defeat(m: Mark, base: &MotionPose, c: &[f64], time: f64) -> MotionPose {
+        let d = defeat_stance(m, base.damped(c), time, false, false);
+        let mut q = MotionPose::new(d.p);
+        q.actor = m.id as i32;
+        q.fall = [d.x, d.y, d.flash, d.dissolve];
+        q
     }
 }

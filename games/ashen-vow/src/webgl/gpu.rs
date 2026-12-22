@@ -76,6 +76,8 @@ pub(super) struct Renderer {
     pub width: f64,
     pub top: f64,
     pub bottom: f64,
+    /// Where the controls begin below the road.
+    pub bar: f64,
     aa: bool,
 }
 impl Renderer {
@@ -102,6 +104,7 @@ impl Renderer {
             width: 5.,
             top: 3.,
             bottom: -0.5,
+            bar: 0.4,
             aa,
         }
     }
@@ -109,6 +112,7 @@ impl Renderer {
         self.left = -x / size;
         self.width = w / size;
         self.top = (floor / size).min(3.28);
+        self.bar = (if h > w { 0.78 } else { 0.795 } * h - floor) / size;
         self.bottom = -((h - floor) / size).min(0.47);
         // MSAA resolves the hulls. The extra layer resolution also filters the
         // cel bands and ink inside them, which multisampling cannot see. Two

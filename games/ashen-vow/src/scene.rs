@@ -1283,7 +1283,7 @@ impl Scene {
                 let c = &self.c;
                 c.save();
                 c.translate(0., floor).unwrap_throw();
-                strike_fx::leaves(c, t * 1.3, 18, w, h * 0.62, size * 0.05);
+                strike_fx::leaves(c, t * 1.3, 18, w, h * 0.62, size * 0.05, 0);
                 // Dust slides off the stones between the two swords.
                 for i in 0..3 {
                     let u = (t * 0.16 + i as f64 / 3.).fract();
@@ -2873,6 +2873,13 @@ impl Scene {
         );
         // Ride with the body. A corpse stays on its stone as the road moves.
         let drift = visual_scroll - scalar(m, "scroll");
+        // The pop of the first frames must not change the layout.
+        let shown = size;
+        let size = if text.is_empty() {
+            f64::max(min_label_size, if crit { 0.23 } else { 0.15 + 0.03 * clamp((points - 30.) / 120.) })
+        } else {
+            size
+        };
         let tag = get(m, "tagX").as_f64();
         let hero = incoming || !flag(m, "target") || k == fx::PARRY as f64;
         let half = value.chars().count() as f64 * size * 0.34 + 0.024;
@@ -2886,11 +2893,11 @@ impl Scene {
                 scalar(m, "y") - get(&get(m, "before"), "size").as_f64().unwrap_or(1.0) * 0.2
             }) + 0.06
         };
-        let lift = if reduced {
-            0.0
-        } else {
-            (if chip { 0.09 } else { 0.15 }) * ease(age / 0.3)
-        };
+        let climb = if reduced { 0. } else if chip { 0.09 } else { 0.15 };
+        // Numbers take their final place at once and climb into it, so two of
+        // them never meet on the way.
+        let below = if text.is_empty() { climb * (1. - ease(age / 0.3)) } else { 0. };
+        let lift = if text.is_empty() { climb } else { climb * ease(age / 0.3) };
         // A leaping keeper can reach the HUD. Ease the number to the opposite
         // side of the diamond so the ceiling doesn't pin it over the face.
         let offset = f64::min(0.55, 2.0 * f64::max(0.0, ceiling - top + 0.16));
@@ -2908,13 +2915,21 @@ impl Scene {
         let center = f64::max(left, f64::min(right, scalar(&anchor, "x")));
         let mut x = center;
         let mut y = f64::max(ceiling, scalar(&anchor, "y"));
+        // A number is laid out once. After that it only rises and rides the
+        // road, so a falling body or a new neighbour cannot shake it.
+        let road = visual_scroll * unit;
+        let kept = (get(m, "laidX").as_f64(), get(m, "laidY").as_f64());
+        let settled = text.is_empty() && kept.0.is_some();
         // Step beside a warning before trying one higher row.
         let overlaps = |x: f64, y: f64| {
             occupied.iter().find(|b| {
                 (b.x - x).abs() < b.half + half && (b.y - y).abs() < (b.size + size) * 0.61
             })
         };
-        if let Some(obstacle) = overlaps(x, y) {
+        if let (true, (Some(lx), Some(ly))) = (settled, kept) {
+            x = f64::max(left, f64::min(right, lx - road));
+            y = ly;
+        } else if let Some(obstacle) = overlaps(x, y) {
             let gap = obstacle.half + half + 0.02;
             let side = if center < obstacle.x { -gap } else { gap };
             x = obstacle.x + side;
@@ -2933,9 +2948,14 @@ impl Scene {
                 }
             }
         }
+        if text.is_empty() && !settled {
+            put(m, "laidX", x + road);
+            put(m, "laidY", y);
+        }
         occupied.push(LabelBox { x, y, half, size });
+        let size = shown;
         c.save();
-        c.translate(x, y).unwrap_throw();
+        c.translate(x, y + below).unwrap_throw();
         // Keep a generous nominal font size for engines that round subpixel text.
         c.scale(0.01, 0.01).unwrap_throw();
         c.set_text_align("center");
@@ -3137,6 +3157,14 @@ impl Scene {
         }
         let mut right = 0.704f64;
         let mut apex = 0f64;
+        // The keeper as it was really drawn, weapon and wings and all.
+        let extent = if self.skeletal { call!(&self.models, "extent") } else { J::UNDEFINED };
+        if extent.is_truthy() {
+            // One steady frame for the whole duel. Chasing each swing made the
+            // picture lurch and still lost the tip of it.
+            right = 0.978;
+            apex = scalar(&extent, "top").max(2.55);
+        }
         for Actor { e, p, .. } in actors {
             let boss = kind(e) == 6;
             // Hold warnings, keepers and anyone being cut inside the frame.
@@ -3158,7 +3186,7 @@ impl Scene {
         put(&shot, "headroom", scalar(&shot, "headroom").max(apex));
 
         for m in self.marks.iter() {
-            if scalar(&m, "target") == -6. && flag(&m, "pose") {
+            if !extent.is_truthy() && scalar(&m, "target") == -6. && flag(&m, "pose") {
                 right = right.max((ox + body * (scalar(&get(&m, "pose"), "x") + 0.58)) / w);
             }
         }
@@ -3242,12 +3270,9 @@ impl Scene {
         let won = t - self.victory.get();
         if (0.75..3.4).contains(&won) {
             let fade = foes::smooth((3.4 - won) / 0.7);
-            let drawn = if self.reduced { 1. } else { ease((won - 0.75) / 0.5) };
-            c.set_global_alpha(1.);
-            strike_fx::seal(c, (0.03, -0.56), 0.74, drawn, fade * 0.94, strike_fx::GOLD);
             if !self.reduced {
                 c.set_global_alpha(fade * foes::smooth((won - 0.75) / 0.4));
-                strike_fx::leaves(c, won * 2.4, 16, edge, 2.3, 0.055);
+                strike_fx::leaves(c, won * 2.4, 16, edge, 2.3, 0.055, self.boss_id as i32);
             }
         }
         c.restore();
@@ -3606,6 +3631,11 @@ impl Scene {
             (
                 "guardStrength",
                 guard_strength(s, t, &self.casts, &self.marks)
+                    // The fight is over. He lowers his guard with his sword.
+                    * match t - self.victory.get() {
+                        won if won >= 0. && self.victory.get() > 0. => 1. - foes::smooth(won / 0.3),
+                        _ => 1.,
+                    }
             ),
             ("sockets", &sockets),
             ("casts", &self.casts)

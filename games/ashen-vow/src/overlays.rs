@@ -666,15 +666,12 @@ impl Overlays {
                     js("#2093d6"),
                 ],
             );
-            invoke(
-                &self.glow,
-                &[js(x), js(y - (size * 0.37)), js(0.42 * size), frost()],
-            );
             let n: f64 = if scalar(&e, "kind") == 6.0 { 5.0 } else { 3.0 };
             for i in steps_from(0.0, n, 1.0, false) {
                 let spread: f64 = (i / (n - 1.0)) - 0.5;
-                let len: f64 = ((0.47 + (0.88 * spread.abs())) * size) * rise;
-                let px: f64 = x + ((spread * size) * 0.94);
+                // Ice grips the feet and stands beside the body, never over it.
+                let len: f64 = ((0.12 + (0.62 * spread.abs())) * size) * rise;
+                let px: f64 = x + ((spread * size) * 1.02);
                 self.crystal(px, y - len, len, 0.43 * spread, js(0.21));
                 let gleam = pow(
                     f64::max(0.0, sin(((clock * 3.0) + (i * 1.17)) + scalar(&e, "id"))),

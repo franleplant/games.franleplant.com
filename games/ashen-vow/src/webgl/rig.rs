@@ -370,7 +370,7 @@ impl Rig {
         };
         for n in [
             "clock", "counter", "pixel", "flash", "dissolve", "frost", "bloodRim", "fracture",
-            "split", "age", "fan", "fire", "lift",
+            "split", "rite", "age", "fan", "fire", "lift",
         ] {
             uniform(n, js(0.));
         }

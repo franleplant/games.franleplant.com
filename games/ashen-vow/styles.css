@@ -450,7 +450,7 @@ nav {
 }
 /* The rail stays mounted across the challenge, seals and victory. */
 #journey:is(.boss, .quiet)::before {
-  min-height: calc(var(--top) + clamp(112px, 18dvh, 162px));
+  min-height: calc(var(--top) + clamp(84px, 12.5dvh, 120px));
 }
 #journey > *,
 #herald > * {

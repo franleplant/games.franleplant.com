@@ -27,7 +27,7 @@ pub(crate) const STORM: Dye = dye("#1d0d3b", "#9a5bff", "#f7ecff");
 pub(crate) const JADE: Dye = dye("#0a2b25", "#3ed79a", "#efffe8");
 
 /// Seconds a finished stroke stays on screen.
-pub(crate) const STROKE_LIFE: f64 = 0.115;
+pub(crate) const STROKE_LIFE: f64 = 0.085;
 /// Seconds a contact mark needs to clear completely.
 pub(crate) const IMPACT_LIFE: f64 = 0.42;
 
@@ -66,7 +66,9 @@ pub(crate) fn stroke(c: &Context, a: Point, b: Point, width: f64, belly: f64, co
 /// A tapered moon along the tip's path. Each entry is a point on the leading
 /// edge and the unit direction toward the inside of the curve. `fade` is one
 /// while the blade moves. The stroke then dries from its tail.
-pub(crate) fn crescent(c: &Context, arc: &[(Point, Point)], width: f64, fade: f64, d: Dye) {
+///
+/// `blade` above zero opens the live end, so the stroke starts on the steel.
+pub(crate) fn crescent(c: &Context, arc: &[(Point, Point)], width: f64, fade: f64, blade: f64, d: Dye) {
     let n = arc.len();
     if n < 8 || fade <= 0. || width <= 0. {
         return;
@@ -76,7 +78,7 @@ pub(crate) fn crescent(c: &Context, arc: &[(Point, Point)], width: f64, fade: f6
     // Both ends close to a point. The belly sits behind the live edge.
     let belly = |i: usize| {
         let u = (i - from) as f64 / (n - 1 - from) as f64;
-        width * (PI * u.powf(1.7)).sin().max(0.).powf(0.8)
+        width * mix((PI * u.powf(1.7)).sin().max(0.).powf(0.8), u.powf(1.4), blade)
     };
     let band = |a: f64, b: f64, pad: f64, color: &str| {
         let at = |i: usize, s: f64, pad: f64| {
@@ -570,7 +572,7 @@ pub(crate) fn blaze(c: &Context, x: f64, size: f64, t: f64, spent: f64, keeper: 
                     ((size * (0.36 + 0.5 * k) + 0.5 * r * s, -0.9 * r + r * q), (-s, -q))
                 })
                 .collect();
-            crescent(c, &arc, 0.24 * r, 1., Dye { ink: dyes[0], body: dyes[2], hot: dyes[4] });
+            crescent(c, &arc, 0.24 * r, 1., 0., Dye { ink: dyes[0], body: dyes[2], hot: dyes[4] });
         }
     }
     // Dry hairs lift off the tips, and sparks run ahead of the wind.
@@ -776,8 +778,9 @@ pub(crate) fn seal(c: &Context, at: Point, r: f64, drawn: f64, fade: f64, d: Dye
     c.restore();
 }
 
-/// Maple leaves carried by the wind across `span` units.
-pub(crate) fn leaves(c: &Context, t: f64, count: usize, span: f64, height: f64, size: f64) {
+/// What the wind carries across `span` units once a keeper is gone: snow in
+/// the cold arenas, sparks under the eclipse, maple leaves elsewhere.
+pub(crate) fn leaves(c: &Context, t: f64, count: usize, span: f64, height: f64, size: f64, keeper: i32) {
     for i in 0..count {
         let h = |k: f64| hash(i as f64 * 1.7 + 3., k);
         let speed = 0.09 + 0.1 * h(1.);
@@ -789,6 +792,16 @@ pub(crate) fn leaves(c: &Context, t: f64, count: usize, span: f64, height: f64, 
         c.save();
         c.translate(x, y).unwrap_throw();
         c.rotate(0.6 * turn.sin() - 0.4).unwrap_throw();
+        if matches!(keeper, 5 | 6 | 8) {
+            let (long, wide, col) = if keeper == 8 {
+                (1.1 * s, 0.24 * s, if i % 3 == 0 { "#ffe08a" } else { "#ff8a2b" })
+            } else {
+                (0.42 * s, 0.4 * s, if i % 3 == 0 { "#ffffff" } else { "#cfe9f7" })
+            };
+            stroke(c, (-long, 0.), (long, 0.), wide, 0.5, col);
+            c.restore();
+            continue;
+        }
         c.scale(s, s * (0.35 + 0.65 * turn.cos().abs())).unwrap_throw();
         for (k, col) in [(1.18, "#3a0d18"), (1., if i % 3 == 0 { "#f0802d" } else { "#d92f2c" })] {
             fill(

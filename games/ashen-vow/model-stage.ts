@@ -64,6 +64,7 @@ export function modelStage(
     foe: (motion: MonsterFrame): Socket => stage.foe(motion),
     bladeSamples: (id = -1): readonly BladeSample[] => stage.bladeSamples(id),
     defeated: (mark: Mark, clock: number, locked: boolean) => stage.defeated(mark, clock, locked),
+    extent: () => stage.extent(),
     flush: (overlay?: OverlayFrame, flame?: Point) => stage.flush(overlay, flame),
     title: (
       w: number,

@@ -6,6 +6,7 @@ use super::{
     feet::Feet,
     fall,
     gpu::{Mesh, Renderer},
+    hull::Hull,
     ink::*,
     rig::{Rig, FOX},
     *,
@@ -192,6 +193,14 @@ struct Actor {
     /// Sideways offset on the road that keeps a pack apart.
     lane: f64,
     shift: f64,
+    /// The outline as drawn, and how far a keeper is held in from the edge
+    /// and down from the top to keep all of it in the picture.
+    bounds: Option<[f64; 4]>,
+    inset: f64,
+    sink: f64,
+    /// How far it is lifted clear of the controls, and its reach to the right.
+    heave: f64,
+    wide: f64,
     x: f64,
     y: f64,
     clock: f64,
@@ -237,6 +246,11 @@ impl Actor {
             feet: Feet::default(),
             lane: 0.,
             shift: 0.,
+            bounds: None,
+            inset: 0.,
+            sink: 0.,
+            heave: 0.,
+            wide: 0.,
             x: 0.,
             y: 0.,
             clock: 0.,
@@ -272,6 +286,7 @@ pub struct ModelStage {
     reduced: bool,
     light: J,
     meshes: HashMap<u32, Mesh>,
+    hulls: HashMap<u32, Hull>,
     pool: Vec<Actor>,
     active: Vec<Actor>,
     /// Live foes of the last frame: id, road position, model.
@@ -317,6 +332,9 @@ impl ModelStage {
                 .meshes
                 .entry(key)
                 .or_insert_with(|| self.gpu.upload(key, Rc::new(rig::procedural(key)), &[]));
+            if key >= 100 {
+                self.hulls.entry(key).or_insert_with(|| Hull::new(&mesh.asset));
+            }
             Actor::new(Rig::new(key, &mesh.asset), id, self.time)
         };
         if a.id != id || a.seen + 1 < self.frame || a.last > self.time {
@@ -357,11 +375,36 @@ impl ModelStage {
             ("dissolve", fade),
             ("frost", ice as u8 as f64),
             ("split", 0.),
+            ("rite", (r.key.max(99) - 99) as f64 * (r.key < 109) as u8 as f64),
             ("clock", clock),
         ] {
             r.uniform(k, v)
         }
         r.tint("embers", V::new(1., 0.54, 0.22));
+    }
+    /// Measure the body as posed and hold all of it inside the picture. A
+    /// living keeper keeps the room its widest swing needs, so it takes its
+    /// ground once and never rocks. A dying one is followed as it falls.
+    fn contain(&self, a: &mut Actor, dt: f64) {
+        let Some(hull) = self.hulls.get(&a.r.key) else {
+            return;
+        };
+        let b = hull.bounds(&a.r);
+        a.bounds = Some(b);
+        let x = a.r.root.pos.x;
+        let size = a.r.root.scale.y;
+        let alive = a.fall.is_none();
+        a.wide = (b[2] - x).max(if alive { a.wide.max(1.05 * size) } else { 0. });
+        let room = (x + a.inset - 1.25).max(0.);
+        let inset = (a.inset + x + a.wide - (self.gpu.left + self.gpu.width - 0.12)).clamp(0., room);
+        let sink = (a.sink + 0.12 - self.gpu.top - b[1]).clamp(0., 1.2);
+        // A dropped weapon stays where it fell, so a body moves up no further
+        // than the road is deep.
+        let heave = (a.heave + b[3] - self.gpu.bar).clamp(0., if alive { 0.6 } else { 0.14 });
+        for (held, want, back) in [(&mut a.inset, inset, 2.2), (&mut a.sink, sink, 0.8), (&mut a.heave, heave, 1.2)] {
+            let rate = if want > *held { 40. } else { back };
+            *held = mix(want, *held, (-dt * rate).exp());
+        }
     }
     fn footing(&self, a: &mut Actor, y: f64, air: bool, depth: f64, fade: f64, steps: bool) {
         self.shadow.footing(
@@ -437,6 +480,7 @@ impl ModelStage {
             light,
             gpu: Renderer::new(gl, layer, aa),
             meshes: HashMap::new(),
+            hulls: HashMap::new(),
             pool: vec![],
             active: vec![],
             standing: vec![],
@@ -468,6 +512,9 @@ impl ModelStage {
     pub fn install(&mut self, model: &GlbModel, images: Vec<ImageBitmap>) {
         let key = model.key;
         let mesh = self.gpu.upload(key, model.asset.clone(), &images);
+        if key >= 100 {
+            self.hulls.insert(key, Hull::new(&mesh.asset));
+        }
         for actor in self
             .pool
             .iter_mut()
@@ -543,6 +590,12 @@ impl ModelStage {
         self.isolated = false;
         self.drawing = false;
         self.marks.clear();
+    }
+    /// Right edge and height of the keeper as last drawn, for the camera.
+    pub fn extent(&self) -> J {
+        self.active.iter().filter(|a| a.seen == self.frame).find_map(|a| a.bounds).map_or(J::UNDEFINED, |b| {
+            record!(("right", b[2]), ("top", -b[1]))
+        })
     }
     pub fn warm(&mut self) {
         self.begin(48., 48., 24., 38., 32., 0., 0., 0.);
@@ -689,6 +742,12 @@ impl ModelStage {
             }
         };
         stroke(true);
+        // Dust rolls out behind the body. Only chips fly in front of it.
+        for a in self.active.iter().filter(|a| a.fall.is_some()) {
+            for &(age, x, y, force) in &a.thuds {
+                collapse::dust(&self.c, a.r.key, x, y, age, force, false);
+            }
+        }
         let g = &self.gpu;
         self.c
             .draw_image_with_html_canvas_element_and_dw_and_dh(
@@ -701,7 +760,7 @@ impl ModelStage {
             .unwrap_throw();
         for a in self.active.iter().filter(|a| a.fall.is_some()) {
             for &(age, x, y, force) in &a.thuds {
-                collapse::dust(&self.c, x, y, age, force);
+                collapse::dust(&self.c, a.r.key, x, y, age, force, true);
             }
         }
         stroke(false);
@@ -1228,7 +1287,7 @@ impl ModelStage {
             q.c[23] *= if matches!(key, 101 | 103 | 106) { 0.3 } else { 0.6 };
         }
         let size = n(&p, "size");
-        let x = n(&p, "x") + q.c[23] * size;
+        let x = n(&p, "x") + q.c[23] * size - a.inset;
         let cut_age = lord_cut_age_js(&m);
         let odachi = cut_age.is_some();
         let y = if (odachi || lord && flag(&e, "retreat")) && !flag(&e, "leap") {
@@ -1277,6 +1336,8 @@ impl ModelStage {
         let falling = grounded && !aloft && a.alt > height;
         let y = if falling { lane(&p, &e) - a.alt } else { y };
         let y = if grounded { y } else { y - 1.9 * (1. - smooth((self.time - a.born) / 0.6)) };
+        // Whatever leaves the road stays under the top edge.
+        let y = if k == 6 && !locked { (y + a.sink).min(lane(&p, &e).max(y)) - if grounded && !aloft && !falling { 0. } else { a.heave } } else { y };
         put(&p, "y", y);
         let hit = tell != 0. && tell - fraction < 7. || incoming < 0.15;
         let keeper = matches!(key, 100 | 102);
@@ -1362,18 +1423,6 @@ impl ModelStage {
             tremor,
         );
         if k == 6 {
-            // A struck keeper recoils inside the picture, wings and all.
-            let half = size * match key {
-                106 => 1.05,
-                101 | 103 => 0.78,
-                _ => 0.55,
-            };
-            let over = a.socket("torso").x + half - (self.gpu.left + self.gpu.width);
-            if over > 0. && !self.reduced {
-                let shift = 0.85 * over * (1. - smooth((wound - 0.7) / 0.5));
-                a.r.root.pos.x -= shift;
-                a.x -= shift;
-            }
             // The stance itself can carry him off his mark.
             put(&shared, "drawn", a.socket("torso").x);
         }
@@ -1465,6 +1514,9 @@ impl ModelStage {
             reach.carry(&mut a.r, blow != 0 && contact::melee(blow), struck, dt, kick, floor);
         }
         a.reach = reach;
+        if k == 6 {
+            self.contain(&mut a, dt);
+        }
         if k == 2 || marching {
             a.pack = Some((pm, tremor));
         } else {
@@ -1529,6 +1581,7 @@ impl ModelStage {
             return;
         }
         let mut a = self.acquire(if k == 6 { 100 + keeper } else { k }, id);
+        let step = (self.time - a.last).clamp(0., 0.1);
         let hold = self.hold(&m);
         let fall = hit_stop(age, 0., 0.36, hold);
         if a.fall.is_none() {
@@ -1537,6 +1590,7 @@ impl ModelStage {
             if k == 6 && a.pose.is_some() && !self.reduced {
                 // It dies where it stands, not where the sim has it.
                 a.slide = a.r.root.pos.x - old;
+                (a.inset, a.heave) = (0., 0.);
             }
             put(&p, "x", old + a.slide);
             // The killing blow and its number land on the body as drawn.
@@ -1593,6 +1647,8 @@ impl ModelStage {
             (6, _) => 0.,
             _ => 0.1 * smooth(age / 0.35),
         };
+        // Lifted up the road until body and weapon clear the controls.
+        let clear = clear + if k == 6 { a.heave } else { 0. };
         let depth = n(&p, "depth") + a.shift - clear;
         let key = if k == 6 { 100 + keeper } else { k };
         let cause = get(&m, "cause").as_f64().unwrap_or(n(&m, "kind")) as i32;
@@ -1621,6 +1677,8 @@ impl ModelStage {
                 let [lo, hi] = collapse::span(key).unwrap_or([-0.5, 1.5]);
                 let most = right - hi * size;
                 let least = (0.62 - lo * size).min(most);
+                // The throw stops at the limit from its first frame.
+                x = x.min(most.max(n(&p, "x")));
                 x += (most - x).min(0.) * smooth(age / 0.45) + (least - x).max(0.) * smooth(age / 0.45);
             }
             y = depth - f.up * size;
@@ -1640,6 +1698,7 @@ impl ModelStage {
         if fade >= 1. {
             return;
         }
+        x -= a.inset;
         let z = depth / pitch() - if k == 6 { 0.02 } else { 0.06 };
         // A dead body has no breath, wing beat or wind left in it.
         let still = body.as_ref().map_or(fall, |f| fall.min(f.settled + 0.05));
@@ -1750,6 +1809,9 @@ impl ModelStage {
                 reach.drop(&mut a.r, floor, fall);
             }
             a.x = a.r.point("hips").x;
+        }
+        if k == 6 {
+            self.contain(&mut a, step);
         }
         self.footing(
             &mut a,

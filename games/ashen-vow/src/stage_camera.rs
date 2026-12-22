@@ -250,7 +250,7 @@ impl Follow {
     pub fn follow(&self, t: f64, right: f64) -> f64 {
         let next = match self.0.get() {
             Some((at, last)) if (0.0..0.2).contains(&(t - at)) => {
-                let rate = if right > last { 16. } else { 2.6 };
+                let rate = if right > last { 7. } else { 2.6 };
                 mix(right, last, (-(t - at) * rate).exp())
             }
             _ => right,

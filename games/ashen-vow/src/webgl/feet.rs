@@ -52,7 +52,9 @@ impl Feet {
                     *f = Foot { at: x, planted: true, off: f.off, ..Foot::default() };
                 }
                 let error = x - f.at;
-                if f.start.is_none() && error.abs() > STRIDE * size && !other {
+                // Walking waits for the other boot. A dash runs on.
+                let reach = if other { 1.4 } else { 1. } * STRIDE * size;
+                if f.start.is_none() && error.abs() > reach {
                     f.start = Some(time);
                     f.from = f.at;
                 }
@@ -69,7 +71,7 @@ impl Feet {
                 }
                 f.at = x - (x - f.at).clamp(-0.4 * size, 0.4 * size);
                 f.off = f.at - x;
-                goal[i].y += lift;
+                goal[i].y = goal[i].y.max(floor + SOLE * size) + lift;
             } else {
                 f.planted = false;
                 f.start = None;

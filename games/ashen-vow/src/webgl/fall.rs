@@ -55,7 +55,7 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
     let odd = if id.rem_euclid(2.) < 1. { 1. } else { -1. };
     let slide = |end: f64| 1. - (1. - unit(s / end)).powi(3);
     let sink = |start: f64, end: f64| drop * (1. - unit((s - start) / (end - start)).powi(2));
-    let road = 0.42 * smooth(s / 0.3);
+    let road = 0.9 * smooth(s / 0.3);
     match key {
         // Light: off its feet, one back flip, flat on its back.
         1 => Fall {
@@ -84,7 +84,7 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
             near: road,
             up: sink(0.04, 0.44) + throw((s - 0.44).max(0.), 0.12, 0.05),
             spin: odd * 5. * PI * unit(s / 0.44).powf(1.3),
-            roll: 0.75 * (PI * unit(s / 0.44)).sin(),
+            roll: 0.75 * (PI * unit(s / 0.44)).sin() - 1.4 * smooth((s - 0.34) / 0.16),
             settled: 0.56,
             ..Default::default()
         },
@@ -181,11 +181,11 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
         },
         // Wyrm: rears against the blow, then ploughs in head first.
         106 => Fall {
-            away: 0.36 * slide(0.3) - 0.3 * smooth((s - 0.3) / 0.3),
+            away: 0.36 * slide(0.3) + 0.1 * smooth((s - 0.3) / 0.3),
             up: sink(0.2, 0.52) + 0.24 * (PI * unit(s / 0.44)).sin(),
             roll: -0.75 * smooth(s / 0.2) * (1. - smooth((s - 0.24) / 0.24))
                 + 1.2 * smooth((s - 0.26) / 0.28),
-            side: 0.22 * smooth((s - 0.42) / 0.2),
+            side: 0.2 * smooth((s - 0.36) / 0.24),
             settled: 0.64,
             ..Default::default()
         },
@@ -232,6 +232,11 @@ const BODY: [(&str, f64); 15] = [
 /// `floor` is the root height on the road at this depth.
 pub(super) fn lay(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
     let size = r.root.scale.y;
+    let rest = smooth((s - 0.55 * f.settled) / (0.35 * f.settled));
+    if matches!(r.key, 5 | 9) {
+        // An empty robe has no trunk to hold it up.
+        r.root.scale.x = r.root.scale.x.signum() * size * (1. - 0.38 * rest);
+    }
     let pivot = r.point("hips");
     let mirror = r.root.scale.x.signum();
     let q = Quat::from_rotation_z(f.roll)
@@ -240,39 +245,44 @@ pub(super) fn lay(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
     let rel = r.root.pos - pivot;
     r.root.q = q * r.root.q;
     r.root.pos = pivot + q * rel;
-    if r.key == 2 {
+    let flat = !matches!(r.key, 3 | 102 | 105 | 107);
+    if flat {
         // The spine comes to rest level, not propped on the shoulder.
+        let wolf = r.key == 2;
         let trunk = r.point("hips") - r.point("torso");
-        let slope = (trunk.y.atan2(trunk.x.abs()) + 0.36) * trunk.x.signum();
+        let slope =
+            (trunk.y.atan2(trunk.x.abs()) + if wolf { 0.36 } else { 0. }) * trunk.x.signum();
         let pivot = r.point("torso");
-        let q = Quat::from_rotation_z(-slope * smooth((s - 0.26) / 0.24));
+        let f = if wolf { smooth((s - 0.26) / 0.24) } else { rest };
+        let q = Quat::from_rotation_z(-slope * f);
         r.root.q = q * r.root.q;
         r.root.pos = pivot + q * (r.root.pos - pivot);
     }
-    let low = BODY
-        .iter()
-        .filter(|(n, _)| r.has(n))
-        .map(|(n, pad)| r.point(n).y - pad * size)
-        .fold(f64::INFINITY, f64::min);
+    let lowest = |joints: &[(&str, f64)]| {
+        joints
+            .iter()
+            .filter(|(n, _)| r.has(n))
+            .map(|(n, pad)| r.point(n).y - pad * size)
+            .fold(f64::INFINITY, f64::min)
+    };
+    let mut low = lowest(&BODY);
+    // Hips and shoulders carry the weight. Loose limbs give way to them.
+    if flat && !matches!(r.key, 2 | 108) {
+        low += (lowest(&BODY[..2]) - low) * rest;
+    }
     let blend = smooth(s / 0.07);
     r.root.pos.y += (floor + f.up * size - low) * blend;
-    // Bodies clear the lane for whoever is still running: away from the
-    // camera, a little higher on the road, and behind every live foe.
-    r.root.pos.y += bed(0., s) - f.near * pitch() / rise();
+    // Bodies lie behind every live foe without leaving their own shadow.
+    r.root.pos.y -= f.near * pitch() / rise();
     r.root.pos.z -= f.near;
-}
-/// The road under a body that has cleared the lane.
-pub(super) fn bed(floor: f64, s: f64) -> f64 {
-    floor + 0.14 / rise() * smooth(s / 0.3)
 }
 /// A dead limb sinks to the road once the trunk lies still.
 pub(super) fn relax(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
     let w = smooth((s - 0.72 * f.settled) / 0.2);
     // Kneeling and seated bodies keep their pose.
-    if w <= 0. || matches!(r.key, 2 | 3 | 102 | 105 | 106 | 107) {
+    if w <= 0. || matches!(r.key, 2 | 3 | 102 | 105 | 107) {
         return;
     }
-    let floor = bed(floor, s);
     let size = r.root.scale.y;
     // Legs lie out in line with the trunk.
     let mut along = r.point("hips") - r.point("torso");
@@ -280,6 +290,14 @@ pub(super) fn relax(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
     let along = along.normalize_or(-V::X);
     let inverse = r.root.local().inverse();
     for (joint, end) in [
+        // Wings and tail lie back along the body.
+        ("arm", "wrist1"),
+        ("tail", "spine0"),
+        ("spine0", "spine1"),
+        ("spine1", "spine2"),
+        ("offArm", "wrist-1"),
+        ("wrist1", "fan1"),
+        ("wrist-1", "fan-1"),
         ("arm", "elbow"),
         ("elbow", "hand"),
         ("offArm", "offElbow"),
@@ -289,21 +307,22 @@ pub(super) fn relax(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
         ("offThigh", "offKnee"),
         ("offKnee", "offFoot"),
     ] {
-        if !r.has(joint) || !r.has(end) {
+        let wing = end.starts_with("wrist") || end.starts_with("fan") || end.starts_with("spine");
+        if !r.has(joint) || !r.has(end) || r.key == 106 && end.to_lowercase().ends_with("elbow") {
             continue;
         }
         let from = r.point(joint);
         let mut to = r.point(end);
         let reach = (to - from).length();
         let low = floor + 0.05 * size;
-        if to.y <= low {
+        if (to.y - low).abs() < 0.01 * size {
             continue;
         }
         // Swing down on the side the limb already points to.
-        let drop = (from.y - low).min(0.5 * reach);
+        let drop = (from.y - low).clamp(-0.5 * reach, 0.5 * reach);
         let mut flat = to - from;
         flat.y = 0.;
-        if joint.ends_with("high") || joint.ends_with("nee") {
+        if wing || joint.ends_with("high") || joint.ends_with("nee") {
             flat = along * reach + flat * 0.3;
         }
         flat = flat.normalize_or(V::X) * (reach * reach - drop * drop).max(0.).sqrt();

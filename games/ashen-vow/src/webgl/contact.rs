@@ -289,11 +289,12 @@ impl Reach {
             self.goal = self.goal.lerp(to + V::Z * side, ease);
             self.weight += (1. - self.weight) * ease;
         } else {
-            self.weight *= (-dt * 16.).exp();
+            // Iron swings up from the road, it does not jump there.
+            self.weight *= (-dt * if club { 9. } else { 16. }).exp();
         }
         // A flinch may throw the arm up. A spent club is too heavy to follow
         // it in one frame, so the solve starts from the arm it had before.
-        let spent = club && (t > 0. && w > 0. || haul != Haul::Swing);
+        let spent = club && (t > 0. && w > 0. || haul != Haul::Swing || w == 0. && self.weight > 0.06);
         if let Some(last) = self.arm.filter(|_| spent) {
             let ease = 1. - (-dt * 7.).exp();
             for (n, q) in ARM.iter().zip(last) {

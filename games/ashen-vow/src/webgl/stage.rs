@@ -44,6 +44,23 @@ fn attack_id(v: &J) -> i32 {
 fn lane(p: &J, e: &J) -> f64 {
     get(p, "depth").as_f64().unwrap_or_else(|| ground_lane(e))
 }
+/// Sideways shift of a runner from its own lane. Two side by side split up.
+/// Escorts wait in the far lane. Going past, the whole runner is nearer than
+/// the keeper, so it never threads between the legs.
+fn runner_lane(k: i32, id: i32, x: f64, base: f64, standing: &[(i32, f64, u32)]) -> f64 {
+    let (mut want, mut pass): (f64, f64) = (0., 0.);
+    for &(other, ox, key) in standing {
+        let gap = (x - ox).abs();
+        // Imps and wolves pass an ogre as they pass a keeper.
+        if key >= 100 || key == 4 && k < 3 {
+            pass = pass.max(smooth((2.3 - gap) / 0.7));
+        } else if other != id && k != 2 && !(k == 4 && key < 3) {
+            let side = if id % 2 == 0 { 0.11 } else { -0.09 };
+            want += side * clamp((1.1 - gap) / 0.5);
+        }
+    }
+    mix(want.clamp(-0.09, 0.11), 0.2 - base, pass)
+}
 fn idle() -> J {
     record!(
         ("x", 0.),
@@ -172,8 +189,8 @@ pub struct ModelStage {
     meshes: HashMap<u32, Mesh>,
     pool: Vec<Actor>,
     active: Vec<Actor>,
-    /// Live foes of the last frame: id, road position, keeper or not.
-    standing: Vec<(i32, f64, bool)>,
+    /// Live foes of the last frame: id, road position, model.
+    standing: Vec<(i32, f64, u32)>,
     frame: u32,
     time: f64,
     last: f64,
@@ -398,7 +415,7 @@ impl ModelStage {
             .active
             .iter()
             .filter(|a| a.fall.is_none() && a.r.key != 0)
-            .map(|a| (a.id, a.x, a.r.key >= 100))
+            .map(|a| (a.id, a.x, a.r.key))
             .collect();
         self.pool.append(&mut self.active);
         self.boss = J::UNDEFINED;
@@ -693,7 +710,8 @@ impl ModelStage {
                 road_stride(kind(&e) as f64)
             };
             g.world = world;
-            g.phase += step / (size * stride);
+            let drawn = if wolf { size } else { a.r.root.scale.y };
+            g.phase += step / (drawn * stride);
             if dt > 0. || step > 0. || !grounded {
                 g.run = (step > 1e-10) as u8 as f64
             }
@@ -714,6 +732,14 @@ impl ModelStage {
                 a.id as f64,
                 tremor / size,
             );
+            if !wolf && !self.reduced {
+                // The drawn cycle is close to the road speed. The planted boot
+                // makes up the rest.
+                let floor = a.r.root.pos.y;
+                let mut feet = a.feet;
+                feet.apply(&mut a.r, floor, self.scroll, self.time, true);
+                a.feet = feet;
+            }
             if a.r.key == 4 {
                 let mut reach = a.reach;
                 reach.apply(&mut a.r, 0, 1., self.duel, Haul::Trail, 0., None);
@@ -854,19 +880,7 @@ impl ModelStage {
             // two side by side split up. All of them close in on the hero.
             let x = n(&p, "x");
             let base = lane(&p, &e);
-            let (mut want, mut pass): (f64, f64) = (0., 0.);
-            for &(other, ox, keeper) in &self.standing {
-                let gap = (x - ox).abs();
-                if keeper {
-                    pass = pass.max(smooth((2.3 - gap) / 0.7));
-                } else if other != id && k != 2 {
-                    let side = if id % 2 == 0 { 0.11 } else { -0.09 };
-                    want += side * clamp((1.1 - gap) / 0.5);
-                }
-            }
-            // Escorts wait in the far lane. Going past, the whole runner is
-            // nearer than the keeper, so it never threads between the legs.
-            let want = mix(want.clamp(-0.09, 0.11), 0.2 - base, pass);
+            let want = runner_lane(k, id, x, base, &self.standing);
             a.lane = if a.pose.is_none() {
                 want
             } else {
@@ -1045,7 +1059,10 @@ impl ModelStage {
         a.damp(
             &mut q,
             time,
-            if instant {
+            if k == 6 && !locked && flag(&e, "stun") && wound < 0.12 {
+                // A keeper is driven to its knees, not switched there.
+                34.
+            } else if instant {
                 0.
             } else if hit {
                 88.
@@ -1126,7 +1143,9 @@ impl ModelStage {
                 contact::flinch(&mut a.r, reaction, force, kind(&mark) == fx::FINISH);
             }
         }
-        if !air && k != 2 {
+        // Walkers are planted later, once the whole pack is known.
+        let marching = !air && !keeper && walk && incoming >= if odachi { 0.52 } else { 0.31 };
+        if !air && k != 2 && !marching {
             let leap = flag(&e, "leap") && y < -0.01;
             let lunging = blow != 0 && contact::melee(mv) && tell != 0. && tell - fraction < 9.;
             let step = !self.reduced && k == 6 && !walk && !leap && !lunging;
@@ -1137,11 +1156,17 @@ impl ModelStage {
         }
         reach.apply(&mut a.r, blow, struck, self.duel, haul, dt, pose);
         a.reach = reach;
-        if k == 2 || !air && !keeper && walk && incoming >= if odachi { 0.52 } else { 0.31 } {
+        if k == 2 || marching {
             a.pack = Some((pm, tremor));
         } else {
             a.gait = None;
             self.footing(&mut a, y, air, depth, 0., keeper);
+        }
+        // The striking blade crosses in front of the hero, never through.
+        // Towards the camera only: the picture does not move.
+        if (k == 6 || k == 4) && blow != 0 && contact::melee(mv) {
+            let near = 0.95 * smooth((struck + 0.12) / 0.06) * (1. - smooth((struck - 0.3) / 0.15));
+            a.r.root.pos += V::new(0., pitch() / rise(), 1.) * near;
         }
         let sickle = k == 1 && mv == attack::SLASH && !(flag(&e, "leader") && flag(&e, "slot"));
         if !self.reduced
@@ -1251,6 +1276,8 @@ impl ModelStage {
             return;
         }
         let z = depth / pitch() - if k == 6 { 0.02 } else { 0.06 };
+        // A dead body has no breath, wing beat or wind left in it.
+        let still = body.as_ref().map_or(fall, |f| fall.min(f.settled + 0.05));
         let tremor = impact_tremor(age, hold);
         let pose = if age == 0. {
             Pose {
@@ -1267,7 +1294,7 @@ impl ModelStage {
             y,
             z,
             size,
-            self.time,
+            self.time - fall + still,
             if hold != 0. {
                 flash.min(clamp(1. - age * 12.))
             } else {
@@ -1317,7 +1344,7 @@ impl ModelStage {
             );
         } else {
             a.r.creature(
-                start + fall,
+                start + still,
                 0.,
                 false,
                 clamp(fall * 5.),
@@ -1332,7 +1359,7 @@ impl ModelStage {
             fall::relax(&mut a.r, f, floor, fall);
             if a.r.has("tip") && !matches!(key, 2 | 3 | 5 | 106 | 107) {
                 let mut reach = a.reach;
-                reach.drop(&mut a.r, fall::bed(floor, fall), fall);
+                reach.drop(&mut a.r, floor, fall);
             }
             a.x = a.r.point("hips").x;
         }
@@ -1831,5 +1858,23 @@ impl ModelStage {
         );
         self.active.push(a);
         output
+    }
+}
+#[cfg(test)]
+mod lane_tests {
+    use super::*;
+    #[test]
+    fn a_runner_passes_in_front_of_its_keeper() {
+        let standing = [(1, 4., 105), (7, 4.4, 1)];
+        for k in [1, 2, 4, 7, 8] {
+            for base in [-0.265, 0., 0.05] {
+                for x in [2.6, 3.4, 4., 4.6, 5.4] {
+                    let lane = base + runner_lane(k, 7, x, base, &standing);
+                    // Ground depth is foreshortened by the camera pitch.
+                    assert!(lane / pitch() > 0.7, "{k} at {x}: {lane}");
+                }
+                assert_eq!(runner_lane(k, 7, 7., base, &standing), 0.);
+            }
+        }
     }
 }

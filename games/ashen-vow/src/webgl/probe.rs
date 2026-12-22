@@ -322,6 +322,35 @@ fn the_hero_blade_reaches_the_victim_without_entering_it() {
     }
 }
 
+/// No boot is pushed through the stones, and a keeper that drifts during a
+/// warning steps instead of sliding on planted feet.
+#[test]
+fn soles_stay_on_the_road_through_a_windup() {
+    for (key, attack, w) in [(100, SLAM, 57), (100, WAVE, 48), (104, BLINK, 41), (104, FEINT, 41), (105, TOLL, 48)] {
+        let mut f = Foe::new(key, attack, w);
+        let mut last: Option<[[f64; 2]; 2]> = None;
+        let mut drag = [0; 2];
+        for i in -2 * w..=0 {
+            f.at(i as f64 / 60., 1.);
+            let q = ["foot", "offFoot"].map(|n| projected(f.rig.point(n)));
+            for (foot, q) in ["foot", "offFoot"].iter().zip(&q) {
+                assert!(q.y < 0.06, "{key} {} {foot} sinks to {:.2} at {i}", name(attack), q.y);
+            }
+            let now = q.map(|q| [q.x, q.y]);
+            // The last ticks are the lunge itself. In a hop both boots fly.
+            if let Some(last) = last.filter(|_| i < -24) {
+                for ((old, new), run) in last.iter().zip(&now).zip(&mut drag) {
+                    let grounded = old[1].min(new[1]) > -0.11;
+                    let moved = (new[0] - old[0]).abs() > 0.03;
+                    *run = if grounded && moved { *run + 1 } else { 0 };
+                    assert!(*run < 3, "{key} {} skates at {i}", name(attack));
+                }
+            }
+            last = Some(now);
+        }
+    }
+}
+
 #[test]
 #[ignore = "prints the soles through a windup"]
 fn soles() {
@@ -523,12 +552,12 @@ fn deaths() {
             if key == 2 {
                 r.gait(&q, &ch_, 0., 0., 0., ((t - 0.074) / 0.223).clamp(0., 1.), 12., 0.);
             } else {
-                r.creature(start + t, 0., false, (t * 5.).min(1.), 12., &q, &ch_);
+                r.creature(start + t.min(g.settled), 0., false, (t * 5.).min(1.), 12., &q, &ch_);
             }
             let floor = crate::stage::pitch() * z / crate::stage::rise();
             super::fall::lay(r, &g, floor, t);
             super::fall::relax(r, &g, floor, t);
-            if r.has("tip") && !matches!(key, 2 | 3 | 5 | 106 | 107) { f.reach.drop(r, super::fall::bed(floor, t), t); }
+            if r.has("tip") && !matches!(key, 2 | 3 | 5 | 106 | 107) { f.reach.drop(r, floor, t); }
             let clip = [i * cw, j * ch, (i + 1) * cw, (j + 1) * ch];
             let (ox, oy) = (clip[0] as f64 + 50., clip[3] as f64 - 35.);
             s.draw(&skin(&hero(1., 0., 10., 10., 1.), &asset(0)), ox, oy, k, Vec3::new(0.2, 0.55, 0.45), clip);

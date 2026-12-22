@@ -99,3 +99,8 @@ The sky is pale and the paving is dark, and both sit behind every fighter.
   Ogre tan skin, pale belly wrap, straw trousers. Wolf slate with fire. Bat violet with magenta wings. Oni
   vermilion with a white mane. Lord black lacquer, ivory war mask, crimson cape.
 - Heads and hands run 15-30% over natural size on foes under 130 px.
+- Darken the far leg to 65-75% in vertex color, and the far arm on foes. The two
+  legs stay readable when a pose stacks them.
+- The camera looks down 14 degrees. Anything 0.3 off the center plane shifts by
+  about 0.07 of the height: down on the near side, up on the far side. Keep
+  shoulder plates within 0.3 and offset each side against that shift.

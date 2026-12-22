@@ -1266,14 +1266,10 @@ fn pin_rim(r: &mut Rig, contact: Strike) {
     let mut point = V::new(
         r.b[ROOT].position.x - contact.retreat
             + f64::signum(r.scale.x)
-                * (if r.enemy == 4.0 {
-                    0.62
+                * (if r.enemy == 4. {
+                    crate::foes::guard(4, 0, false, false) - 0.09
                 } else {
-                    if r.keeper == 0.0 {
-                        1.07
-                    } else {
-                        0.93
-                    }
+                    crate::foes::guard(6, r.keeper.max(0.) as usize, false, false)
                 }),
         r.b[ROOT].position.y - contact.altitude * scale,
         r.b[ROOT].position.z,
@@ -3002,6 +2998,10 @@ fn constrain(r: &mut Rig, p: Stance, time: f64, previous: Option<&Sample>) -> Sa
     let wolf = r.enemy == 2.;
     let hero = r.enemy.is_nan() && r.keeper.is_nan();
     let dt = previous.map_or(0., |last| time - last.time);
+    // A strike and a flinch have to be drawn on their own tick. Fade the
+    // spring and the speed limit out around them (enemy rigs only).
+    let commit = if hero { 0. } else { clamp(p.meta.commit) };
+    let loose = dt / (1. - commit).max(1e-3);
     let mut tip = r.local(TIP, V::default());
     // Lift the rising draw clear of the back knee while the front foot
     // is still loading. Release the guide before the damage key.
@@ -3034,8 +3034,12 @@ fn constrain(r: &mut Rig, p: Stance, time: f64, previous: Option<&Sample>) -> Sa
             // Keep stage compensation out of the local body spring.
             error.y = last.body_y - result.belt.y;
         }
-        let residual = spring(error, &mut result.linear, dt);
+        let residual = spring(error, &mut result.linear, dt).mul(1. - commit);
         r.b[HIPS].position = result.belt.add(residual);
+        if commit > 0. {
+            r.b[HIPS].q = r.b[HIPS].q.slerp(result.pose[HIPS], commit);
+            result.velocity[HIPS] = result.velocity[HIPS].mul(1. - commit);
+        }
     }
     for i in LUMBAR..WEAPON {
         if !r.b[i].present {
@@ -3044,12 +3048,12 @@ fn constrain(r: &mut Rig, p: Stance, time: f64, previous: Option<&Sample>) -> Sa
         let mut goal = bounds(i, coordinates(result.pose[i]), wolf);
         if let Some(last) = previous {
             let mut velocity = last.velocity[i];
-            goal = goal.add(spring(
-                coordinates(last.pose[i]).sub(goal),
-                &mut velocity,
-                dt,
-            ));
-            result.velocity[i] = velocity.clamp_length(0., angular_speed(i));
+            goal = goal.add(
+                spring(coordinates(last.pose[i]).sub(goal), &mut velocity, dt).mul(1. - commit),
+            );
+            result.velocity[i] = velocity
+                .clamp_length(0., angular_speed(i))
+                .mul(1. - commit);
         }
         // During retrieval the weight of the club limits the wrist and
         // elbow even when the authored grip passes through a half turn.
@@ -3058,9 +3062,9 @@ fn constrain(r: &mut Rig, p: Stance, time: f64, previous: Option<&Sample>) -> Sa
             && ((p.meta.action.clip == motion::SLAM && p.meta.action.phase >= 0.64)
                 || (p.meta.planted_armour && !p.meta.action.present))
         {
-            dt * 13. / angular_speed(i)
+            loose * 13. / angular_speed(i)
         } else {
-            dt
+            loose
         };
         r.b[i].q = limited(i, goal, previous, budget, wolf);
     }
@@ -3081,9 +3085,10 @@ fn constrain(r: &mut Rig, p: Stance, time: f64, previous: Option<&Sample>) -> Sa
             } else {
                 3.8
             } * dt;
-            if delta > limit
-                || (reset && delta < -limit)
-                || (delta > 0. && last.travel.length_sq() > 1e-8)
+            if !p.meta.lunge
+                && (delta > limit
+                    || (reset && delta < -limit)
+                    || (delta > 0. && last.travel.length_sq() > 1e-8))
             {
                 let step = delta * (1. - (-dt / 0.038).exp());
                 belt.x = last.world_x + step.clamp(-limit, limit);
@@ -3176,7 +3181,7 @@ fn constrain(r: &mut Rig, p: Stance, time: f64, previous: Option<&Sample>) -> Sa
         let low = sole(r, FOOT).y.min(sole(r, OFF_FOOT).y);
         r.b[HIPS].position.y -= low;
     }
-    grip_solve(r, p, previous, dt, tip);
+    grip_solve(r, p, previous, loose, tip);
     if hero {
         result.body_y = r.b[HIPS].position.y;
         let stage = stage_height(r);
@@ -4058,7 +4063,7 @@ mod tests {
             let mut lanes = None;
             for i in (0..=52).step_by(stride) {
                 let t = i as f64 * 0.01;
-                let road_x = 1.46 + 1.3 * smooth(t / 0.432);
+                let road_x = 1.84 + 1.3 * smooth(t / 0.432);
                 let p = monster_stance(MonsterFrame {
                     e: Enemy {
                         kind: 6.,

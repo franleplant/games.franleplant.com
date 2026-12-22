@@ -106,3 +106,16 @@ mod tests {
         }
     }
 }
+
+/// The x and leap of an attacker after every tick of its real trajectory.
+#[cfg(test)]
+pub(crate) fn probe_trajectory(kind: i32, attack: i32, windup: i32, x: i32) -> Vec<[f64; 3]> {
+    let mut f = Foe { kind, attack, windup, tell: windup, x, shot: -1, ..Foe::default() };
+    let mut path = vec![[windup as f64, x as f64, 0.]];
+    while f.tell > 0 {
+        Run::trajectory(&mut f);
+        f.tell -= 1;
+        path.push([f.tell as f64, f.x as f64, f.leap as f64]);
+    }
+    path
+}

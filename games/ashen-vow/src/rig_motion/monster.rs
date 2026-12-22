@@ -463,15 +463,7 @@ fn ground_slam(p: &mut Stance, m: MonsterFrame) {
     };
     // Cancel the road retreat through the Oni's failed pull. Allow the
     // planted rim to scrape back only when the leading foot unweights.
-    let mark = if ogre {
-        if active(e.leader) {
-            0.84
-        } else {
-            0.71
-        }
-    } else {
-        1.07
-    };
+    let mark = crate::foes::guard(e.kind as usize, boss_id.max(0.) as usize, false, active(e.leader));
     let distance = if t >= 0.0 { m.p.x - mark } else { 0.0 };
     let retreat = if m.slam_chain {
         distance * plant
@@ -555,6 +547,9 @@ fn oni_step(p: &mut Stance, distance: f64) {
 // A sliding step has no flight phase. Half a cycle of support on each
 // side gives an exact handoff and keeps the soles low on the return.
 const LORD_STRIDE: f64 = 0.76;
+fn lord_mark() -> f64 {
+    crate::foes::guard(6, 2, true, false)
+}
 fn lord_step(p: &mut Stance, phase: f64, weight: f64, land: f64) {
     let foot = |cycle: f64| {
         let t = frac(cycle);
@@ -901,7 +896,7 @@ pub(super) fn execution(p: &mut Stance, m: MonsterFrame, t: f64) {
         if step < 1.0 {
             lord_step(
                 p,
-                (1.28 - m.p.x) / (m.p.size * LORD_STRIDE),
+                (lord_mark() - m.p.x) / (m.p.size * LORD_STRIDE),
                 1.0 - smooth((step - 0.72) / 0.28),
                 0.0,
             );
@@ -915,7 +910,7 @@ pub(super) fn execution(p: &mut Stance, m: MonsterFrame, t: f64) {
             smooth((11.0 + t * FPS) / 2.0)
         };
         let land = smooth((t + 0.078) / 0.044);
-        lord_step(p, (1.28 - m.p.x) / (m.p.size * LORD_STRIDE), weight, land);
+        lord_step(p, (lord_mark() - m.p.x) / (m.p.size * LORD_STRIDE), weight, land);
         // Skim the passing boot along the road. Stacking a full walking
         // lift on top of toe-off forces the leg solver to raise the belt.
         let rear = 1.0 - 0.62 * coil;
@@ -936,7 +931,7 @@ pub(super) fn execution(p: &mut Stance, m: MonsterFrame, t: f64) {
         // Lock the point and soles as the stage starts pulling the root back.
         // Release the back foot first. Hold the lead mark until toe-off.
         let plant = pulse(t, check, 0.077, 0.185, 0.286);
-        let retreat = step_back(p, m.p.x - 1.28, m.p.size, (t - 0.307) / 0.213);
+        let retreat = step_back(p, m.p.x - lord_mark(), m.p.size, (t - 0.307) / 0.213);
         p.meta.strike = Strike {
             plant,
             retreat,
@@ -1962,6 +1957,37 @@ fn bat_flight(p: &mut Stance, m: MonsterFrame) {
     p.lift = mix(p.lift, 0.085 * load + 0.078 * brake, w);
 }
 
+// How strictly the solved joints follow this drawing. The weapon has to
+// meet the hero on the damage tick, and a flinch has to start on its hit.
+fn commitment(m: MonsterFrame) -> f64 {
+    let melee = matches!(
+        m.e.attack as i32,
+        attack::SLASH
+            | attack::POUNCE
+            | attack::SLAM
+            | attack::RUSH
+            | attack::FEINT
+            | attack::HOWL
+            | attack::WALL
+            | attack::BRACE
+            | attack::BLINK
+    );
+    let t = if active(m.e.tell) {
+        (m.fraction - m.e.tell) / FPS
+    } else {
+        m.incoming
+    };
+    let strike = if melee && !active(m.e.stun) {
+        pulse(t, -0.13, -0.034, 0.05, 0.16)
+    } else {
+        0.
+    };
+    // The lord answers a broken seal with his own two planted steps.
+    let braced = m.e.kind == 6. && m.boss_id == 2. && breaks_guard(m.hit);
+    let flinch = if braced { 0. } else { 0.8 };
+    strike.max(flinch * pulse(m.wound, -0.01, 0.01, 0.06, 0.17))
+}
+
 pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
     let e = m.e;
     let time = m.time;
@@ -2123,9 +2149,9 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
     }
     if e.kind == 4.0 {
         {
-            p.lean = 0.42;
+            p.lean = 0.27;
             p.bank = 0.105;
-            p.look = 0.12;
+            p.look = 0.05;
             p.shift = 0.034;
             p.arm = 0.44;
             p.elbow = 1.25;
@@ -2167,7 +2193,7 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
     if lord {
         let mut load = lord_stance(if m.reduced { 0.0 } else { time });
         if walking {
-            let cycle = (1.28 - m.p.x) / (m.p.size * LORD_STRIDE);
+            let cycle = (lord_mark() - m.p.x) / (m.p.size * LORD_STRIDE);
             let weight = f64::sin(TAU * cycle);
             let plant = f64::powi(f64::cos(TAU * (cycle - 0.069)), 6);
             lord_step(&mut load, cycle, 1.0, 0.0);
@@ -2230,7 +2256,9 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
             }
         };
     }
-    if e.kind == 6.0 && !walking {
+    // The gait plants the feet from the road. Each keeper carries the weapon
+    // in the same guard while walking, so the approach has its own outline.
+    if e.kind == 6.0 && (!walking || [4., 5., 7.].contains(&m.boss_id)) {
         if m.boss_id == 4.0 {
             {
                 p.lean = 0.32;
@@ -2709,5 +2737,12 @@ pub(super) fn monster_stance(m: MonsterFrame) -> Stance {
     {
         p.meta.action.weight *= smooth(wound / 0.22);
     }
+    p.meta.commit = commitment(m);
+    p.meta.lunge = active(e.tell)
+        && e.tell <= 12.
+        && matches!(
+            e.attack as i32,
+            attack::RUSH | attack::FEINT | attack::BLINK | attack::SLAM
+        );
     p
 }

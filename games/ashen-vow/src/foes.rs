@@ -60,6 +60,51 @@ pub(crate) fn wolf_phase(id: f64, phase: f64) -> f64 {
     u - 0.23 * profile.style * u * (1. - u)
 }
 
+/// Distance from the hero's root to a melee attacker on the damage tick.
+/// Long bodies stop further out. The weapon covers the rest of the gap.
+pub(crate) fn guard(kind: usize, boss: usize, rush: bool, captain: bool) -> f64 {
+    const SLAM: [f64; 9] = [1.36, 1.17, 1.22, 1.17, 1.22, 1.22, 1.4, 1.12, 1.52];
+    const RUSH: [f64; 9] = [1.62, 1.55, 1.66, 1.53, 1.7, 1.64, 1.28, 1.36, 1.83];
+    match kind {
+        6 if rush => RUSH[boss.min(8)],
+        6 => SLAM[boss.min(8)],
+        2 if captain => 0.94,
+        2 => 0.78,
+        3 => 0.48,
+        4 if captain => 1.1,
+        4 => 1.,
+        8 => 0.9,
+        5 | 9 => 1.28,
+        _ => 0.62,
+    }
+}
+
+/// Where an armoured keeper's body really stands. The planted blow holds
+/// him at his mark while the road position is already backing away.
+pub(crate) fn stand(e: &JsValue, boss: usize, x: f64, incoming: f64) -> f64 {
+    let attack = number(e, "move") as i32;
+    if number(e, "kind") != 6. || !matches!(boss, 0 | 2) || incoming > 0.62 {
+        return x;
+    }
+    match attack {
+        SLAM => x.min(guard(6, boss, false, false)),
+        RUSH | FEINT | BLINK if incoming < 0.4 => x.min(guard(6, boss, true, false)),
+        _ => x,
+    }
+}
+
+/// How far from a foe's root the hero plants his lead foot to cut it.
+/// The sword reaches 1.25. His shoulder stays clear of the ribs.
+pub(crate) fn girth(kind: i32, boss: usize) -> f64 {
+    match kind {
+        6 => [1.45, 1.3, 1.4, 1.34, 1.32, 1.42, 1.46, 1.3, 1.48][boss.min(8)],
+        4 => 1.2,
+        2 => 1.12,
+        5 | 7 | 8 | 9 => 1.04,
+        _ => 0.96,
+    }
+}
+
 fn beat(n: f64) -> f64 {
     n - n.floor()
 }
@@ -407,7 +452,11 @@ fn pose(e: Enemy, m: Motion) -> Pose {
     let walking =
         !tell && e.retreat == 0. && e.stun == 0. && !e.open && prev.is_none_or(|(x, _)| x > e.x);
     let (from, old_leap) = prev.unwrap_or((e.x, e.leap));
-    let leap = if e.kind == 2 && tell && matches!(e.attack, HOWL | POUNCE) {
+    // The ronin draws from a planted stance. Only the step itself is quick.
+    let planted = boss && skeletal && boss_id == 4 && e.attack == BLINK;
+    let leap = if planted {
+        0.
+    } else if e.kind == 2 && tell && matches!(e.attack, HOWL | POUNCE) {
         let howl = e.attack == HOWL;
         let u = wolf_phase(e.id as f64, 1. - left / if howl { 15. } else { 10. });
         let height = pounce_profile(e.id as f64).height * if howl { 1. } else { 0.76 };
@@ -434,14 +483,17 @@ fn pose(e: Enemy, m: Motion) -> Pose {
     } else {
         road * ratio
     };
+    let rush = matches!(e.attack, RUSH | FEINT | BLINK | BRACE);
+    let mark = guard(e.kind, boss_id, rush, captain);
     let rest = position.max(if boss {
-        1.46
+        // The longest reach sets the guard, so changing the attack does
+        // not move the keeper.
+        if skeletal { guard(6, boss_id, true, false).max(1.34) + 0.18 } else { 1.46 }
     } else if air {
         0.72
     } else {
         0.88
     });
-    let rush = matches!(e.attack, RUSH | FEINT | BLINK | BRACE);
     let wave = e.attack == WAVE;
     let windup = match e.attack {
         _ if rush => 10.,
@@ -458,8 +510,7 @@ fn pose(e: Enemy, m: Motion) -> Pose {
     let impact = if boss && skeletal && boss_id == 0 && committed && !tell {
         // Do not release the entire guard-to-road gap on the first few
         // ticks of the cubic recoil. Wait for the loaded leg to push off.
-        let guard = if rush { 1.28 } else { 1.07 };
-        let duration = ((rest - guard) / (ONI_RETREAT_SPEED * 0.84)).clamp(0.24, 0.84);
+        let duration = ((rest - mark) / (ONI_RETREAT_SPEED * 0.84)).clamp(0.24, 0.84);
         1. - ramped_travel((incoming - 0.12) / duration, 0.16)
     } else if committed {
         1. - ease((incoming - 0.055) / 0.26)
@@ -476,13 +527,7 @@ fn pose(e: Enemy, m: Motion) -> Pose {
     };
     // Register the leading edge, muzzle, wing or haft at the guard.
     let target = match sprite {
-        _ if boss && skeletal => {
-            if rush {
-                1.28
-            } else {
-                1.07
-            }
-        }
+        _ if skeletal => mark,
         1 if captain => 0.74,
         3 if boss => {
             if rush {
@@ -495,7 +540,6 @@ fn pose(e: Enemy, m: Motion) -> Pose {
         3 if e.kind == 4 => 0.78,
         3 => 0.71,
         4 => 1.28,
-        5 if skeletal => 1.19,
         5 => 1.14,
         _ => 0.62,
     };
@@ -525,13 +569,12 @@ fn pose(e: Enemy, m: Motion) -> Pose {
     if boss && wave && skeletal && boss_id == 0 && tell {
         let chained = e.windup <= 32. && e.x <= 270.;
         let step = oni_wave_step(e.windup - left, chained);
-        let start = if chained { 1.07 } else { rest };
+        let start = if chained { guard(6, boss_id, false, false) } else { rest };
         x = mix(start, rest.max(2.86), step);
     } else if boss && wave {
         if backstep < 1. {
             let start = match (skeletal, sprite) {
-                (true, 5) => 1.28,
-                (true, _) => 1.07,
+                (true, _) => guard(6, boss_id, sprite == 5, false),
                 (false, 5) => 1.14,
                 _ => 0.87,
             };
@@ -988,13 +1031,13 @@ mod tests {
     fn melee_edges_close_to_the_guard_even_during_recoil() {
         for (kind, attack, captain, x) in [
             (1, SLASH, false, 0.62),
-            (2, POUNCE, false, 0.62),
-            (2, HOWL, true, 0.74),
-            (4, SLAM, false, 0.78),
-            (4, WALL, true, 0.84),
-            (8, BRACE, false, 0.71),
-            (6, RUSH, false, 1.28),
-            (6, SLAM, false, 1.07),
+            (2, POUNCE, false, 0.78),
+            (2, HOWL, true, 0.94),
+            (4, SLAM, false, 1.0),
+            (4, WALL, true, 1.1),
+            (8, BRACE, false, 0.9),
+            (6, RUSH, false, 1.62),
+            (6, SLAM, false, 1.36),
         ] {
             let p = contact(kind, attack, captain);
             assert!((p.x - x).abs() < 1e-12);
@@ -1058,7 +1101,7 @@ mod tests {
         let p = contact(3, POUNCE, false);
         assert_eq!((p.sprite, p.frame, p.size, p.angle), (2, 0, 0.62, -0.43));
         assert!((p.y + 0.43).abs() < 1e-12);
-        assert!((p.x - 0.62).abs() < 1e-12);
+        assert!((p.x - 0.48).abs() < 1e-12);
     }
     #[test]
     fn oni_wave_reset_transfers_weight_before_leaving_the_slam_mark() {
@@ -1085,7 +1128,7 @@ mod tests {
                     },
                 )
             };
-            assert_eq!(sample(140).x, 1.07);
+            assert_eq!(sample(140).x, 1.36);
             for ms in 0..820 {
                 let a = sample(ms);
                 let b = sample(ms + 40);
@@ -1114,7 +1157,7 @@ mod tests {
             ..Motion::default()
         };
         let p = pose(e, motion());
-        assert_eq!((p.frame, p.x), (6, 1.28));
+        assert_eq!((p.frame, p.x), (6, 1.66));
         e.tell = 26.;
         assert_eq!(e.wave_step(0.), 0.5625);
         assert_eq!(pose(e, motion()).frame, 8);
@@ -1123,5 +1166,55 @@ mod tests {
         e.x = 280.;
         e.tell = 31.;
         assert_eq!(e.wave_step(0.), 1.);
+    }
+}
+
+/// Native entry for the skinned contact sweep in webgl/probe.rs.
+#[cfg(test)]
+pub(crate) fn probe(
+    e: &crate::hero_motion::Enemy,
+    leap: f64,
+    boss_id: usize,
+    ratio: f64,
+    time: f64,
+    fraction: f64,
+    incoming: f64,
+    prev: Option<(f64, f64)>,
+) -> crate::hero_motion::Pose {
+    let n = |v: f64| if v.is_nan() { 0. } else { v };
+    let p = pose(
+        Enemy {
+            id: n(e.id) as usize,
+            kind: e.kind as usize,
+            x: e.x,
+            tell: n(e.tell),
+            stun: n(e.stun),
+            attack: n(e.attack) as i32,
+            windup: n(e.windup),
+            open: n(e.open) != 0.,
+            retreat: n(e.retreat),
+            leap,
+            shot: -1.,
+            leader: n(e.leader) != 0.,
+            slot: n(e.slot) as usize,
+            ..Enemy::default()
+        },
+        Motion {
+            boss_id,
+            skeletal: true,
+            time,
+            fraction,
+            ratio,
+            incoming,
+            prev,
+            ..Motion::default()
+        },
+    );
+    crate::hero_motion::Pose {
+        sprite: p.sprite as f64,
+        x: p.x,
+        y: p.y,
+        size: p.size,
+        depth: p.depth.unwrap_or(0.),
     }
 }

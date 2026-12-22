@@ -798,22 +798,20 @@ pub(crate) fn hex(c: &Context, at: Point, dir: f64, r: f64, spin: f64, keeper: i
     c.rotate(dir).unwrap_throw();
     for (k, w, long, col) in [(0., 1.5, 3.6, d.ink), (0., 1.05, 3.1, d.body), (0.35, 0.3, 2.4, d.hot), (-0.6, 0.35, 2.8, d.body)] {
         let sway = 0.3 * r * f64::sin(spin * 9. + 3. * k);
+        let w = if thorn { 0.55 * w } else { w };
         stroke(c, (r * 0.4, k * r), (-long * r, k * r * 1.4 + sway), w * r, 0.16, col);
     }
     c.rotate(spin * if thorn { 5. } else { 9. }).unwrap_throw();
     if thorn {
-        for (s, col) in [(1.25, d.ink), (1., d.body)] {
-            fill(c, col, (0..14).map(|i| {
-                let a = i as f64 * TAU / 14.;
-                let q = s * r * if i % 2 == 0 { 1.35 } else { 0.78 };
-                (q * a.cos(), q * a.sin())
-            }));
+        // Hooked thorns stand out from under an opening bloom.
+        for (s, col) in [(1.18, d.ink), (1., d.body)] {
+            for i in 0..5 {
+                let a = 0.4 + i as f64 * TAU / 5.;
+                let (x, y) = (1.55 * s * r * f64::cos(a + 0.3), 1.55 * s * r * f64::sin(a + 0.3));
+                stroke(c, (0.4 * r * a.cos(), 0.4 * r * a.sin()), (x, y), 0.42 * s * r, 0.3, col);
+            }
         }
-        for i in 0..3 {
-            let a = i as f64 * TAU / 3.;
-            stroke(c, (0., 0.), (0.8 * r * a.cos(), 0.8 * r * a.sin()), 0.5 * r, 0.6, "#ff5fa2");
-        }
-        stroke(c, (-0.3 * r, 0.), (0.3 * r, 0.), 0.3 * r, 0.5, d.hot);
+        rose(c, (0., 0.), 1.05 * r, 0.);
     } else if keeper == 5 {
         // A small bronze bell, mouth first, rocking on its crown.
         c.rotate(-spin * 9. + 0.35 * f64::sin(spin * 12.)).unwrap_throw();

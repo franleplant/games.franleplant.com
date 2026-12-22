@@ -782,6 +782,30 @@ fn mask(s: &Skin, keep: impl Fn(Part) -> bool) -> std::collections::HashSet<(i32
     out
 }
 /// What a foe strikes with: its weapon, or its jaws and claws.
+/// Prints the path of every blow, thirty pictures a second.
+#[test]
+#[ignore]
+fn paths() {
+    for (key, a, w) in melee() {
+        let mut f = Foe::new(key, a, w);
+        let mut line = String::new();
+        let mut last: Option<[V; 2]> = None;
+        let mut most: (f64, f64) = (0., 0.);
+        for i in -(2 * w)..=24 {
+            let t = i as f64 / 60.;
+            f.at(t, 1.);
+            if i < -14 || i % 2 != 0 { continue }
+            let now = [f.tip(), projected(f.rig.point("torso"))];
+            if let Some(l) = last {
+                let d = [(now[0] - l[0]).truncate().length(), (now[1] - l[1]).truncate().length()];
+                most = (most.0.max(d[0]), most.1.max(d[1]));
+            }
+            last = Some(now);
+            line += &format!(" {:+.2}:{:.1},{:.1}/{:.1},{:.1}", t, now[0].x, -now[0].y, now[1].x, -now[1].y);
+        }
+        println!("{key} {:6} tip {:.2} trunk {:.2} {line}", name(a), most.0, most.1);
+    }
+}
 fn strikes(key: u32, p: Part) -> bool {
     if matches!(key, 2 | 3 | 106) { p != Part::Cloth } else { p == Part::Weapon }
 }

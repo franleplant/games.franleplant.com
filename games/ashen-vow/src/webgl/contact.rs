@@ -22,7 +22,9 @@ pub(super) fn melee(attack: i32) -> bool {
 /// into the road stays there until the arms haul it back.
 fn grip(attack: i32, t: f64) -> f64 {
     let (hold, out) = if attack == SLAM { (0.3, 0.2) } else { (0.075, 0.13) };
-    smooth((t + 0.045) / 0.044) * (1. - smooth((t - hold) / out))
+    // An overhead blow is seen coming down, three drawings long.
+    let fall = if attack == SLAM { 0.72 * ((t + 0.11) / 0.11).clamp(0., 1.).powi(2) } else { 0. };
+    smooth((t + 0.045) / 0.044).max(if t < 0. { fall } else { 0. }) * (1. - smooth((t - hold) / out))
 }
 /// Where the blow travels, in stage coordinates (y grows downwards).
 pub(super) fn wound(attack: i32, t: f64, hero: f64) -> V {
@@ -471,6 +473,11 @@ impl Reach {
         } else if let Some(g) = &pose {
             embody(r, g);
         }
+        if attack == SLAM && r.key > 100 && clash.is_none() && (-0.11..0.).contains(&t) {
+            // The body sinks into the blow before it lands, not after it.
+            let sink = smooth((t + 0.11) / 0.11);
+            embody(r, &Gesture { lift: -0.3 * sink, bow: 0.22 * sink, weight: 1., ..Default::default() });
+        }
         // Jaws, wings and the wyrm's skull strike with the whole body.
         if matches!(r.key, 2 | 3 | 106) || !r.has("tip") {
             return;
@@ -534,6 +541,10 @@ impl Reach {
                 self.goal = (head - r.root.pos) / size;
             }
             self.weight = w;
+            // It comes down from where it was held, not from the drawing.
+            if let Some(g) = pose.filter(|g| attack == SLAM && t < 0. && !g.limp) {
+                solve(r, r.root.pos + g.tip * size, 1. - w);
+            }
         } else if let Some(g) = pose.filter(|g| !g.limp) {
             self.goal = g.tip;
             self.weight = g.weight;

@@ -49,7 +49,7 @@ impl Herald {
                 stage,
                 keeper,
                 victory: defeated,
-                end: tick + if defeated { 55 } else { 38 },
+                end: tick + if defeated { 50 } else { 38 },
             })
         } else {
             None

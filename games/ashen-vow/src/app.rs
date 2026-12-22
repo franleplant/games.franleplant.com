@@ -67,6 +67,8 @@ extern "C" {
     fn update(this: &Renderer, s: &J, previous: &J) -> Array;
     #[wasm_bindgen(method, js_name = bossState)]
     fn boss_state(this: &Renderer, boss: &J, tick: i32) -> J;
+    #[wasm_bindgen(method, js_name=roadRuns)]
+    fn road_runs(this: &Renderer) -> bool;
     #[wasm_bindgen(typescript_type = "AppBridge")]
     pub type AppBridge;
     #[wasm_bindgen(method)]
@@ -720,7 +722,7 @@ impl Feedback {
         let index = self
             .pending
             .iter()
-            .position(|&k| k == "seal")
+            .position(|&k| matches!(k, "seal" | "last"))
             .unwrap_or(0);
         self.reaction_at = Some(tick);
         Some(self.pending.remove(index))
@@ -742,6 +744,8 @@ struct App {
     descriptions: Vec<String>,
     base: Vec<i32>,
     fox_window: i32,
+    /// Metres on the counter. It holds while the road does and then catches up.
+    paced: i32,
     /// Fox calls this run. The spelled-out cue retires after a few.
     foxes: u32,
     buttons: Vec<Button>,
@@ -956,6 +960,7 @@ impl App {
             };
             f.pending.clear();
             f.reaction_at = None;
+            f.missed = answer.unwrap_or(usize::MAX);
             f.push(if early { "early" } else { "wrong" });
         }
         if s.outcomes & (outcome::NERVE | outcome::STAGGER) != 0 {
@@ -970,6 +975,11 @@ impl App {
         let chosen = int(&s.raw, "edge") & !int(&prev.raw, "edge");
         if chosen > 0 {
             f.push(["hurry", "slow", "load", "mend"][chosen.trailing_zeros() as usize]);
+        }
+        // Once the strike is on its way the banner carries this news.
+        if s.keeper().is_some_and(|e| flag(&e, "tell")) {
+            f.pending
+                .retain(|k| !matches!(*k, "hurry" | "slow" | "load" | "mend"));
         }
         // An unanswered blow names the skill that was missing.
         if s.outcomes & outcome::MISREAD == 0 && !told {
@@ -994,22 +1004,28 @@ impl App {
             }
         }
         let impact = |i: usize| s.tick + (delays[i] * FPS as f64).round() as i32;
-        if let Some(i) = s
-            .effects
-            .iter()
-            .position(|e| int(&e, "kind") == fx::BREAK || int(&e, "target") == -6)
-        {
+        if let Some(i) = s.effects.iter().position(|e| int(&e, "kind") == fx::BREAK) {
             f.seal_at = Some(impact(i))
         }
         if f.seal_at == Some(s.tick) {
-            f.push("seal")
+            let last = s
+                .keeper()
+                .is_some_and(|e| int(&e, "hp") * 3 <= int(&e, "maxHp"));
+            f.push(if last { "last" } else { "seal" })
+        }
+        // A beaten keeper has the last word. Nothing older is still news.
+        if int(&s.raw, "doom") > 0 || s.effects.iter().any(|e| int(&e, "target") == -6) {
+            f.pending.clear();
+            f.seal_at = None;
+            f.reaction_at = None;
+            d.write("reactionLabel", "");
         }
         if let Some(key) = f.reaction(s.tick) {
             attr(d.el("reaction"), "data-kind", key);
             let text = prompts::reaction(key).unwrap();
             d.write(
                 "reactionLabel",
-                if matches!(key, "late" | "spent") {
+                if matches!(key, "late" | "spent" | "wrong") && f.missed < self.names.len() {
                     format!("{text} · {}", self.names[f.missed])
                 } else {
                     text
@@ -1350,6 +1366,9 @@ impl App {
         if self.dom.prompts().checked() || !lead.is_truthy() || !advice {
             return 0;
         }
+        // A duel is read from the keeper. Its briefing has given the answers,
+        // and a wrong one is explained afterwards.
+        let duel = self.trial.is_some() && flag(lead, "tell");
         let id = if flag(lead, "tell") {
             lesson(lead)
         } else if flag(lead, "open") {
@@ -1363,7 +1382,7 @@ impl App {
                 && answer_slot(int(lead, "move"), int(lead, "chain"))
                     .is_some_and(|i| self.lessons.reads(i))
         };
-        u8::from(self.lessons.seen(id) || read()) + u8::from(self.lessons.known(id))
+        u8::from(duel || self.lessons.seen(id) || read()) + u8::from(self.lessons.known(id))
     }
     fn hud(&mut self) {
         let live = self.bridge.encounter(&self.s.enemies);
@@ -1419,7 +1438,12 @@ impl App {
             }
             d.fill("xp", (1. - ratio(t.time, goal * FPS)).max(0.));
         } else {
-            d.write("meters", format!("{} m", s.meters));
+            if s.meters < self.paced || s.hp == 0 {
+                self.paced = s.meters;
+            } else if self.view.road_runs() || gate {
+                self.paced += (s.meters - self.paced).min(1);
+            }
+            d.write("meters", format!("{} m", self.paced));
             d.write("kills", s.kills);
             d.fill("xp", number(&s.raw, "xp") / number(&s.raw, "goal"));
         }
@@ -2839,6 +2863,7 @@ pub fn start_app(sim: Battle, view: Renderer, count_play: Function, bridge: AppB
         base,
         fox_window,
         foxes: 0,
+        paced: 0,
         buttons,
         denied: None,
         last_denied: -20,

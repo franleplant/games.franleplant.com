@@ -3,9 +3,9 @@ use crate::{counter, FPS};
 use wasm_bindgen::prelude::*;
 use web_sys::Storage;
 
-const TARGETS: [i32; 9] = [11, 11, 10, 12, 11, 12, 13, 12, 12];
+const TARGETS: [i32; 9] = [18, 16, 16, 19, 18, 19, 19, 21, 20];
 // Records from different combat rules never compete. Old keys stay on disk.
-const RULES: i32 = 2;
+const RULES: i32 = 3;
 const HINTS: [&str; 9] = [
     "Tide breaks the slam. Bloom reflects the fire. Dash dodges the rush.",
     "Reflect orbs and volleys with Bloom. Dash out from under Skyfall.",
@@ -254,7 +254,7 @@ mod tests {
         }
         assert!(attempt(9).is_none());
         assert_eq!(seconds(110.), "3.67s");
-        assert_eq!(gold_goal(8).unwrap(), "No hits in 12s or less");
+        assert_eq!(gold_goal(8).unwrap(), "No hits in 20s or less");
     }
 
     #[test]

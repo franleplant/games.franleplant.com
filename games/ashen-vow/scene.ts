@@ -120,5 +120,6 @@ export async function scene(canvas: HTMLCanvasElement, rigBytes?: Uint8Array<Arr
     contactStop: (_s: State) => view.contactStop(_s),
     bossState: (boss: Enemy | undefined, tick: number): ReturnType<typeof visibleBoss> =>
       view.bossState(boss, tick),
+    roadRuns: () => view.roadRuns(),
   };
 }

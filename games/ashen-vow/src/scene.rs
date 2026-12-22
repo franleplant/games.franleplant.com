@@ -513,6 +513,10 @@ pub struct Scene {
     /// The keeper as last drawn: id, x and time.
     strode: Cell<(f64, f64, f64)>,
     victory: Cell<f64>,
+    /// When the keeper on the road lost its second seal.
+    rage: Cell<f64>,
+    /// When that keeper fell and the sky began to clear.
+    calm: Cell<f64>,
 }
 
 #[wasm_bindgen]
@@ -610,6 +614,8 @@ impl Scene {
             badge: Cell::new((-1., 0., 0.)),
             strode: Cell::new((-1., 0., 0.)),
             victory: Cell::new(-9.),
+            rage: Cell::new(-9.),
+            calm: Cell::new(f64::INFINITY),
         };
         scene.resize();
         scene
@@ -652,6 +658,11 @@ impl Scene {
     #[wasm_bindgen(js_name=bossState)]
     pub fn boss_state(&self, boss: &J, tick: f64) -> J {
         foes::visible_boss(boss, &self.marks, tick / FPS).into()
+    }
+    /// Whether the road under the runner is moving.
+    #[wasm_bindgen(js_name=roadRuns)]
+    pub fn road_runs(&self) -> bool {
+        self.road.running
     }
     #[wasm_bindgen(js_name=contactStop)]
     pub fn contact_stop(&self, _s: &J) -> f64 {
@@ -1863,8 +1874,11 @@ impl Scene {
             }
             // Only a body that has stopped may be held where a hit found it. One
             // struck during its warning still has a lunge or a retreat to make.
-            // Nor is one that is already backing away.
-            let rooted = !flag(&find_enemy(s, e), "tell") && !flag(&source, "retreat");
+            // Nor is one that is already backing away, or a beaten keeper on
+            // its way down to the sword.
+            let rooted = !flag(&find_enemy(s, e), "tell")
+                && !flag(&source, "retreat")
+                && !(target == 6. && flag(s, "doom"));
             // While an earlier hit is still on its way the body waits for it.
             let waiting = self.marks.iter().find(|m| {
                 same(m, e)
@@ -1963,6 +1977,10 @@ impl Scene {
                     self.combo = scalar(s, "combo");
                     self.reach = aim;
                     self.girth = foes::girth(target.abs() as i32, self.boss_id as usize);
+                    if k == fx::FINISH && target == -6. {
+                        // The last cut goes in past the guard, into the body.
+                        self.girth -= if self.boss_id == 6. { 0.55 } else { 0.32 };
+                    }
                     self.attack_y = aim_y;
                 }
             }
@@ -3179,6 +3197,25 @@ impl Scene {
             self.arrival.set((-9., 0.));
             self.victory.set(-9.);
         }
+        // The last seal turns the fight. The break has to land first.
+        let raging = actors
+            .iter()
+            .any(|a| kind(&a.e) == 6 && scalar(&a.e, "hp") * 3. <= scalar(&a.e, "maxHp"));
+        if !raging && self.calm.get().is_infinite() {
+            self.calm.set(t);
+        }
+        if t < self.rage.get() - 1. || t > self.calm.get() + 0.6 {
+            self.rage.set(-9.);
+        }
+        if raging && (self.rage.get() < 0. || self.calm.get().is_finite()) {
+            self.calm.set(f64::INFINITY);
+            let lands = self
+                .marks
+                .iter()
+                .filter(|m| kind(m) == fx::BREAK)
+                .map(|m| scalar(&m, "start"));
+            self.rage.set(lands.fold(t, f64::max));
+        }
         if let Some(a) = actors.iter().find(|a| kind(&a.e) == 6) {
             let id = scalar(&a.e, "id");
             if self.arrival.get().1 != id {
@@ -3200,6 +3237,72 @@ impl Scene {
             .enumerate()
             .map(|(i, at)| (i as f64, (at - left) / 48.))
             .find(|(_, p)| (0.0..1.).contains(p))
+    }
+
+    /// Dusk falls over the last seal, and the keeper burns through it.
+    fn dusk(&self, t: f64) {
+        let rage = self.rage.get();
+        if rage < 0. || t < rage {
+            return;
+        }
+        let Layout { w, floor, .. } = self.layout;
+        let deep =
+            foes::smooth((t - rage) / 0.5) * (1. - foes::smooth((t - self.calm.get()) / 0.6));
+        self.c.set_global_alpha(0.42 * deep);
+        self.c.set_fill_style_str("#1c0714");
+        self.c.fill_rect(-0.2 * w, -floor, 1.4 * w, 2. * floor);
+        self.c.set_global_alpha(1.);
+    }
+
+    /// The broken seals of an enraged keeper turn behind its shoulders.
+    fn fervor(&self, t: f64, actors: &[Actor]) {
+        let rage = self.rage.get();
+        if rage < 0. || t < rage {
+            return;
+        }
+        let Some(a) = actors.iter().find(|a| kind(&a.e) == 6) else {
+            return;
+        };
+        let x = get(&a.p, "drawn").as_f64().unwrap_or(scalar(&a.p, "x"));
+        let (y, size) = (scalar(&a.p, "y"), scalar(&a.p, "size"));
+        let c = &self.c;
+        let drawn = if self.reduced {
+            1.
+        } else {
+            ease((t - rage) / 0.45)
+        };
+        strike_fx::seal(
+            c,
+            (x, y - size * 0.55),
+            size * 0.66,
+            drawn,
+            0.75,
+            strike_fx::EMBER,
+        );
+        if self.reduced {
+            return;
+        }
+        // Sparks climb off the body for as long as the seal holds.
+        for i in 0..12 {
+            let q = i as f64;
+            let life = (t * (0.7 + 0.4 * strike_fx::hash(q, 1.)) + strike_fx::hash(q, 2.)).fract();
+            let side = (strike_fx::hash(q, 3.) - 0.5) * size * 1.1;
+            let at = (
+                x + side + 0.05 * (t * 3. + q).sin(),
+                y - size * (0.1 + 1.15 * life),
+            );
+            let long = 0.05 + 0.05 * strike_fx::hash(q, 4.);
+            c.set_global_alpha(drawn * (1. - life));
+            strike_fx::stroke(
+                c,
+                at,
+                (at.0 + 0.01, at.1 - long),
+                0.016,
+                0.4,
+                if i % 3 == 0 { "#ffd56a" } else { "#ff6a2a" },
+            );
+        }
+        c.set_global_alpha(1.);
     }
 
     /// Entrance and victory, printed behind the fighters.
@@ -3482,6 +3585,7 @@ impl Scene {
         if flag(s, "fury") {
             self.moon.draw(c, w, h, scalar(s, "fury") - fraction);
         }
+        self.dusk(t);
         c.translate(ox, floor).unwrap_throw();
         c.scale(body, body).unwrap_throw();
         invoke(&self.mist, &[js(stage - 1.), js(0.), js(0.), js(1.12)]);
@@ -3505,6 +3609,7 @@ impl Scene {
                 .then_with(|| scalar(&a.p, "x").total_cmp(&scalar(&b.p, "x")))
         });
         self.ceremony(s, t, &actors);
+        self.fervor(t, &actors);
         if let Some(&i) = threats.first() {
             call!(v, "ground", &actors[i].e, motion_fraction);
         }

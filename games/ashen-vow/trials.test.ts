@@ -17,26 +17,38 @@ const routes: [number, number][][] = [
     [106, 1],
     [133, 4],
     [148, 2],
-    [206, 3],
+    [198, 3],
+    [206, 1],
+    [247, 2],
+    [285, 4],
+    [300, 2],
+    [336, 3],
   ],
   [
     [30, 2],
     [38, 1],
     [66, 3],
     [128, 1],
-    [143, 1],
-    [151, 2],
-    [196, 3],
+    [136, 2],
+    [144, 1],
+    [169, 3],
+    [229, 1],
+    [254, 4],
+    [269, 2],
+    [326, 3],
   ],
   [
     [30, 2],
     [76, 3],
     [84, 1],
     [115, 4],
-    [130, 3],
-    [191, 1],
-    [216, 4],
-    [231, 3],
+    [131, 2],
+    [181, 3],
+    [189, 1],
+    [215, 4],
+    [247, 1],
+    [255, 2],
+    [300, 3],
   ],
   [
     [30, 3],
@@ -50,51 +62,79 @@ const routes: [number, number][][] = [
     [179, 1],
     [210, 2],
     [248, 4],
+    [263, 3],
+    [271, 1],
+    [294, 2],
+    [332, 4],
+    [347, 3],
+    [355, 1],
+    [383, 2],
+    [421, 4],
   ],
   [
-    [75, 1],
-    [83, 3],
+    [30, 2],
+    [73, 3],
+    [88, 1],
+    [125, 4],
+    [157, 1],
+    [165, 2],
+    [212, 3],
+    [261, 1],
+    [286, 4],
+    [302, 2],
+    [337, 3],
+  ],
+  [
+    [30, 2],
+    [38, 1],
+    [64, 3],
     [91, 1],
-    [120, 4],
-    [152, 1],
-    [160, 3],
-    [220, 1],
-    [245, 4],
-    [260, 3],
-  ],
-  [
-    [78, 4],
-    [93, 2],
-    [101, 3],
-    [109, 1],
-    [145, 2],
-    [187, 1],
-    [195, 3],
-    [255, 1],
-    [280, 4],
-    [295, 3],
+    [120, 2],
+    [158, 4],
+    [173, 2],
+    [220, 3],
+    [228, 1],
+    [255, 4],
+    [287, 2],
+    [302, 3],
+    [310, 1],
+    [330, 4],
+    [362, 2],
+    [377, 3],
   ],
   [
     [30, 3],
-    [80, 2],
-    [117, 1],
-    [125, 2],
-    [182, 3],
-    [242, 4],
-    [273, 2],
-    [288, 3],
+    [38, 1],
+    [64, 2],
+    [101, 4],
+    [116, 2],
+    [173, 3],
+    [181, 1],
+    [210, 4],
+    [241, 2],
+    [256, 3],
+    [264, 1],
+    [289, 4],
+    [320, 2],
+    [335, 3],
+    [343, 1],
+    [374, 4],
+    [405, 2],
+    [420, 3],
   ],
   [
     [30, 3],
     [77, 4],
     [108, 1],
-    [172, 1],
-    [196, 4],
-    [211, 2],
-    [219, 3],
-    [278, 4],
-    [309, 1],
-    [317, 3],
+    [116, 2],
+    [172, 3],
+    [221, 4],
+    [252, 1],
+    [268, 3],
+    [314, 4],
+    [345, 1],
+    [353, 2],
+    [398, 3],
   ],
   [
     [82, 4],
@@ -108,6 +148,13 @@ const routes: [number, number][][] = [
     [263, 2],
     [300, 4],
     [315, 3],
+    [364, 1],
+    [388, 2],
+    [403, 3],
+    [411, 1],
+    [435, 4],
+    [468, 1],
+    [484, 3],
   ],
 ];
 
@@ -124,7 +171,7 @@ test("All nine keepers can be cleared cleanly for gold with human-spaced inputs"
     assert.equal(first.stage, id + 1);
     assert.equal(first.charge, 100);
     assert.ok(first.travel < gate);
-    for (let n = 0; n < 480; n++) {
+    for (let n = 0; n < 640; n++) {
       const s = g.read();
       let cast = -1;
       const input = keys[used];
@@ -177,10 +224,10 @@ test("Every trial punishes idle play. Retry resets all damage and road progress 
 });
 
 test("Gold requires both speed and no hits. Blocks and healed damage are distinguished", () => {
-  assert.equal(award(8, 360, 0), 3);
-  assert.equal(award(8, 361, 0), 2);
-  assert.equal(award(8, 360, 1), 2);
-  assert.equal(award(8, 361, 1), 1);
+  assert.equal(award(8, 600, 0), 3);
+  assert.equal(award(8, 601, 0), 2);
+  assert.equal(award(8, 600, 1), 2);
+  assert.equal(award(8, 601, 1), 1);
   const run = attempt(8);
   const blocked = { kind: fx.hit, damage: 0, id: 0, target: 6, x: 234 };
   run.step({ effects: [blocked], hp: 80, tick: 45, travel: gate });
@@ -232,7 +279,7 @@ test("Personal records preserve best time and medal independently, even if local
 
 test("Medals won under the earlier rules stay on disk and never count as current ones", () => {
   const old = '{"time":240,"medal":3}';
-  const data = new Map([["ash:trial:1:2", old]]);
+  const data = new Map([["ash:trial:2:2", old]]);
   const records = trialRecords({
     getItem: (k: string) => data.get(k) ?? null,
     setItem: (k: string, v: string) => {
@@ -242,6 +289,6 @@ test("Medals won under the earlier rules stay on disk and never count as current
   assert.equal(records.get(2), undefined);
   records.record(2, { time: 330, medal: 1 });
   assert.deepEqual(records.get(2), { time: 330, medal: 1 });
-  assert.equal(data.get("ash:trial:1:2"), old);
-  assert.ok(data.has("ash:trial:2:2"));
+  assert.equal(data.get("ash:trial:2:2"), old);
+  assert.ok(data.has("ash:trial:3:2"));
 });

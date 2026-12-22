@@ -70,6 +70,11 @@ const SPENT: i32 = 27;
 // Steel that met steel takes this long to part before a rally begins.
 const CLINCH: i32 = 6;
 const THAW: i32 = 12;
+// A keeper always falls to the sword. The hit that beats it leaves it reeling
+// for this long, stumbling onto the blade, and nothing else may touch it.
+const DOOM: i32 = 10;
+/// Where a beaten keeper stumbles to, inside the reach of the lunge.
+const BLOCK: i32 = 260;
 const STRIDE: i32 = 90;
 const STUMBLE: i32 = 24;
 // Travel left when a trial begins.
@@ -157,6 +162,13 @@ impl Foe {
             RITUAL => 0,
             _ => 1,
         }
+    }
+    /// The least life one opening can leave a keeper. The first seal goes in
+    /// one, each later seal in two, so every keeper has time to show its
+    /// whole kit and to change its fight at each break.
+    fn floor(&self) -> i32 {
+        let half = self.max_hp / 6;
+        ((self.hp - 1) / half * half).min(4 * half)
     }
     fn lunge(&self) -> bool {
         matches!(self.attack, RUSH | FEINT | BLINK)
@@ -265,6 +277,8 @@ struct Run {
     // The core slots, one bit each, that would call for themselves if spent
     // now. Some keepers answer the last skill thrown.
     calls: i32,
+    // Ticks until the finishing cut lands on a beaten keeper.
+    doom: i32,
     // Which strike was foreseen, its stance and its tempo.
     fore: [i32; 3],
     primer: i32,
@@ -359,6 +373,7 @@ impl Run {
             edge: 0,
             rest: 0,
             calls: 0,
+            doom: 0,
             fore: [-1; 3],
             nerve: 0,
             acted: -99,
@@ -398,13 +413,13 @@ impl Run {
     }
     fn duel(keeper: i32) -> Self {
         let id = keeper.clamp(0, 8);
-        let mut g = Self::new(0xa51e_0411 + id as u32, 0);
+        let mut g = Self::new(0xa51e_0415 + id as u32, 0);
         g.trial = true;
         g.foes.fill(Foe::default());
         g.stage = id + 1;
         g.boss_id = id;
         g.level = 1 + id;
-        g.max_hp = 72 + id * 16;
+        g.max_hp = 124 + id * 24;
         g.hp = g.max_hp;
         g.travel = GATE - APPROACH;
         g.charge = 100;
@@ -783,13 +798,17 @@ impl Run {
     }
 
     fn banish(&mut self) {
-        for mut escort in self.foes {
+        for i in 0..PACK {
+            let mut escort = self.foes[i];
+            if escort.hp > 0 && escort.kind == LORD {
+                continue;
+            }
             if escort.hp > 0 {
                 escort.kind = -escort.kind;
                 self.emit(Effect::Banish, escort, 0);
             }
+            self.foes[i] = Foe::default();
         }
-        self.foes.fill(Foe::default());
     }
 
     fn march(&mut self) {
@@ -1218,6 +1237,7 @@ impl Run {
     // A different defense prevents the first hit only. The follow-up is
     // always telegraphed and can be stopped by any ready defense.
     fn defend(&mut self, i: usize, counter: i32) {
+        let cooldown = self.cooldown;
         let e = &mut self.foes[i];
         if e.kind == ARCHER && e.attack == SNIPE && counter == 0 {
             e.attack = VOLLEY;
@@ -1250,10 +1270,14 @@ impl Run {
                     let kit = Self::MOVES[self.boss_id as usize];
                     let at = kit.iter().position(|&m| m == e.attack).unwrap_or(0);
                     let met = Foe::counter_to(e.attack);
-                    [1, 2]
-                        .map(|n| kit[(at + n) % 3])
+                    let fits = |m: &i32| Foe::counter_to(*m) != met;
+                    let [a, b] = [1, 2].map(|n| kit[(at + n) % 3]);
+                    // Never a strike whose answer is still cooling.
+                    let ready = |m: &i32| cooldown[Foe::counter_to(*m) as usize - 1] < 20;
+                    [a, b]
                         .into_iter()
-                        .find(|&m| Foe::counter_to(m) != met)
+                        .find(|m| fits(m) && ready(m))
+                        .or_else(|| [a, b].into_iter().find(fits))
                 })
                 .flatten();
             e.attack = if let Some(own) = own {
@@ -1359,8 +1383,9 @@ impl Run {
         let crit = self.rand(100) < 17 + 10 * self.ranks[CRIT];
         let mut damage = power * (95 + self.rand(11)) / 100 * if crit { 2 } else { 1 };
         let iron = self.rule(IRON);
+        let last = self.doom == 1 && matches!(source, Effect::Finisher);
         let e = &mut self.foes[i];
-        if e.hp <= 0 {
+        if e.hp <= 0 || (e.kind == LORD && self.doom > 0 && !last) {
             return;
         }
         let pierce = matches!(source, Effect::Fang) && self.fox_tails == 9;
@@ -1374,6 +1399,7 @@ impl Run {
         // The guard breaks during recovery. Interrupting early rewards a
         // follow-up, while indiscriminately spending skills chips at armor.
         let mut broken = false;
+        let mut beaten = false;
         if e.leader > 0 {
             // A formation holds its guard until its single impact. Chip
             // damage softens the survivors, and the matching spell scatters them.
@@ -1387,20 +1413,29 @@ impl Run {
             }
         }
         if e.kind == LORD {
-            let seal = e.max_hp / 3;
-            let floor = (e.hp - 1) / seal * seal;
-            if e.open == 0 {
+            let half = e.max_hp / 6;
+            let floor = e.floor();
+            if last {
+                damage = e.hp;
+            } else if e.open == 0 {
                 damage = (damage / 3).min(e.hp - floor - 1);
             } else if e.hp - damage <= floor {
-                damage = e.hp - floor;
                 if floor > 0 {
-                    // Each opening can break one seal. The break triggers a
-                    // swift retreat followed by a new, telegraphed stance.
+                    // The wound closes with a swift retreat followed by a
+                    // new, telegraphed stance.
+                    damage = e.hp - floor;
                     e.open = 0;
                     e.retreat = 10;
                     e.sequence += 1;
-                    broken = true;
-                    self.rest = REST;
+                    broken = floor % (2 * half) == 0;
+                    self.rest = if broken { REST } else { PAUSE };
+                } else {
+                    // Beaten. The sword takes what is left.
+                    damage = e.hp - (half / 4).min(e.hp);
+                    e.hp = e.hp.max(1);
+                    e.open = DOOM + 2;
+                    e.soaked = 0;
+                    beaten = true;
                 }
             }
         }
@@ -1438,7 +1473,14 @@ impl Run {
             foe.kind = -foe.kind;
         }
         self.emit(source, foe, if crit { -damage } else { damage });
+        if beaten {
+            // The duel ends between the two of them.
+            self.doom = DOOM;
+            self.banish();
+        }
         if broken {
+            // A broken seal gives some of its strength back.
+            self.sustain(self.max_hp / 4);
             self.charge(10);
             if self.stage >= 28 {
                 self.add(
@@ -1450,7 +1492,28 @@ impl Run {
             self.emit(Effect::Break, foe, 0);
         }
     }
+    /// The finishing cut. The keeper stumbles in and the blade meets it.
+    fn execute(&mut self, power: i32) {
+        let Some(i) = self.foes.iter().position(|e| e.hp > 0 && e.kind == LORD) else {
+            return;
+        };
+        // The wyrm hangs back behind its own neck, so it falls further in.
+        let block = if self.boss_id == 6 { BLOCK - 75 } else { BLOCK };
+        let e = &mut self.foes[i];
+        e.x -= (e.x - block).max(0) / self.doom;
+        e.leap -= e.leap / self.doom;
+        if self.doom == 1 {
+            self.combo = 3;
+            self.swing = 14;
+            self.hit(i, Effect::Finisher, power);
+        }
+        self.doom -= 1;
+    }
+
     fn sword(&mut self, power: i32) {
+        if self.doom > 0 {
+            return self.execute(power);
+        }
         self.swing = (self.swing - 1).max(0);
         if self.swing > 0 || self.dash > 0 {
             return;
@@ -1682,7 +1745,7 @@ impl Run {
             && (e.leader == 0 || e.tell > 0)
             && (e.kind != LORD
                 || e.open > 0
-                || e.hp % (e.max_hp / 3) != 1
+                || e.hp != e.floor() + 1
                 || (skill == 1 && e.tell > 0)
                 || (skill == 2 && e.tell > COUNTER && e.soaked > 0)
                 || skill == 0)
@@ -2124,7 +2187,13 @@ impl Run {
         if f.kind == LORD {
             // Road characters arrive tougher than trial ones. A keeper's
             // strike is never less than a sixth of the bar.
-            raw = raw.max(self.max_hp * base / 126);
+            let share = self.max_hp * base;
+            raw = if self.trial {
+                // Trials are long. Four or five clean blows end one.
+                share / (117 - 3 * self.boss_id)
+            } else {
+                raw.max(share / 165)
+            };
         } else if self.stage <= 3 {
             // The first roads teach that blows matter before the packs grow.
             raw = raw * 14 / 10;

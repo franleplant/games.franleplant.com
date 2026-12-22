@@ -31,7 +31,7 @@ impl Run {
     }
 
     fn can_cast(&self, skill: usize) -> bool {
-        if self.hp <= 0 {
+        if self.hp <= 0 || self.doom > 0 {
             return false;
         }
         match skill {

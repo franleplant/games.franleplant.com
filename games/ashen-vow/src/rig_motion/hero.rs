@@ -426,7 +426,7 @@ const EVADE: Key = Key {
 fn slip(f: HeroFrame) -> Key {
     let u = f.slip / f.slip_time;
     let load = Key {
-        x: -0.03, y: 0.35, hip_yaw: -0.7, hip_lean: 0.02, chest_yaw: -0.6, chest_lean: 0.24, head_pitch: 0.,
+        x: -0.03, y: 0.4, hip_yaw: -0.7, hip_lean: 0.02, chest_yaw: -0.6, chest_lean: 0.24, head_pitch: 0.,
         hand_x: 0.26, hand_y: -0.1, hand_z: 0.06, pitch: 0.3, right: -0.24, right_pitch: 0.5, left: 0.2, ..O
     };
     let kick = Key {
@@ -445,7 +445,7 @@ fn slip(f: HeroFrame) -> Key {
     // The front foot stays on its mark until it has pushed him off, and the
     // rear one never slides once it is down.
     if u < 0.36 {
-        k.left = (f.slip_from + 0.18 - f.x).min(0.44);
+        k.left = (f.slip_from + 0.18 - f.x).min(0.36);
         k.left_y = 0.;
     }
     if u > 0.8 {
@@ -857,9 +857,15 @@ pub(super) fn hero_stance(f: HeroFrame, time: f64, menu: bool) -> Stance {
         let (close, stride, home) = (step(0., 0.35), step(0.25, 0.75), step(0.65, 1.));
         let near = (from * (1. - 0.55 * close.0 - 0.45 * home.0) - f.x, close.1 + home.1);
         let lead = (from * (1. - stride.0) - f.x, stride.1);
-        k.right += near.0;
+        // A long way home is a hop: no boot trails further than his stride.
+        let reach = |rest: f64, step: (f64, f64)| {
+            let at = rest + step.0;
+            let held = at.clamp(-0.34, 0.34);
+            (held, step.1.max(0.09 * clamp((at - held).abs() / 0.12)))
+        };
+        let (near, lead) = (reach(k.right, near), reach(k.left, lead));
+        (k.right, k.left) = (near.0, lead.0);
         k.right_y += near.1;
-        k.left += lead.0;
         k.left_y += lead.1;
         draw(k, 20, f.evade, 0.06);
         p.brake = pulse(f.evade, 0., 0.03, 0.08, 0.2);

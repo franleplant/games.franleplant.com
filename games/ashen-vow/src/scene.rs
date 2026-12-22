@@ -1592,12 +1592,15 @@ impl Scene {
         let Layout { ox, body, .. } = self.layout;
         // The sky falls on his mark from behind and its caller keeps far off,
         // so that one time the way out is ahead.
-        let x = if strike.is_some_and(|s| s.1) { 1. } else { -(ox / body - 0.8).clamp(0.25, 0.85) };
+        let from = known.map_or(self.at.get(), |e| e.from);
+        // From out on the road one leap back need not take him past his mark.
+        let back = -(ox / body - 0.8).clamp(0.25, 0.85);
+        let x = if strike.is_some_and(|s| s.1) { 1. } else { back.max((from - 1.1).min(-0.1)) };
         self.evasion = Some(Evasion {
             start,
             strike: strike.map_or(start + 9. / FPS, |s| s.0),
             warned: strike.is_some(),
-            from: known.map_or(self.at.get(), |e| e.from),
+            from,
             x,
         });
         if let Some(cast) = self.dash(tick) {
@@ -2322,6 +2325,13 @@ impl Scene {
         let dash_age = ahead.unwrap_or_else(|| dash.as_ref().filter(|_| slip.is_none()).map_or(-1., |m| t - scalar(m, "start")));
         // A dodge ends whatever cut it broke off; only its answer is drawn.
         let stale = self.evasion.is_some_and(|e| self.last_cut < e.strike && t < e.strike + 0.5);
+        // A parry with no cut or spell of its own is still taken on the blade.
+        let parried = self.marks.iter().rev().any(|m| {
+            kind(&m) == fx::PARRY
+                && (0. ..0.148).contains(&self::age(t, &m))
+                && self.last_cut < scalar(&m, "tick")
+                && !self.casts.iter().any(|a| scalar(&a, "start") >= scalar(&m, "tick") && scalar(&a, "start") <= t)
+        });
         let shift = x - step.x;
         record!(
             ("x", x),
@@ -2373,7 +2383,7 @@ impl Scene {
             ("settle", settling),
             ("victory", victory),
             ("stagger", since_hit),
-            ("block", blocked && !beaten),
+            ("block", (blocked || parried) && !beaten && slip.is_none() && dash_age < 0.),
             ("dash", if beaten { -1. } else { dash_age }),
             ("spell", magic.as_ref().filter(|_| !beaten).map_or(0., |m| scalar(m, "kind"))),
             ("cast", magic.map_or(0., |m| t - scalar(&m, "start"))),

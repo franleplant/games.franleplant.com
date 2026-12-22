@@ -822,15 +822,46 @@ fn a_parried_weapon_meets_the_guard_whatever_comes_next() {
             let mut reach = f.reach;
             reach.keep(&f.rig);
             g.rig.root.pos = f.rig.root.pos;
-            let clash = super::contact::Clash { t: 0.03, hold: 0.13 };
-            reach.apply(&mut g.rig, next, -1.1, DUEL, Haul::Swing, 1. / 60., None, Some(clash), true);
-            let tip = g.tip();
-            if !(0.1..1.05).contains(&tip.x) || !(-1.25..-0.5).contains(&tip.y) {
-                wrong.push(format!("{key} {} then {}: {:.2},{:.2}", name(a), name(next), tip.x, tip.y));
+            let guard = super::contact::guard(None, DUEL);
+            let root = f.rig.root.pos;
+            for i in 1..37 {
+                let clash = super::contact::Clash { t: i as f64 / 60., hold: 0.07, guard };
+                g.at(-1.1 + i as f64 / 60., 1.);
+                g.rig.root.pos = root;
+                reach.apply(&mut g.rig, next, -1.1, DUEL, Haul::Swing, 1. / 60., None, Some(clash), true);
+                reach.keep(&g.rig);
+                // Weapon on weapon through the hold, and never in his body.
+                let gap = super::contact::reach_to(&g.rig, guard);
+                let deep = super::contact::bite(&g.rig, DUEL);
+                // His blade runs from the fists at 0.6 up to 1.45.
+                if i < 5 && (gap.x.abs() > 0.06 || !(-0.39..0.46).contains(&gap.y)) || deep > 0.02 {
+                    wrong.push(format!("{key} {} then {} at {i}: gap {:.2},{:.2} deep {deep:.2}", name(a), name(next), gap.x, gap.y));
+                }
             }
         }
     }
     assert!(wrong.is_empty(), "parry off the guard: {wrong:#?}");
+}
+/// A spent weapon leaves the hero within three pictures and does not come back.
+#[test]
+fn a_spent_weapon_leaves_the_hero() {
+    let mut wrong = vec![];
+    for (key, a, w) in melee().into_iter().filter(|m| m.0 >= 100) {
+        let mut f = Foe::new(key, a, w);
+        for i in -(2 * w)..45 {
+            let t = i as f64 / 60.;
+            f.at(t, 1.);
+            let (mut reach, mut r) = (f.reach, f.rig.root.pos.x);
+            reach.part(&mut f.rig, a, t, DUEL, 0., 1. / 60.);
+            f.reach = reach;
+            let deep = super::contact::bite(&f.rig, DUEL);
+            std::mem::swap(&mut r, &mut f.rig.root.pos.x);
+            if t > 0.25 && deep > 0.02 {
+                wrong.push(format!("{key} {} at {t:.2}: {deep:.2}", name(a)));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "weapon left in the hero: {wrong:#?}");
 }
 #[test]
 fn a_cut_does_not_lift_a_blow_that_is_landing() {

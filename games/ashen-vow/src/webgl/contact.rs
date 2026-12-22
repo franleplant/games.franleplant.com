@@ -5,7 +5,7 @@
 use super::{rig::Rig, world, Mat, V};
 use crate::attack::*;
 use crate::stage::{pitch, rise};
-use glam::DQuat as Quat;
+use glam::{DQuat as Quat, DVec2};
 use std::f64::consts::{PI, TAU};
 
 fn smooth(v: f64) -> f64 {
@@ -49,6 +49,8 @@ pub(super) struct Gesture {
     pub bow: f64,
     pub lift: f64,
     pub spin: f64,
+    /// The drawing keeps the arms. Only the trunk moves.
+    pub limp: bool,
 }
 fn keys(t: f64, k: &[(f64, f64)]) -> f64 {
     let i = k.iter().position(|p| p.0 > t);
@@ -161,8 +163,25 @@ pub(super) fn gesture(key: u32, attack: i32, t: f64, since: f64) -> Option<Gestu
             bow: keys(t, &[(-0.6, -0.26), (-0.2, -0.3), (-0.05, 0.4), (0., 0.1)]),
             ..Default::default()
         },
-        _ => return None,
+        _ => Gesture { limp: true, ..Default::default() },
     };
+    // A warning is a spring being wound, from its first tick to its last. The
+    // trunk sinks and turns away, and the weapon is drawn back a little more
+    // on every breath.
+    let whole = (since - t).max(0.3);
+    let coil = (since / whole).clamp(0., 1.).powf(0.8) * (1. - smooth((t + 0.17) / 0.1));
+    // A drawing that already leans hard is wound up as far as it goes.
+    // Only a blow with the weapon has to come back from there in time.
+    let coil = if melee(attack) { coil * (1. - g.bow.abs() / 0.45).clamp(0., 1.) } else { coil };
+    let breath = coil * (since * 7.5).sin();
+    g.bow -= 0.3 * coil + 0.08 * breath;
+    g.lift += 0.03 * breath - 0.07 * coil;
+    if attack != MIRROR {
+        // The disc on the Sun Eater's back swings wide.
+        g.spin -= if key == 108 { 0.16 } else { 0.4 } * coil;
+    }
+    g.tip.x += 0.16 * coil;
+    g.tip.y += 0.1 * coil + 0.03 * breath;
     if key == 106 && attack == RAIN {
         // The wyrm hangs above the road and spits downwards.
         g.bow = keys(t, &[(-0.6, 0.), (-0.2, 0.75), (0., 0.85), (0.1, 0.3), (0.4, 0.)]);
@@ -206,6 +225,22 @@ pub(super) fn flinch(r: &mut Rig, t: f64, force: f64, down: bool) {
     let g = Gesture {
         bow: force * if down { -0.9 * bow } else { bow },
         spin: force * turn,
+        weight: 1.,
+        ..Default::default()
+    };
+    embody(r, &g);
+}
+/// A keeper between two moves is awake: it breathes, shifts its weight and
+/// sizes the hero up. `calm` is 0 while it does anything else.
+pub(super) fn rest(r: &mut Rig, time: f64, calm: f64) {
+    if calm <= 0.01 {
+        return;
+    }
+    let slow = (time * 1.9).sin();
+    let g = Gesture {
+        bow: calm * (0.09 * (time * 3.1).sin() - 0.05 * slow),
+        spin: calm * 0.2 * slow,
+        lift: calm * 0.05 * (time * 2.6).sin(),
         weight: 1.,
         ..Default::default()
     };
@@ -265,7 +300,8 @@ fn carriage(key: u32, attack: i32, t: f64) -> Option<(V, V, f64)> {
         (108, RUSH) => (V::new(0.16, 0.44, 0.24), V::new(-0.56, 0.5, 0.34), -1.1),
         _ => return None,
     };
-    let out = if key == 108 { 0.045 } else { 0.1 };
+    // The low point goes straight in. It is not swung back first.
+    let out = if key == 108 { 0.045 } else if attack == FEINT { 0.03 } else { 0.1 };
     let w = smooth((t - from) / 0.24) * (1. - smooth((t + out) / 0.05));
     (w > 0.).then_some((hand, tip, w))
 }
@@ -276,6 +312,35 @@ fn carriage(key: u32, attack: i32, t: f64) -> Option<(V, V, f64)> {
 pub(super) struct Clash {
     pub t: f64,
     pub hold: f64,
+    /// Where the hero's blade stands in the picture.
+    pub guard: DVec2,
+}
+/// The point of the hero's blade that takes the blow. A blade that is not up
+/// counts as standing where his guard has it.
+pub(super) fn guard(sword: Option<(V, V)>, hero: f64) -> DVec2 {
+    let y = -0.95 * hero;
+    let x = sword
+        .filter(|(hand, tip)| tip.y < y && hand.y > y)
+        .map_or(0.56 * hero, |(hand, tip)| hand.x + (tip.x - hand.x) * (y - hand.y) / (tip.y - hand.y));
+    DVec2::new(x.clamp(0.42 * hero, 0.8 * hero), y)
+}
+/// Air between the weapon and the guard. Negative when it is past it.
+#[cfg(test)]
+pub(super) fn reach_to(r: &Rig, guard: DVec2) -> DVec2 {
+    foremost(r).map_or(DVec2::splat(9.), |q| q - guard)
+}
+/// The foremost point of the striking end. The haft does not count.
+fn foremost(r: &Rig) -> Option<DVec2> {
+    let root = r.root.local();
+    let tip = r.point("tip");
+    let near = 0.5 * (r.point("hand") - tip).length();
+    r.edge
+        .iter()
+        .map(|&(i, p)| (root * world(&r.bones, i)).transform_point3(p))
+        .filter(|p| (*p - tip).length() < near)
+        .map(super::ink::projected)
+        .min_by(|a, b| a.x.total_cmp(&b.x))
+        .map(|q| q.truncate())
 }
 impl Clash {
     /// How long a parry owns the arms.
@@ -286,18 +351,10 @@ impl Clash {
     pub fn weight(&self) -> f64 {
         1. - smooth((self.age() - 0.34) / 0.24)
     }
-    /// Weapon tip. The blade of the guard stands about 0.3 in front of the hero.
-    fn tip(&self, r: &Rig, hero: f64) -> V {
+    /// Weapon tip, from the root. `met` is where it was stopped.
+    fn tip(&self, r: &Rig, met: V) -> V {
         let size = r.root.scale.y;
-        // A hammer or an iron club has a head to fit in front of the blade.
-        let head = match r.key {
-            105 => 0.74,
-            100 => 0.42,
-            _ => 0.3,
-        };
-        let from = V::new(head * hero, 0., 0.42);
-        let y = 0.8 * hero;
-        let from = (V::new(from.x, (pitch() * from.z + y) / rise(), from.z) - r.root.pos) / size;
+        let from = (met - r.root.pos) / size;
         let t = self.age();
         // Over the top in an arc, never back through the chest.
         let over = V::new(-0.34, 1.5, 0.4);
@@ -344,8 +401,18 @@ pub(super) struct Reach {
     rest: f64,
     /// How far the ogre's fist is brought out of his belly.
     out: f64,
+    /// How far short of its mark a dodged blow falls.
+    miss: f64,
+    /// How far a spent blow has been drawn back out of the hero.
+    leave: f64,
     /// The arms of the last picture. A parry starts from them.
     pub shown: Option<[Quat; 3]>,
+    /// A parry: the point on the hero's blade, where the weapon tip was held
+    /// for it, how far the body moved to get there, and the spark.
+    steel: Option<DVec2>,
+    met: Option<V>,
+    push: f64,
+    pub spark: Option<DVec2>,
 }
 /// The front of the hero at height `y` (upwards, in his own heights). It
 /// holds for his guard, his brace and his run.
@@ -361,6 +428,10 @@ fn front(y: f64) -> Option<f64> {
 /// How far the striking edge is inside the hero on the picture. Negative
 /// while there is still air between them.
 pub(super) fn bite(r: &Rig, hero: f64) -> f64 {
+    bite_at(r, hero, 0.)
+}
+/// The same for a hero who stands at road position `at`.
+fn bite_at(r: &Rig, hero: f64, at: f64) -> f64 {
     let root = r.root.local();
     let mut last = usize::MAX;
     let mut m = Mat::IDENTITY;
@@ -369,7 +440,7 @@ pub(super) fn bite(r: &Rig, hero: f64) -> f64 {
         if i != last {
             (last, m) = (i, root * world(&r.bones, i));
         }
-        let q = super::ink::projected(m.transform_point3(p)) / hero;
+        let q = super::ink::projected(m.transform_point3(p) - V::X * at) / hero;
         // What has already passed behind his back does not count.
         if let Some(x) = front(-q.y).filter(|_| q.x > -0.9) {
             deep = deep.max(x - q.x);
@@ -406,7 +477,6 @@ impl Reach {
         }
         let ease = 1. - (-dt * 11.).exp();
         if let Some(c) = clash.filter(|c| c.weight() > 0.) {
-            self.goal = c.tip(r, hero);
             self.weight = c.weight();
             // The steel is met where the swing was, whatever is drawn next.
             let left = 1. - smooth(c.age() / 0.2);
@@ -414,12 +484,40 @@ impl Reach {
                 let b = r.edit(n);
                 b.q = b.q.slerp(q, left);
             }
-            for _ in 0..3 {
-                solve(r, r.root.pos + self.goal * size, self.weight);
+            // Steel on steel. The head is moved until its own front edge, not
+            // a joint, stands on the hero's blade. What the arm cannot reach,
+            // the body does.
+            let guard = *self.steel.get_or_insert(c.guard);
+            let start = V::new(guard.x + 0.12 * hero, (pitch() * 0.42 - guard.y) / rise(), 0.42);
+            let mut met = self.met.unwrap_or(start);
+            if c.age() == 0. {
+                for _ in 0..8 {
+                    solve(r, met, 1.);
+                    let Some(q) = foremost(r) else { break };
+                    let off = (guard - q).clamp_length_max(0.4) * 0.8;
+                    met += V::new(off.x, -off.y / rise(), 0.);
+                }
+                self.met = Some(met);
+                solve(r, met, 1.);
+                if let Some(q) = foremost(r) {
+                    self.push = (guard.x - q.x).clamp(-0.7, 0.7);
+                    self.spark = Some(DVec2::new(guard.x, q.y));
+                }
+                self.goal = (met - r.root.pos) / size;
+            } else {
+                self.goal = c.tip(r, met);
+                self.push *= (-dt * 9.).exp();
+                for _ in 0..3 {
+                    solve(r, r.root.pos + self.goal * size, self.weight);
+                }
             }
+            r.root.pos.x += self.push;
+            // Whatever comes next, the weapon leaves without crossing him.
+            r.root.pos.x += (bite(r, hero) + 0.03).max(0.);
             self.arm = club.then(|| ARM.map(|n| r.bone(n).q));
             return;
         }
+        (self.steel, self.met, self.spark, self.push) = (None, None, None, 0.);
         // Hand a spent slam over to the haul before its weight fades.
         if w > 0. && !(club && haul != Haul::Swing && t > 0.3) {
             let mut goal = wound(attack, t, hero);
@@ -431,10 +529,12 @@ impl Reach {
             self.goal = (goal - r.root.pos) / size;
             // The guard is already up: the swing ends on the steel.
             if guarded && t < 0.05 {
-                self.goal = Clash { t: 0., hold: 0. }.tip(r, hero);
+                let at = guard(None, hero);
+                let head = V::new(at.x + 0.12 * hero, (pitch() * 0.42 - at.y) / rise(), 0.42);
+                self.goal = (head - r.root.pos) / size;
             }
             self.weight = w;
-        } else if let Some(g) = pose {
+        } else if let Some(g) = pose.filter(|g| !g.limp) {
             self.goal = g.tip;
             self.weight = g.weight;
         } else if club && haul != Haul::Swing {
@@ -704,6 +804,32 @@ impl Reach {
     pub fn raise(r: &mut Rig, up: f64) {
         let tip = r.point("tip");
         solve(r, V::new(tip.x, tip.y + up / rise(), tip.z), 1.);
+    }
+
+    /// A dodged blow cuts the place he left. The bearer stops short of where
+    /// the hero stands now, `at`, for as long as the edge is out.
+    pub fn spare(&mut self, r: &mut Rig, attack: i32, t: f64, hero: f64, at: Option<f64>, dt: f64) {
+        const AIR: f64 = 0.1;
+        self.miss *= (-dt * 7.).exp();
+        if let Some(x) = at.filter(|_| melee(attack) && (0. ..0.36).contains(&t)) {
+            let deep = bite_at(r, hero, x) + AIR * hero;
+            self.miss = self.miss.max(deep.clamp(0., 0.9 * hero));
+        }
+        r.root.pos.x += self.miss;
+    }
+
+    /// A spent blow is drawn back out of the hero, wherever he is drawn, and
+    /// stays out until the next one. `t` is the age of the damage tick.
+    pub fn part(&mut self, r: &mut Rig, attack: i32, t: f64, hero: f64, at: f64, dt: f64) {
+        let spent = melee(attack) && (0.12..1.2).contains(&t);
+        let want = if spent {
+            (bite_at(r, hero, at) + 0.04 * hero).clamp(0., 0.8 * hero)
+        } else {
+            0.
+        };
+        let rate = if want > self.leave { 32. } else { 5. };
+        self.leave += (want - self.leave) * (1. - (-dt * rate).exp());
+        r.root.pos.x += self.leave;
     }
 
     pub fn keep(&mut self, r: &Rig) {

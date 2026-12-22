@@ -54,6 +54,21 @@ const FALL: i32 = 48;
 const NERVE_CUT: i32 = 6;
 /// How near a road foe must be for its weapon to meet the blade.
 const CLASH: i32 = 190;
+// Between two strikes a keeper gathers itself, and its next strike can be
+// read. The first two core skills thrown then set the terms of that strike:
+// Dash hurries it, Tide slows it and lets Bolt break it, Bolt loads the next
+// riposte and Bloom mends. Each leaves that skill cooling, so spending the
+// one the next strike calls for is the mistake to avoid.
+const PRESS: i32 = 1;
+const DRENCH: i32 = 2;
+const LOADED: i32 = 4;
+const MEND: i32 = 8;
+const REST: i32 = 22;
+const PAUSE: i32 = 12;
+// A skill thrown in the lull stays away until the strike it shaped is over.
+const SPENT: i32 = 27;
+// Steel that met steel takes this long to part before a rally begins.
+const CLINCH: i32 = 6;
 const STRIDE: i32 = 90;
 const STUMBLE: i32 = 24;
 // Travel left when a trial begins.
@@ -238,6 +253,19 @@ struct Run {
     fallen: i32,
     // Ticks of extra pace left on the road, or of stumbling if negative.
     stride: i32,
+    // The keeper's next strike and the core slot (from one) that answers it.
+    // Zero while a warning is already up.
+    omen: i32,
+    omen_answer: i32,
+    // How the player spent this lull, one bit for each core slot.
+    edge: i32,
+    // Ticks before the keeper may strike again.
+    rest: i32,
+    // The core slots, one bit each, that would call for themselves if spent
+    // now. Some keepers answer the last skill thrown.
+    calls: i32,
+    // Which strike was foreseen, its stance and its tempo.
+    fore: [i32; 3],
     primer: i32,
     primer_tick: i32,
     surge_refund: i32,
@@ -325,6 +353,12 @@ impl Run {
             brace: 0,
             fallen: 0,
             stride: 0,
+            omen: 0,
+            omen_answer: 0,
+            edge: 0,
+            rest: 0,
+            calls: 0,
+            fore: [-1; 3],
             nerve: 0,
             acted: -99,
             bold: false,
@@ -363,13 +397,13 @@ impl Run {
     }
     fn duel(keeper: i32) -> Self {
         let id = keeper.clamp(0, 8);
-        let mut g = Self::new(0xa51e_0081 + id as u32, 0);
+        let mut g = Self::new(0xa51e_0411 + id as u32, 0);
         g.trial = true;
         g.foes.fill(Foe::default());
         g.stage = id + 1;
         g.boss_id = id;
         g.level = 1 + id;
-        g.max_hp = 80 + id * 15;
+        g.max_hp = 72 + id * 16;
         g.hp = g.max_hp;
         g.travel = GATE - APPROACH;
         g.charge = 100;
@@ -450,7 +484,7 @@ impl Run {
         let n = n + (n - 72).max(0) * 3 / 4;
         let hp = if kind == LORD {
             // Divisible by three: the health meter has three visible seals.
-            3 * (120 + 22 * n + 3 * n * n)
+            3 * (150 + 27 * n + 3 * n * n)
         } else {
             [0, 30, 42, 26, 93, 59, 0, 44, 74, 52][kind as usize] * (100 + 16 * n + 6 * n * n) / 100
         };
@@ -805,6 +839,9 @@ impl Run {
         if self.travel == GATE && !self.boss && free > 0 {
             self.add(LORD, 675);
             self.boss = true;
+            self.rest = REST;
+            self.edge = 0;
+            self.fore = [-1; 3];
         }
         if !self.boss {
             let pace = if self.stride > 0 { 2 } else { 1 };
@@ -866,6 +903,9 @@ impl Run {
                 e.leap = (e.leap - 14).max(0);
                 if e.open == 0 {
                     e.retreat = if f.kind == LORD { 8 } else { 11 };
+                    if f.kind == LORD {
+                        self.rest = PAUSE;
+                    }
                     e.sequence += 1;
                 }
                 continue;
@@ -897,7 +937,12 @@ impl Run {
             } else {
                 pace + speed
             };
-            let mut x = (f.x - advance).max(near);
+            let mut x = if f.kind == LORD && f.x < near {
+                // Still backing out to its own distance.
+                (f.x + 17).min(near)
+            } else {
+                (f.x - advance).max(near)
+            };
             if f.kind != LORD {
                 for other in &self.foes {
                     if other.hp <= 0 || (other.x, other.id) >= (f.x, f.id) || other.kind == LORD {
@@ -918,6 +963,10 @@ impl Run {
                 && self.foes.iter().any(|e| {
                     e.hp > 0 && e.tell > 0 && (e.kind == LORD || (early && e.leader > 0))
                 });
+            if f.kind == LORD && self.rest > 0 {
+                self.rest -= 1;
+                continue;
+            }
             if x == near && !duelling {
                 self.prepare(i);
             }
@@ -926,8 +975,7 @@ impl Run {
 
     // Keepers own three stances. After act one, their opener rotates and
     // changes with the seal. Later a rival lends its signature to seal two.
-    fn keeper_move(&mut self, f: Foe) -> (i32, i32, i32) {
-        const MOVES: [[i32; 3]; 9] = [
+    const MOVES: [[i32; 3]; 9] = [
             [SLAM, WAVE, RUSH],
             [ORB, RAIN, VOLLEY],
             [RUSH, WAVE, FEINT],
@@ -938,31 +986,80 @@ impl Run {
             [MIRROR, FEINT, MIRROR],
             [ECLIPSE, RUSH, SLAM],
         ];
-        let seal = 2 - (f.hp - 1) / (f.max_hp / 3);
+
+    /// Settle the stance and tempo of the coming strike once, ahead of time.
+    fn foresee(&mut self, f: Foe) {
+        let strike = f.sequence + i32::from(f.open > 0);
+        if self.fore[0] == strike {
+            return;
+        }
         let act = (self.stage - 1) / 9;
         // The first three strikes introduce the stances in order. From then
         // on the keeper mixes them, never the same strike twice running.
-        let mixing = f.sequence >= 3;
-        let id = self.boss_id as usize;
-        let mut phase = (f.sequence + act + if act > 0 { self.rule } else { 0 }) % 3;
-        if mixing {
+        let mut phase = (strike + act + if act > 0 { self.rule } else { 0 }) % 3;
+        let mut tempo = 0;
+        if strike >= 3 {
             phase = self.rand(3);
-            if MOVES[id][phase as usize] == f.attack {
+            if Self::MOVES[self.boss_id as usize][phase as usize] == f.attack {
                 phase = (phase + 1 + self.rand(2)) % 3;
             }
+            // Held and hurried strikes. Rhythm alone no longer answers them.
+            tempo = [-12, -8, -2, 6][self.rand(4) as usize];
         }
-        let mut attack = MOVES[id][phase as usize];
+        self.fore = [strike, phase, tempo];
+    }
+
+    /// The strike a foreseen stance becomes. Some follow the last skill.
+    fn stance(&self, f: Foe, last: i32) -> i32 {
+        let [strike, phase, _] = self.fore;
+        let seal = 2 - (f.hp - 1) / (f.max_hp / 3);
+        let act = (self.stage - 1) / 9;
+        let mut attack = Self::MOVES[self.boss_id as usize][phase as usize];
         if self.boss_id == 7 && attack != MIRROR {
-            attack = [RUSH, WAVE, VOLLEY, RAIN][self.last_skill as usize];
+            attack = [RUSH, WAVE, VOLLEY, RAIN][last as usize];
         }
-        if act >= 2 && seal == 1 && f.sequence % 2 == 1 {
-            attack = MOVES[self.borrowed as usize][0];
+        if act >= 2 && seal == 1 && strike % 2 == 1 {
+            attack = Self::MOVES[self.borrowed as usize][0];
         }
-        if act >= 5 && seal == 2 && f.sequence % 2 == 0 {
+        if act >= 5 && seal == 2 && strike % 2 == 0 {
             // The final seal mirrors the most recent core spell. Each
             // response is still telegraphed and can be dodged or parried.
-            attack = [BLINK, ROOTS, TOLL, ECLIPSE][self.last_skill as usize];
+            attack = [BLINK, ROOTS, TOLL, ECLIPSE][last as usize];
         }
+        attack
+    }
+
+    fn ideal(attack: i32, last: i32) -> i32 {
+        if attack == MIRROR {
+            [1, 2, 4, 4][last as usize]
+        } else {
+            Foe::counter_to(attack)
+        }
+    }
+
+    fn portend(&mut self) {
+        (self.omen, self.omen_answer) = (0, 0);
+        let keeper = self
+            .foes
+            .iter()
+            .copied()
+            .find(|e| e.hp > 0 && e.kind == LORD);
+        if let Some(f) = keeper.filter(|e| e.tell == 0) {
+            self.foresee(f);
+            self.omen = self.stance(f, self.last_skill);
+            self.omen_answer = Self::ideal(self.omen, self.last_skill);
+            self.calls = (0..4)
+                .filter(|&i| Self::ideal(self.stance(f, i), i) == i + 1)
+                .fold(0, |bits, i| bits | 1 << i);
+        }
+    }
+
+    fn keeper_move(&mut self, f: Foe) -> (i32, i32, i32) {
+        self.foresee(f);
+        let seal = 2 - (f.hp - 1) / (f.max_hp / 3);
+        let act = (self.stage - 1) / 9;
+        let id = self.boss_id as usize;
+        let attack = self.stance(f, self.last_skill);
         if attack == ORB && id == 1 {
             self.add(BAT, 709);
             self.add(BAT, 869);
@@ -1003,15 +1100,9 @@ impl Run {
             VOLLEY => 38,
             _ => 50,
         };
-        if mixing {
-            // Held and hurried strikes. Rhythm alone no longer answers them.
-            frames += [-12, -8, -2, 6][self.rand(4) as usize];
-        }
-        let ideal = if attack == MIRROR {
-            [1, 2, 4, 4][self.last_skill as usize]
-        } else {
-            Foe::counter_to(attack)
-        };
+        frames += self.fore[2] - if self.edge & PRESS != 0 { 4 } else { 0 }
+            + if self.edge & DRENCH != 0 { 8 } else { 0 };
+        let ideal = Self::ideal(attack, self.last_skill);
         let double = self.stage > 3 || f.sequence % 3 >= 2 - self.stage / 2;
         let chain = if double || attack == MIRROR { ideal } else { 0 };
         (attack, frames, chain)
@@ -1082,6 +1173,10 @@ impl Run {
             }
             return;
         }
+        if e.kind == LORD && matches!(e.attack, SLAM | RUSH) && e.tell > 17 && e.x < 400 {
+            // Too close for a run-up, so give ground first.
+            e.x += 11;
+        }
         let (frames, end) = match e.attack {
             SLAM => (17, if e.kind == LORD { 263 } else { 188 }),
             RUSH => (11, 260),
@@ -1141,16 +1236,32 @@ impl Run {
             && seal >= [2, 1, 0][((self.stage - 1) / 3).min(2) as usize];
         e.slot = i32::from(rally);
         if rally || (chain != 0 && counter != chain) {
-            // The follow-up never shares its counter with the first strike.
-            e.attack = match e.attack {
-                RAIN | ROOTS => VOLLEY,
-                ORB | VOLLEY | TOLL => RAIN,
-                BLINK => SLAM,
-                BLIZZARD => ORB,
-                MIRROR => [WAVE, VOLLEY, RAIN, RAIN][self.last_skill as usize],
-                ECLIPSE => BLINK,
-                SLAM | RUSH | FEINT => WAVE,
-                _ => RUSH,
+            // The follow-up never shares its counter with the first strike. A
+            // keeper takes it from its own stances, whichever comes next.
+            let own = (e.kind == LORD && self.boss_id != 7)
+                .then(|| {
+                    let kit = Self::MOVES[self.boss_id as usize];
+                    let at = kit.iter().position(|&m| m == e.attack).unwrap_or(0);
+                    let met = Foe::counter_to(e.attack);
+                    [1, 2]
+                        .map(|n| kit[(at + n) % 3])
+                        .into_iter()
+                        .find(|&m| Foe::counter_to(m) != met)
+                })
+                .flatten();
+            e.attack = if let Some(own) = own {
+                own
+            } else {
+                match e.attack {
+                    RAIN | ROOTS => VOLLEY,
+                    ORB | VOLLEY | TOLL => RAIN,
+                    BLINK => SLAM,
+                    BLIZZARD => ORB,
+                    MIRROR => [WAVE, VOLLEY, RAIN, RAIN][self.last_skill as usize],
+                    ECLIPSE => BLINK,
+                    SLAM | RUSH | FEINT => WAVE,
+                    _ => RUSH,
+                }
             };
             e.shot = -1;
             e.leap = 0;
@@ -1172,6 +1283,8 @@ impl Run {
             e.tell = 0;
             e.retreat = 8;
             e.sequence += 1;
+            self.edge = 0;
+            self.rest = 0;
             return;
         }
         self.expose(i, counter != 0);
@@ -1280,6 +1393,7 @@ impl Run {
                     e.retreat = 10;
                     e.sequence += 1;
                     broken = true;
+                    self.rest = REST;
                 }
             }
         }
@@ -1692,6 +1806,12 @@ impl Run {
         if skill >= 4 || self.cooldown[skill] > 0 || self.rattled > 0 {
             return;
         }
+        // A keeper with no warning up and no wound open is gathering itself.
+        let lull = self
+            .foes
+            .iter()
+            .any(|e| e.hp > 0 && e.kind == LORD && e.tell == 0 && e.open == 0);
+        let shapes = lull && self.edge.count_ones() < 2;
         // Read the warning before the cast changes it. An escort's strike is
         // a fair reason to act, whatever the keeper is doing.
         let keeper = self
@@ -1727,12 +1847,16 @@ impl Run {
                 // Too soon to reflect. Say so now, not when the blow lands.
                 self.outcomes |= MISREAD;
             }
+            if shapes {
+                self.edge |= MEND;
+                self.sustain(self.max_hp * 8 / 100);
+            }
             self.shield = 60 + 30 * self.talent(3);
             self.bloom_reward = true;
             for i in 0..3 {
                 self.recharge(i, 60 * self.talent(11));
             }
-            self.cooldown[skill] = self.duration[skill];
+            self.cooldown[skill] = self.duration[skill] + if lull { SPENT } else { 0 };
             self.emit(Effect::Bloom, Foe::default(), self.hp - prev);
         } else {
             let first = self
@@ -1753,6 +1877,12 @@ impl Run {
             } else if first.is_none() {
                 return;
             }
+            if shapes {
+                self.edge |= 1 << skill;
+                if skill == 0 {
+                    self.rest = 0;
+                }
+            }
             self.last_skill = skill as i32;
             self.core_cast = skill as i32;
             self.acted = self.tick;
@@ -1760,7 +1890,7 @@ impl Run {
             if !timely && !escort {
                 self.misjudge();
             }
-            self.cooldown[skill] = self.duration[skill];
+            self.cooldown[skill] = self.duration[skill] + if lull { SPENT } else { 0 };
             if skill == 1 && keeper.is_some() && timely {
                 // The blade waits for the strike to arrive.
                 self.brace = COUNTER + 3;
@@ -1897,6 +2027,7 @@ impl Run {
                         if stagger && f.kind == LORD {
                             self.outcomes |= CLEAN | STAGGER;
                             self.foes[i].soaked = 0;
+                            self.edge = 0;
                             self.expose(i, true);
                         }
                     }
@@ -2101,10 +2232,23 @@ impl Run {
             if f.kind == LORD && counter != 0 && self.foes[i].open > 0 {
                 self.foes[i].open = [self.foes[i].open, 32, 72][self.nerve as usize];
             }
-            // The late answer cuts deep. That is what the risk buys.
-            if self.nerve > 0 && self.foes[i].open > 0 {
-                self.charge(12);
-                self.hit(i, Effect::Riposte, power * NERVE_CUT);
+            if f.kind == LORD && self.foes[i].open > 0 {
+                // The choice made in the lull pays out with the wound.
+                let edge = std::mem::take(&mut self.edge);
+                if edge & PRESS != 0 {
+                    self.foes[i].open += 24;
+                }
+                // So does the late answer. That is what the risk buys.
+                if self.nerve > 0 {
+                    self.charge(12);
+                }
+                if self.nerve > 0 || edge & LOADED != 0 {
+                    self.hit(i, Effect::Riposte, power * NERVE_CUT);
+                }
+            }
+            if steel && self.foes[i].tell > 0 {
+                self.foes[i].tell += CLINCH;
+                self.foes[i].windup += CLINCH;
             }
             if steel {
                 self.brace = 0;
@@ -2301,6 +2445,7 @@ impl Run {
             }
         }
         self.assault(power, spell);
+        self.portend();
         if self.hp > 0 && self.xp >= self.goal {
             self.xp -= self.goal;
             self.level += 1;

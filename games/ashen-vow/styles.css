@@ -639,6 +639,15 @@ nav {
   color: #f3e6cc;
   font-size: 0.82em;
 }
+/* Between strikes the choice is on the skill bar. No key is singled out. */
+#duel.choice :is(kbd, #tip) {
+  display: none;
+}
+#duel.shaped:not(.learned)::after {
+  content: "· " attr(data-gamble);
+  color: #f3e6cc;
+  font-size: 0.82em;
+}
 #duel.mastered #phase {
   visibility: hidden;
 }
@@ -724,6 +733,28 @@ nav {
 }
 .reaction:is([data-kind="early"], [data-kind="wrong"]) {
   color: #ff9a86;
+}
+/* A verdict on the player's own act belongs at the hero's feet, where the
+   eyes already are. Only a broken seal is called from the corner. */
+.reaction:not([data-kind="seal"]) {
+  position: fixed;
+  left: 2.5vw;
+  top: 74dvh;
+  white-space: nowrap;
+}
+.spell.offer em:not(:empty) {
+  bottom: calc(100% + 3px);
+  padding: 0.3em 0.5em;
+  color: #fff3d6;
+}
+.spell.offer .icon {
+  outline-color: var(--accent);
+}
+.spell.keep em:not(:empty) {
+  color: var(--accent);
+}
+.spell.keep .icon {
+  filter: saturate(0.6) brightness(0.72);
 }
 /* Readiness must never lag behind the half-second counter window. */
 #core .spell,

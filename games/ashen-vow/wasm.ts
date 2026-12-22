@@ -27,7 +27,7 @@ export function snapshot(effects?: Effect[]) {
   const { memory } = ensureWasm();
   address ??= resetBattle(1, 0);
   // Allocations between calls can replace the Wasm memory buffer.
-  const frame = new Int32Array(memory.buffer, address, outcomeOffset + 8);
+  const frame = new Int32Array(memory.buffer, address, outcomeOffset + 13);
   if (effects) {
     if (effects.length > 128) throw new RangeError("Too many combat effects");
     let i = eventOffset;

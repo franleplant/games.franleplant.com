@@ -58,6 +58,27 @@ pub fn move_name(id: usize) -> Option<String> {
     .map(|s| s.to_string())
 }
 
+/// Keepers that share a strike each make it their own.
+pub(crate) fn strike_name(attack: i32, keeper: usize) -> String {
+    match (attack, keeper) {
+        (WAVE, 2) => "Banner flame",
+        (WAVE, 4) => "Wind blade",
+        (RAIN, 1) => "Moon tears",
+        (RAIN, 5) => "Falling bells",
+        (RAIN, 6) => "Icefall",
+        (VOLLEY, 1) => "River darts",
+        (VOLLEY, 3) => "Thorn volley",
+        (SLAM, 0) => "Club slam",
+        (SLAM, 3) => "Root slam",
+        (SLAM, 5) => "Hammer blow",
+        (SLAM, 8) => "Sunbreaker",
+        (ORB, 6) => "Frost orb",
+        (RUSH, 8) => "Spear rush",
+        _ => return move_name(attack as usize).unwrap_or_default(),
+    }
+    .into()
+}
+
 #[wasm_bindgen]
 pub fn reaction(key: &str) -> Option<String> {
     Some(
@@ -74,6 +95,10 @@ pub fn reaction(key: &str) -> Option<String> {
             "slip" => "Slipped through · +8% life",
             "stand" => "Held firm · Long opening",
             "stagger" => "Windup broken",
+            "hurry" => "Provoked · Long opening next",
+            "slow" => "Drenched · Slower, Bolt breaks it",
+            "load" => "Blade loaded · Next riposte cuts deep",
+            "mend" => "Mended · Bloom is spent",
             _ => return None,
         }
         .into(),
@@ -215,6 +240,18 @@ fn formation(s: &Run, e: &Foe) -> Cue {
 fn windup(s: &Run, e: &Foe) -> Cue {
     let double = e.chain != 0;
     let answer = e.answer();
+    // A drenched keeper can be stopped before its strike begins.
+    if e.soaked > 1 && s.edge & DRENCH != 0 && s.dash + s.brace + s.guard == 0 {
+        if WINDUP.contains(&e.tell) && s.can_cast(2) {
+            return cast(2, "Bolt breaks it", "Break");
+        }
+        if e.tell > *WINDUP.end() && s.cooldown[2] < e.tell - *WINDUP.start() - 4 {
+            return Cue {
+                wait: Some(true),
+                ..message("Bolt can break it")
+            };
+        }
+    }
     if answer == 1 && s.dash > e.tell {
         return message("Dodging");
     }
@@ -295,6 +332,36 @@ fn imminent_break(s: &Run, b: &Foe) -> bool {
     damage > (b.hp - 1) % (b.max_hp / 3)
 }
 
+/// What each core skill does to the keeper's next strike.
+pub(crate) const EDGES: [&str; 4] = ["Hurry", "Slow", "Load", "Mend"];
+
+// Between strikes the next one is already known. Suggest a skill that helps
+// against it, and never the one that has to answer it.
+fn lull(s: &Run, b: &Foe) -> Option<Cue> {
+    if b.kind != LORD || s.omen == 0 {
+        return None;
+    }
+    let picks = s.edge.count_ones();
+    if picks > 1 {
+        return (s.fox_ticks > 0 && s.fox_slot >= 0)
+            .then(|| cast(s.fox_slot as usize, "Fox Spirit", "Strike"));
+    }
+    let free = |i: usize| s.can_cast(i) && s.calls & 1 << i == 0 && s.fox_slot != i as i32;
+    let hurt = |share: i32| s.hp * 100 < s.max_hp * share;
+    let slot = if free(3) && hurt(70) {
+        3
+    } else if picks == 0 && free(1) && s.cooldown[2] < 24 {
+        1
+    } else if free(2) && s.edge & DRENCH == 0 {
+        2
+    } else if free(0) {
+        0
+    } else {
+        return None;
+    };
+    Some(cast(slot, EDGES[slot], EDGES[slot]))
+}
+
 pub(super) fn prompt(s: &Run, boss: Option<&Foe>) -> Cue {
     if s.hp == 0 {
         return Cue::default();
@@ -340,7 +407,10 @@ pub(super) fn prompt(s: &Run, boss: Option<&Foe>) -> Cue {
                     cast(2, "Strike with Bolt", "Strike")
                 };
             }
-            if s.can_cast(0) && Run::targetable(b, 0) {
+            if s.fox_ticks > 0 && s.fox_slot >= 0 {
+                return cast(s.fox_slot as usize, "Fox Spirit", "Strike");
+            }
+            if s.can_cast(0) && Run::targetable(b, 0) && s.omen_answer != 1 {
                 return cast(0, "Dash to strike", "Strike");
             }
             return message("Riposte");
@@ -351,6 +421,9 @@ pub(super) fn prompt(s: &Run, boss: Option<&Foe>) -> Cue {
     }
     let seals = boss.map_or(0, |b| (3 * b.hp + b.max_hp - 1) / b.max_hp);
     let text = format!("{seals} seal{} left", if seals == 1 { "" } else { "s" });
+    if let Some(c) = boss.and_then(|b| lull(s, b)) {
+        return c;
+    }
     if s.hp * 100 < s.max_hp * 42 && s.can_cast(3) {
         return cast(3, &text, "Heal");
     }

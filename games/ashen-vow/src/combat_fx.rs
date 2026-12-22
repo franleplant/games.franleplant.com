@@ -6548,6 +6548,87 @@ impl CanvasArt {
         let a: f64 = clamp((scalar(&e, "tell") - fraction) / frames);
         let color: J = self.spell_color(e.clone());
         ctx(&self.c).save();
+        // Keepers that share a strike each give it a shape of their own.
+        let keeper = get(&e, "keeper").as_f64().unwrap_or(-1.) as i32;
+        if rain && matches!(keeper, 5 | 6) {
+            let (hue, core) = if keeper == 5 {
+                ("#d99a2b", "#fff0b8")
+            } else {
+                ("#7fc9ff", "#f4fdff")
+            };
+            for i in -2..=2 {
+                let i = f64::from(i);
+                // They come down one after another. The middle one lands last.
+                let late: f64 = clamp(a + 0.09 * i.abs() - 0.18 * i.abs() * (1. - a));
+                let x: f64 = i * (0.17 + (0.12 * a));
+                let y: f64 = mix(-0.35, -2.3 - 0.12 * i.abs(), 1.0 - pow(1.0 - late, 2.0));
+                let size: f64 = if truth(i) { 0.2 } else { 0.3 };
+                if keeper == 5 {
+                    self.glow(x, y - size * 0.5, size * 1.1, js(hue), J::UNDEFINED);
+                    let c = ctx(&self.c);
+                    c.save();
+                    c.translate(x, y).unwrap_throw();
+                    c.rotate(if self.reduced {
+                        0.
+                    } else {
+                        0.16 * sin(t * 11. + i * 1.7)
+                    })
+                    .unwrap_throw();
+                    for (grow, fill) in [(1.12, "#24130a"), (1., hue)] {
+                        let r = size * grow;
+                        c.begin_path();
+                        c.move_to(-0.62 * r, 0.05 * r);
+                        c.bezier_curve_to(-0.42 * r, -0.3 * r, -0.5 * r, -1.25 * r, 0., -1.3 * r);
+                        c.bezier_curve_to(
+                            0.5 * r,
+                            -1.25 * r,
+                            0.42 * r,
+                            -0.3 * r,
+                            0.62 * r,
+                            0.05 * r,
+                        );
+                        c.close_path();
+                        c.set_fill_style_str(fill);
+                        c.fill();
+                    }
+                    c.set_fill_style_str(core);
+                    c.fill_rect(-0.5 * size, -0.2 * size, size, 0.08 * size);
+                    c.fill_rect(-0.26 * size, -1.05 * size, 0.1 * size, 0.75 * size);
+                    c.restore();
+                } else {
+                    self.brush(
+                        x,
+                        y - size * 1.5,
+                        PI / 2.0,
+                        size * 3.0,
+                        size * 0.62,
+                        js(hue),
+                    );
+                    self.star(x, y, size * 0.42, js(core), js(PI / 2.0));
+                }
+            }
+            ctx(&self.c).restore();
+            return;
+        }
+        if wave && keeper == 4 {
+            // Three cuts of wind, drawn from one sheath.
+            let edge: f64 = fire_wave_edge(scalar(&p, "x"), a);
+            let grow: f64 = ease((1.0 - a) * 4.0);
+            for (i, (back, r)) in [(0.0, 0.5), (0.3, 0.4), (0.56, 0.3)]
+                .into_iter()
+                .enumerate()
+            {
+                let r = r * (0.5 + 0.5 * grow);
+                let x = edge + r + back;
+                ctx(&self.c).set_global_alpha(1.0 - 0.24 * i as f64);
+                self.brush(x - 0.4 * r, -0.12, -0.03, 0.9 * r, 0.05, js("#7d5cff"));
+                self.crescent(x, -0.52, PI, 1.1 * r, 0.34 * r, js("#1c1038"));
+                self.crescent(x, -0.52, PI, 1.02 * r, 0.25 * r, js("#9a7dff"));
+                self.crescent(x, -0.52, PI, r, 0.11 * r, js("#fbf7ff"));
+            }
+            ctx(&self.c).restore();
+            return;
+        }
         if rain {
             for i in -1..=1 {
                 let i = f64::from(i);
@@ -6566,6 +6647,18 @@ impl CanvasArt {
             let rise: f64 = ease((1.0 - a) * 4.0);
             let size: f64 = (0.41 + (0.47 * rise)) + (0.014 * sin(t * 4.0));
             crate::strike_fx::blaze(ctx(&self.c), x, 0.84 * size, if self.reduced { 0. } else { t }, 0.);
+            if keeper == 2 {
+                // The banner trails two more folds of flame.
+                for (back, share) in [(0.75, 0.62), (1.35, 0.42)] {
+                    crate::strike_fx::blaze(
+                        ctx(&self.c),
+                        x + back,
+                        share * size,
+                        if self.reduced { 0. } else { t + back },
+                        0.,
+                    );
+                }
+            }
             ctx(&self.c).restore();
             return;
         }

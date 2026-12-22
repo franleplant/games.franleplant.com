@@ -111,7 +111,7 @@ export const fx = {
   fang: 23,
 } as const;
 export type Run = {
-  version: 8;
+  version: 9;
   talents: number[];
   seed: number;
   ticks: number;
@@ -211,7 +211,7 @@ const maxReplayTicks = 24 * 60 * 60 * fps;
 // The free follow-up is a distinct input. A queued core cast remains a core
 // cast even if the fox lights up in the meantime. Version 8 changed the combat
 // rules, so older journals would replay into a different fight.
-const version = 8,
+const version = 9,
   casts = 8,
   width = casts + 3;
 export function battle(bytes: Uint8Array<ArrayBuffer>) {
@@ -223,7 +223,7 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
     talents: number[];
   let trial = false;
   function frame(address: number) {
-    return new Int32Array(engine.memory.buffer, address, outcomeOffset + 8);
+    return new Int32Array(engine.memory.buffer, address, outcomeOffset + 13);
   }
   function startTrial(keeper: number) {
     if (!Number.isInteger(keeper) || keeper < 0 || keeper >= bossNames.length)
@@ -399,6 +399,11 @@ export function battle(bytes: Uint8Array<ArrayBuffer>) {
       brace: data[outcomeOffset + 5],
       fallen: data[outcomeOffset + 6],
       stride: data[outcomeOffset + 7],
+      omen: data[outcomeOffset + 8],
+      omenAnswer: data[outcomeOffset + 9],
+      edge: data[outcomeOffset + 10],
+      rest: data[outcomeOffset + 11],
+      calls: data[outcomeOffset + 12],
       enemies,
       effects,
     };

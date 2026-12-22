@@ -32,7 +32,21 @@ type Combat = Pick<
   | "storm"
   | "frost"
 > &
-  Partial<Pick<State, "rattled" | "guard" | "brace">>;
+  Partial<
+    Pick<
+      State,
+      | "rattled"
+      | "guard"
+      | "brace"
+      | "omen"
+      | "omenAnswer"
+      | "edge"
+      | "rest"
+      | "calls"
+      | "foxSlot"
+      | "foxTicks"
+    >
+  >;
 
 wasm.ensureWasm();
 export const moves = moveNames.map((_, id) => wasm.moveName(id)!);
@@ -119,6 +133,11 @@ export function promptFor(s: Combat, boss?: Enemy): Cue {
   data[wasm.outcomeOffset + 2] = s.rattled ?? 0;
   data[wasm.outcomeOffset + 4] = s.guard ?? 0;
   data[wasm.outcomeOffset + 5] = s.brace ?? 0;
+  data.set(
+    [s.omen ?? 0, s.omenAnswer ?? 0, s.edge ?? 0, s.rest ?? 0, s.calls ?? 0],
+    wasm.outcomeOffset + 8,
+  );
+  data.set([s.foxSlot ?? -1, s.foxTicks ?? 0], 42);
   const cue = wasm.promptFor();
   const { message, action, slot, wait } = cue;
   cue.free();

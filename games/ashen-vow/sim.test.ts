@@ -43,6 +43,11 @@ function follow(game: ReturnType<typeof battle>) {
   const { slot = -1 } = promptFor(s, encounter(s.enemies));
   game.advance(canCast(s, slot) ? slot : -1);
 }
+// Answer warnings only. The lulls between them stay quiet.
+function answer(game: ReturnType<typeof battle>) {
+  if (game.read().enemies.some((e) => e.kind === 6 && !e.tell)) game.advance();
+  else follow(game);
+}
 const keeper = (s: State) => s.enemies.find((e) => e.kind === 6)!;
 // A lone keeper with every skill ready, stopped at a chosen warning tick.
 function duel(id: number, tell: number) {
@@ -214,13 +219,13 @@ test("a journal replays exactly, and one recorded under earlier combat rules is 
   g.choose(2);
   g.advance(3);
   const saved = g.save();
-  assert.equal(saved.version, 8);
+  assert.equal(saved.version, 9);
   const copy = create();
   assert.ok(copy.restore(saved));
   assert.deepEqual(copy.save(), saved);
   assert.deepEqual(copy.read(), g.read());
   // The same inputs would play out as a different fight.
-  for (const version of [5, 6, 7]) {
+  for (const version of [5, 6, 7, 8]) {
     const old = { ...saved, version } as unknown as typeof saved;
     assert.equal(create().restore(old), false);
   }
@@ -323,28 +328,83 @@ test("the last seal answers a counter with one more strike that needs another sk
   const game = create();
   game.startTrial(0);
   const strikes: number[] = [];
-  for (let i = 0; i < 400 && keeper(game.read())?.hp !== 0; i++) {
+  for (let i = 0; i < 700 && keeper(game.read())?.hp !== 0; i++) {
     const foe = keeper(game.read());
     if (foe?.tell && foe.tell === foe.windup - 1) strikes.push(foe.move);
-    follow(game);
+    answer(game);
   }
-  assert.deepEqual(strikes, [move.slam, move.wave, move.rush, move.wave]);
+  // The oni rallies with its own stance, never one with the same counter.
+  assert.equal(strikes.length, 5);
+  assert.deepEqual(strikes.slice(0, 3), [move.slam, move.wave, move.rush]);
+  assert.deepEqual(strikes.slice(3), [move.wave, move.rush]);
+});
+test("a lull foretells the next strike, and the first two skills set its terms", () => {
+  // Ticks from the omen to the strike, and the opening it leaves.
+  function play(slots: number[]) {
+    const game = create();
+    game.startTrial(0);
+    const calm = until(game, (s) => keeper(s)?.x <= 665 && s.tick >= 30);
+    assert.equal(calm.omen, move.slam);
+    assert.equal(calm.omenAnswer, 2);
+    for (const slot of slots) game.advance(slot);
+    const edge = game.read().edge;
+    const told = until(game, (s) => keeper(s).tell > 0);
+    assert.equal(told.omen, 0);
+    assert.equal(told.enemies[0].move, move.slam);
+    const { windup } = keeper(told);
+    until(game, (s) => keeper(s).tell === 15);
+    game.advance(1);
+    const open = until(
+      game,
+      (s) => keeper(s).open > 0 || s.effects.some((e) => e.kind === fx.break),
+      16,
+    );
+    const riposte = open.effects
+      .filter((e) => e.kind === fx.riposte)
+      .reduce((sum, e) => sum + e.damage, 0);
+    return { edge, windup, tick: told.tick, open: keeper(open).open, riposte };
+  }
+  const plain = play([]),
+    hurried = play([0]),
+    loaded = play([2]),
+    both = play([2, 0, 3]);
+  assert.deepEqual(
+    [plain.edge, hurried.edge, loaded.edge, both.edge],
+    [0, 1, 4, 5],
+  );
+  assert.equal(hurried.windup, plain.windup - 4);
+  assert.ok(hurried.tick <= plain.tick);
+  assert.equal(hurried.open, plain.open + 24);
+  assert.ok(loaded.riposte > plain.riposte);
+});
+test("Tide in a lull slows the strike and lets Bolt break it, at the price of a parry", () => {
+  const game = create();
+  game.startTrial(1);
+  until(game, (s) => s.tick >= 30);
+  const quick = game.read().duration[1];
+  game.advance(1);
+  assert.equal(game.read().edge, 2);
+  assert.ok(game.read().cooldown[1] > quick);
+  until(game, (s) => keeper(s).tell === 20);
+  assert.ok(canCast(game.read(), 2));
+  game.advance(2);
+  const broken = game.read();
+  assert.equal(keeper(broken).tell, 0);
+  assert.ok(broken.outcomes & outcome.stagger);
 });
 test("a guarded seal turns Bolt away, and Tide still parries the windup", () => {
   const game = create();
-  game.startTrial(0);
-  // Bolt, Dash and Blood Moon wear the first seal down before the slam.
-  for (const [tick, slot] of [
-    [30, 2],
-    [31, 0],
-    [32, 4],
-  ]) {
-    while (game.read().tick < tick) game.advance();
-    game.advance(slot);
+  game.startTrial(8);
+  // The sun's seal is worn to its last point just before the hammer falls.
+  for (let i = 0; i < 400; i++) {
+    const foe = keeper(game.read());
+    if (foe?.tell === 15 && foe.move === move.slam && !canTarget(foe, 2)) break;
+    follow(game);
   }
-  const worn = until(game, (s) => keeper(s).tell === 15);
+  const worn = game.read();
   const boss = keeper(worn);
-  assert.equal(boss.hp, (boss.maxHp * 2) / 3 + 1);
+  assert.equal(boss.hp % (boss.maxHp / 3), 1);
+  assert.equal(worn.cooldown[1], 0);
   assert.equal(canTarget(boss, 2), false);
   game.advance(1);
   until(game, (s) => s.effects.some((e) => e.kind === fx.break), 40);
@@ -354,7 +414,7 @@ test("Bloom reflects an advancing flame wave and protects its caster", () => {
   const game = create();
   game.startTrial(0);
   for (let i = 0; i < 400 && keeper(game.read())?.move !== move.wave; i++)
-    follow(game);
+    answer(game);
   const before = until(game, (s) => keeper(s).shot > 0 && keeper(s).tell <= 15);
   const bolt = keeper(before);
   game.advance(3);
@@ -527,7 +587,9 @@ test("matching the Thorn Matron's counter skips its second attack, any other gua
     const s = game.read();
     if (s.stage === 4 && lord(s)?.chain) break;
     if (s.bank) game.choose(0);
-    follow(game);
+    // Skills spent in the lull before the strike could not answer it.
+    if (s.stage === 4) answer(game);
+    else follow(game);
   }
   const start = game.read();
   assert.equal(start.stage, 4);
@@ -535,7 +597,12 @@ test("matching the Thorn Matron's counter skips its second attack, any other gua
   const replay = game.save();
   until(game, (s) => lord(s).tell === 15);
   game.advance(1);
-  until(game, (s) => lord(s).open > 0, 16);
+  // A worn seal breaks outright instead of opening.
+  until(
+    game,
+    (s) => lord(s).open > 0 || s.effects.some((e) => e.kind === fx.break),
+    16,
+  );
   assert.equal(lord(game.read()).tell, 0);
   assert.ok(game.restore(replay));
   until(game, (s) => lord(s).tell === 12);

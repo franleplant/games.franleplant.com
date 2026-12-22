@@ -403,7 +403,7 @@ fn stagger(t: f64, overhead: bool, low: bool, force: f64) -> Key {
             right: -0.16, right_pitch: 0.1, left: 0.25, left_y: 0.1, left_pitch: -0.55, ..O
         }
     };
-    let snap = O.mix(snap, 0.6 + 0.45 * force);
+    let snap = O.mix(snap, 0.45 + 0.65 * force);
     let drift = Key { x: snap.x - 0.07, head_pitch: snap.head_pitch - 0.5, ..snap };
     let catch_step = Key {
         x: -0.08, y: 0.345, hip_yaw: -0.7, chest_yaw: -0.65, chest_lean: 0.5, head_pitch: 0.2,
@@ -464,7 +464,7 @@ fn fall(t: f64, blow: f64) -> Key {
             t,
         );
     }
-    if is(attack::POUNCE) || is(attack::HOWL) || is(attack::WAVE) || is(attack::ROOTS) {
+    if is(attack::POUNCE) || is(attack::HOWL) || is(attack::ROOTS) {
         // Legs cut from under him: he pitches over them.
         let trip = Key {
             x: 0.05, y: 0.42, hip_lean: 0.5, chest_yaw: 0.1, chest_lean: 0.95, head_pitch: 0.5,
@@ -550,10 +550,10 @@ fn dash(f: HeroFrame) -> Key {
             (0.085, fly),
             (0.2, Key { hip_lean: 0.95, ..fly }),
             (LANDING, skid),
-            (RETURN_START, Key { x: -0.09, ..skid }),
+            (RETURN_START, Key { x: -0.09, y: 0.285, chest_lean: 0.26, chest_yaw: 0.2, pitch: 0.42, off_x: -0.12, off_y: -0.12, ..skid }),
             (0.325, kick),
             (0.385, vault),
-            (0.445, Key { right: -0.36, right_y: 0.08, right_pitch: 0.5, chest_lean: 0.55, ..vault }),
+            (0.445, Key { right: -0.36, right_y: 0.08, right_pitch: 0.5, chest_lean: 0.55, pitch: 1.9, ..vault }),
             (RETURN_END, Key { y: if f.evade.is_nan() { 0.42 } else { 0.38 }, ..land }),
             (0.5, land),
         ],

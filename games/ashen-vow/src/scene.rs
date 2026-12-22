@@ -363,6 +363,8 @@ struct Evasion {
     strike: f64,
     /// Vault back out of reach, or stay behind the attacker.
     back: bool,
+    /// Out from under a falling blow, and cutting from there.
+    free: bool,
     /// Signed distance from home at the strike.
     x: f64,
 }
@@ -390,7 +392,7 @@ impl Evasion {
 /// Blows that travel through the hero's mark.
 fn bodily(attack: f64) -> bool {
     use crate::attack::*;
-    matches!(attack as i32, SLASH | POUNCE | SLAM | RUSH | FEINT | HOWL | WALL | BRACE | BLINK)
+    matches!(attack as i32, SLASH | POUNCE | SLAM | RUSH | FEINT | HOWL | WALL | BRACE | BLINK | MIRROR)
 }
 
 #[derive(Clone, Copy)]
@@ -1502,13 +1504,17 @@ impl Scene {
         self.casts
             .iter()
             .rev()
-            .find(|a| kind(a) == fx::DASH && age(t, a) < 0.5)
+            .find(|a| {
+                let start = scalar(a, "start");
+                let long = self.evasion.filter(|e| !e.back && e.start == start).map_or(0., |e| e.strike - start + 0.18);
+                kind(a) == fx::DASH && age(t, a) < long.max(0.5)
+            })
             // A dodge back out of reach ends on the blow, free to answer it.
             .filter(|a| !self.fled(t) || self.evasion.is_none_or(|e| e.start != scalar(a, "start")))
     }
 
     fn fled(&self, t: f64) -> bool {
-        self.evasion.is_some_and(|e| e.back && t >= e.strike - 1e-9)
+        self.evasion.is_some_and(|e| (e.back || e.free) && t >= e.strike - 1e-9)
     }
 
     /// The step in that answers a dodged blow, up to its contact.
@@ -1532,20 +1538,24 @@ impl Scene {
                 let tell = scalar(e, "tell");
                 tell > 0.
                     && tick + tell / FPS - start < 0.5
-                    && bodily(scalar(e, "move"))
+                    && (bodily(scalar(e, "move")) || scalar(e, "move") == crate::attack::RAIN as f64)
                     && !(flag(e, "leader") && flag(e, "slot"))
             })
             .min_by(|a, b| scalar(a, "tell").total_cmp(&scalar(b, "tell")));
         let Some(e) = blow else { return };
         let Layout { w, ox, body, .. } = self.layout;
         let strike = tick + scalar(&e, "tell") / FPS;
-        let back = strike - start > 0.32;
+        // The sky falls on his mark from behind, so the way out is ahead.
+        let rain = scalar(&e, "move") == crate::attack::RAIN as f64;
+        let back = strike - start > 0.32 && !rain;
         let x = if back {
             -(ox / body - 0.62).clamp(0.25, 0.85)
+        } else if rain {
+            1.05
         } else {
             (foes::guard(kind(&e) as usize, self.boss_id as usize, true, false) + 0.8).min((w - ox) / body - 0.6)
         };
-        self.evasion = Some(Evasion { start, strike, back, x });
+        self.evasion = Some(Evasion { start, strike, back, free: false, x });
     }
 
     fn spell(&self, t: f64) -> Option<J> {
@@ -1582,7 +1592,7 @@ impl Scene {
                 self.carry = (left, tick);
             }
         }
-        let fled = self.evasion.filter(|e| e.back && (tick - e.strike).abs() < 1e-6);
+        let fled = self.evasion.filter(|e| (e.back || e.free) && (tick - e.strike).abs() < 1e-6);
         let enemies: Vec<_> = items(&get(s, "enemies")).collect();
         let imminent = || {
             let positions: Vec<_> = enemies
@@ -1599,7 +1609,8 @@ impl Scene {
             motion::imminent_swing(scalar(s, "swing"), scalar(s, "dash"), &positions)
         };
         if let Some(impact) = impact.filter(|_| !busy) {
-            if fled.is_some() {
+            let over = fled.is_some_and(|e| e.back);
+            if over {
                 // The dodged weapon is still out there. Answer over the top of it.
                 self.attack_y = self.attack_y.min(-0.94);
             }
@@ -1609,11 +1620,11 @@ impl Scene {
                 self.combo,
                 self.girth,
             );
-            if fled.is_some() {
+            if over {
                 to.lift = to.lift.max(0.62);
             }
             self.approach = Some(Approach {
-                from: fled.map_or_else(|| self.step_at(swing, previous), |e| Step { x: e.x, lift: 0. }),
+                from: fled.map_or_else(|| self.step_at(swing, previous), |e| Step { x: if e.back { e.x } else { left }, lift: 0. }),
                 to,
                 start: if fled.is_some() { tick } else { swing },
                 impact,
@@ -1742,10 +1753,13 @@ impl Scene {
             .filter(|e| scalar(e, "target") < 0. && kind(e) != fx::BANISH)
             .collect();
         kills.sort_by(|a, b| scalar(a, "x").total_cmp(&scalar(b, "x")));
+        if let Some(e) = self.evasion.as_mut().filter(|e| !e.back && (e.strike - tick).abs() < 1e-6) {
+            e.free = e.x == 1.05 && effects.iter().any(|a| matches!(kind(a), fx::CUT | fx::FINISH | fx::RIPOSTE));
+        }
         // A cut that answers a hit or a dodge keeps a drawn coil.
         let swing = tick
-            .max(self.hurt + 0.2)
-            .max(self.evasion.filter(|e| e.back && e.strike <= tick + 1e-9).map_or(tick, |e| e.strike + ANSWER));
+            .max(self.hurt + 0.17 + 0.13 * self.force)
+            .max(self.evasion.filter(|e| (e.back || e.free) && e.strike <= tick + 1e-9).map_or(tick, |e| e.strike + ANSWER));
         if let Some(spell) = effects
             .iter()
             .find(|e| matches!(kind(e),fx::DASH..=fx::BLOOM|fx::FURY..=fx::STORM))
@@ -2013,7 +2027,7 @@ impl Scene {
             0.
         } else {
             let heavy = if t - heavy_hit < 0.55 { 0.1 } else { 0. };
-            (0.1 + 0.46 * self.force + heavy).min(room)
+            (0.06 + 0.62 * self.force + heavy).min(room)
                 * ease((since_hit - 0.02) / 0.09)
                 * (1. - ease((since_hit - 0.2) / 0.3))
         };

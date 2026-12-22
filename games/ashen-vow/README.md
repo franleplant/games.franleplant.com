@@ -44,7 +44,7 @@ After each strike the panel shows what comes next, in the color of the skill tha
 | Bolt | **Load.** Your next clean answer also lands a deep cut. |
 | Bloom | **Mend.** Heals 8% more of maximum health. |
 
-A skill used here cools for 0.9 seconds longer. The skill bar marks the one the next strike needs with **Keep**. Spend it and you may have no answer when the blow comes. The pause is shorter after an opening runs out, and there is none after the keeper hurts you.
+A skill used here cools for 0.9 seconds longer. The skill bar marks the one the next strike needs with **Keep**. Spend it and you may have no answer when the blow comes. The pause is shorter after an opening runs out, and there is none after the keeper hurts you. A keeper frozen by **Winter Seal** breaks out early once you have made both choices.
 
 ### Riskier answers
 

@@ -3028,7 +3028,7 @@ impl Scene {
         let pace = if flag(e, "tell") && scalar(e, "tell") < 12. {
             21.
         } else {
-            14.
+            10.
         };
         let next = if id == scalar(e, "id") && (0. ..0.25).contains(&gap) {
             was + (x - was).clamp(-pace * gap, pace * gap)

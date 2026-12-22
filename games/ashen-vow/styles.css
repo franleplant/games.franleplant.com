@@ -643,6 +643,13 @@ nav {
 #duel.choice :is(kbd, #tip) {
   display: none;
 }
+@media (orientation: landscape) {
+  #duel {
+    width: max-content;
+    margin-inline: auto;
+    white-space: nowrap;
+  }
+}
 #duel.shaped:not(.learned)::after {
   content: "· " attr(data-gamble);
   color: #f3e6cc;
@@ -741,6 +748,16 @@ nav {
   left: 2.5vw;
   top: 74dvh;
   white-space: nowrap;
+}
+/* A failure is told beside the body that took the blow. */
+.reaction:is(
+  [data-kind="early"],
+  [data-kind="wrong"],
+  [data-kind="late"],
+  [data-kind="spent"]
+) {
+  left: 17vw;
+  top: 47dvh;
 }
 .spell.offer em:not(:empty) {
   bottom: calc(100% + 3px);

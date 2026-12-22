@@ -69,6 +69,7 @@ const PAUSE: i32 = 12;
 const SPENT: i32 = 27;
 // Steel that met steel takes this long to part before a rally begins.
 const CLINCH: i32 = 6;
+const THAW: i32 = 12;
 const STRIDE: i32 = 90;
 const STUMBLE: i32 = 24;
 // Travel left when a trial begins.
@@ -1051,6 +1052,12 @@ impl Run {
             self.calls = (0..4)
                 .filter(|&i| Self::ideal(self.stance(f, i), i) == i + 1)
                 .fold(0, |bits, i| bits | 1 << i);
+            // With no wound to hold and its terms set, a frozen keeper breaks
+            // free early. Nobody waits out ice that has nothing left to give.
+            if f.open == 0 && self.frost > THAW && self.edge.count_ones() > 1 {
+                self.frost = THAW;
+                self.rest = self.rest.min(THAW);
+            }
         }
     }
 

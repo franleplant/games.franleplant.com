@@ -972,7 +972,7 @@ impl App {
             f.push(["hurry", "slow", "load", "mend"][chosen.trailing_zeros() as usize]);
         }
         // An unanswered blow names the skill that was missing.
-        if s.outcomes & outcome::MISREAD == 0 && !recent && !told {
+        if s.outcomes & outcome::MISREAD == 0 && !told {
             let blow = s.effects.iter().find(|e| {
                 int(&e, "kind") == fx::HIT && int(&e, "damage") * 100 >= s.max_hp * 7
             });
@@ -984,6 +984,9 @@ impl App {
             if let Some(slot) =
                 foe.and_then(|e| answer_slot(int(&e, "move"), int(&e, "chain")))
             {
+                // The blow that just landed outranks anything still on show.
+                f.pending.clear();
+                f.reaction_at = None;
                 f.missed = slot;
                 // Missing the window and having nothing to press are different
                 // mistakes. Name the one that happened.
@@ -1022,10 +1025,12 @@ impl App {
                     ],
                 );
             }
-        } else if f
-            .reaction_at
-            .is_some_and(|t| (s.tick - t) * 100 >= FPS * 90)
-        {
+        } else if f.reaction_at.is_some_and(|t| {
+            // A verdict on the last strike never sits beside the next one.
+            let warns = |e: Option<J>| e.is_some_and(|e| flag(&e, "tell"));
+            (s.tick - t) * 100 >= FPS * 90
+                || s.tick - t >= 10 && warns(s.keeper()) && !warns(prev.keeper())
+        }) {
             d.write("reactionLabel", "")
         }
         let chain = prev.keeper().map_or(0, |e| int(&e, "chain"));
@@ -1243,6 +1248,8 @@ impl App {
         let shaped = tell && edge & 7 != 0;
         let hint = if shaped {
             match edge {
+                // The prompt already says so once the moment comes.
+                e if e & 2 != 0 && cue.slot == Some(2) => "",
                 e if e & 2 != 0 => "or Bolt breaks it",
                 e if e & 4 != 0 => "Loaded",
                 _ => "Provoked",

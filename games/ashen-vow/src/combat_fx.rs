@@ -316,6 +316,10 @@ pub fn anchor_impact(m: J, x: f64, y: f64, radius: f64, blade: J, opposing: J) -
         return get(&m, "contact");
     }
     if !crate::flag(&m, "contact") {
+        // The killing cut opens on the edge itself, however low it runs. The
+        // wyrm hangs above the blade, so there it stays close to the body.
+        let last = scalar(&m, "target") == -6. && scalar(&m, "keeper") != 6. && blade_strike(scalar(&m, "kind"));
+        let radius = if last { 3.4 * radius } else { radius };
         let mut dx: f64 = 0.0;
         let mut dy: f64 = 0.0;
         let mut angle: J = J::UNDEFINED;

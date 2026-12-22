@@ -3303,12 +3303,12 @@ impl Scene {
         if rage < 0. || t < rage {
             return;
         }
-        let Layout { w, floor, .. } = self.layout;
+        let Layout { w, h, .. } = self.layout;
         let deep =
             foes::smooth((t - rage) / 0.5) * (1. - foes::smooth((t - self.calm.get()) / 0.6));
         self.c.set_global_alpha(0.42 * deep);
         self.c.set_fill_style_str("#1c0714");
-        self.c.fill_rect(-0.2 * w, -floor, 1.4 * w, 2. * floor);
+        self.c.fill_rect(-0.2 * w, -0.2 * h, 1.4 * w, 1.4 * h);
         self.c.set_global_alpha(1.);
     }
 

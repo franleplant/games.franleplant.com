@@ -418,8 +418,10 @@ impl ModelStage {
         // A dropped weapon stays where it fell, so a body moves up no further
         // than the road is deep.
         let heave = (a.heave + b[3] - self.gpu.bar).clamp(0., if alive { 0.6 } else { 0.14 });
-        for (held, want, back) in [(&mut a.inset, inset, 2.2), (&mut a.sink, sink, 0.8), (&mut a.heave, heave, 1.2)] {
-            let rate = if want > *held { 40. } else { back };
+        // A thrown body is eased back from the edge and stays there.
+        let edge = if alive { (40., 2.2) } else { (12., 0.) };
+        for (held, want, (out, back)) in [(&mut a.inset, inset, edge), (&mut a.sink, sink, (40., 0.8)), (&mut a.heave, heave, (40., 1.2))] {
+            let rate = if want > *held { out } else { back };
             *held = mix(want, *held, (-dt * rate).exp());
         }
     }
@@ -562,11 +564,14 @@ impl ModelStage {
         self.scroll = scroll;
         self.direction = -stage_light::sun_side(area);
         self.frame += 1;
-        let dt = clamp((t - self.time) / 0.19);
+        let step = (t - self.time).max(0.);
+        // The duel's scale stays until the fallen keeper is gone, then eases
+        // off slowly. A corpse must not shrink as it lies there.
+        let fallen = self.active.iter().any(|a| a.r.key >= 100);
         self.weight = if self.reduced {
             self.isolated as u8 as f64
         } else {
-            clamp(self.weight + if self.isolated { dt } else { -dt })
+            clamp(self.weight + if self.isolated { step / 0.19 } else if fallen { 0. } else { -step / 0.9 })
         };
         self.duel = 1. + 0.12 * smooth(self.weight);
         self.time = t;
@@ -1659,7 +1664,9 @@ impl ModelStage {
         let mut a = self.acquire(if k == 6 { 100 + keeper } else { k }, id);
         let step = (self.time - a.last).clamp(0., 0.1);
         let hold = self.hold(&m);
-        let fall = hit_stop(age, 0., 0.36, hold);
+        // A keeper makes up the held time over the whole fall. Caught up at
+        // once, the throw was a single jump.
+        let fall = hit_stop(age, 0., if k == 6 { 0.8 } else { 0.36 }, hold);
         if a.fall.is_none() {
             // A body thrown back lands short of the next foe in line.
             let old = n(&p, "x");
@@ -1753,9 +1760,12 @@ impl ModelStage {
                 let [lo, hi] = collapse::span(key).unwrap_or([-0.5, 1.5]);
                 let most = right - hi * size;
                 let least = (0.62 - lo * size).min(most);
-                // The throw stops at the limit from its first frame.
-                x = x.min(most.max(n(&p, "x")));
-                x += (most - x).min(0.) * smooth(age / 0.45) + (least - x).max(0.) * smooth(age / 0.45);
+                // One move to one resting place. Thrown first and corrected
+                // later, the body flew out and slid back.
+                let from = n(&p, "x");
+                let rest = fall::finish(key, id as f64, 9., 1., 0.).away;
+                let end = (from + rest * size).max(least).min(most);
+                x = mix(from, end, smooth(fall / 0.6));
             }
             y = depth - f.up * size;
             if k == 6 {

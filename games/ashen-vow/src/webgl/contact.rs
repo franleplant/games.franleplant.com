@@ -242,6 +242,77 @@ pub(super) enum Haul {
     /// Stunned, open or backing off: the head rests on the road in front.
     Rest,
 }
+/// Windups whose drawing carried the weapon across the face. Fist and tip in
+/// body heights from the root, and how much of it applies.
+fn carriage(key: u32, attack: i32, t: f64) -> Option<(V, V, f64)> {
+    let (hand, tip, from) = match (key, attack) {
+        // The odachi stands over the helmet, both fists above the horns.
+        (102, RUSH) => (V::new(-0.1, 0.96, 0.24), V::new(0.5, 1.66, 0.3), -0.62),
+        // The lie: edge trailing low behind the hip.
+        (102, FEINT) => (V::new(0.12, 0.4, 0.3), V::new(0.92, 0.16, 0.42), -0.62),
+        // Couched under the arm, below the mask.
+        (108, RUSH) => (V::new(0.16, 0.44, 0.24), V::new(-0.56, 0.5, 0.34), -1.1),
+        _ => return None,
+    };
+    let out = if key == 108 { 0.045 } else { 0.1 };
+    let w = smooth((t - from) / 0.24) * (1. - smooth((t + out) / 0.05));
+    (w > 0.).then_some((hand, tip, w))
+}
+/// A parry, `t` seconds after the steel met: the weapon stands still on the
+/// hero's blade through the stop, then is thrown up and back over the
+/// shoulder and drags the trunk after it.
+#[derive(Clone, Copy)]
+pub(super) struct Clash {
+    pub t: f64,
+    pub hold: f64,
+}
+impl Clash {
+    /// How long a parry owns the arms.
+    pub const END: f64 = 0.62;
+    fn age(&self) -> f64 {
+        (self.t - self.hold).max(0.)
+    }
+    pub fn weight(&self) -> f64 {
+        1. - smooth((self.age() - 0.34) / 0.24)
+    }
+    /// Weapon tip. The blade of the guard stands about 0.3 in front of the hero.
+    fn tip(&self, r: &Rig, hero: f64) -> V {
+        let size = r.root.scale.y;
+        // A hammer or an iron club has a head to fit in front of the blade.
+        let head = match r.key {
+            105 => 0.74,
+            100 => 0.42,
+            _ => 0.3,
+        };
+        let from = V::new(head * hero, 0., 0.42);
+        let y = 0.8 * hero;
+        let from = (V::new(from.x, (pitch() * from.z + y) / rise(), from.z) - r.root.pos) / size;
+        let t = self.age();
+        // Over the top in an arc, never back through the chest.
+        let over = V::new(-0.34, 1.5, 0.4);
+        let back = V::new(0.5, 1.36, 0.42);
+        let sag = V::new(0.62, 0.7, 0.44);
+        let a = 1. - (1. - (t / 0.09).clamp(0., 1.)).powi(2);
+        let b = smooth((t - 0.06) / 0.13);
+        let c = smooth((t - 0.24) / 0.3);
+        from.lerp(over, a).lerp(back, b).lerp(sag, c)
+    }
+    /// The trunk is thrown back by the steel and catches itself on the heel.
+    pub fn body(&self) -> Gesture {
+        let t = self.age();
+        Gesture {
+            bow: keys(t, &[(0., 0.16), (0.08, -0.5), (0.2, -0.56), (0.42, 0.12), (0.6, 0.)]),
+            spin: keys(t, &[(0., 0.), (0.1, 0.34), (0.24, 0.3), (0.5, 0.)]),
+            lift: keys(t, &[(0., 0.), (0.1, 0.05), (0.24, 0.)]),
+            weight: 1.,
+            ..Default::default()
+        }
+    }
+    /// Distance the keeper is driven back, in body heights.
+    pub fn away(&self) -> f64 {
+        0.2 * smooth(self.age() / 0.14) * (1. - smooth((self.age() - 0.3) / 0.3))
+    }
+}
 /// The weapon correction, carried from frame to frame by one actor.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Reach {
@@ -265,11 +336,15 @@ impl Reach {
         haul: Haul,
         dt: f64,
         pose: Option<Gesture>,
+        clash: Option<Clash>,
+        guarded: bool,
     ) {
         let size = r.root.scale.y;
         let club = matches!(r.key, 4 | 100);
         let w = if melee(attack) { grip(attack, t) } else { 0. };
-        if let Some(g) = &pose {
+        if let Some(c) = &clash {
+            embody(r, &c.body());
+        } else if let Some(g) = &pose {
             embody(r, g);
         }
         // Jaws, wings and the wyrm's skull strike with the whole body.
@@ -277,6 +352,13 @@ impl Reach {
             return;
         }
         let ease = 1. - (-dt * 11.).exp();
+        if let Some(c) = clash.filter(|c| c.weight() > 0.) {
+            self.goal = c.tip(r, hero);
+            self.weight = c.weight();
+            solve(r, r.root.pos + self.goal * size, self.weight);
+            self.arm = club.then(|| ARM.map(|n| r.bone(n).q));
+            return;
+        }
         // Hand a spent slam over to the haul before its weight fades.
         if w > 0. && !(club && haul != Haul::Swing && t > 0.3) {
             let mut goal = wound(attack, t, hero);
@@ -286,6 +368,10 @@ impl Reach {
             }
             goal.y = (pitch() * goal.z - goal.y) / rise();
             self.goal = (goal - r.root.pos) / size;
+            // The guard is already up: the swing ends on the steel.
+            if guarded && t < 0.05 {
+                self.goal = Clash { t: 0., hold: 0. }.tip(r, hero);
+            }
             self.weight = w;
         } else if let Some(g) = pose {
             self.goal = g.tip;
@@ -321,6 +407,18 @@ impl Reach {
             solve(r, r.root.pos + self.goal * size, self.weight);
         }
         self.arm = club.then(|| ARM.map(|n| r.bone(n).q));
+        if let Some((hand, tip, w)) = carriage(r.key, attack, t) {
+            let hand = r.root.pos + hand * size;
+            let held = grip_of(r);
+            let up = V::new(0.3, -0.6, 0.6);
+            super::collapse::reach(r, ARM, hand, up, f64::NEG_INFINITY, w);
+            let goal = r.root.local().inverse().transform_point3(r.root.pos + tip * size);
+            let end = r.index("tip");
+            for _ in 0..3 {
+                turn(r, "hand", end, goal, w);
+            }
+            support(r, held);
+        }
     }
 
     /// Iron has weight: the shaft turns about the fist along one arc, at a
@@ -410,19 +508,8 @@ pub(super) fn turn(r: &mut Rig, name: &str, end: usize, goal: V, weight: f64) {
 const ARM: [&str; 3] = ["arm", "elbow", "hand"];
 fn solve(r: &mut Rig, goal: V, w: f64) {
     let goal = r.root.local().inverse().transform_point3(goal);
-    let weapon = r.index("weapon");
     let tip = r.index("tip");
-    // A second hand on the haft stays on the haft.
-    let held = if r.has("offHand") && r.has("offElbow") {
-        let m = world(&r.bones, weapon).inverse();
-        let p = m.transform_point3(world(&r.bones, r.index("offHand")).w_axis.truncate());
-        let axis = m
-            .transform_point3(world(&r.bones, tip).w_axis.truncate())
-            .normalize_or_zero();
-        ((p - axis * p.dot(axis)).length() < 0.12 && p.dot(axis).abs() < 0.6).then_some(p)
-    } else {
-        None
-    };
+    let held = grip_of(r);
     let arm = ARM;
     let old = arm.map(|n| r.bone(n).q);
     for _ in 0..14 {
@@ -434,7 +521,27 @@ fn solve(r: &mut Rig, goal: V, w: f64) {
         let b = r.edit(n);
         b.q = q.slerp(b.q, w);
     }
+    support(r, held);
+}
+/// Where a second hand holds the haft, if it does.
+fn grip_of(r: &Rig) -> Option<V> {
+    let weapon = r.index("weapon");
+    let tip = r.index("tip");
+    if r.has("offHand") && r.has("offElbow") {
+        let m = world(&r.bones, weapon).inverse();
+        let p = m.transform_point3(world(&r.bones, r.index("offHand")).w_axis.truncate());
+        let axis = m
+            .transform_point3(world(&r.bones, tip).w_axis.truncate())
+            .normalize_or_zero();
+        ((p - axis * p.dot(axis)).length() < 0.12 && p.dot(axis).abs() < 0.6).then_some(p)
+    } else {
+        None
+    }
+}
+/// A second hand on the haft stays on the haft.
+fn support(r: &mut Rig, held: Option<V>) {
     if let Some(p) = held {
+        let weapon = r.index("weapon");
         let goal = world(&r.bones, weapon).transform_point3(p);
         let end = r.index("offHand");
         for _ in 0..10 {

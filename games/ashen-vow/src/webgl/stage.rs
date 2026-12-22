@@ -1,7 +1,8 @@
 //! The stage works in hero heights. Projected sockets, foot plants and
 //! sub-frame blade samples share the same root and orthographic camera.
 use super::{
-    contact::{self, Haul, Reach},
+    collapse::{self, Frozen},
+    contact::{self, Clash, Haul, Reach},
     feet::Feet,
     fall,
     gpu::{Mesh, Renderer},
@@ -147,6 +148,15 @@ struct Actor {
     r: Rig,
     pose: Option<Pose>,
     fall: Option<(Pose, f64)>,
+    /// The joints of a keeper as the last blow found them.
+    frozen: Option<Frozen>,
+    /// Seconds into the fall, and the clearance below the body at its start.
+    down: f64,
+    top: f64,
+    /// Canvas height of the living root on the last frame.
+    at_y: f64,
+    /// Where the road stops its body: age, place and weight.
+    thuds: Vec<(f64, f64, f64, f64)>,
     trail: Trail,
     gait: Option<Gait>,
     pack: Option<(J, f64)>,
@@ -166,6 +176,11 @@ struct Actor {
     /// Road position before, and the distance it was moved to keep clear.
     sim: f64,
     dodge: f64,
+    /// Where a keeper was drawn, how far that is from the sim, and how far
+    /// it was when it started to close the gap.
+    drawn: f64,
+    glide: f64,
+    span: f64,
     slide: f64,
     warns: bool,
     /// When a keeper came into view.
@@ -187,6 +202,11 @@ impl Actor {
             seen: 0,
             pose: None,
             fall: None,
+            frozen: None,
+            down: 0.,
+            top: 0.,
+            at_y: 0.,
+            thuds: vec![],
             trail: Trail::default(),
             gait: None,
             pack: None,
@@ -203,6 +223,9 @@ impl Actor {
             landed: f64::NEG_INFINITY,
             sim: 0.,
             dodge: 0.,
+            drawn: 0.,
+            glide: 0.,
+            span: 0.3,
             slide: 0.,
             warns: false,
             born: f64::NEG_INFINITY,
@@ -252,6 +275,8 @@ pub struct ModelStage {
     queue: Vec<(i32, f64, i32)>,
     /// Where a keeper stands while it gives a warning.
     warning: Option<f64>,
+    /// Where the living keeper stands.
+    keeper_x: Option<f64>,
     frame: u32,
     time: f64,
     last: f64,
@@ -412,6 +437,7 @@ impl ModelStage {
             standing: vec![],
             queue: vec![],
             warning: None,
+            keeper_x: None,
             frame: 0,
             time: 0.,
             last: f64::NAN,
@@ -483,13 +509,19 @@ impl ModelStage {
         self.queue = self
             .active
             .iter()
-            .filter(|a| a.fall.is_none() && matches!(a.r.key, 1 | 2 | 4 | 7 | 8))
-            .map(|a| (a.id, a.sim, a.r.key as i32))
+            // A fresh body holds its place in the line until it is ash.
+            .filter(|a| a.fall.as_ref().is_none_or(|f| t - f.1 < 0.5) && matches!(a.r.key, 1 | 2 | 4 | 7 | 8))
+            .map(|a| (a.id, if a.fall.is_some() { a.x } else { a.sim }, a.r.key as i32))
             .collect();
         self.warning = self
             .active
             .iter()
             .find(|a| a.fall.is_none() && a.r.key >= 100 && a.warns)
+            .map(|a| a.x);
+        self.keeper_x = self
+            .active
+            .iter()
+            .find(|a| a.fall.is_none() && a.r.key >= 100)
             .map(|a| a.x);
         self.pool.append(&mut self.active);
         self.boss = J::UNDEFINED;
@@ -595,6 +627,9 @@ impl ModelStage {
         for a in &mut self.active {
             let p = a.pose.as_ref().unwrap();
             a.r.cloth(&p.p, &p.c, a.clock, dt);
+            if let Some(f) = &mut a.frozen {
+                f.drape(&mut a.r, a.down);
+            }
             a.r.sync();
             call!(&self.light, "apply", &a.r.shader, a.x, a.y);
         }
@@ -653,6 +688,11 @@ impl ModelStage {
                 g.top - g.bottom,
             )
             .unwrap_throw();
+        for a in self.active.iter().filter(|a| a.fall.is_some()) {
+            for &(age, x, y, force) in &a.thuds {
+                collapse::dust(&self.c, x, y, age, force);
+            }
+        }
         // The crescent is a drawing over the cel, like the ink outline.
         for a in &mut self.active {
             a.trail.paint(&self.c, self.time);
@@ -817,7 +857,7 @@ impl ModelStage {
             }
             if a.r.key == 4 {
                 let mut reach = a.reach;
-                reach.apply(&mut a.r, 0, 1., self.duel, Haul::Trail, 0., None);
+                reach.apply(&mut a.r, 0, 1., self.duel, Haul::Trail, 0., None, None, false);
                 let floor = a.r.root.pos.y;
                 reach.carry(&mut a.r, false, 1., 0., 0., floor);
             }
@@ -964,6 +1004,16 @@ impl ModelStage {
             if !matches!(k, 3 | 5 | 9) {
                 to += queue_offset(k, id, x, &self.queue);
             }
+            if k == 2 && mv == attack::HOWL && tell - fraction > 14. {
+                // The pack falls back to gather and closes in again. It does
+                // not gallop on one spot of the screen.
+                let u = (tell - fraction - 14.) / (n(&e, "windup") - 14.).max(1.);
+                to += 0.7 * (std::f64::consts::PI * u.clamp(0., 1.)).sin();
+            }
+            if let Some(keeper) = self.keeper_x.filter(|_| matches!(k, 5 | 9)) {
+                // A helper of the keeper floats behind it, never through it.
+                to = to.max((keeper + 1.15).min(self.gpu.left + self.gpu.width - 0.45));
+            }
             if let Some(keeper) = self.warning {
                 to = clear_of(k, to, x + a.dodge, keeper);
             }
@@ -1005,6 +1055,39 @@ impl ModelStage {
             a.shift = a.lane * close;
             put(&p, "depth", base + a.shift);
             put(&p, "y", n(&p, "y") + a.shift);
+        }
+        // Steel met steel. The recoil runs over whatever the sim does next.
+        let met = self.find(|v| {
+            let age = self.time - n(v, "start");
+            n(v, "id") == id as f64
+                && kind(v) == fx::PARRY
+                && contact::melee(n(v, "attack") as i32)
+                && (0. ..Clash::END).contains(&age)
+        });
+        let clash = (k == 6 && met.is_truthy() && !locked && !self.reduced)
+            .then(|| Clash { t: self.time - n(&met, "start"), hold: self.hold(&met).max(0.05) });
+        if k == 6 && !locked {
+            // The sim's keeper may change its plan in one tick. The drawn one
+            // has to cover the ground.
+            let x = n(&p, "x");
+            let dt = (self.time - last).clamp(0., 0.12);
+            if a.pose.is_none() || self.reduced {
+                a.glide = 0.;
+            } else {
+                let jump = a.drawn - x - a.glide;
+                if jump.abs() > 0.1 + 22. * dt {
+                    a.glide += jump;
+                    a.span = a.glide.abs().max(0.3);
+                } else {
+                    let step = a.span / 0.26 * dt;
+                    a.glide -= a.glide.clamp(-step, step);
+                }
+            }
+            let to = x + a.glide + clash.map_or(0., |c| c.away() * n(&p, "size"));
+            a.drawn = x + a.glide;
+            a.slide = to - x;
+            put(&p, "x", to);
+            put(&shared, "x", to);
         }
         let lord = key == 102;
         let reaction_end = if lord { 0.73 } else { 0.432 };
@@ -1140,6 +1223,23 @@ impl ModelStage {
         } else {
             n(&p, "y")
         };
+        let y = if (k == 6 && key != 106 || matches!(k, 5 | 9)) && !locked {
+            // The top of a leap, a retreat or a hover stays below the keeper's name and seals.
+            let road = lane(&p, &e);
+            let tall = if key == 103 { 1.2 } else { 1.05 };
+            let room = (road - self.gpu.top - 0.46 - tall * size).max(0.12);
+            let up = (road - y).max(0.);
+            road - up / (1. + (up / room).powi(4)).powf(0.25)
+        } else {
+            y
+        };
+        let y = if clash.is_some() && a.pose.is_some() {
+            let dt = (self.time - last).clamp(0., 0.12);
+            mix(a.at_y, y, 1. - (-dt * 12.).exp())
+        } else {
+            y
+        };
+        a.at_y = y;
         // A leap that is broken off ends on the road, not in mid-air.
         let aloft = crate::foes::aloft(mv, tell != 0., tell - fraction);
         let grounded = !matches!(n(&p, "sprite") as i32, 2 | 4) && k != 2;
@@ -1205,8 +1305,15 @@ impl ModelStage {
             } else if k == 6 && !locked && flag(&e, "stun") && wound < 0.12 {
                 // A keeper is driven to its knees, not switched there.
                 34.
+            } else if clash.is_some() && !lord && key != 100 {
+                // The next move may already have begun. The body still has
+                // to come up out of the blow that was stopped.
+                13.
             } else if instant {
                 0.
+            } else if k == 6 && !hit && tell != 0. && n(&e, "windup") - tell + fraction < 7. {
+                // A new warning grows out of the last pose.
+                13.
             } else if hit {
                 88.
             } else {
@@ -1293,7 +1400,7 @@ impl ModelStage {
         if !self.reduced && !locked && k != 2 && k != 3 {
             // A hit bends the body even while it is backing away.
             let striking = tell != 0. && tell - fraction < 4. || incoming < 0.07;
-            if !striking {
+            if !striking && clash.is_none() {
                 let force = if k == 6 { 0.8 } else { 0.5 };
                 let force = if kind(&mark) == fx::PARRY { 1.25 } else { force };
                 contact::flinch(&mut a.r, reaction, force, kind(&mark) == fx::FINISH);
@@ -1311,8 +1418,14 @@ impl ModelStage {
             feet.apply(&mut a.r, floor, self.scroll, time, step);
             a.feet = feet;
         }
-        reach.apply(&mut a.r, blow, struck, self.duel, haul, dt, pose);
-        if matches!(key, 4 | 100) && !locked {
+        // The wave has just been cast against a blow that it can turn.
+        let guarded = k == 6
+            && !self.reduced
+            && self
+                .find(|m| kind(m) == fx::TIDE && (0. ..0.5).contains(&(self.time - n(m, "start"))))
+                .is_truthy();
+        reach.apply(&mut a.r, blow, struck, self.duel, haul, dt, pose, clash, guarded);
+        if matches!(key, 4 | 100) && !locked && clash.is_none() {
             // The parried head bounces off and drags the arm after it.
             let kick = if tell == 0. && reaction > 0. && reaction < 0.34 {
                 1.15 * (std::f64::consts::PI * (reaction / 0.34).sqrt()).sin()
@@ -1392,6 +1505,10 @@ impl ModelStage {
         if a.fall.is_none() {
             // A body thrown back lands short of the next foe in line.
             let old = n(&p, "x");
+            if k == 6 && a.pose.is_some() && !self.reduced {
+                // It dies where it stands, not where the sim has it.
+                a.slide = a.r.root.pos.x - old;
+            }
             put(&p, "x", old + a.slide);
             // The killing blow and its number land on the body as drawn.
             if old.abs() > 0.1 && a.slide != 0. {
@@ -1403,6 +1520,11 @@ impl ModelStage {
                         }
                     }
                 }
+            }
+            if k == 6 && a.pose.is_some() && !self.reduced {
+                a.frozen = Some(Frozen::new(&a.r));
+                let floor = (pitch() * a.r.root.pos.z - n(&p, "depth") - a.shift) / rise();
+                a.top = fall::clearance(&a.r, floor);
             }
             let from = n(&p, "x");
             a.room = self
@@ -1452,7 +1574,12 @@ impl ModelStage {
                 fx::DASH | fx::SHATTER | fx::STAR => 1.18,
                 _ => 1.,
             };
-            fall::finish(key, id as f64, fall, force, (depth + clear - a.shift - n(&p, "y")) / size)
+            let up = if keeper == 6 && k == 6 && a.frozen.is_some() {
+                a.top
+            } else {
+                (depth + clear - a.shift - n(&p, "y")) / size
+            };
+            fall::finish(key, id as f64, fall, force, up)
         });
         if let Some(f) = &body {
             // Ease into the limit, so a short throw keeps its arc.
@@ -1461,10 +1588,17 @@ impl ModelStage {
             if k == 6 {
                 // A keeper ends whole inside the frame, however far back it
                 // was struck. The long bodies need more room.
-                let edge = if matches!(key, 100 | 101 | 103 | 104 | 106) { 3.75 } else { 4.4 };
-                x += (edge - x).min(0.) * smooth(age / 0.3);
+                let right = self.gpu.left + self.gpu.width - 0.12;
+                let [lo, hi] = collapse::span(key).unwrap_or([-0.5, 1.5]);
+                let most = right - hi * size;
+                let least = (0.62 - lo * size).min(most);
+                x += (most - x).min(0.) * smooth(age / 0.45) + (least - x).max(0.) * smooth(age / 0.45);
             }
             y = depth - f.up * size;
+            if k == 6 {
+                // Its last rise stays on the canvas too.
+                y = y.max(self.gpu.top + 0.4 + 0.95 * size).min(depth.max(y));
+            }
             // The road's dead turn to cinder at once, a wolf's fire first,
             // so that they never read as another living body.
             let out = match k {
@@ -1481,7 +1615,8 @@ impl ModelStage {
         // A dead body has no breath, wing beat or wind left in it.
         let still = body.as_ref().map_or(fall, |f| fall.min(f.settled + 0.05));
         let tremor = impact_tremor(age, hold);
-        let pose = if age == 0. {
+        let scripted = a.frozen.is_some() && collapse::settled(key).is_some();
+        let pose = if age == 0. || scripted {
             Pose {
                 p: base.p.clone(),
                 c: base.c.clone(),
@@ -1566,9 +1701,22 @@ impl ModelStage {
         }
         if let Some(f) = &body {
             let floor = (pitch() * z - depth) / rise();
-            fall::lay(&mut a.r, f, floor, fall);
-            fall::relax(&mut a.r, f, floor, fall);
-            if a.r.has("tip") && !matches!(key, 2 | 3 | 5 | 106) {
+            if scripted {
+                let mut frozen = a.frozen.take().unwrap();
+                a.down = fall;
+                let at = V::new(x, 0., a.r.root.pos.z);
+                frozen.pose(&mut a.r, fall, at, floor);
+                a.frozen = Some(frozen);
+            } else {
+                fall::lay(&mut a.r, f, floor, fall);
+                fall::relax(&mut a.r, f, floor, fall);
+            }
+            a.thuds = if k == 6 {
+                collapse::impacts(key).into_iter().map(|(t, at, force)| (fall - t, x + at * size, depth, force * size)).collect()
+            } else {
+                vec![]
+            };
+            if !scripted && a.r.has("tip") && !matches!(key, 2 | 3 | 5 | 106) {
                 let mut reach = a.reach;
                 reach.drop(&mut a.r, floor, fall);
             }

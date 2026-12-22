@@ -28,8 +28,19 @@ pub(super) fn asset(key: u32) -> Rc<Asset> {
                     2 => "wolf",
                     3 => "bat",
                     4 => "ogre",
+                    5 => "monk",
+                    7 => "archer",
+                    8 => "knight",
+                    9 => "witch",
                     100 => "oni",
+                    101 => "river",
                     102 => "lord",
+                    103 => "thorn",
+                    104 => "ronin",
+                    105 => "bell",
+                    106 => "wyrm",
+                    107 => "twin",
+                    108 => "sun",
                     _ => return Rc::new(rig::procedural(key)),
                 };
                 let file = format!("{}/models/{name}.glb", env!("CARGO_MANIFEST_DIR"));
@@ -214,7 +225,7 @@ impl Foe {
         let dt = self.last.as_ref().map_or(0., |l| time - l.1);
         let haul = if tell > 0. { Haul::Swing } else { Haul::Rest };
         self.reach.apply(r, attack, if tell > 0. { -left / FPS } else { t }, if self.key >= 100 { DUEL } else { 1. }, haul, dt,
-            (tell > 0.).then(|| super::contact::gesture(self.key, attack, -left / FPS + crate::rig_motion::cast_frames(attack as f64).max(0.) / FPS, (self.e.windup - left) / FPS)).flatten());
+            (tell > 0.).then(|| super::contact::gesture(self.key, attack, -left / FPS + crate::rig_motion::cast_frames(attack as f64).max(0.) / FPS, (self.e.windup - left) / FPS)).flatten(), None, false);
         if matches!(self.key, 4 | 100) {
             let air = crate::foes::aloft(attack, tell > 0., left);
             let floor = if air { f64::NEG_INFINITY } else { r.root.pos.y };
@@ -230,6 +241,11 @@ impl Foe {
     }
     /// The striking point: weapon tip, wolf muzzle or bat fang.
     pub fn tip(&self) -> V {
+        if self.key == 106 {
+            // It butts with the snout, which no joint marks.
+            let head = projected(self.rig.point("head"));
+            return V::new(trunk(&self.skin())[0], head.y, head.z);
+        }
         projected(self.rig.point(if matches!(self.key, 2 | 3) { "head" } else { "tip" }))
     }
 }
@@ -552,7 +568,7 @@ fn weapon() {
 #[ignore = "draws the deaths for an artist"]
 fn deaths() {
     let keys: Vec<u32> = std::env::var("PROBE_KEYS").unwrap_or("1,2,3,4,5,7,8,9".into()).split(',').map(|k| k.parse().unwrap()).collect();
-    let times = [0., 0.067, 0.133, 0.2, 0.267, 0.333, 0.4, 0.467, 0.533, 0.6, 0.667, 0.733];
+    let times = [0., 0.067, 0.133, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.];
     let (cw, ch, k) = (260, 200, 60.);
     let mut s = Sheet::new(cw * times.len(), ch * keys.len());
     for (j, &key) in keys.iter().enumerate() {
@@ -561,6 +577,8 @@ fn deaths() {
         let base = f.pose.take().unwrap();
         let (c, _) = f.last.clone().unwrap();
         let start = 20.;
+        f.rig.root.pos.z = -0.02;
+        let mut frozen = super::collapse::Frozen::new(&f.rig);
         let y = if key == 3 { -0.9 } else if matches!(key, 9 | 101 | 103 | 106 | 108) { -0.3 } else { 0. };
         for (i, &t) in times.iter().enumerate() {
             let m = Mark {
@@ -583,9 +601,14 @@ fn deaths() {
                 r.creature(start + t.min(g.settled), 0., false, (t * 5.).min(1.), 12., &q, &ch_);
             }
             let floor = crate::stage::pitch() * z / crate::stage::rise();
-            super::fall::lay(r, &g, floor, t);
-            super::fall::relax(r, &g, floor, t);
-            if r.has("tip") && !matches!(key, 2 | 3 | 5 | 106 | 107) { f.reach.drop(r, floor, t); }
+            let scripted = super::collapse::settled(key).is_some();
+            if scripted {
+                frozen.pose(r, t, V::new(1.1, 0., z), floor);
+            } else {
+                super::fall::lay(r, &g, floor, t);
+                super::fall::relax(r, &g, floor, t);
+            }
+            if !scripted && r.has("tip") && !matches!(key, 2 | 3 | 5 | 106 | 107) { f.reach.drop(r, floor, t); }
             let clip = [i * cw, j * ch, (i + 1) * cw, (j + 1) * ch];
             let (ox, oy) = (clip[0] as f64 + 50., clip[3] as f64 - 35.);
             s.draw(&skin(&hero(1., 0., 10., 10., 1.), &asset(0)), ox, oy, k, Vec3::new(0.2, 0.55, 0.45), clip);
@@ -594,4 +617,19 @@ fn deaths() {
         }
     }
     s.save(&std::env::var("PROBE_OUT").unwrap());
+}
+#[test]
+#[ignore = "prints the joints"]
+fn joints() {
+    for key in 100..109 {
+        let mut f = Foe::new(key, ORB, 40);
+        f.at(-1.2, 1.);
+        let r = &f.rig;
+        let s = f.size;
+        print!("@{key} size {s:.2} ");
+        for n in ["hips", "torso", "neck", "head", "arm", "elbow", "hand", "tip", "offArm", "offHand", "thigh", "knee", "foot", "offFoot", "wrist1"] {
+            if r.has(n) { let p = (r.point(n) - r.root.pos) / s; print!("{n} {:.2},{:.2},{:.2} ", p.x, p.y, p.z); }
+        }
+        println!();
+    }
 }

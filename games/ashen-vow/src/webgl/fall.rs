@@ -48,8 +48,8 @@ pub(super) struct Fall {
 /// `s` is the time since the blow, `drop` the height it starts from.
 /// The ash starts once the body lies still.
 pub(super) fn ash(f: &Fall, boss: bool, s: f64) -> f64 {
-    let start = f.settled + if boss { 0.4 } else { 0. };
-    smooth((s - start) / if boss { 0.42 } else { 0.34 })
+    let start = f.settled + if boss { 0.28 } else { 0. };
+    smooth((s - start) / if boss { 0.36 } else { 0.34 })
 }
 pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
     let odd = if id.rem_euclid(2.) < 1. { 1. } else { -1. };
@@ -66,7 +66,7 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
             settled: 0.5,
             ..Default::default()
         },
-        // Bowled over the shoulder and left lying on its flank.
+        // Bowled over the shoulder and left lying half on its back, legs to the player.
         2 => Fall {
             away: 1.15 * force * slide(0.52),
             near: road,
@@ -74,7 +74,7 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
             // One in two is knocked off its feet and skids on its flank.
             roll: if odd > 0. { -2. * PI * smooth(s / 0.42) } else { 0. },
             spin: if odd > 0. { 0. } else { 0.35 * smooth(s / 0.3) },
-            side: -1.35 * smooth((s - if odd > 0. { 0.2 } else { 0.03 }) / 0.26),
+            side: 2.35 * smooth((s - if odd > 0. { 0.2 } else { 0.03 }) / 0.26),
             settled: 0.52,
             ..Default::default()
         },
@@ -127,87 +127,18 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
             settled: 0.62,
             ..Default::default()
         },
-        // Oni: staggers, then the mountain goes over backwards.
-        100 => Fall {
-            away: 0.1 * slide(0.2) + 0.36 * tip(s, 0.17, 0.6),
-            up: sink(0., 0.2),
-            roll: -0.49 * PI * tip(s, 0.17, 0.6),
-            settled: 0.72,
-            ..Default::default()
-        },
-        // River: lifted out of her robe, then sinks as water does.
-        101 => Fall {
-            away: 0.34 * slide(0.5),
-            up: drop * (1. - smooth((s - 0.2) / 0.38)) + 0.2 * (PI * unit(s / 0.44)).sin(),
-            roll: -0.52 * smooth(s / 0.25) - 0.92 * tip(s, 0.28, 0.58),
-            spin: 0.5 * smooth((s - 0.12) / 0.45),
-            settled: 0.7,
-            ..Default::default()
-        },
-        // Lord: kneels on his planted odachi and never falls.
-        102 => Fall {
-            away: 0.13 * slide(0.26),
-            up: sink(0., 0.2),
-            settled: 0.58,
-            ..Default::default()
-        },
-        // Thorn: wrung like a root, down on the flank.
-        103 => Fall {
-            away: 0.3 * slide(0.45),
-            up: sink(0.05, 0.4),
-            spin: -0.9 * smooth(s / 0.2) * (1. - smooth((s - 0.24) / 0.3)),
-            roll: -0.44 * PI * tip(s, 0.24, 0.58),
-            side: 0.5 * smooth((s - 0.3) / 0.3),
-            settled: 0.7,
-            ..Default::default()
-        },
-        // Ronin: a held breath, then straight down like a cut stalk.
-        104 => Fall {
-            away: 0.06 * slide(0.12) + 0.4 * tip(s, 0.3, 0.6),
-            up: sink(0., 0.2),
-            roll: -0.5 * PI * tip(s, 0.3, 0.6),
-            side: -0.2 * smooth((s - 0.3) / 0.3),
-            settled: 0.72,
-            ..Default::default()
-        },
-        // Bell: sits down hard, then keels over forward onto the bell.
-        105 => Fall {
-            away: 0.2 * slide(0.3),
-            up: sink(0., 0.3),
-            roll: -0.36 * smooth((s - 0.08) / 0.2) + 1.6 * tip(s, 0.34, 0.76),
-            settled: 0.78,
-            ..Default::default()
-        },
         // Wyrm: rears against the blow, then ploughs in head first.
         106 => Fall {
             away: 0.36 * slide(0.3) + 0.1 * smooth((s - 0.3) / 0.3),
-            up: sink(0.2, 0.52) + 0.24 * (PI * unit(s / 0.44)).sin(),
+            up: sink(0.2, 0.52) + 0.1 * (PI * unit(s / 0.44)).sin(),
             roll: -0.75 * smooth(s / 0.2) * (1. - smooth((s - 0.24) / 0.24))
                 + 1.2 * smooth((s - 0.26) / 0.28),
             side: 0.2 * smooth((s - 0.36) / 0.24),
             settled: 0.64,
             ..Default::default()
         },
-        // Twin: turns between the faces, then drops on the flank.
-        107 => Fall {
-            away: 0.26 * slide(0.4),
-            up: sink(0., 0.3),
-            spin: 0.7 * smooth(s / 0.12) * (1. - smooth((s - 0.2) / 0.3)),
-            roll: 0.22 * smooth(s / 0.16) * (1. - smooth((s - 0.2) / 0.2))
-                - 0.48 * PI * tip(s, 0.24, 0.63),
-            side: 0.4 * smooth((s - 0.36) / 0.3),
-            settled: 0.76,
-            ..Default::default()
-        },
-        // Sun: rises once more, hangs, and falls out of the sky.
-        108 => Fall {
-            away: 0.2 * slide(0.5),
-            up: (drop + 0.14 * smooth(s / 0.26)) * (1. - unit((s - 0.34) / 0.24).powi(2)),
-            roll: -0.42 * smooth(s / 0.26) - 0.95 * tip(s, 0.38, 0.6),
-            settled: 0.72,
-            ..Default::default()
-        },
-        _ => Fall::default(),
+        // Keepers with knees have a drawing for every beat.
+        _ => Fall { settled: super::collapse::settled(key).unwrap_or_default(), ..Default::default() },
     }
 }
 
@@ -245,7 +176,7 @@ pub(super) fn lay(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
     let rel = r.root.pos - pivot;
     r.root.q = q * r.root.q;
     r.root.pos = pivot + q * rel;
-    let flat = !matches!(r.key, 3 | 102);
+    let flat = r.key != 3;
     if flat {
         // The spine comes to rest level, not propped on the shoulder.
         let wolf = r.key == 2;
@@ -267,20 +198,31 @@ pub(super) fn lay(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
     };
     let mut low = lowest(&BODY);
     // Hips and shoulders carry the weight. Loose limbs give way to them.
-    if flat && r.key != 108 {
+    if flat {
         low += (lowest(&BODY[..2]) - low) * rest;
     }
-    let blend = smooth(s / 0.07);
+    // The wyrm starts from its measured height above the road.
+    let blend = if r.key == 106 { 1. } else { smooth(s / 0.07) };
     r.root.pos.y += (floor + f.up * size - low) * blend;
     // Bodies lie behind every live foe without leaving their own shadow.
     r.root.pos.y -= f.near * pitch() / rise();
     r.root.pos.z -= f.near;
 }
+/// Height of the lowest joint of a body above the road, in body heights.
+pub(super) fn clearance(r: &Rig, floor: f64) -> f64 {
+    let size = r.root.scale.y;
+    let low = BODY
+        .iter()
+        .filter(|(n, _)| r.has(n))
+        .map(|(n, pad)| r.point(n).y - pad * size)
+        .fold(f64::INFINITY, f64::min);
+    ((low - floor) / size).max(0.)
+}
 /// A dead limb sinks to the road once the trunk lies still.
 pub(super) fn relax(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
     let w = smooth((s - 0.72 * f.settled) / 0.2);
     // Kneeling and seated bodies keep their pose.
-    if w <= 0. || matches!(r.key, 2 | 3 | 102) {
+    if w <= 0. || matches!(r.key, 2 | 3) {
         return;
     }
     let size = r.root.scale.y;
@@ -288,6 +230,10 @@ pub(super) fn relax(r: &mut Rig, f: &Fall, floor: f64, s: f64) {
     let mut along = r.point("hips") - r.point("torso");
     along.y = 0.;
     let along = along.normalize_or(-V::X);
+    if r.key == 106 {
+        // The skull lies along the stones too, not on its snout.
+        super::collapse::bend(r, "head", -1.25 * w);
+    }
     let inverse = r.root.local().inverse();
     for (joint, end) in [
         ("neck", "head"),

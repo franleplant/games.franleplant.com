@@ -459,7 +459,7 @@ const FRAGMENT: &str = r#"
       // crimson. The blue channel overtakes green in the darker swatches.
       float flesh = float(base.r > .13 && base.r > max(base.g,base.b)*1.65);
       float skin = soft*float(organic > .5 || (oni*flesh > .5 && rough > .62) ||
-        (vRegion.y < -.5 && flesh > .5 && base.g > base.b && rough > .72));
+        (vRegion.y < -.5 && base.r > base.g*1.18 && base.g > base.b*1.08 && rough > .6));
       float cloth = soft-skin;
       // The Lord's embroidered train has higher roughness than his armor
       // ties. Use the drape joints as well as the hero's red silk swatch.
@@ -524,6 +524,14 @@ const FRAGMENT: &str = r#"
       vec3 ink = rouge*(.25+.73*base.r)+base*vec3(.14,.42,.32);
       ink += mix(vec3(.21,.031,.014),vec3(.26,.065,.019),ochre)*warmth*exposed;
       ink += (skinRim*.065+cool*.029)*up*(1.-lit)*exposed;
+      // Only blood-warm hides take the vermilion ramp. Jade, ash or pale
+      // skin keeps its painted hue, so a yokai's tribe reads at any size.
+      float warmHide = smoothstep(1.3,1.75,base.r/max(.004,max(base.g,base.b)));
+      vec3 tinted = celRamp(base*vec3(.17,.16,.34)+.10*fill,
+        base*vec3(.52,.50,.66)+.22*fill,base*warm*.98+.16*fill,
+        base*warm*1.28+.09,
+        vec3(cheek,band(incidence,terminator+.24),skinEdge*exposed));
+      ink = mix(tinted,ink,warmHide);
 
       // Wrap the key into turning cloth, withdrawing it inside baked folds.
       float wrap = (incidence+.36*exposed)/1.36;
@@ -533,6 +541,12 @@ const FRAGMENT: &str = r#"
         base*warm+.42*fill,
         vec3(smoothstep(-.17,.13,wrap),smoothstep(.34,.61,wrap),fold));
       ink = mix(ink,dye,cloth);
+      #ifdef MEMBRANE
+        // Thin wing skin passes the sun: the side turned from the key glows
+        // with its own dye, so wings never print as one black shape.
+        ink = max(ink,base*mix(vec3(.50,.40,.62),vec3(.86,.62,.66),
+          smoothstep(-.9,.35,wrap))*(1.-.55*recess));
+      #endif
       float matte = 0.;
       #ifdef LINEN
         // Both sleeves and pleats contain pale blue thread. Separate the
@@ -540,26 +554,14 @@ const FRAGMENT: &str = r#"
         float weave = cotton*(1.-blade)*step(.71,rough)
           *smoothstep(.002,.012,pigment.b-pigment.r);
         matte = weave*step(.5,vRegion.y);
-        ink += weave*bounceTint*(.16+.53*lit);
-        float openFold = lit;
-        #ifdef USE_MAP
-          // Carry the same ridges across the UV seam on both raised legs.
-          float drop = clamp((vMapUv.y-.865)/.125,0.,1.);
-          float u = vMapUv.x;
-          float front = .025-.016*drop-abs(u-.842-.022*drop);
-          float back = .014-.009*drop-abs(u-.914+.016*drop);
-          float inner = .024-.014*drop-min(abs(u-.769),abs(u-1.0034));
-          float tuck = vMapUv.y-.873-.24*min(abs(u-.862),.059);
-          openFold = cutInk(min(tuck,max(max(front,back),inner)));
-        #endif
-        vec3 indigo = vec3(.006,.009,.033)+base*.09;
-        vec3 blue = bounceTint*1.18+vec3(.054,.065,.12)+base*.32;
-        float pleat = wrap+.52*(openFold-.66);
-        vec3 hakama = celRamp(indigo,indigo+fill*.94,blue,blue+.045*cool,
-          vec3(band(pleat,-.02),band(pleat,.57),fold*openFold));
+        ink += (weave-matte)*bounceTint*(.10+.30*lit);
+        // Pale pleats against the dark coat and paving. Shadows stay blue
+        // and well above the ink so each fold survives minification.
+        float pleat = wrap-.30*recess;
+        vec3 hakama = celRamp(base*vec3(.17,.20,.40)+.10*fill,
+          base*vec3(.46,.51,.78)+.26*fill,base*warm*.98+.20*fill,base*warm*1.12+.05,
+          vec3(band(pleat,.10),band(pleat,.46),fold));
         ink = mix(ink,hakama,matte);
-        float hand = step(vRegion.y,-.5)*cotton*(1.-mane);
-        ink += hand*(bounceTint*(.32+.72*lit)+base*.19*(1.-lit));
       #endif
       // Measure inward turns per unit of bind-space surface. The cape and
       // mane have little baked occlusion away from their attachment points.

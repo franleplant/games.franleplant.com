@@ -277,7 +277,9 @@ pub(super) fn parse(bytes: &[u8], key: u32) -> Result<Asset> {
     for p in list(&j["meshes"][idx(&mesh["mesh"])?]["primitives"])? {
         a.groups.push(file.geometry(p, joints.len())?);
     }
-    normalize(&mut a, key)?;
+    // Horns, ears and hair may rise above the height the poses were tuned for.
+    // An authored height keeps the joints at the same scale regardless.
+    normalize(&mut a, key, j["asset"]["extras"]["height"].as_f64())?;
     for g in &mut a.groups {
         paint(g, &a.bones, &a.palette, a.frame, key);
     }
@@ -286,7 +288,7 @@ pub(super) fn parse(bytes: &[u8], key: u32) -> Result<Asset> {
 }
 // Convert the authored rest frame to the solver's unit-height, down-axis
 // limbs. Restore each original bone's roll in its palette entry.
-fn normalize(a: &mut Asset, key: u32) -> Result<()> {
+fn normalize(a: &mut Asset, key: u32, standing: Option<f64>) -> Result<()> {
     let rest: Vec<_> = (0..a.bones.len()).map(|i| world(&a.bones, i)).collect();
     let point = |n: &str| rest[a.find(n).unwrap()].w_axis.truncate();
     let side = |l, r| ((point(l) - point(r)) * V::new(1., 0., 1.)).normalize_or_zero();
@@ -299,7 +301,7 @@ fn normalize(a: &mut Asset, key: u32) -> Result<()> {
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| {
             (l.min(v[1] as f64), h.max(v[1] as f64))
         });
-    let height = hi - lo;
+    let height = standing.unwrap_or(hi - lo);
     if !height.is_finite() || height <= 0. {
         return Err("invalid height");
     }

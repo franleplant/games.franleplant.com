@@ -848,20 +848,30 @@ pub(crate) const CONTACT: f64 = 0.036;
 pub(crate) const LIGHT_STOP: f64 = 1. / 60.;
 pub(crate) const FINISHER_STOP: f64 = 2. / 60.;
 pub(crate) const COUNTER_STOP: f64 = 2. / 60.;
-pub(crate) const SIGNATURE_STOP: f64 = 3. / 60.;
+// Seconds of visible hitstop on a landed hit, separate from the short
+// checks built into the clips above.
+pub(crate) const HOLD_LIGHT: f64 = 0.067;
+pub(crate) const HOLD_HEAVY: f64 = 0.100;
+pub(crate) const HOLD_COUNTER: f64 = 0.134;
+pub(crate) const HOLD_SIGNATURE: f64 = 0.150;
+fn target_lives(mark: Mark) -> bool {
+    mark.target > 0.
+}
 pub(crate) const RELEASE_HOLD: f64 = CONTACT + LIGHT_STOP;
 pub(crate) const HEAVY_HOLD: f64 = CONTACT + FINISHER_STOP;
 // The clip already checks at contact. Add only the tick rounding and
 // the difference in weight for a critical or signature hit.
 #[wasm_bindgen(js_name=finisherTime)]
 pub fn finisher_time(age: f64, impact: f64, heavy: bool, hold: f64) -> f64 {
-    let extra = f64::min(1.0 / FPS, f64::max(0.0, impact - CONTACT))
-        + f64::max(0.0, hold - (if heavy { FINISHER_STOP } else { LIGHT_STOP }));
-    checked_time(
+    // Stop on the drawing where the edge meets the body, a hair past the
+    // contact key so the blade reads as buried. A late kill in a sweep
+    // stops the arm a little further along the same arc.
+    let late = f64::min(1.0 / FPS, f64::max(0.0, impact - CONTACT));
+    hit_stop(
         age,
-        if heavy { HEAVY_HOLD } else { RELEASE_HOLD },
-        0.24,
-        extra,
+        CONTACT + 0.006 + late,
+        if heavy { 0.315 } else { 0.31 },
+        hold,
     )
 }
 
@@ -873,7 +883,7 @@ pub fn dash_counter_time(age: f64, at: f64, hold: f64) -> f64 {
         return age;
     }
     let resume = if at < LANDING { LANDING } else { RETURN_END };
-    checked_time(age, at, resume, hold)
+    hit_stop(age, at, resume, hold)
 }
 
 // The light cut gathers the lead sandal under the hip. The finisher
@@ -928,22 +938,23 @@ pub(crate) fn impact_duration(mark: Mark, dash_return: bool) -> f64 {
     let kind = mark.kind;
     let damage = mark.damage;
     let attack = mark.attack;
-    if signature_impact(mark) {
-        return SIGNATURE_STOP;
+    // Blood Moon lands several cuts a second. A full stop on each would
+    // turn the flurry into a stutter.
+    if fallback(mark.cause, mark.kind) == fx::FURY as f64 && target_lives(mark) {
+        return HOLD_LIGHT;
+    }
+    if signature_impact(mark) || mark.target == -6.0 {
+        return HOLD_SIGNATURE;
     }
     if mark.parried
         || kind == fx::PARRY as f64
         || kind == fx::REFLECT as f64
         || (kind == fx::HIT as f64 && !active(damage))
     {
-        return COUNTER_STOP;
+        return HOLD_COUNTER;
     }
     if kind == fx::RIPOSTE as f64 {
-        return if dash_return {
-            FINISHER_STOP
-        } else {
-            COUNTER_STOP
-        };
+        return if dash_return { HOLD_HEAVY } else { HOLD_COUNTER };
     }
     if kind == fx::HIT as f64 {
         return if attack == attack::SLAM as f64
@@ -952,10 +963,13 @@ pub(crate) fn impact_duration(mark: Mark, dash_return: bool) -> f64 {
             || attack == attack::FEINT as f64
             || attack == attack::BLINK as f64
         {
-            FINISHER_STOP
+            HOLD_HEAVY
         } else {
-            LIGHT_STOP
+            HOLD_LIGHT
         };
+    }
+    if damage < 0.0 && kind == fx::FINISH as f64 {
+        return HOLD_COUNTER;
     }
     if damage < 0.0
         || kind == fx::FINISH as f64
@@ -963,10 +977,10 @@ pub(crate) fn impact_duration(mark: Mark, dash_return: bool) -> f64 {
         || kind == fx::TIDE as f64
         || kind == fx::BOLT as f64
     {
-        return FINISHER_STOP;
+        return HOLD_HEAVY;
     }
     if active(damage) || kind == fx::CUT as f64 {
-        LIGHT_STOP
+        HOLD_LIGHT
     } else {
         0.0
     }
@@ -979,7 +993,12 @@ pub fn reaction_time(age: f64, hold: f64, end: f64) -> f64 {
     if !active(hold) || age < 0.0 || age >= end {
         return age;
     }
-    checked_time(age, 0., end, hold)
+    // Skip the neutral drawing. The body holds in its first recoil shape.
+    let flinch = f64::min(0.04, 0.3 * end);
+    if age < hold {
+        return flinch * clamp(age / 0.012);
+    }
+    hit_stop(age, 0., end, hold).max(flinch)
 }
 
 // A damped 23 Hz impulse at the struck belt. Keep the soles in IK.
@@ -988,7 +1007,7 @@ pub fn impact_tremor(age: f64, hold: f64) -> f64 {
     if age < 0.0 || age >= hold {
         return 0.0;
     }
-    let amplitude = 0.001 + 0.003 * clamp(hold / SIGNATURE_STOP);
+    let amplitude = 0.004 + 0.012 * clamp(hold / HOLD_SIGNATURE);
     -amplitude * f64::cos(46.0 * PI * age) * (1.0 - smooth(age / hold))
 }
 
@@ -1054,6 +1073,28 @@ pub fn checked_time(age: f64, hit: f64, resume: f64, duration: f64) -> f64 {
     let u = (age - hit) / span;
     let depth = (duration / span).clamp(0., 0.04);
     age - span * depth * (PI * u).sin().powi(2) / PI
+}
+
+// Freeze the drawing on a landed hit, then recover the borrowed time
+// before the clip ends. Only the pose clock stops. The simulation, the
+// input queue and every cast keep running, so a new action cuts in at once.
+#[wasm_bindgen(js_name=hitStop)]
+pub fn hit_stop(age: f64, hit: f64, resume: f64, duration: f64) -> f64 {
+    if age <= hit || age >= resume || duration <= 0. {
+        return age;
+    }
+    let span = resume - hit;
+    let hold = duration.min(0.57 * span);
+    if age <= hit + hold {
+        return hit;
+    }
+    // Leave the stop fast and settle to normal speed at the end.
+    let left = span - hold;
+    let f = (age - hit - hold) / left;
+    let end = left / span;
+    let start = (3. - end).min(1.6);
+    let (g, h) = (1. - f, f * f * (3. - 2. * f));
+    hit + span * (h + start * f * g * g - end * f * f * g)
 }
 
 // Keep the root and tucked legs on the same drawing. Allow the heavy
@@ -1175,25 +1216,37 @@ mod tests {
     }
 
     #[test]
-    fn stacked_impact_and_haste_clocks_stay_in_band() {
-        for heavy in [false, true] {
-            let sample = |age| {
-                let hit = finisher_time(age, 0.062, heavy, SIGNATURE_STOP);
-                [
-                    reaction_time(age, SIGNATURE_STOP, 0.135),
-                    cast_time(age, 0.13, 0.55),
-                    recovery_time(riposte_time(hit, 0.103, COUNTER_STOP), true),
-                    cut_flight_time(hit, heavy),
-                    dash_counter_time(age, 0.16, FINISHER_STOP),
-                    dash_counter_time(age, 0.38, COUNTER_STOP),
-                ]
-            };
-            for frame in 0..500 {
-                let age = frame as f64 * 0.001;
-                for (a, b) in sample(age).into_iter().zip(sample(age + 0.001)) {
-                    assert!((0.85..=1.20).contains(&((b - a) * 1000.)));
+    fn hitstop_freezes_the_pose_and_returns_the_borrowed_time() {
+        for hold in [HOLD_LIGHT, HOLD_HEAVY, HOLD_COUNTER, HOLD_SIGNATURE] {
+            for heavy in [false, true] {
+                let cut = |age| finisher_time(age, CONTACT, heavy, hold);
+                assert_eq!(cut(CONTACT + 0.010), cut(CONTACT + hold));
+                assert_eq!(cut(0.32), 0.32);
+                let sample = |age| {
+                    [
+                        cut(age),
+                        reaction_time(age, hold, 0.29),
+                        dash_counter_time(age, 0.16, hold),
+                        dash_counter_time(age, 0.38, hold),
+                    ]
+                };
+                for frame in 0..500 {
+                    let age = frame as f64 * 0.001;
+                    for (a, b) in sample(age).into_iter().zip(sample(age + 0.001)) {
+                        // Never run a clip backwards or skip its drawings.
+                        assert!((-1e-9..=4.).contains(&((b - a) * 1000.)), "{age}");
+                    }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn casts_never_stop() {
+        for frame in 0..500 {
+            let age = frame as f64 * 0.001;
+            let step = cast_time(age + 0.001, 0.13, 0.55) - cast_time(age, 0.13, 0.55);
+            assert!((0.85..=1.20).contains(&(step * 1000.)));
         }
     }
 

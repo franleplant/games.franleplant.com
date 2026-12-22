@@ -6,9 +6,12 @@ use crate::{
     canvas::*,
     combat_fx::{clamp, mix},
     stage::{pitch, rise},
+    strike_fx::{crescent, BLOOD, EMBER, GOLD, STEEL, STROKE_LIFE},
 };
 use glam::DVec2 as P;
 pub const EXPOSURE: f64 = 2. / 60.;
+// Keep sampling the edge through the follow-through and its hitstop.
+pub const FOLLOW: f64 = 0.1;
 pub fn projected(p: V) -> V {
     V::new(
         p.x,
@@ -26,7 +29,7 @@ pub struct Trail {
     start: f64,
     crimson: bool,
     peak: f64,
-    exposure: Option<(f64, u32)>,
+    held: f64,
 }
 struct Sample {
     base: V,
@@ -80,7 +83,7 @@ impl Trail {
         start: f64,
         crimson: bool,
         t: f64,
-        time: f64,
+        _time: f64,
         frame: u32,
     ) {
         let tip = r.point("tip");
@@ -89,22 +92,21 @@ impl Trail {
         }) {
             self.clear();
             self.peak = 0.;
-            self.exposure = None;
+            self.held = 0.;
         } else if self.path.last().unwrap().t == t {
             self.path.pop();
         }
         self.kind = kind;
         self.start = start;
         self.crimson = crimson;
-        while self.path.len() > 1 && (self.path[1].t <= t - EXPOSURE || self.path.len() >= 24) {
+        while self.path.len() > 1 && (self.path[1].t <= t - STROKE_LIFE - self.held || self.path.len() >= 96) {
             self.path.remove(0);
         }
         if let Some(last) = self.path.last() {
             let dt = t - last.t;
             let speed = projected(tip - last.tip).truncate().length() / dt;
-            let [open, close, min] = gate(kind);
-            if (open..=close).contains(&(t - start)) && speed >= min {
-                self.exposure.get_or_insert((time, frame));
+            if speed < 0.6 && t > start {
+                self.held = (self.held + dt).min(0.06);
             }
             let threshold = match kind {
                 "salute" => 2.,
@@ -121,144 +123,111 @@ impl Trail {
             frame,
         });
     }
-    pub fn paint(&mut self, c: &Context, time: f64, frame: u32) {
-        if self.path.len() < 2 {
+    // One continuous crescent through every sampled blade position. The age
+    // clock stops with the blade, so a landed hit holds the full stroke.
+    pub fn paint(&mut self, c: &Context, time: f64) {
+        let Some(head) = self.path.last().map(|s| s.t) else {
             return;
-        }
-        let head = self.path.last().unwrap().t;
-        let decay = 1. - (time - head) / EXPOSURE;
-        if decay <= 0. || time < head {
+        };
+        if time < head || time - head >= STROKE_LIFE {
             self.clear();
             return;
         }
-        let Some((at, f)) = self.exposure else { return };
-        if frame - f >= 2 || time < at || time - at >= EXPOSURE - 1e-6 || self.peak < 0.045 {
+        if self.path.len() < 2 || self.peak < 0.045 && self.held == 0. {
             return;
         }
-        let [open, _, speed] = gate(self.kind);
-        let cutoff = (time - EXPOSURE).max(self.start + open - 0.012);
+        let dash = self.kind == "dash";
+        let heavy = matches!(self.kind, "spin" | "slam" | "odachi");
+        let [open, _, gate] = gate(self.kind);
+        let cutoff = (time - STROKE_LIFE - self.held).max(self.start + open - 0.06);
+        // Sample the path evenly by distance. The clip's substeps bunch up
+        // near its keys and would otherwise crease the outline.
         let mut arc: Vec<(P, P, f64, f64)> = vec![];
-        let mut travel = 0.;
-        let mut last = 0.;
         for pair in self.path.windows(2) {
             let (a, b) = (&pair[0], &pair[1]);
-            let u = ((cutoff - a.t) / (b.t - a.t)).max(0.);
-            if u >= 1. {
+            if b.t <= cutoff {
                 continue;
             }
-            for t in [u, 1.] {
-                if t != 1. && !arc.is_empty() {
-                    continue;
-                }
-                let x = projected(a.tip.lerp(b.tip, t)).truncate();
-                let y = projected(a.base.lerp(b.base, t)).truncate() - x;
-                let clock = mix(a.t, b.t, t);
-                let mut pressure = 0.;
-                let n = arc.len();
-                if let Some(p) = arc.last_mut() {
-                    let step = x.distance(p.0);
-                    travel += step;
-                    pressure = clamp(step / (clock - last).max(1e-6) / (3. * speed) - 0.065).sqrt();
-                    p.3 = if n == 1 {
-                        pressure
-                    } else {
-                        (pressure + p.3) * 0.5
-                    };
-                }
-                last = clock;
-                arc.push((x, y, travel, pressure));
+            let flat = |s: &Sample| (projected(s.tip).truncate(), projected(s.base).truncate());
+            let ((ta, ga), (tb, gb)) = (flat(a), flat(b));
+            if arc.is_empty() {
+                let u = clamp((cutoff - a.t) / (b.t - a.t));
+                arc.push((ta.lerp(tb, u), ga.lerp(gb, u), 0., 0.));
+            }
+            let last = *arc.last().unwrap();
+            let step = tb.distance(last.0);
+            if step > 0.004 {
+                let speed = step / (b.t - a.t.max(cutoff)).max(1e-4);
+                arc.push((tb, gb, last.2 + step, clamp(speed / (0.3 * gate) - 0.1).sqrt()));
             }
         }
-        let heavy = matches!(self.kind, "spin" | "slam");
-        let dash = self.kind == "dash";
-        if travel < if heavy { 0.28 } else { 0.075 } {
+        // Keep only the last pass. A blade that turns back on itself would
+        // fold the crescent into a ribbon.
+        let turn = (2..arc.len()).rev().find(|&i| {
+            let (a, b) = (arc[i - 1].0 - arc[i - 2].0, arc[i].0 - arc[i - 1].0);
+            a.dot(b) < 0.25 * a.length() * b.length()
+        });
+        if let Some(i) = turn {
+            arc.drain(..i - 1);
+            let base = arc[0].2;
+            arc.iter_mut().for_each(|p| p.2 -= base);
+        }
+        let travel = arc.last().map_or(0., |p| p.2);
+        if arc.len() < 3 || travel < if heavy { 0.3 } else { 0.14 } {
             return;
         }
-        let span = travel.min(if dash {
-            0.45
-        } else if heavy {
-            0.79
-        } else {
-            0.64
-        });
-        let mut points = [(P::ZERO, P::ZERO, 0.); 65];
+        const N: usize = 48;
+        let mut points = Vec::with_capacity(N + 1);
         let mut j = 1;
-        for (i, p) in points.iter_mut().enumerate() {
-            let d = travel - span * (1. - i as f64 / 64.);
+        for i in 0..=N {
+            let d = travel * i as f64 / N as f64;
             while j < arc.len() - 1 && arc[j].2 < d {
                 j += 1;
             }
-            let a = arc[j - 1];
-            let b = arc[j];
-            let t = if i == 64 {
-                1.
-            } else {
-                clamp((d - a.2) / (b.2 - a.2).max(1e-6))
-            };
-            *p = (a.0.lerp(b.0, t), a.1.lerp(b.1, t), mix(a.3, b.3, t));
+            let (a, b) = (arc[j - 1], arc[j]);
+            let u = clamp((d - a.2) / (b.2 - a.2).max(1e-6));
+            points.push((a.0.lerp(b.0, u), a.1.lerp(b.1, u), mix(a.3, b.3, u)));
         }
-        for i in 0usize..65 {
-            if dash {
-                let d = points[(i + 1).min(64)].0 - points[i.saturating_sub(1)].0;
-                points[i].1 = d.perp() * (travel * 0.09).min(0.034) / d.length().max(0.001);
-            } else {
-                let max = if heavy {
-                    0.126
-                } else if self.kind == "salute" {
-                    0.058
-                } else {
-                    0.105
-                };
-                let d = points[i].1;
-                points[i].1 = d * ((travel * 0.21).min(0.078) / d.length().max(0.001)).min(max);
+        // Two passes of a binomial filter leave the ends in place.
+        for _ in 0..3 {
+            for i in 1..N {
+                let (a, b, d) = (points[i - 1], points[i], points[i + 1]);
+                points[i] = (
+                    (a.0 + b.0 * 2. + d.0) * 0.25,
+                    (a.1 + b.1 * 2. + d.1) * 0.25,
+                    (a.2 + b.2 * 2. + d.2) * 0.25,
+                );
             }
         }
-        c.save();
-        c.set_global_alpha(
-            c.global_alpha() * decay * decay * self.peak * if frame == f { 1. } else { 0.55 },
-        );
-        c.set_global_composite_operation("source-over")
-            .unwrap_throw();
-        let ink = if self.crimson { "#2a0619" } else { "#101328" };
-        for (from, to, outer, inner, color) in [
-            (0, 64, 0., 0.83, ink),
-            (3, 36, 0.94, 1.08, ink),
-            (40, 56, 0.89, 0.97, ink),
-            (
-                5,
-                64,
-                0.075,
-                0.69,
-                if self.crimson { "#ef303b" } else { "#80dafa" },
-            ),
-            (15, 64, 0.11, 0.37, "#fffef0"),
-        ] {
-            c.begin_path();
-            for k in from..=2 * to - from {
-                let i = if k <= to { k } else { 2 * to - k };
-                let t = (i - from) as f64 / (to - from) as f64;
-                let u = i as f64 / 64.;
-                let (x, d, w) = points[i];
-                let taper = w * 1.76 * u * (1. - u.powi(if self.kind == "slam" { 6 } else { 4 }));
-                let half = (inner - outer)
-                    * 0.5
-                    * if from == 0 { 1. } else { clamp(6. * t) }
-                    * if to == 64 { 1. } else { clamp(6. * (1. - t)) };
-                let p = x + d
-                    * taper
-                    * ((outer + inner) * 0.5 - if dash { 0.5 } else { 0. }
-                        + if k <= to { -half } else { half });
-                if k == from {
-                    c.move_to(p.x, p.y)
-                } else {
-                    c.line_to(p.x, p.y)
-                }
+        if dash {
+            for i in 0..=N {
+                let d = points[(i + 1).min(N)].0 - points[i.saturating_sub(1)].0;
+                points[i].1 = points[i].0 + d.perp() * 0.3 / d.length().max(1e-6);
             }
-            c.close_path();
-            c.set_fill_style_str(color);
-            c.fill();
         }
-        c.restore();
+        let sweep: Vec<_> = points
+            .iter()
+            .map(|(t, g, w)| ((t.x, t.y), (g.x, g.y), (0.35 + 0.65 * w).min(1.)))
+            .collect();
+        let dye = match self.kind {
+            _ if matches!(self.kind, "slam" | "odachi" | "sickle") => EMBER,
+            _ if self.crimson => BLOOD,
+            "spin" | "salute" => GOLD,
+            "dash" => EMBER,
+            _ => STEEL,
+        };
+        let reach = match self.kind {
+            "dash" => 0.62,
+            "salute" => 0.34,
+            "sickle" => 0.5,
+            "slam" => 0.52,
+            _ if heavy => 0.74,
+            _ => 0.62,
+        };
+        // A heavy weapon leaves its stroke behind fast. Dry it sooner.
+        let life = if matches!(self.kind, "slam" | "odachi") { 0.3 * STROKE_LIFE } else { STROKE_LIFE };
+        let fade = 1. - (time - head) / life;
+        crescent(c, &sweep, reach, fade, dye);
     }
 }
 

@@ -194,6 +194,186 @@ pub fn battle_mist(c: Context) -> J {
     Closure::wrap(Box::new(draw) as Box<dyn Fn(f64, f64, f64, f64)>).into_js_value()
 }
 
+// Joints of the painted deck in causeway.webp pixels, back row first. The
+// fracture opens along these seams instead of drawing a pattern over them.
+const ROWS: [f64; 7] = [160., 179., 199., 227., 260., 301., 345.];
+const JOINTS: [&[f64]; 6] = [
+    &[100., 245., 440., 580., 755., 900., 1120., 1240., 1425., 1610.],
+    &[105., 243., 435., 598., 755., 905., 1035., 1160., 1318., 1480.],
+    &[120., 290., 455., 680., 790., 965., 1108., 1220., 1373., 1615.],
+    &[50., 240., 395., 552., 755., 908., 1165., 1318., 1535.],
+    &[105., 318., 640., 950., 1125., 1470., 1655.],
+    &[120., 415., 585., 750., 930., 995., 1280., 1480.],
+];
+const TILE: f64 = 5.84;
+const DECK_TOP: f64 = -0.89;
+const PX: f64 = TILE / 1624.;
+
+/// Broken flagstones around a blow. `c` has its origin at the impact, one
+/// hero height per unit. `road` is the impact's position along the deck.
+pub(crate) fn fracture(
+    c: &Context,
+    road: f64,
+    y: f64,
+    radius: f64,
+    age: f64,
+    seed: f64,
+    glow: Option<&str>,
+    pit: bool,
+) {
+    let alpha = c.global_alpha();
+    let local = road.rem_euclid(TILE);
+    let n = |k: f64| crate::strike_fx::hash(seed, k) - 0.5;
+    c.save();
+    c.set_line_join("bevel");
+    c.set_line_cap("round");
+    let wash = |color: &str| {
+        let g = c
+            .create_radial_gradient(0., 0., 0., 0., 0., radius)
+            .unwrap_throw();
+        for (at, a) in [(0., "ff"), (0.45, "d8"), (1., "00")] {
+            g.add_color_stop(at, &format!("{color}{a}")).unwrap_throw();
+        }
+        g
+    };
+    let (ink, lip, heat_ink) = (wash("#0c0a14"), wash("#a99c94"), wash(glow.unwrap_or("#ffffff")));
+    let trace = |points: &[(f64, f64)], width: f64, color: &web_sys::CanvasGradient, shift: f64| {
+        c.begin_path();
+        for &(px, py) in points {
+            c.line_to(px, py + shift);
+        }
+        c.set_line_width(width);
+        c.set_stroke_style_canvas_gradient(color);
+        c.stroke();
+    };
+    for (r, joints) in JOINTS.iter().enumerate() {
+        let (top, bottom) = (DECK_TOP + ROWS[r] * PX - y, DECK_TOP + ROWS[r + 1] * PX - y);
+        let depth = (top + bottom) * 0.5;
+        for (j, &joint) in joints.iter().enumerate() {
+            let next = joints.get(j + 1).copied().unwrap_or(joints[0] + 1624.);
+            let mut a = (joint - 40.) * PX - local;
+            let mut b = (next - 40.) * PX - local;
+            // The deck repeats. Take the copy of the slab nearest the blow.
+            let turn = ((a + b) * 0.5 / TILE).round() * TILE;
+            a -= turn;
+            b -= turn;
+            let near = 0f64.clamp(a, b);
+            let reach = near.hypot(depth * 3.1) / radius;
+            if reach >= 1. {
+                continue;
+            }
+            let force = 1. - reach;
+            let open = crate::combat_fx::ease((age - 0.05 * reach) / 0.05);
+            if open <= 0. {
+                continue;
+            }
+            let id = (r * 17 + j) as f64;
+            // Each loose slab settles a little out of true.
+            let drop = 0.016 * force * n(id) * 2. * open;
+            let tilt = 0.028 * force * n(id + 3.) * 2. * open;
+            let inset = 0.012;
+            let slab = [
+                (a + inset, top + 0.008 + drop - tilt),
+                (b - inset, top + 0.008 + drop + tilt),
+                (b - inset * 0.4, bottom - 0.008 + drop + tilt),
+                (a + inset * 0.4, bottom - 0.008 + drop - tilt),
+                (a + inset, top + 0.008 + drop - tilt),
+            ];
+            let seam = (0.004 + 0.024 * force * force) * open;
+            c.set_global_alpha(alpha * (0.3 + 0.7 * force));
+            // Some slabs sink into shade. Only loose ones open a full seam.
+            if n(id + 21.) > 0.1 {
+                c.set_global_alpha(alpha * 0.3 * force);
+                c.begin_path();
+                for &(px, py) in &slab {
+                    c.line_to(px, py);
+                }
+                c.set_fill_style_canvas_gradient(&ink);
+                c.fill();
+                c.set_global_alpha(alpha * (0.3 + 0.7 * force));
+            }
+            let loose = pit && n(id + 9.) + 0.5 < force * 1.3;
+            trace(if loose { &slab[..] } else { &slab[1..4] }, if pit { seam } else { 0.5 * seam }, &ink, 0.);
+            if loose {
+                trace(&slab[..2], 0.004 + 0.005 * force, &lip, 0.5 * seam + 0.004);
+            }
+            // Splits run from the corner nearest the blow to the far edge.
+            let from = (near, 0f64.clamp(top, bottom));
+            let splits = if !pit {
+                (force > 0.62) as i32
+            } else if force > 0.6 {
+                3
+            } else {
+                (force > 0.25) as i32
+            };
+            for k in 0..splits {
+                let s = id * 5. + k as f64;
+                let across = n(s) + 0.5;
+                let end = match k % 3 {
+                    0 => (a + (b - a) * across, if depth < 0. { top } else { bottom }),
+                    1 => (if near - a > b - near { a } else { b }, top + (bottom - top) * across),
+                    _ => (a + (b - a) * across, if depth < 0. { bottom } else { top }),
+                };
+                let mut line = [from; 5];
+                for (q, p) in line.iter_mut().enumerate() {
+                    let u = q as f64 / 4. * open;
+                    let bend = (u * std::f64::consts::PI).sin();
+                    *p = (
+                        from.0 + (end.0 - from.0) * u + 0.09 * n(s + q as f64 * 7.) * bend,
+                        from.1 + (end.1 - from.1) * u + 0.03 * n(s + q as f64 * 11.) * bend,
+                    );
+                }
+                let width = (0.008 + 0.02 * force) * if k == 0 { 1. } else { 0.65 };
+                trace(&line, width, &ink, 0.);
+                trace(&line, 0.0035, &lip, width * 0.62);
+            }
+            if glow.is_some() {
+                let heat = (1. - age / 0.55).max(0.).powi(2) * force;
+                if heat > 0.02 {
+                    c.set_global_alpha(alpha * heat);
+                    trace(&slab[1..4], 0.012, &heat_ink, 0.);
+                }
+            }
+        }
+    }
+    if !pit {
+        c.restore();
+        return;
+    }
+    // The struck stone is crushed. A few plates stand up around the hollow.
+    let pit = radius * 0.15 * crate::combat_fx::ease(age / 0.05);
+    c.set_global_alpha(alpha);
+    c.set_fill_style_str("#0b0912");
+    c.begin_path();
+    for i in 0..13 {
+        let a = i as f64 / 13. * TAU;
+        let r = pit * (0.82 + 0.5 * n(40. + i as f64));
+        c.line_to(r * a.cos(), r * 0.27 * a.sin());
+    }
+    c.fill();
+    for i in 0..7 {
+        let i = i as f64;
+        let a = i / 7. * TAU + n(60. + i);
+        let (px, py) = (pit * 1.05 * a.cos(), pit * 0.3 * a.sin());
+        let w = pit * (0.24 + 0.2 * (n(70. + i) + 0.5));
+        let h = pit * (0.16 + 0.24 * (n(80. + i) + 0.5));
+        let lean = w * a.cos() * 0.8;
+        for (color, points) in [
+            ("#2c2833", [(-w, 0.03 * w), (w, 0.), (w * 0.7 + lean, -h), (-w * 0.5 + lean, -h * 1.15)]),
+            ("#8a8488", [(-w * 0.5 + lean, -h * 1.15), (w * 0.7 + lean, -h), (w * 0.5 + lean, -h - 0.2 * w), (-w * 0.35 + lean, -h * 1.15 - 0.16 * w)]),
+        ] {
+            c.begin_path();
+            for (qx, qy) in points {
+                c.line_to(px + qx, py + qy);
+            }
+            c.close_path();
+            c.set_fill_style_str(color);
+            c.fill();
+        }
+    }
+    c.restore();
+}
+
 #[wasm_bindgen]
 pub fn terrain(stone_art: J, bank: J, props: J) -> J {
     let road = paving(stone_art);

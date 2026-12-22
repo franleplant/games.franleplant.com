@@ -121,5 +121,6 @@ pub mod scene;
 pub mod spectral;
 pub mod stage;
 pub mod stage_light;
+mod strike_fx;
 pub mod terrain;
 pub mod webgl;

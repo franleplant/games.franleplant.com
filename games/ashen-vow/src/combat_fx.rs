@@ -971,550 +971,6 @@ pub fn blood_shock(c: &Context, x: f64, y: f64, radius: f64, strength: f64) {
     c.restore();
 }
 
-pub(crate) fn katana() -> J {
-    fn init() -> J {
-        {
-            let record = object();
-            put(&record, "dye", js("#1361c9"));
-            put(&record, "hot", js("#57eaff"));
-            put(&record, "width", js(0.3));
-            put(&record, "frames", js(2.0));
-            record
-        }
-    }
-    thread_local! { static VALUE: J = init(); }
-    VALUE.with(Clone::clone)
-}
-
-pub(crate) fn strokes() -> J {
-    fn init() -> J {
-        {
-            let record = object();
-            put(&record, "kesa", katana());
-            put(&record, "rising", katana());
-            put(&record, "spin", {
-                let record = object();
-                put(&record, "dye", js("#bf2436"));
-                put(&record, "hot", js("#ff7721"));
-                put(&record, "width", js(0.52));
-                put(&record, "frames", js(3.0));
-                record
-            });
-            put(&record, "counter", {
-                let record = object();
-                put(&record, "dye", js("#bc062e"));
-                put(&record, "hot", js("#ffc126"));
-                put(&record, "width", js(0.39));
-                put(&record, "frames", js(2.0));
-                record
-            });
-            put(&record, "dash", {
-                let record = object();
-                put(&record, "dye", js("#ed1425"));
-                put(&record, "hot", js("#ffb82e"));
-                put(&record, "width", js(0.34));
-                put(&record, "frames", js(3.0));
-                record
-            });
-            put(&record, "odachi", {
-                let record = object();
-                put(&record, "dye", js("#d1220b"));
-                put(&record, "hot", js("#ff9b16"));
-                put(&record, "width", js(0.49));
-                put(&record, "frames", js(4.0));
-                record
-            });
-            put(&record, "slam", {
-                let record = object();
-                put(&record, "dye", js("#820c29"));
-                put(&record, "hot", js("#ff4152"));
-                put(&record, "width", js(0.43));
-                put(&record, "frames", js(3.0));
-                record
-            });
-            record
-        }
-    }
-    thread_local! { static VALUE: J = init(); }
-    VALUE.with(Clone::clone)
-}
-
-// Store the rigid blade in road space. Rotation between observed poses
-// keeps the tip on its arc even if a whole release spans one display tick.
-#[derive(Default)]
-struct ReleaseSmear {
-    c: J,
-    poses: J,
-    base: J,
-    blade: J,
-    steps: f64,
-    strip: J,
-    owner: RefCell<J>,
-    peak_frame: RefCell<J>,
-    last_apex: Cell<f64>,
-    last_time: Cell<f64>,
-    last_scroll: Cell<f64>,
-}
-
-impl ReleaseSmear {
-    fn record(&self, origin: J, tip: J, t: f64, scroll: f64) {
-        if t <= ({
-            let lhs = get(&method(&self.poses, "at", &[js(-1.0)]), "t");
-            if lhs.is_undefined() || lhs.is_null() {
-                -f64::INFINITY
-            } else {
-                num(&lhs)
-            }
-        } + 1e-7)
-        {
-            return;
-        }
-        let axis = method(
-            &construct("Vector3", &[]),
-            "subVectors",
-            &[tip.clone(), origin.clone()],
-        );
-        let length = num(&method(&axis, "length", &[]));
-        if length < 0.04 {
-            return;
-        }
-        let base = method(&origin, "clone", &[]);
-        put(&base, "x", scalar(&base, "x") + scroll);
-        // Measure the edge in 3D before projection. A turn into the camera
-        // still carries energy, and the road offset removes camera tracking.
-        let prev = method(&self.poses, "at", &[js(-1.0)]);
-        let mut speed: f64 = 0.0;
-        if prev.is_truthy() {
-            method(
-                &method(
-                    &method(
-                        &method(&self.blade, "copy", std::slice::from_ref(&base)),
-                        "add",
-                        std::slice::from_ref(&axis),
-                    ),
-                    "sub",
-                    &[get(&prev, "base")],
-                ),
-                "addScaledVector",
-                &[get(&prev, "axis"), js(-scalar(&prev, "length"))],
-            );
-            speed = num(&method(&self.blade, "length", &[])) / (t - scalar(&prev, "t"));
-            // Center the two adjacent interval speeds on their shared sample.
-            put(
-                &prev,
-                "speed",
-                if scalar(&self.poses, "length") == 1.0 {
-                    speed
-                } else {
-                    (scalar(&prev, "speed") + speed) * 0.5
-                },
-            );
-        }
-        num(&method(
-            &self.poses,
-            "push",
-            &[{
-                let record = object();
-                put(&record, "base", base.clone());
-                put(&record, "axis", method(&axis, "normalize", &[]));
-                put(&record, "length", js(length));
-                put(&record, "t", js(t));
-                put(&record, "speed", js(speed));
-                record
-            }],
-        ));
-    }
-    fn reset(&self) {
-        put(&self.poses, "length", 0.0);
-        *self.owner.borrow_mut() = J::UNDEFINED;
-        *self.peak_frame.borrow_mut() = J::UNDEFINED;
-    }
-    fn draw(&self, rig: J, kind: J, time: f64, age: f64, scroll: f64, samples: J) {
-        let samples = if samples.is_undefined() {
-            array(&[])
-        } else {
-            samples
-        };
-        let keeper: bool = (kind.clone() == js("odachi")) || (kind.clone() == js("slam"));
-        // Collect a full arc before exposing any ink. Count both the approach
-        // and the held apex in the 60 Hz budget, independent of render rate.
-        let source = lookup(&strokes(), kind.clone());
-        let dye = get(&source, "dye");
-        let hot = get(&source, "hot");
-        let width = scalar(&source, "width");
-        let frames = scalar(&source, "frames");
-        let duration: f64 = frames / 60.0;
-        let odachi = kind == js("odachi");
-        let lead = if odachi { 2.0 } else { 1.0 } / 60.0;
-        let end = if odachi { EMBER_DURATION } else { lead };
-        if (age < ((-duration) - 0.042)) || (age >= (end - 1e-7)) {
-            self.reset();
-            return;
-        }
-        let apex: f64 = time - age;
-        if (((self.owner.borrow().clone() != rig.clone()) || (time < self.last_time.get()))
-            || ((time - self.last_time.get()) > 0.08))
-            || ((apex - self.last_apex.get()).abs() > 0.002)
-        {
-            self.reset();
-        }
-        let continuous: bool =
-            (scalar(&self.poses, "length") > 0.0) && (time > self.last_time.get());
-        *self.owner.borrow_mut() = rig.clone();
-        self.last_apex.set(apex);
-        // The hero supplies post-IK subframes, including an exact apex sample
-        // when a display interval straddles contact. Never mutate shared poses.
-        for entry in items(&samples) {
-            let source = entry;
-            let base = get(&source, "base");
-            let tip = get(&source, "tip");
-            let t = scalar(&source, "t");
-            if (t > (apex + 1e-7)) || (t > (time + 1e-7)) {
-                continue;
-            }
-            let f: f64 = if continuous {
-                clamp((t - self.last_time.get()) / (time - self.last_time.get()))
-            } else {
-                1.0
-            };
-            self.record(
-                base.clone(),
-                tip.clone(),
-                f64::min(t, apex),
-                mix(self.last_scroll.get(), scroll, f),
-            );
-        }
-        // Keepers expose the live rig. Freeze the first held pose and exclude
-        // all further motion once the blade has reached the cutting apex.
-        let at: f64 = f64::min(time, apex);
-        if rig.is_truthy()
-            && (at
-                > ({
-                    let lhs = get(&method(&self.poses, "at", &[js(-1.0)]), "t");
-                    if lhs.is_undefined() || lhs.is_null() {
-                        -f64::INFINITY
-                    } else {
-                        num(&lhs)
-                    }
-                } + 1e-7))
-        {
-            self.record(
-                method(
-                    &get(&rig, "weapon"),
-                    "getWorldPosition",
-                    std::slice::from_ref(&self.base),
-                ),
-                method(
-                    &get(&rig, "tip"),
-                    "getWorldPosition",
-                    std::slice::from_ref(&self.blade),
-                ),
-                at,
-                scroll,
-            );
-        }
-        self.last_time.set(time);
-        self.last_scroll.set(scroll);
-        let start: f64 = apex - duration;
-        while (scalar(&self.poses, "length") > 1.0)
-            && (num(&get(&lookup(&self.poses, js(1.0)), "t")) <= start)
-        {
-            method(&self.poses, "shift", &[]);
-        }
-        if (scalar(&self.poses, "length") < 2.0) || (age < ((lead - duration) - 1e-7)) {
-            return;
-        }
-        let from: f64 = f64::max(start, num(&get(&lookup(&self.poses, js(0.0)), "t")));
-        let to = num(&get(&method(&self.poses, "at", &[js(-1.0)]), "t"));
-        if to <= from {
-            return;
-        }
-        // Centripetal splines follow the measured lead and wrist through
-        // abrupt speed changes. Normalize the axis to preserve blade length.
-        let read = |v: J| glam::DVec3::new(scalar(&v, "x"), scalar(&v, "y"), scalar(&v, "z"));
-        let bases: Vec<_> = items(&self.poses).map(|p| read(get(&p, "base"))).collect();
-        let axes: Vec<_> = items(&self.poses).map(|p| read(get(&p, "axis"))).collect();
-        // Hero heights per second. The dash travels along the blade, with
-        // much less angular acceleration than a two-handed cut.
-        let full_speed: f64 = if kind.clone() == js("dash") {
-            16.0
-        } else if keeper {
-            38.0
-        } else {
-            46.0
-        };
-        let mut j: f64 = 0.0;
-        let mut travel: f64 = 0.0;
-        for i in steps_from(0.0, self.steps, 1.0, true) {
-            let t: f64 = mix(from, to, i / self.steps);
-            while (j < (scalar(&self.poses, "length") - 2.0))
-                && (num(&get(&lookup(&self.poses, js(j + 1.0)), "t")) < t)
-            {
-                j += 1.0;
-            }
-            let a: J = lookup(&self.poses, js(j));
-            let b: J = lookup(&self.poses, js(j + 1.0));
-            let u: f64 = clamp((t - scalar(&a, "t")) / (scalar(&b, "t") - scalar(&a, "t")));
-            let (base, axis) = crate::webgl::blade_arc(&bases, &axes, j as usize, u);
-            method(&self.base, "set", &base.to_array().map(js));
-            let blade = axis * mix(scalar(&a, "length"), scalar(&b, "length"), u);
-            method(&self.blade, "set", &blade.to_array().map(js));
-            let p: J = lookup(&self.strip, js(i));
-            let speed: f64 = clamp(mix(scalar(&a, "speed"), scalar(&b, "speed"), u) / full_speed);
-            put(
-                &p,
-                "pressure",
-                0.055 + (((1.08 * speed) * speed) * (3.0 - (2.0 * speed))),
-            );
-            put(&p, "dx", -scalar(&self.blade, "x"));
-            put(
-                &p,
-                "dy",
-                (scalar(&self.blade, "y") * crate::stage::rise())
-                    - (scalar(&self.blade, "z") * crate::stage::pitch()),
-            );
-            put(
-                &p,
-                "x",
-                (scalar(&self.base, "x") - scroll) - scalar(&p, "dx"),
-            );
-            put(
-                &p,
-                "y",
-                ((scalar(&self.base, "z") * crate::stage::pitch())
-                    - (scalar(&self.base, "y") * crate::stage::rise()))
-                    - scalar(&p, "dy"),
-            );
-            if truth(i) {
-                let prev: J = lookup(&self.strip, js(i - 1.0));
-                travel += hypot(
-                    scalar(&p, "x") - scalar(&prev, "x"),
-                    scalar(&p, "y") - scalar(&prev, "y"),
-                );
-            }
-            put(&p, "distance", travel);
-        }
-        if travel < 0.025 {
-            return;
-        }
-        if kind.clone() == js("dash") {
-            for i in steps_from(0.0, self.steps, 1.0, true) {
-                let a: J = lookup(&self.strip, js(f64::max(0.0, i - 1.0)));
-                let b: J = lookup(&self.strip, js(f64::min(self.steps, i + 1.0)));
-                let dx = scalar(&b, "x") - scalar(&a, "x");
-                let dy = scalar(&b, "y") - scalar(&a, "y");
-                let scale: f64 = 0.52 / f64::max(0.0001, hypot(dx, dy));
-                put(&lookup(&self.strip, js(i)), "dx", (-dy) * scale);
-                put(&lookup(&self.strip, js(i)), "dy", dx * scale);
-            }
-        }
-        // Short strokes can straddle a 30 Hz frame. The odachi instead
-        // follows its continuous 300 ms release.
-        if !odachi && age >= (-1e-7) {
-            if self.peak_frame.borrow().clone().is_undefined() {
-                *self.peak_frame.borrow_mut() = js(time);
-            };
-        }
-        let peak: f64 = if odachi {
-            // Hold the sampled arc while its heat drains. A late frame
-            // should never replay the peak of a spent stroke.
-            crate::foes::smooth((age + duration - lead) / (duration - lead))
-                * crate::foes::smooth(1.0 - age / end)
-        } else if js(time) == self.peak_frame.borrow().clone() {
-            1.0
-        } else {
-            1.0 - clamp(age.abs() / (if age < 0.0 { duration } else { end }))
-        };
-        let decay: f64 = if age > 0.0 { peak } else { 1.0 };
-        // Retract the tail by arc length while the width collapses at contact.
-        let span: f64 = f64::min(
-            travel,
-            num(&get(&method(&self.poses, "at", &[js(-1.0)]), "length"))
-                * (if width > 0.4 { 2.1 } else { 1.7 }),
-        ) * (0.42 + (0.58 * decay));
-        let strength: f64 = clamp(span / 0.32);
-        // Sweep both edges back toward the moving guard. The outer rail stays
-        // exactly on the tip. Cut separated bristles from the receding edge.
-        let band = |start: f64, end: f64, outer: f64, inner: f64, color: J, flame: J| {
-            let flame = if flame.is_undefined() {
-                0.0
-            } else {
-                num(&flame)
-            };
-            let low: f64 = travel - (span * (1.0 - start));
-            let high: f64 = travel - (span * (1.0 - end));
-            let mut first: f64 = 0.0;
-            let mut last: f64 = self.steps;
-            while (first < self.steps)
-                && (num(&get(&lookup(&self.strip, js(first + 1.0)), "distance")) <= low)
-            {
-                first += 1.0;
-            }
-            while (last > first)
-                && (num(&get(&lookup(&self.strip, js(last - 1.0)), "distance")) >= high)
-            {
-                last -= 1.0;
-            }
-            if first == last {
-                return;
-            }
-            ctx(&self.c).begin_path();
-            for k in steps_from(first, (2.0 * last) - first, 1.0, true) {
-                let i: f64 = if k <= last { k } else { (2.0 * last) - k };
-                let p: J = lookup(&self.strip, js(i));
-                let u: f64 = clamp(1.0 - ((travel - scalar(&p, "distance")) / span));
-                let taper: f64 = (u * u) * (3.0 - (2.0 * u));
-                let cut: f64 = clamp(f64::min(
-                    (u - start) * 10.0,
-                    if end == 1.0 { 1.0 } else { (end - u) * 11.0 },
-                ));
-                // Asymmetric teeth lean back down the arc. Keep them registered
-                // to distance so a held hit never boils or changes its silhouette.
-                let mut edge: f64 = inner;
-                let mut wake: f64 = 0.0;
-                if truth(flame) && (k > last) {
-                    let phase: f64 = (((5.0 * u) + (0.19 * sin(9.0 * u))) + 0.12) % 1.0;
-                    let tooth: f64 = f64::min(phase * 4.0, (1.0 - phase) / 0.75);
-                    let tongue: f64 = (tooth * tooth) * (1.0 - pow(u, 5.0));
-                    edge += flame * tongue;
-                    // Pull the hot tips back along the local tangent, leaving a
-                    // hooked notch between each pair of tongues.
-                    wake = (((0.15 * flame) * tongue) * tooth) * span;
-                }
-                let d: f64 = ((((width * strength) * scalar(&p, "pressure")) * decay) * taper)
-                    * (outer + ((edge - outer) * (if k <= last { 0.0 } else { cut })));
-                let mut x: f64 = scalar(&p, "x") + (scalar(&p, "dx") * d);
-                let mut y: f64 = scalar(&p, "y") + (scalar(&p, "dy") * d);
-                if wake > 0.0 {
-                    let prev: J = lookup(&self.strip, js(f64::max(0.0, i - 1.0)));
-                    let pull: f64 = ((((wake * taper) * cut) * decay) * scalar(&p, "pressure"))
-                        / f64::max(0.001, scalar(&p, "distance") - scalar(&prev, "distance"));
-                    x -= pull * (scalar(&p, "x") - scalar(&prev, "x"));
-                    y -= pull * (scalar(&p, "y") - scalar(&prev, "y"));
-                }
-                if k == first {
-                    ctx(&self.c).move_to(x, y);
-                } else {
-                    ctx(&self.c).line_to(x, y);
-                }
-            }
-            ctx(&self.c).close_path();
-            ctx(&self.c).set_fill_style(&color);
-            ctx(&self.c).fill();
-        };
-        ctx(&self.c).save();
-        // Hand off to the contact core as the edge reaches its apex.
-        let handoff: f64 = 1.0 - (0.38 * ease((age + 0.009) / 0.026));
-        ctx(&self.c).set_global_alpha(
-            ctx(&self.c).global_alpha()
-                * ((handoff * strength)
-                    * (if age > 0.0 {
-                        peak * peak
-                    } else {
-                        0.48 + (0.52 * peak)
-                    })),
-        );
-        let ink: J = if lookup(&strokes(), kind.clone()) == katana() {
-            js("#0b102b")
-        } else {
-            js("#29071e")
-        };
-        if kind.clone() == js("dash") {
-            // A split brush rides both sides of the sampled tip. Leave a slit
-            // of scenery between the outer bristle and the scarlet belly.
-            band(0.0, 1.0, -0.23, 0.98, ink.clone(), J::UNDEFINED);
-            band(0.12, 0.88, 1.14, 1.51, ink.clone(), J::UNDEFINED);
-            band(0.24, 0.81, 1.22, 1.39, hot.clone(), J::UNDEFINED);
-            band(0.045, 1.0, -0.09, 0.83, dye.clone(), J::UNDEFINED);
-            band(0.18, 1.0, 0.0, 0.47, hot.clone(), J::UNDEFINED);
-            band(0.39, 1.0, 0.04, 0.24, js("#fffde0"), J::UNDEFINED);
-            ctx(&self.c).restore();
-            return;
-        }
-        if odachi {
-            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * 0.16 * peak);
-            band(0.0, 1.0, 0.0, 1.03, ink.clone(), js(0.56));
-            band(0.025, 1.0, 0.04, 0.96, js("#bb1033"), js(0.54));
-            band(0.1, 1.0, 0.08, 0.69, js("#ff5715"), js(0.6));
-            band(0.19, 1.0, 0.12, 0.48, js("#ffb219"), js(0.32));
-            band(0.31, 1.0, 0.15, 0.33, js("#e99744"), J::UNDEFINED);
-            band(0.52, 1.0, 0.17, 0.24, js("#ffc47d"), J::UNDEFINED);
-            ctx(&self.c).restore();
-            return;
-        }
-        if keeper {
-            // The club already carries a hot rim. Keep its broad trail
-            // translucent as it crosses the silhouette.
-            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * 0.21);
-        }
-        band(0.0, 1.0, 0.0, 1.0, ink.clone(), J::UNDEFINED);
-        band(0.08, 0.77, 1.09, 1.29, ink.clone(), J::UNDEFINED);
-        band(0.18, 0.68, 1.12, 1.21, dye.clone(), J::UNDEFINED);
-        if width > 0.4 {
-            band(0.33, 0.84, 1.38, 1.51, ink.clone(), J::UNDEFINED);
-        }
-        band(0.09, 1.0, 0.072, 0.92, dye.clone(), J::UNDEFINED);
-        band(
-            0.25,
-            1.0,
-            0.11,
-            0.44 + (0.19 * peak),
-            hot.clone(),
-            J::UNDEFINED,
-        );
-        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (peak * peak));
-        band(0.41, 1.0, 0.14, 0.37, js("#fffdea"), J::UNDEFINED);
-        ctx(&self.c).restore();
-    }
-}
-
-#[wasm_bindgen(js_name=releaseSmear)]
-pub fn release_smear(c: &Context) -> J {
-    let mut instance = ReleaseSmear::default();
-    instance.c = c.clone().into();
-    instance.poses = array(&[]);
-    instance.base = construct("Vector3", &[]);
-    instance.blade = construct("Vector3", &[]);
-    instance.steps = 80.0;
-    instance.strip = {
-        let values = js_sys::Array::new();
-        for _index in 0..((instance.steps + 1.0) as usize) {
-            values.push(&(|| {
-                let record = object();
-                put(&record, "x", js(0.0));
-                put(&record, "y", js(0.0));
-                put(&record, "dx", js(0.0));
-                put(&record, "dy", js(0.0));
-                put(&record, "distance", js(0.0));
-                put(&record, "pressure", js(0.0));
-                record
-            })());
-        }
-        js(values)
-    };
-    instance.owner = RefCell::new(J::UNDEFINED);
-    instance.peak_frame = RefCell::new(J::UNDEFINED);
-    instance.last_apex = Cell::new(-f64::INFINITY);
-    instance.last_time = Cell::new(-f64::INFINITY);
-    instance.last_scroll = Cell::new(0.0);
-    let state = Rc::new(instance);
-    let api = object();
-    put(&api, "draw", {
-        let instance = state.clone();
-        Closure::wrap(Box::new(
-            move |arg0: J, arg1: J, arg2: f64, arg3: f64, arg4: f64, arg5: J| {
-                instance.draw(arg0, arg1, arg2, arg3, arg4, arg5)
-            },
-        ) as Box<dyn Fn(J, J, f64, f64, f64, J)>)
-        .into_js_value()
-    });
-    put(&api, "reset", {
-        let instance = state.clone();
-        Closure::wrap(Box::new(move || instance.reset()) as Box<dyn Fn()>).into_js_value()
-    });
-    api
-}
-
 // Broken, tapered strokes leave windows onto the character inside the ring.
 pub(crate) fn ink() -> J {
     thread_local! { static VALUE: J = js("#180e2d"); }
@@ -1871,11 +1327,11 @@ fn lightning(c: J, leader: J, weight: J, hue: J) {
         hue
     };
     ctx(&c).set_line_join("bevel");
-    ctx(&c).set_stroke_style_str("#21113e9c");
-    ctx(&c).set_line_width(0.069 * weight);
+    ctx(&c).set_stroke_style_str("#1d0d3b");
+    ctx(&c).set_line_width(0.084 * weight);
     ctx(&c).stroke_with_path(as_path(&leader));
     ctx(&c).set_stroke_style(&hue);
-    ctx(&c).set_line_width(0.053 * weight);
+    ctx(&c).set_line_width(0.048 * weight);
     ctx(&c).stroke_with_path(as_path(&leader));
     ctx(&c).set_stroke_style_str("#fcffff");
     ctx(&c).set_line_width(0.017 * weight);
@@ -1883,20 +1339,6 @@ fn lightning(c: J, leader: J, weight: J, hue: J) {
 }
 
 // Keep Canvas construction lazy for the shared simulation and camera modules.
-
-// Branch only from points on the conductor. Pre-cut the hooked forks so
-// the silhouettes hold still through a pause or a slow display frame.
-pub(crate) fn forked() -> J {
-    fn init() -> J {
-        js(Path2d::new_with_path_string(concat!(
-            "M0 0 L.16 .14 .13 .19 .42 .26 .34 .28 .71 .54 M.42 .26 L.52 .21 .64 .29 M.16 .14 ",
-            "L.24 .12 .34 .18",
-        ))
-        .unwrap_throw())
-    }
-    thread_local! { static VALUE: J = init(); }
-    VALUE.with(Clone::clone)
-}
 
 // Cross-links share the endpoints of the radial cracks. Keep the bends
 // fixed through hit-stop, even as the outer tips spread apart.
@@ -1929,15 +1371,6 @@ fn spiderweb(c: J, seed: f64, age: f64, wet: bool) {
         );
         ctx(&c).rotate(PI / 2.0).unwrap_throw();
     }
-    ctx(&c).restore();
-}
-
-fn fork_at(c: J, x: f64, y: f64, side: f64, angle: f64) {
-    ctx(&c).save();
-    ctx(&c).translate(x, y).unwrap_throw();
-    ctx(&c).scale(side, side.abs()).unwrap_throw();
-    ctx(&c).rotate(angle).unwrap_throw();
-    lightning(c.clone(), forked(), js(0.5), js("#ac59ff"));
     ctx(&c).restore();
 }
 
@@ -1995,27 +1428,16 @@ impl CastPrints {
             .unwrap_throw();
         // This is the rig's only charging leader. Hold the endpoint
         // as it fades instead of snapping it off at release.
-        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * cast_light(age));
+        ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * cast_light(age) / COLD_PEAK);
         let age = age.min(0.135);
-        let leader = js(Path2d::new().unwrap_throw());
-        as_path(&leader).move_to(0.0, 0.0);
-        for i in 1..9 {
-            let i = f64::from(i);
-            let x: f64 = (0.02 * i) + (0.084 * sin(7.0 + (i * 13.8)));
-            let y: f64 = ((((-age) * 24.0) * i) / 9.0) + (0.118 * sin(7.0 + (i * 22.7)));
-            as_path(&leader).line_to(x, y);
-            if (!self.reduced) && (((i == 2.0) || (i == 4.0)) || (i == 7.0)) {
-                fork_at(
-                    self.c.clone(),
-                    x,
-                    y,
-                    (if i == 4.0 { 1.0 } else { -0.84 }) * ease(age * 16.0),
-                    -1.39,
-                );
-            }
-        }
-        as_path(&leader).line_to(0.18, (-age) * 24.0);
-        lightning(self.c.clone(), leader.clone(), J::UNDEFINED, J::UNDEFINED);
+        crate::strike_fx::bolt(
+            ctx(&self.c),
+            (0., 0.),
+            (0.18, -age * 24.),
+            7.,
+            0.17,
+            crate::strike_fx::STORM,
+        );
         ctx(&self.c).restore();
     }
 }
@@ -2107,30 +1529,13 @@ fn chain(c: J, f: J, m: J, reduced: bool) {
         .translate(scalar(&from, "x"), scalar(&from, "y"))
         .unwrap_throw();
     ctx(&c).rotate(atan2(dy, dx)).unwrap_throw();
-    let path = js(Path2d::new().unwrap_throw());
-    as_path(&path).move_to(0.0, 0.0);
-    let steps: f64 = f64::min(24.0, 4.0 + (span * 6.0).ceil());
-    for i in steps_from(1.0, steps, 1.0, false) {
-        let k: f64 = (scalar(&m, "id") * 13.0) + i;
-        let x: f64 = ((i + (0.59 * sin(k * 19.9))) * span) / steps;
-        let y: f64 = f64::min(span * 0.25, 0.16) * sin(k * 4.1);
-        as_path(&path).line_to(x, y);
-        if (!reduced) && ((i % 6.0) == 2.0) {
-            fork_at(
-                c.clone(),
-                x,
-                y,
-                f64::min(0.57, span * 0.39),
-                if truth(i % 4.0) { 0.6 } else { -1.77 },
-            );
-        }
-    }
-    as_path(&path).line_to(span, 0.0);
-    lightning(
-        c.clone(),
-        path.clone(),
-        if prev.is_truthy() { js(0.89) } else { js(0.64) },
-        js("#703cff"),
+    crate::strike_fx::bolt(
+        ctx(&c),
+        (0., 0.),
+        (span, 0.),
+        scalar(&m, "id") * 13.,
+        if reduced { 0.06 } else { 0.1 },
+        crate::strike_fx::STORM,
     );
     ctx(&c).restore();
 }
@@ -2665,7 +2070,7 @@ impl SkillPlates {
             ctx(&self.c).save();
             let strength = if self.reduced { 0.52 } else { 1.0 };
             ctx(&self.c).set_global_alpha(
-                ctx(&self.c).global_alpha() * strength * cold_pulse(age, 0.180, 0.55),
+                ctx(&self.c).global_alpha() * strength * cold_pulse(age, 0.180, 0.55) / COLD_PEAK * 0.85,
             );
             ctx(&self.c)
                 .translate(
@@ -2713,7 +2118,7 @@ impl SkillPlates {
                         y,
                     )
                     .unwrap_throw();
-                ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * detail * TIDE_PEAK);
+                ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * detail * 0.82);
                 self.splash(
                     age,
                     ({
@@ -2742,11 +2147,13 @@ impl SkillPlates {
             ctx(&self.c).save();
             ctx(&self.c).set_global_alpha(
                 ctx(&self.c).global_alpha()
-                    * (((if self.reduced { 0.34 } else { 0.58 }) * clamp((0.38 - age) * 5.0))
+                    * (((if self.reduced { 0.34 } else { 0.64 }) * clamp((0.38 - age) * 5.0))
                         * mix(1.0, detail, ease(age / 0.15))),
             );
             if scalar(&m, "kind") == (crate::fx::BOLT as f64) {
-                ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * cold_contact(age));
+                ctx(&self.c).set_global_alpha(
+                    ctx(&self.c).global_alpha() * cold_contact(age) / COLD_PEAK * 1.5,
+                );
                 if (age < CONTACT_DURATION) && crate::flag(&m, "target") {
                     chain(self.c.clone(), f.clone(), m.clone(), self.reduced);
                     if !self.reduced {
@@ -2801,7 +2208,7 @@ impl SkillPlates {
                     eclipse_cuts(self.c.clone(), age, self.reduced, false);
                 } else if scalar(&m, "kind") == (crate::fx::SHATTER as f64) {
                     ctx(&self.c).set_global_alpha(
-                        ctx(&self.c).global_alpha() * cold_pulse(age, 0.065, 0.38),
+                        ctx(&self.c).global_alpha() * cold_pulse(age, 0.065, 0.38) / COLD_PEAK,
                     );
                     self.shatter(age / 0.38, scalar(&m, "id"));
                 } else {
@@ -2885,6 +2292,11 @@ fn tide_remaining(age: f64) -> f64 {
 
 fn tide_alpha(age: f64) -> f64 {
     TIDE_PEAK * crate::foes::smooth(age / 0.120) * tide_remaining(age).powi(3)
+}
+
+// Opacity of the printed crest. The lamps keep the dimmer tide_alpha.
+fn tide_ink(age: f64) -> f64 {
+    0.92 * crate::foes::smooth(age / 0.090) * crate::foes::smooth(1.35 * tide_remaining(age))
 }
 
 fn tide_width(age: f64, lift: f64) -> f64 {
@@ -3378,11 +2790,9 @@ impl TideCrest {
         ctx(&self.c).restore();
         let dest = ctx(&self.destination);
         dest.save();
-        // Lighten keeps the ink from darkening bright scenery before the
-        // foam passes. Limit the entire layer, including the palest #98d4c6.
-        dest.set_global_composite_operation("lighten")
-            .unwrap_throw();
-        dest.set_global_alpha(dest.global_alpha() * opacity);
+        // Print the wave in full ink over the pale scenery. It rises and
+        // falls once per cast, so it cannot strobe.
+        dest.set_global_alpha(dest.global_alpha() * tide_ink(age) * if self.reduced { 0.6 } else { 1. });
         stretch(
             dest,
             &image(layer),
@@ -4228,6 +3638,36 @@ impl Battlefield {
             ctx(&self.c).set_global_alpha(
                 ctx(&self.c).global_alpha() * (alpha * (if self.reduced { 0.69 } else { 1.0 })),
             );
+            if matches!(kind as i32, crate::fx::HIT | crate::fx::FURY | crate::fx::DASH) {
+                let skid = kind == crate::fx::DASH as f64;
+                let slam = kind == crate::fx::HIT as f64;
+                crate::terrain::fracture(
+                    ctx(&self.c),
+                    origin + x,
+                    y,
+                    if slam { radius } else { radius * 0.95 },
+                    if self.reduced { 1. } else { age },
+                    seed % 977.,
+                    if self.reduced {
+                        None
+                    } else if slam || skid {
+                        Some("#ff9a3c")
+                    } else {
+                        Some("#ff4258")
+                    },
+                    slam,
+                );
+                if skid && !self.reduced {
+                    ctx(&self.c).scale(radius, 1.).unwrap_throw();
+                    self.skid_grit(age, seed);
+                }
+                if slam && !self.reduced {
+                    ctx(&self.c).scale(radius, radius).unwrap_throw();
+                    self.ejecta(age, seed, true);
+                }
+                ctx(&self.c).restore();
+                continue;
+            }
             let spread: f64 = if (!self.reduced) && (kind == (crate::fx::FROST as f64)) {
                 0.21 + (0.79 * ease(age / 0.49))
             } else {
@@ -5123,7 +4563,7 @@ impl CanvasArt {
         color: J,
         size: f64,
     ) -> J {
-        let tail: f64 = f64::max(0.0, f - 0.24);
+        let tail: f64 = f64::max(0.0, f - 0.1);
         let px: f64 = mix(x, tx, f);
         let py: f64 = mix(y, ty, f) - (((4.0 * height) * f) * (1.0 - f));
         let sx: f64 = mix(x, tx, tail);
@@ -5147,13 +4587,13 @@ impl CanvasArt {
             ctx(&self.c).set_fill_style(&ink);
             ctx(&self.c).fill();
         };
-        ribbon(size * 0.48, concat(color.clone(), js("a8")));
-        ribbon(size * 0.13, js("#fff9dc"));
+        ribbon(size * 0.9, js("#1a1020"));
+        ribbon(size * 0.6, color.clone());
+        ribbon(size * 0.16, js("#fff9dc"));
         ctx(&self.c).save();
         ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * 0.42);
         self.glow(px, py, size * 0.8, color.clone(), J::UNDEFINED);
         ctx(&self.c).restore();
-        self.star(px, py, size * 0.39, js("#fffbe1"), js(-0.43));
         {
             let record = object();
             put(&record, "x", js(px));
@@ -5987,7 +5427,8 @@ impl CanvasArt {
             }
             ctx(&self.c).restore();
         }
-        if ((f < 0.354) || self.reduced) || (scalar(&m, "kind") == (crate::fx::BANISH as f64)) {
+        // Only a keeper gives up a soul. Motes from a whole pack read as shots.
+        if !boss || ((f < 0.354) || self.reduced) || (scalar(&m, "kind") == (crate::fx::BANISH as f64)) {
             return;
         }
         let pulse: f64 = clamp((f - 0.354) * 5.0);
@@ -6449,7 +5890,7 @@ impl CanvasArt {
             x = scalar(&get(&m, "contact"), "x");
             y = scalar(&get(&m, "contact"), "y");
         }
-        if ((((age < 0.0) || (age >= EMBER_DURATION)) || (!crate::flag(&m, "target")))
+        if ((((age < 0.0) || (age >= crate::strike_fx::IMPACT_LIFE)) || (!crate::flag(&m, "target")))
             || crate::flag(&m, "breaksSeal"))
             || crate::flag(&m, "parried")
         {
@@ -6460,6 +5901,17 @@ impl CanvasArt {
             if age < CONTACT_DURATION {
                 self.discharge(m.clone(), age, x, y);
             }
+            return;
+        }
+        if blade_strike(k)
+            || matches!(k as i32, crate::fx::BREAK | crate::fx::PARRY | crate::fx::EMBER)
+            || k == crate::fx::HIT as f64 && crate::flag(&m, "damage")
+        {
+            if k == crate::fx::DASH as f64 && grounded(get(&m, "before")) {
+                self.road_break(x, scalar(&get(&m, "before"), "y"), age / 0.27, k);
+            }
+            let axis = get(&m, "axis").as_f64().unwrap_or(strike_angle(k, false));
+            crate::strike_fx::impact(ctx(&self.c), &m, (x, y), axis, age, self.reduced);
             return;
         }
         let r#type: J = contact_type(m.clone());
@@ -6977,6 +6429,8 @@ impl CanvasArt {
         );
         let x = scalar(&source, "x");
         let y = scalar(&source, "y");
+        let x = get(&p, "badgeX").as_f64().unwrap_or(x);
+        let y = get(&p, "badgeY").as_f64().unwrap_or(y);
         let size: f64 = r
             * (if self.reduced {
                 1.0
@@ -7021,6 +6475,9 @@ impl CanvasArt {
                 ctx(&self.c).restore();
             }
         }
+        // An ink plate separates the badge from the sun and any stroke behind.
+        self.ellipse(0.0, 0.0, 1.42, 1.42, js("#fff3d2"), J::UNDEFINED);
+        self.ellipse(0.0, 0.0, 1.32, 1.32, js("#1a0d1c"), J::UNDEFINED);
         let reach: f64 = 72.0 / 46.0;
         ctx(&self.c)
             .draw_image_with_html_canvas_element_and_dw_and_dh(
@@ -7090,23 +6547,7 @@ impl CanvasArt {
             let x: f64 = fire_wave_edge(scalar(&p, "x"), a);
             let rise: f64 = ease((1.0 - a) * 4.0);
             let size: f64 = (0.41 + (0.47 * rise)) + (0.014 * sin(t * 4.0));
-            // Keep the leading edge on the hit clock. Thin the trailing plume
-            // where the wave overlaps either fighter at launch and contact.
-            let clear: f64 = ease(f64::min(a, 1.0 - a) / 0.31);
-            if scalar(&e, "kind") == 6. {
-                ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (0.32 + 0.21 * clear));
-            }
-            self.glow(x + 0.31, -0.21, 0.43, orange(), J::UNDEFINED);
-            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (0.63 + (0.29 * clear)));
-            self.draw(lookup(&cinders, js(1.0)), x, 0.0, size, js(0.0));
-            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (0.48 + (0.28 * clear)));
-            self.draw(
-                lookup(&cinders, js(4.0)),
-                x + 0.49,
-                0.05,
-                size * 1.04,
-                J::UNDEFINED,
-            );
+            crate::strike_fx::blaze(ctx(&self.c), x, 0.84 * size, if self.reduced { 0. } else { t }, 0.);
             ctx(&self.c).restore();
             return;
         }

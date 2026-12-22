@@ -87,7 +87,7 @@ export function recoveryPhase(age: number, phase: number) {
 }
 export function signatureImpact(mark: Mark) { return wasm.signatureImpact(mark); }
 export function impactDuration(mark?: Mark, dashReturn = false) {
-  return wasm.impactDuration(mark, dashReturn) as 0 | 0.04 | 0.08 | 0.135 | 0.1;
+  return wasm.impactDuration(mark, dashReturn) as number;
 }
 export function riposteTime(age: number, impact: number, hold = counterStop) { return wasm.riposteTime(age, impact, hold); }
 export function clipArc(time: number, start: number, end: number, from: number, to: number, entry = 0, exit = 0) {

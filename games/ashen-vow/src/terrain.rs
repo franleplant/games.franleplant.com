@@ -1,5 +1,5 @@
 //! Orthographic causeway, shrine fixtures and cached atmospheric passes.
-use crate::{canvas::*, stage_light::sun_side};
+use crate::{canvas::*, combat_fx::{clamp, mix}, stage_light::sun_side};
 const ATMOSPHERES: [[&str; 3]; 9] = [
     // shaft color, ground tint, valley haze
     ["#ffdb8d", "#71321621", "#ac7159"],
@@ -119,19 +119,6 @@ fn air(index: f64, menu: bool) -> J {
 
 #[wasm_bindgen(js_name=battleMist)]
 pub fn battle_mist(c: Context) -> J {
-    // A broad, cooler pocket of mist subdues the bright canopy at mane
-    // height. Keep its lower edge above the boots and contact shadows.
-    let canopy = surface(192.0, 128.0);
-    canopy.scale(1.5, 1.0).unwrap_throw();
-    let bank = canopy
-        .create_radial_gradient(64.0, 64.0, 0.0, 64.0, 64.0, 64.0)
-        .unwrap_throw();
-    stop(&bank, 0.0, "#36415887");
-    stop(&bank, 0.36, "#47576b72");
-    stop(&bank, 0.72, "#68778526");
-    stop(&bank, 1.0, "#77869600");
-    canopy.set_fill_style_canvas_gradient(&bank);
-    canopy.fill_rect(0.0, 0.0, 128.0, 128.0);
     let brushes: Vec<_> = ATMOSPHERES
         .iter()
         .enumerate()
@@ -165,23 +152,11 @@ pub fn battle_mist(c: Context) -> J {
         })
         .collect();
     let draw = move |area: f64, x: f64, y: f64, size: f64| {
-        // The keeper rigs stand 1.28–1.52 hero heights. Feather in by size
-        // so a large foreground fighter never crosses a hard opacity cutoff.
-        if size > 1.2 {
-            c.save();
-            c.set_global_alpha(c.global_alpha() * f64::min(1.0, (size - 1.2) / 0.16));
-            stretch(
-                &c,
-                &image(&canopy),
-                x - size * 1.13,
-                y - size * 1.66,
-                size * 2.19,
-                size * 1.6,
-            );
-            c.restore();
-        }
-        let w = size * 0.87;
-        let h = size * 0.81;
+        // Mist of the stage's own color. Behind a keeper it is wide and thin,
+        // so it lifts the body off the painting without an edge of its own.
+        let broad = clamp((size - 1.2) / 0.16);
+        let w = size * mix(0.87, 1.7, broad);
+        let h = size * mix(0.81, 1.15, broad);
         stretch(
             &c,
             &brushes[area as usize % brushes.len()],

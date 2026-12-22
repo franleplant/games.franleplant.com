@@ -2785,7 +2785,7 @@ impl Scene {
                 } else {
                     0.36
                 }) * (0.4 + 0.6 * ease(age * 18.0));
-                for j in 0..5 {
+                for j in 0..if flag(m, "yields") { 0 } else { 5 } {
                     let a = j as f64 * TAU / 5. + 0.5 * sin(j as f64 * 7.3);
                     let r = flare * (0.55 + 0.4 * strike_fx::hash(scalar(m, "id"), j as f64));
                     let to = (r * cos(a), r * sin(a));
@@ -3410,6 +3410,8 @@ impl Scene {
         };
         let x = get(&a.p, "drawn").as_f64().unwrap_or(scalar(&a.p, "x"));
         let (y, size) = (scalar(&a.p, "y"), scalar(&a.p, "size"));
+        let crown = get(&a.p, "crown");
+        let head = if crown.is_truthy() { (scalar(&crown, "x"), scalar(&crown, "y")) } else { (x, y - size * 0.8) };
         let c = &self.c;
         let drawn = if self.reduced {
             1.
@@ -3420,10 +3422,11 @@ impl Scene {
             c,
             // A halo behind the head and shoulders. It leaves the arms, the
             // weapon and the road clear.
-            (x, y - size * 0.8),
-            size * 0.42,
+            head,
+            size * 0.4,
             drawn,
-            0.5,
+            // It burns in with the broken seal, then stays as an ember.
+            0.62 - 0.3 * foes::smooth((t - rage - 0.6) / 0.8),
             strike_fx::EMBER,
         );
         if self.reduced {
@@ -3467,7 +3470,9 @@ impl Scene {
         if (0.0..0.8).contains(&since) {
             if let Some(a) = actors.iter().find(|a| kind(&a.e) == 6) {
                 let (x, y, size) = (scalar(&a.p, "x"), scalar(&a.p, "y"), scalar(&a.p, "size"));
-                let dry = foes::smooth((0.8 - since) / 0.35);
+                // The streaks are gone before the first warning can be read.
+                let warned = if flag(&a.e, "tell") { (scalar(&a.e, "windup") - scalar(&a.e, "tell")) / FPS } else { 0. };
+                let dry = foes::smooth((0.6 - since) / 0.24) * (1. - foes::smooth(warned / 0.1));
                 let reach = ease(since / 0.32);
                 c.set_global_alpha(dry * if self.reduced { 0.4 } else { 0.92 });
                 for i in 0..3 {
@@ -3498,6 +3503,27 @@ impl Scene {
             }
         }
         c.restore();
+    }
+
+///  Hits that share a body within a fifth of a second share one effect.
+    /// The strongest plays in full. The rest keep a small cut.
+    fn elect(&self, t: f64) {
+        let live = |m: &J| {
+            scalar(m, "target") != 0. && !matches!(kind(m), fx::HIT | fx::EVADE) && (0. ..0.45).contains(&age(t, m))
+        };
+        let marks: Vec<J> = self.marks.iter().filter(live).collect();
+        for (i, m) in marks.iter().enumerate() {
+            let keeper = scalar(m, "target").abs() == 6.;
+            let beaten = marks.iter().enumerate().any(|(j, o)| {
+                let one_body = scalar(o, "id") == scalar(m, "id") || keeper && scalar(o, "target").abs() == 6.;
+                let gap = scalar(o, "start") - scalar(m, "start");
+                let lead = strike_fx::rank(o) - strike_fx::rank(m);
+                i != j && one_body && gap.abs() < 0.2 && !flag(o, "yields") && (lead > 0. || lead == 0. && j < i)
+            });
+            if beaten {
+                put(m, "yields", true);
+            }
+        }
     }
 
     fn track_hits(&self, actors: &[Actor], t: f64, visual_scroll: f64, ratio: f64) {
@@ -3754,7 +3780,7 @@ impl Scene {
         c.translate(ox, floor).unwrap_throw();
         c.scale(body, body).unwrap_throw();
         invoke(&self.mist, &[js(stage - 1.), js(0.), js(0.), js(1.12)]);
-        for Actor { p, .. } in &actors {
+        for Actor { p, .. } in actors.iter().filter(|a| kind(&a.e) != 6 || !self.skeletal) {
             invoke(
                 &self.mist,
                 &[js(stage - 1.), get(p, "x"), get(p, "y"), get(p, "size")],
@@ -3774,7 +3800,9 @@ impl Scene {
                 .then_with(|| scalar(&a.p, "x").total_cmp(&scalar(&b.p, "x")))
         });
         self.ceremony(s, t, &actors);
-        self.fervor(t, &actors);
+        if !skeletal {
+            self.fervor(t, &actors);
+        }
         if let Some(&i) = threats.first() {
             call!(v, "ground", &actors[i].e, motion_fraction);
         }
@@ -3839,6 +3867,14 @@ impl Scene {
                 }
             }
         }
+        if skeletal {
+            // The rig is posed now, so mist and halo stay on the drawn keeper.
+            for Actor { p, .. } in actors.iter().filter(|a| kind(&a.e) == 6) {
+                let x = get(p, "drawn").as_f64().unwrap_or(scalar(p, "x"));
+                invoke(&self.mist, &[js(stage - 1.), js(x), get(p, "y"), get(p, "size")]);
+            }
+            self.fervor(t, &actors);
+        }
         // The rig may move a runner aside. Hits and labels follow it.
         self.track_hits(&actors, t, visual_scroll, ratio);
         for m in self.marks.iter().filter(|m| flag(m, "pose")) {
@@ -3893,6 +3929,7 @@ impl Scene {
             ("sockets", &sockets),
             ("casts", &self.casts)
         );
+        self.elect(t);
         call!(&self.layers, "back", &overlay);
         self.spirit.back(c, v, &overlay, reduced);
         for m in self.marks.iter() {

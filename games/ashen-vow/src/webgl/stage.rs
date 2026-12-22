@@ -1674,6 +1674,12 @@ impl ModelStage {
         }
         if k == 6 {
             self.contain(&mut a, dt);
+            // Halo, mist, cast light and labels follow the finished pose.
+            put(&shared, "drawn", a.socket("torso").x);
+            put(&shared, "crown", socket(a.socket("head")));
+            if a.r.has("hand") {
+                put(&shared, "palm", socket(a.socket("hand")));
+            }
         }
         if k == 2 || marching {
             a.pack = Some((pm, tremor));

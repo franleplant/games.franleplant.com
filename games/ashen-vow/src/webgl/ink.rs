@@ -267,7 +267,7 @@ impl Shadow {
         let ramp = g
             .create_radial_gradient(0., 0., 0., 0., 0., 1.)
             .unwrap_throw();
-        for (t, col) in [(0., "#100e22f7"), (0.45, "#160e24bc"), (1., "#261b3900")] {
+        for (t, col) in [(0., "#2a2440f7"), (0.45, "#352b4abc"), (1., "#4a3f6000")] {
             ramp.add_color_stop(t, col).unwrap_throw();
         }
         g.set_fill_style_canvas_gradient(&ramp);
@@ -284,6 +284,8 @@ impl Shadow {
         let w = d.length() * 0.5 + r * 1.32;
         c.save();
         c.set_global_alpha(c.global_alpha() * opacity);
+        // Darken the painted stones and keep their color.
+        c.set_global_composite_operation("multiply").unwrap_throw();
         c.translate(mid.x, mid.y).unwrap_throw();
         c.rotate(d.y.atan2(d.x)).unwrap_throw();
         c.draw_image_with_html_canvas_element_and_dw_and_dh(&self.brush, -w, -r, w * 2., r * 2.)
@@ -321,6 +323,8 @@ impl Shadow {
         let pelvis = joint("hips");
         let head = joint("head");
         let pen = (size * 0.047).min(h * 0.044);
+        // Above the road the shadow is one pale pool, not a stack of dark ovals.
+        let f = if air || lift > 0.08 * size { 0.5 * f } else { f };
         if air || lift > 0.001 {
             let chest = joint("torso");
             let core = P::new(mix(x, chest.x, 0.37), mix(floor, chest.y, 0.46));

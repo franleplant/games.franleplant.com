@@ -822,11 +822,21 @@ fn a_parried_weapon_meets_the_guard_whatever_comes_next() {
             let mut reach = f.reach;
             reach.keep(&f.rig);
             g.rig.root.pos = f.rig.root.pos;
-            let clash = super::contact::Clash { t: 0.03, hold: 0.13 };
-            reach.apply(&mut g.rig, next, -1.1, DUEL, Haul::Swing, 1. / 60., None, Some(clash), true);
-            let tip = g.tip();
-            if !(0.1..1.05).contains(&tip.x) || !(-1.25..-0.5).contains(&tip.y) {
-                wrong.push(format!("{key} {} then {}: {:.2},{:.2}", name(a), name(next), tip.x, tip.y));
+            let guard = super::contact::guard(None, DUEL);
+            let root = f.rig.root.pos;
+            for i in 1..37 {
+                let clash = super::contact::Clash { t: i as f64 / 60., hold: 0.07, guard };
+                g.at(-1.1 + i as f64 / 60., 1.);
+                g.rig.root.pos = root;
+                reach.apply(&mut g.rig, next, -1.1, DUEL, Haul::Swing, 1. / 60., None, Some(clash), true);
+                reach.keep(&g.rig);
+                // Weapon on weapon through the hold, and never in his body.
+                let gap = super::contact::reach_to(&g.rig, guard);
+                let deep = super::contact::bite(&g.rig, DUEL);
+                // His blade runs from the fists at 0.6 up to 1.45.
+                if i < 5 && (gap.x.abs() > 0.06 || !(-0.39..0.46).contains(&gap.y)) || deep > 0.02 {
+                    wrong.push(format!("{key} {} then {} at {i}: gap {:.2},{:.2} deep {deep:.2}", name(a), name(next), gap.x, gap.y));
+                }
             }
         }
     }

@@ -77,6 +77,18 @@ fn girth(k: i32) -> f64 {
         _ => 0.62,
     }
 }
+/// The road is cleared for whoever comes next: a corpse burns off as soon as
+/// a living body is this near.
+fn in_the_way(corpse: i32, k: i32, gap: f64) -> bool {
+    matches!(k, 1 | 2 | 4 | 7 | 8) && gap.abs() < 0.5 * (girth(corpse) + girth(k)) + 0.6
+}
+/// Seconds a corpse takes to burn off once it is in the way.
+const BURN: f64 = 0.2;
+/// One picture of a runner on its way to the place it was given.
+fn sidle(now: f64, to: f64, dt: f64) -> f64 {
+    let step = (to - now) * (1. - (-dt * 13.).exp());
+    now + step.clamp(-5.5 * dt, 5.5 * dt)
+}
 /// How far a runner hangs back so that nobody runs inside another body.
 /// The one in front keeps its place.
 fn queue_offset(k: i32, id: i32, x: f64, queue: &[(i32, f64, i32)]) -> f64 {
@@ -166,6 +178,10 @@ struct Actor {
     back: f64,
     /// Where the last picture had the body and how it was turned.
     stood: f64,
+    /// When its last blow landed or was parried.
+    blown: f64,
+    /// How far a corpse has burnt because somebody is coming.
+    hurry: f64,
     turned: Vec<Quat>,
     /// Where the road stops its body: age, place and weight.
     thuds: Vec<(f64, f64, f64, f64)>,
@@ -232,6 +248,8 @@ impl Actor {
             was: f64::NAN,
             back: 0.,
             stood: f64::NAN,
+            blown: f64::NEG_INFINITY,
+            hurry: 0.,
             turned: vec![],
             thuds: vec![],
             trail: Trail::default(),
@@ -588,7 +606,7 @@ impl ModelStage {
             .active
             .iter()
             // A fresh body holds its place in the line until it is ash.
-            .filter(|a| a.fall.as_ref().is_none_or(|f| t - f.1 < 1.05) && matches!(a.r.key, 1 | 2 | 4 | 7 | 8))
+            .filter(|a| a.fall.as_ref().is_none_or(|f| t - f.1 < 1.05 && a.hurry < 0.7) && matches!(a.r.key, 1 | 2 | 4 | 7 | 8))
             .map(|a| (a.id, if a.fall.is_some() { a.x } else { a.sim }, a.r.key as i32))
             .collect();
         self.warning = self
@@ -1128,14 +1146,14 @@ impl ModelStage {
             a.dodge = if a.pose.is_none() {
                 to - x
             } else {
-                let step = (to - x - a.dodge) * (1. - (-dt * 9.).exp());
-                a.dodge + step.clamp(-4.6 * dt, 4.6 * dt)
+                sidle(a.dodge, to - x, dt)
             };
             // Its own strike still lands where the sim says.
             let free = if tell != 0. {
-                smooth((tell - fraction - 1.) / 12.)
+                // Far from the hero nothing lands, so the gap is kept.
+                smooth((tell - fraction - 1.) / 12.).max(smooth((x - 1.7) / 0.9))
             } else {
-                smooth((n(&m, "incoming") - 0.2) / 0.4)
+                smooth((n(&m, "incoming") - 0.2) / 0.4).max(smooth((x - 1.7) / 0.9))
             };
             // The hero cuts at the sim position, so nobody dodges in reach.
             a.slide = a.dodge * free * smooth((x - 1.2) / 0.9);
@@ -1172,7 +1190,16 @@ impl ModelStage {
                 && (0. ..Clash::END).contains(&age)
         });
         let clash = (k == 6 && met.is_truthy() && !locked && !self.reduced)
-            .then(|| Clash { t: self.time - n(&met, "start"), hold: self.hold(&met).max(0.05) });
+            .then(|| {
+                // The body stops for the whole hit. The steel lets go sooner.
+                let sword = self.pool.iter().find(|h| h.r.key == 0 && h.seen + 1 >= self.frame);
+                let sword = sword.map(|h| (h.socket("hand"), h.socket("tip")));
+                Clash {
+                    t: self.time - n(&met, "start"),
+                    hold: self.hold(&met).clamp(0.05, 0.085),
+                    guard: contact::guard(sword, self.duel),
+                }
+            });
         if k == 6 && !locked {
             // The sim's keeper may change its plan in one tick. The drawn one
             // has to cover the ground.
@@ -1504,7 +1531,14 @@ impl ModelStage {
             let glides = (free || windup && wound > 0.05 && !locked && !self.reduced && mv != attack::BLINK)
                 && a.stood.is_finite()
                 && dt > 0.;
-            let most = if free { 9. } else { 22. } * dt;
+            // After a blow it holds its ground on both feet, and only then
+            // steps or hops away. It never slides out of the lunge.
+            if contact::melee(mv) && tell == 0. && incoming < 0.06 || clash.is_some_and(|c| c.t < 0.06) {
+                a.blown = time;
+            }
+            let rooted = tell == 0. || tell - fraction > 14.;
+            let go = if rooted { smooth((time - a.blown - 0.42) / 0.16) } else { 1. };
+            let most = if free { 0.15 + 8.85 * go } else { 22. } * dt;
             let shown = if glides { hips.clamp(a.stood - most, a.stood + most) } else { hips };
             a.r.root.pos.x += shown - hips;
             a.stood = shown;
@@ -1577,6 +1611,11 @@ impl ModelStage {
                 .find(|m| kind(m) == fx::TIDE && (0. ..0.5).contains(&(self.time - n(m, "start"))))
                 .is_truthy();
         reach.apply(&mut a.r, blow, struck, self.duel, haul, dt, pose, clash, guarded);
+        if let Some(at) = reach.spark.filter(|_| clash.is_some()) {
+            // The sparks fly from the steel, not from the keeper's chest.
+            let lean = -0.6;
+            put(&met, "contact", record!(("x", at.x), ("y", at.y), ("dx", 0.), ("dy", 0.), ("angle", lean), ("crossing", lean - 1.2)));
+        }
         if matches!(key, 4 | 100) && !locked && clash.is_none() {
             // The parried head bounces off and drags the arm after it.
             let lands = (blow != 0 && contact::melee(blow)).then_some(struck);
@@ -1784,7 +1823,17 @@ impl ModelStage {
             };
             fade = fall::ash(f, k == 6, age).max(out);
         }
+        if k != 6 {
+            let here = a.x;
+            let near = self.standing.iter().any(|&(other, ox, key)| other != id && in_the_way(k as i32, key as i32, ox - here));
+            if a.hurry > 0. || near && age > 0.08 {
+                a.hurry += step / BURN;
+            }
+            fade = fade.max(clamp(a.hurry).sqrt());
+        }
         if fade >= 1. {
+            // Remembered, or the next picture would start its fall again.
+            self.pool.push(a);
             return;
         }
         x -= a.inset;
@@ -2435,6 +2484,36 @@ mod crowd_tests {
         assert_eq!(drawn[0].0, 3.);
         for w in drawn.windows(2) {
             assert!(w[1].0 - w[0].0 - 0.5 * (w[0].1 + w[1].1) > 0.29);
+        }
+    }
+    /// Runners reach the dead at every speed and distance. Nobody is drawn
+    /// inside a body that can still be seen.
+    #[test]
+    fn nobody_stands_in_a_corpse() {
+        let dt = 1. / 60.;
+        for (dead, k) in [(1, 1), (1, 2), (2, 1), (2, 2), (4, 2), (4, 1), (1, 4), (7, 8)] {
+            for speed in [1., 2.5, 4.] {
+                for from in [0.8, 1.2, 2., 3.] {
+                    let (mut x, mut dodge, mut hurry) = (3. + from, 0., 0.);
+                    for i in 0..120 {
+                        x -= speed * dt;
+                        let mut queue = vec![(9, x, k)];
+                        if hurry < 0.7 && i as f64 * dt < 1.05 {
+                            queue.push((1, 3., dead));
+                        }
+                        dodge = sidle(dodge, queue_offset(k, 9, x, &queue), dt);
+                        let at = x + dodge;
+                        if hurry > 0. || in_the_way(dead, k, at - 3.) && i > 4 {
+                            hurry += dt / BURN;
+                        }
+                        let inside = 0.5 * girth(k).min(girth(dead));
+                        assert!(
+                            hurry.sqrt() > 0.6 || (at - 3.).abs() > inside,
+                            "{k} in {dead} at {speed} from {from}: {at} {hurry}"
+                        );
+                    }
+                }
+            }
         }
     }
     #[test]

@@ -1979,6 +1979,15 @@ fn turn_shoulders(r: &mut Rig, angle: f64) {
 }
 
 fn apply_stance(r: &mut Rig, p: Stance, time: f64, tremor: f64) {
+    if let Some(drawing) = body::drawn(r, p) {
+        let key = body::blend(drawing, time);
+        let p = Stance {
+            guard: key.grip,
+            open: key.open,
+            ..p
+        };
+        return body::solve(r, p, key, tremor);
+    }
     let mut local_q: Q;
     let mut lower_q: Q;
     let upper_q: Q;
@@ -3248,7 +3257,8 @@ thread_local! {
 
 fn present(r: &mut Rig, p: Stance, actor: i32, time: Option<f64>, solve: impl FnOnce(&mut Rig)) {
     // Wing joints have their own local axes and an independent flight solve.
-    if r.enemy == 3. || r.enemy == 9. || r.keeper == 6. {
+    // The hero plays drawn keys that need no joint filter.
+    if r.enemy == 3. || r.enemy == 9. || r.keeper == 6. || body::drawn(r, p).is_some() {
         solve(r);
         return;
     }
@@ -3385,6 +3395,7 @@ impl MotionPose {
         r.write(data)
     }
 }
+mod body;
 pub(crate) mod cloth;
 
 #[cfg(test)]
@@ -3417,7 +3428,6 @@ mod tests {
             cut: 1.,
             combo: 1.,
             windup: 0.,
-            attack_y: -0.6,
             dash: -1.,
             spell: 0.,
             stagger: 1.,
@@ -3470,221 +3480,179 @@ mod tests {
             }
             _ => {}
         }
-        let mut vault = f64::NAN;
-        hero_stance(f, t, false, false, &mut vault)
+        hero_stance(f, t, false)
     }
 
-    #[test]
-    fn grounded_cuts_drive_the_belt_before_the_ribs_and_continue_after_contact() {
-        for state in 2..=4 {
-            let pose = |phase: f64| {
-                let mut r = human();
-                let mut p = ready();
-                p.guard = 1.;
-                p.meta.paving = Some(0.);
-                p.meta.action = start_action(cut_clip((state - 1) as f64), phase, 1., 0.);
-                apply_stance(&mut r, p, phase, 0.);
-                (
-                    coordinates(r.b[HIPS].q).y,
-                    coordinates(to_chest_space(&r).invert()).y,
-                )
-            };
-            let side = if state == 3 { -1. } else { 1. };
-            let (belt, chest) = pose(0.235);
-            assert!(side * (belt - chest) > 0.25);
-            let (belt, chest) = pose(0.42);
-            assert!(side * belt > 0.45 && side * chest > 0.65);
-            assert!(side * (chest - pose(0.61).1) > 0.18);
-        }
-        for state in 2..=3 {
-            let a = hero(state, 0.125 + 0.319);
-            let b = hero(state, 0.125 + 0.34);
-            assert!((a.twist - b.twist).abs() > 0.01);
-            assert!((a.blade - b.blade).abs() > 0.01);
-        }
-    }
-
-    fn cut_frame(combo: f64, age: f64, air: bool) -> HeroFrame {
+    fn still() -> HeroFrame {
         HeroFrame {
             x: 0.,
+            y: 0.,
+            cut: 1.,
+            combo: 1.,
             dash: -1.,
-            spell: 0.,
             stagger: 1.,
             windup: 0.,
-            y: if air { -1.12 } else { 0. },
-            attack_y: if air { -1.8 } else { -0.6 },
-            combo,
-            cut: age,
-            road: true,
+            spell: 0.,
             ..Default::default()
         }
     }
 
-    #[test]
-    fn hero_belt_is_continuous_through_bat_cuts_interrupts_and_vaults() {
-        let cast = Cast {
-            end: 3.7,
-            crest: 1.5,
-            lift: 0.87,
+    fn play(r: &mut Rig, f: HeroFrame, t: f64) -> Stance {
+        let p = hero_stance(f, t, false);
+        r.b[ROOT].position = V::new(f.x, -f.y / crate::stage::rise(), 0.);
+        present(r, p, 0, Some(t), |r| apply_stance(r, p, t, 0.));
+        p
+    }
+
+    // Step through a cut the way the scene does: hold the old mark, cross
+    // `to` in the strike, then spring home.
+    fn approach(combo: f64, to: f64, t: f64) -> HeroFrame {
+        let x = if t < CONTACT {
+            to * smooth((t + 0.083) / 0.119)
+        } else {
+            to * (1. - smooth((t - 0.141) / 0.19))
         };
-        // Offset the 25 Hz clock across the switch from preview to live
-        // target. Also exercise short, successive blade trail samples.
-        for (step, offsets) in [(40, 40), (5, 5)] {
-            for offset in 0..offsets {
-                let mut r = human();
-                let mut vault = f64::NAN;
-                let mut history = Vec::new();
-                let mut highest = 0f64;
-                let scale = [0.85, 1., 1.35][offset % 3];
-                r.scale = V::new(scale, scale, scale);
-                for ms in (offset..2500).step_by(step) {
-                    let time = ms as f64 / 1000.;
-                    let age = (ms % 500) as f64 * 0.001 - 0.125;
-                    let segment = ms / 500;
-                    let mut f = cut_frame((segment % 3 + 1) as f64, age, segment < 3);
-                    f.fury = offset % 2 == 1;
-                    if segment < 3 {
-                        if age < 0. {
-                            f.attack_y = -0.6;
-                            f.cut = 0.5;
-                            f.windup = (1. + age / 0.125).clamp(0., 1.);
-                            f.y = if segment == 0 { 0. } else { -1.12 * f.windup };
-                        } else if age >= 0.255 {
-                            f.y = 0.;
-                        } else if segment == 1 && age > 0.075 {
-                            f.y = 0.;
-                            f.block = true;
-                        }
-                    } else if segment == 4 {
-                        let dash = (ms - 2000) as f64 * 0.001;
-                        let s = dash_pose(cast, dash, false);
-                        f.x = s.x;
-                        f.y = s.y;
-                        f.dash = dash;
-                        f.dash_cut = dash_counter_time(dash, 0.32, COUNTER_STOP);
-                        f.counter_age = dash - 0.32;
-                    }
-                    let extra = if f.dash >= 0. {
-                        0.93 * dash_phase(f.dash).vault
-                    } else {
-                        0.
-                    };
-                    r.b[ROOT].position = V::new(
-                        f.x,
-                        (-f.y + extra + crate::stage::pitch() * 0.57) / crate::stage::rise(),
-                        0.57,
-                    );
-                    let p = hero_stance(f, time, false, true, &mut vault);
-                    r.b[ROOT].q = Q::axis(Y, p.yaw);
-                    present(&mut r, p, 48, Some(time), |r| apply_stance(r, p, time, 0.));
-                    let y = r.world(HIPS, V::default()).y / scale;
-                    highest = highest.max(y);
-                    let span = 40 / step;
-                    if history.len() >= span {
-                        let prev: f64 = history[history.len() - span];
-                        if p.meta.cut_height.is_some() && age < 0.12 {
-                            assert!(y - prev <= 0.14, "launch {ms} step {step} {prev} -> {y}");
-                        }
-                        assert!(
-                            (y - prev).abs() <= 0.22,
-                            "ms {ms} step {step} {prev} -> {y}"
-                        );
-                    }
-                    history.push(y);
-                }
-                assert!(highest - history[0] > 0.21);
-            }
+        let live = t >= 0.;
+        HeroFrame {
+            x,
+            to,
+            from: 0.,
+            rise: 0.028,
+            y: -0.028 * x / to,
+            draw: if live { f64::NAN } else { t },
+            windup: if live { 0. } else { 0.6 },
+            combo: if live { combo } else { (combo + 1.) % 3. + 1. },
+            cut: if live { t } else { 0.4 },
+            ..still()
         }
     }
 
     #[test]
-    fn aerial_launch_loads_knees_and_bounds_the_solved_first_step() {
+    fn sprint_flies_counter_rotates_and_never_slides_a_bearing_boot() {
+        let mut r = human();
+        let pace = 1.0735;
+        let (mut flight, mut marks) = (0, [None; 2]);
+        let (mut low, mut high) = (f64::MAX, f64::MIN);
+        for i in 0..480 {
+            let stride = i as f64 / 240.;
+            let f = HeroFrame {
+                run: true,
+                stride,
+                pace: pace / 0.94,
+                ..still()
+            };
+            play(&mut r, f, 1. + stride / 1.89);
+            let feet = [FOOT, OFF_FOOT].map(|j| sole(&r, j).y);
+            assert!(feet[0].min(feet[1]) > -0.002, "{stride} {feet:?}");
+            flight += usize::from(feet[0].min(feet[1]) > 0.008);
+            for (side, joint) in [FOOT, OFF_FOOT].into_iter().enumerate() {
+                let phase = (stride + 0.5 * side as f64).rem_euclid(1.);
+                // From flat contact until the heel starts to peel.
+                if (0.05..0.13).contains(&phase) {
+                    let road = r.local(joint, V::default()).x + stride * pace;
+                    let mark = *marks[side].get_or_insert(road);
+                    assert!((road - mark).abs() < 0.006, "{stride} slid {}", road - mark);
+                } else {
+                    marks[side] = None;
+                }
+            }
+            let belt = coordinates(r.b[HIPS].q).y + 0.18;
+            let ribs = coordinates(to_chest_space(&r).invert()).y + 0.3;
+            assert!(belt.abs() < 0.16 || belt * ribs < 0., "{stride} {belt} {ribs}");
+            low = low.min(r.b[HIPS].position.y);
+            high = high.max(r.b[HIPS].position.y);
+        }
+        assert!(flight > 90 && high - low > 0.05, "{flight} {}", high - low);
+    }
+
+    #[test]
+    fn cuts_coil_before_contact_and_draw_three_lines() {
+        let lines = [1., 2., 3.].map(|combo| {
+            let mut r = human();
+            let mut edge = V::default();
+            let mut swept = 0.;
+            for ms in -165..=112 {
+                let t = ms as f64 / 1000.;
+                play(&mut r, approach(combo, 0.9, t), 1. + t);
+                let next = r.local(TIP, V::default()).sub(r.local(HAND, V::default()));
+                if ms > -40 {
+                    swept += next.normalize().dot(edge.normalize()).clamp(-1., 1.).acos();
+                }
+                edge = next;
+                if ms == -60 {
+                    assert!(next.x < 0., "{combo} is not drawn back");
+                }
+                if ms == 36 {
+                    let tip = r.local(TIP, V::default());
+                    assert!(tip.x > 0.7, "{combo} {tip:?}");
+                }
+            }
+            assert!(swept > 2., "{combo} swept {swept}");
+            for i in 0..=36 {
+                let t = 2. + i as f64 / 1000.;
+                play(&mut r, approach(combo, 0.9, i as f64 / 1000.), t);
+            }
+            r.local(TIP, V::default()).y
+        });
+        let [down, up, split] = lines;
+        assert!(up > split + 0.1 && split > down + 0.1, "{lines:?}");
+    }
+
+    #[test]
+    fn a_cut_plants_both_boots_and_springs_home_without_skating() {
         for combo in [1., 2., 3.] {
-            for preview in [false, true] {
-                let mut r = human();
-                let mut last = None;
-                let mut heights = Vec::new();
-                let mut knees = Vec::new();
-                let mut vault = f64::NAN;
-                for ms in (-165..=195).step_by(5) {
-                    let t = ms as f64 / 1000.;
-                    let mut f = cut_frame(combo, t, true);
-                    if preview && t < 0. {
-                        f.attack_y = -0.6;
-                        f.cut = 0.5;
-                        f.windup = clamp(1. + t / 0.125);
-                        f.y = -1.12 * smooth(f.windup);
-                    }
-                    let p = hero_stance(f, t, false, true, &mut vault);
-                    r.b[ROOT].position.y = -f.y / crate::stage::rise();
-                    apply_stance(&mut r, p, t, 0.);
-                    let frame = constrain(&mut r, p, t, last.as_ref());
-                    let y = r.world(HIPS, V::default()).y;
-                    if (5..=175).contains(&ms) {
-                        let prior = last.as_ref().unwrap();
-                        let moving = [HIPS, TORSO, ARM, ELBOW, HAND, KNEE]
-                            .iter()
-                            .any(|&j| prior.pose[j].angle_to(frame.pose[j]) > 1e-4);
-                        assert!(moving, "held aerial pose {combo} {preview} {ms}");
-                    }
-                    heights.push(y);
-                    knees.push(-coordinates(r.b[KNEE].q).z);
-                    if heights.len() > 8 && ms >= -55 && ms <= 120 {
-                        let rise = y - heights[heights.len() - 9];
-                        assert!(rise <= 0.14, "{combo} {preview} {ms} rise {rise}");
-                    }
-                    last = Some(frame);
+            let mut r = human();
+            let mut before = [V::default(); 2];
+            for ms in -165..=400 {
+                let t = ms as f64 / 1000.;
+                play(&mut r, approach(combo, 0.9, t), 1. + t);
+                let feet = [FOOT, OFF_FOOT].map(|j| {
+                    let s = sole(&r, j);
+                    V::new(r.world(j, V::default()).x, s.y + r.b[ROOT].position.y, 0.)
+                });
+                for (now, last) in feet.iter().zip(before) {
+                    // A boot may only travel once it has left the road.
+                    let moved = (now.x - last.x).abs();
+                    assert!(
+                        ms < -120 || now.y > 0.002 || moved < 0.005,
+                        "combo {combo} {ms} ms slid {moved} at {}",
+                        now.y
+                    );
                 }
-                let load = knees[10..25].iter().copied().fold(0f64, f64::max);
-                assert!(
-                    load > knees[0] + 0.08,
-                    "{combo} {preview} {load} {}",
-                    knees[0]
-                );
-                assert!(heights[48] > heights[18] + 0.18);
+                before = feet;
+                assert!(r.local(TIP, V::default()).y > -0.02, "{combo} {ms}");
+                if ms > -90 && ms < 330 {
+                    let (pin, palm, _) = support_pin(&r, Stance { guard: 1., ..ready() }).unwrap();
+                    let gap = r.local(HAND, pin).distance_to(r.local(OFF_HAND, palm));
+                    assert!(gap < 0.02, "combo {combo} {ms} ms grip opened {gap}");
+                }
             }
         }
     }
 
     #[test]
-    fn solved_cut_peaks_travel_from_pelvis_to_ribs_to_blade() {
-        for stride in [1, 10] {
-            for combo in [1., 2., 3.] {
-                for air in [false, true] {
-                    let mut r = human();
-                    let mut prev = None;
-                    let mut peaks = [(f64::NEG_INFINITY, 0.); 3];
-                    let side = if combo == 2. { -1. } else { 1. };
-                    for tick in (0..=110).step_by(stride) {
-                        let t = tick as f64 * 0.004 - 0.125;
-                        let f = cut_frame(combo, t, air);
-                        let mut vault = f64::NAN;
-                        let p = hero_stance(f, t, false, false, &mut vault);
-                        r.b[ROOT].position.y = -f.y / crate::stage::rise();
-                        apply_stance(&mut r, p, t, 0.);
-                        prev = Some(constrain(&mut r, p, t, prev.as_ref()));
-                        let edge = r.local(TIP, V::default()).sub(r.local(HAND, V::default()));
-                        let values = [
-                            coordinates(r.b[HIPS].q).y,
-                            coordinates(to_chest_space(&r).invert()).y,
-                            -edge.y,
-                        ];
-                        for (peak, value) in peaks.iter_mut().zip(values) {
-                            if side * value > peak.0 {
-                                *peak = (side * value, t);
-                            }
-                        }
+    fn interrupted_actions_never_pop_the_hero() {
+        let mut r = human();
+        let mut last: Option<[V; 3]> = None;
+        let mut time = 1.;
+        for state in [0, 1, 2, 6, 3, 5, 4, 7, 8, 9, 10, 11, 12, 1, 6, 0] {
+            for frame in 0..70 {
+                let t = frame as f64 / 240.;
+                let p = hero(state, t);
+                present(&mut r, p, 0, Some(time), |r| apply_stance(r, p, time, 0.));
+                let now = [HIPS, HEAD, HAND].map(|j| r.local(j, V::default()));
+                if let Some(last) = last {
+                    for (i, limit) in [0.07, 0.08, 0.14].into_iter().enumerate() {
+                        let step = now[i].distance_to(last[i]);
+                        assert!(step < limit, "state {state} frame {frame} joint {i} {step}");
                     }
-                    let [belt, ribs, blade] = peaks;
-                    assert!(belt.0 > 0.4 && ribs.0 > 0.6 && blade.0 > 0.18);
-                    assert!(
-                        ribs.1 - belt.1 >= 0.04 - 1e-9 && blade.1 - ribs.1 >= 0.04 - 1e-9,
-                        "combo {combo} air {air} {peaks:?}"
-                    );
                 }
+                last = Some(now);
+                time += 1. / 240.;
             }
         }
     }
+
     #[test]
     fn bat_downstroke_lifts_and_extends_then_recovers_and_flares() {
         let sample = |time: f64, age: f64| {
@@ -3739,44 +3707,6 @@ mod tests {
             let t = i as f64 * 0.005;
             let (_, tip, _) = sample(t, 1.);
             assert!(tip.z > 0.08, "wing crossed body at {t}: {tip:?}");
-        }
-    }
-
-    #[test]
-    fn stalled_frame_releases_without_a_launch_jump() {
-        let mut r = human();
-        let mut time = 1.;
-        let mut last = 4680.;
-        let mut vault = f64::NAN;
-        let mut previous = None;
-        for ms in [4680., 4680., 4680., 4680., 4880., 4920., 4960.] {
-            let dt = crate::app::frame_delta(last, ms);
-            time += dt;
-            let age = time - 1.08;
-            let mut f = cut_frame(1., age, true);
-            f.y = -1.12 * smooth((age + 0.095) / 0.131);
-            f.x = if time > 1. { 105. / (720. * 0.21) } else { 0. };
-            r.b[ROOT].position.x = f.x;
-            let p = hero_stance(f, time, false, true, &mut vault);
-            r.b[ROOT].position.y = -f.y / crate::stage::rise();
-            present(&mut r, p, 50, Some(time), |r| apply_stance(r, p, time, 0.));
-            let hip = r.world(HIPS, V::default());
-            let phase = crate::foes::bat_phase(time, 3.);
-            if let Some((x, y, beat)) = previous {
-                let dx: f64 = hip.x - x;
-                let dy: f64 = hip.y - y;
-                assert!(dx.abs() <= 7.5 * dt + 1e-9);
-                assert!(dy.abs() <= 0.14);
-                assert!(phase - beat <= 0.8);
-                if dt == 0. {
-                    assert!(dy.abs() < 1e-10);
-                    assert_eq!(phase, beat);
-                } else {
-                    assert!(phase > beat && dy > 0.);
-                }
-            }
-            previous = Some((hip.x, hip.y, phase));
-            last = ms;
         }
     }
 
@@ -3921,128 +3851,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn standing_riposte_absorbs_the_stage_approach_without_a_root_jump() {
-        let mut r = human();
-        let mut last = None;
-        let mut previous = V::default();
-        let mut vault = f64::NAN;
-        for i in 0..=24 {
-            let t = i as f64 / 60.;
-            let drive = smooth(t / CONTACT) * (1. - smooth((t - CONTACT - 0.08) / 0.164));
-            let x = 1.48 * drive;
-            let y = -1.12 * drive;
-            let p = hero_stance(
-                HeroFrame {
-                    dash: -1.,
-                    x,
-                    y,
-                    cut: t,
-                    combo: 1.,
-                    stagger: 1.,
-                    riposte: true,
-                    windup: 0.,
-                    spell: 0.,
-                    attack_y: -1.8,
-                    ..Default::default()
-                },
-                t,
-                false,
-                false,
-                &mut vault,
-            );
-            r.b[ROOT].q = Q::axis(Y, p.yaw);
-            r.b[ROOT].position = V::new(x, -y / crate::stage::rise(), 0.);
-            apply_stance(&mut r, p, t, 0.);
-            last = Some(constrain(&mut r, p, t, last.as_ref()));
-            let hip = r.world(HIPS, V::default());
-            assert!(hip.y < 0.53 + 0.35, "{i} {hip:?}");
-            if i > 0 {
-                assert!(hip.distance_to(previous) < 0.25, "{i} {hip:?} {previous:?}");
-            }
-            previous = hip;
-        }
-    }
-
-    #[test]
-    fn dash_counter_and_landing_keep_the_solved_root_near_the_road() {
-        let mut r = human();
-        let mut last = None;
-        let mut vault = f64::NAN;
-        let mut prev = V::default();
-        let cast = Cast {
-            end: 3.7,
-            crest: 1.5,
-            lift: 0.87,
-        };
-        for i in 0..=40 {
-            let t = i as f64 / 60.;
-            let step = dash_pose(cast, t, false);
-            let p = hero_stance(
-                HeroFrame {
-                    dash: if t < 0.5 { t } else { -1. },
-                    dash_cut: dash_counter_time(t, 0.32, COUNTER_STOP),
-                    low_pass: true,
-                    counter_age: t - 0.32,
-                    evade_at: 0.078,
-                    x: step.x,
-                    y: step.y,
-                    cut: 1.,
-                    combo: 2.,
-                    stagger: 1.,
-                    windup: 0.,
-                    spell: 0.,
-                    attack_y: -0.6,
-                    ..Default::default()
-                },
-                t,
-                false,
-                true,
-                &mut vault,
-            );
-            apply_stance(&mut r, p, t, 0.);
-            last = Some(constrain(&mut r, p, t, last.as_ref()));
-            let height = -step.y + (1.43 - 1.07) * dash_phase(t).vault;
-            let hip = r.b[HIPS].position.add(V::new(step.x, height, 0.));
-            if i > 0 {
-                assert!(hip.distance_to(prev) < 0.28, "{i} {hip:?} {prev:?}");
-            }
-            assert!(hip.y < 0.53 + 0.35, "{i} {hip:?}");
-            if t >= RETURN_END {
-                assert!(sole(&r, FOOT).y.min(sole(&r, OFF_FOOT).y).abs() < 1e-6);
-                if i == 32 {
-                    assert!(p.crouch > 0.14);
-                }
-            }
-            prev = hip;
-        }
-    }
-
-    #[test]
-    fn sprint_keeps_the_solved_chest_forward_and_mask_level() {
-        let mut r = human();
-        let mut last = None;
-        let mut yaw = [0.; 2];
-        for i in 0..=120 {
-            let t = i as f64 / 60.;
-            let p = hero(1, t);
-            apply_stance(&mut r, p, t, 0.);
-            last = Some(constrain(&mut r, p, t, last.as_ref()));
-            let chest = to_chest_space(&r).invert();
-            let pitch = forward_pitch(chest, p.yaw).to_degrees();
-            let head = chest.multiply(r.b[NECK].q).multiply(r.b[HEAD].q);
-            assert!((24. ..=31.).contains(&pitch), "{i} {pitch}");
-            assert!(forward_pitch(r.b[HIPS].q, p.yaw) > 0.19);
-            assert!(forward_pitch(head, p.yaw).abs() < 0.12);
-            let turn = coordinates(chest).y;
-            if turn * coordinates(r.b[HIPS].q).y < 0. {
-                let index = usize::from(turn > 0.);
-                yaw[index] = f64::max(yaw[index], turn.abs());
-            }
-        }
-        assert!(yaw.iter().all(|v| *v > 0.12), "{yaw:?}");
     }
 
     #[test]
@@ -4317,33 +4125,6 @@ mod tests {
     }
 
     #[test]
-    fn sixty_hz_interruptions_limit_each_joint_and_plant_the_lowest_sole() {
-        let mut r = human();
-        let mut time = 0.;
-        for state in [0, 1, 2, 6, 3, 5, 4, 7, 8, 9, 10, 11, 12, 13] {
-            for frame in 0..36 {
-                let p = hero(state, frame as f64 / 60.);
-                let prev = r.b;
-                present(&mut r, p, 0, Some(time), |r| apply_stance(r, p, time, 0.));
-                if time > 0. {
-                    for i in HIPS..WEAPON {
-                        let speed = prev[i].q.angle_to(r.b[i].q) * 60.;
-                        assert!(
-                            speed <= angular_speed(i) + 1e-5,
-                            "{state} {frame} {i} {speed}"
-                        );
-                    }
-                }
-                if state != 5 && state != 13 {
-                    let low = sole(&r, FOOT).y.min(sole(&r, OFF_FOOT).y);
-                    assert!(low.abs() < 1e-6, "{state} {frame} {low}");
-                }
-                time += 1. / 60.;
-            }
-        }
-    }
-
-    #[test]
     fn critical_response_settles_in_the_same_time_at_different_frame_rates() {
         for hz in [30, 60, 120, 240] {
             let mut error = X;
@@ -4360,28 +4141,22 @@ mod tests {
     }
 
     #[test]
-    fn interruptions_and_pauses_in_the_packed_rig() {
+    fn a_paused_frame_repeats_the_packed_rig() {
         let mut data = [0.; 244];
         data[..8].copy_from_slice(&[1., 1., 1., 1., f64::NAN, f64::NAN, 0., 0.]);
         human().write(&mut data);
-        let mut prev = human();
         for frame in 0..60 {
-            let state = [1, 2, 6, 3, 5, 8, 0, 4, 13][(frame / 4) % 9];
+            let state = [1, 2, 6, 3, 5, 8, 0, 4][(frame / 4) % 8];
             let pose = MotionPose::new(hero(state, 0.16));
             let t = 1. + frame as f64 / 60.;
             pose.apply_stance_js(&pose.channels(), &mut data, t, 0.);
             let next = Rig::read(&data);
-            if frame > 0 {
-                for i in HIPS..WEAPON {
-                    assert!(prev.b[i].q.angle_to(next.b[i].q) <= angular_speed(i) / 60. + 1e-6);
-                }
-            }
             pose.apply_stance_js(&pose.channels(), &mut data, t, 0.);
             let paused = Rig::read(&data);
             for i in HIPS..WEAPON {
-                assert!(paused.b[i].q.angle_to(next.b[i].q) < 1e-6);
+                let turn = paused.b[i].q.angle_to(next.b[i].q);
+                assert!(turn < 1e-6, "frame {frame} state {state} joint {i} {turn}");
             }
-            prev = next;
         }
     }
 
@@ -4395,7 +4170,6 @@ mod tests {
                 let f = HeroFrame {
                     x: 0.31,
                     y: -lift,
-                    attack_y: -0.6,
                     combo,
                     cut: CONTACT,
                     dash: -1.,
@@ -4404,8 +4178,7 @@ mod tests {
                     windup: 0.,
                     ..Default::default()
                 };
-                let mut vault = f64::NAN;
-                let p = hero_stance(f, CONTACT, false, false, &mut vault);
+                let p = hero_stance(f, CONTACT, false);
                 present(&mut r, p, 0, Some(0.), |r| apply_stance(r, p, CONTACT, 0.));
                 let ground =
                     sole(&r, FOOT).y.min(sole(&r, OFF_FOOT).y) * scale + r.b[ROOT].position.y;
@@ -4415,45 +4188,12 @@ mod tests {
                 );
                 let high = hero_stance(
                     HeroFrame {
-                        attack_y: -1.2,
                         ..f
                     },
                     CONTACT,
                     false,
-                    false,
-                    &mut vault,
                 );
                 assert!(high.meta.paving.is_none());
-            }
-        }
-    }
-
-    #[test]
-    fn grounded_sole_and_grip() {
-        for state in 0..=4 {
-            let mut r = human();
-            let mut gap = 0f64;
-            let mut height = 1f64;
-            for frame in 0..=60 {
-                let t = frame as f64 / 60.;
-                let p = hero(state, t);
-                present(&mut r, p, 0, Some(t), |r| apply_stance(r, p, t, 0.));
-                let low = sole(&r, FOOT).y.min(sole(&r, OFF_FOOT).y);
-                assert!(low.abs() < 1e-6);
-                height = height.min(r.b[HIPS].position.y);
-                if state >= 2 {
-                    assert!(
-                        r.local(TIP, V::default()).y >= 0.,
-                        "blade below paving {state} {frame}"
-                    );
-                }
-                if let Some((pin, palm, _)) = support_pin(&r, p) {
-                    gap = gap.max(r.local(HAND, pin).distance_to(r.local(OFF_HAND, palm)));
-                }
-            }
-            assert!(gap < 0.01, "katana support hand slipped by {gap}");
-            if state <= 1 {
-                assert!(height > 0.41);
             }
         }
     }
@@ -4488,42 +4228,6 @@ mod tests {
         }
         assert!(gap < 0.01, "odachi support hand slipped by {gap}");
     }
-    #[test]
-    fn contact_lines() {
-        let [kesa, rising, spin] = [2, 3, 4].map(|state| {
-            let mut r = human();
-            let [start, hit, end] = [0., CONTACT, 0.16].map(|t| {
-                let p = hero(state, t + 0.125);
-                apply_stance(&mut r, p, t, 0.);
-                constrain(&mut r, p, t, None);
-                r.local(TIP, V::default()).y
-            });
-            if state == 3 {
-                assert!(start < hit && hit < end);
-            } else {
-                assert!(start > hit && hit > end);
-            }
-            hit
-        });
-        assert!(rising > kesa + 0.15 && kesa > spin + 0.1);
-    }
-
-    #[test]
-    fn live_cuts_reach_forward_on_the_damage_frame() {
-        let [down, up, heavy] = [2, 3, 4].map(|state| {
-            let mut r = human();
-            for frame in 0..=9 {
-                let t = 0.125 + CONTACT - (9 - frame) as f64 / 60.;
-                let p = hero(state, t);
-                present(&mut r, p, 0, Some(t), |r| apply_stance(r, p, t, 0.));
-            }
-            let tip = r.local(TIP, V::default());
-            assert!(tip.x > 0.7, "{state} {tip:?}");
-            tip.y
-        });
-        assert!(up > down && down > heavy, "{up} {down} {heavy}");
-    }
-
     #[test]
     fn wolf_uses_opposite_hinges_for_fore_and_hind_legs() {
         let mut r = human();

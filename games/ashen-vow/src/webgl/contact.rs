@@ -386,6 +386,8 @@ pub(super) struct Reach {
     out: f64,
     /// How far short of its mark a dodged blow falls.
     miss: f64,
+    /// How far a spent blow has been drawn back out of the hero.
+    leave: f64,
     /// The arms of the last picture. A parry starts from them.
     pub shown: Option<[Quat; 3]>,
     /// A parry: the point on the hero's blade, where the weapon tip was held
@@ -791,6 +793,20 @@ impl Reach {
             self.miss = self.miss.max(deep.clamp(0., 0.9 * hero));
         }
         r.root.pos.x += self.miss;
+    }
+
+    /// A spent blow is drawn back out of the hero, wherever he is drawn, and
+    /// stays out until the next one. `t` is the age of the damage tick.
+    pub fn part(&mut self, r: &mut Rig, attack: i32, t: f64, hero: f64, at: f64, dt: f64) {
+        let spent = melee(attack) && (0.12..1.2).contains(&t);
+        let want = if spent {
+            (bite_at(r, hero, at) + 0.04 * hero).clamp(0., 0.8 * hero)
+        } else {
+            0.
+        };
+        let rate = if want > self.leave { 32. } else { 5. };
+        self.leave += (want - self.leave) * (1. - (-dt * rate).exp());
+        r.root.pos.x += self.leave;
     }
 
     pub fn keep(&mut self, r: &Rig) {

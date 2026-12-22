@@ -842,6 +842,27 @@ fn a_parried_weapon_meets_the_guard_whatever_comes_next() {
     }
     assert!(wrong.is_empty(), "parry off the guard: {wrong:#?}");
 }
+/// A spent weapon leaves the hero within three pictures and does not come back.
+#[test]
+fn a_spent_weapon_leaves_the_hero() {
+    let mut wrong = vec![];
+    for (key, a, w) in melee().into_iter().filter(|m| m.0 >= 100) {
+        let mut f = Foe::new(key, a, w);
+        for i in -(2 * w)..45 {
+            let t = i as f64 / 60.;
+            f.at(t, 1.);
+            let (mut reach, mut r) = (f.reach, f.rig.root.pos.x);
+            reach.part(&mut f.rig, a, t, DUEL, 0., 1. / 60.);
+            f.reach = reach;
+            let deep = super::contact::bite(&f.rig, DUEL);
+            std::mem::swap(&mut r, &mut f.rig.root.pos.x);
+            if t > 0.25 && deep > 0.02 {
+                wrong.push(format!("{key} {} at {t:.2}: {deep:.2}", name(a)));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "weapon left in the hero: {wrong:#?}");
+}
 #[test]
 fn a_cut_does_not_lift_a_blow_that_is_landing() {
     use super::contact::recoil;

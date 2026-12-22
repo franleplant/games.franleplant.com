@@ -1155,8 +1155,9 @@ impl ModelStage {
             } else {
                 smooth((n(&m, "incoming") - 0.2) / 0.4).max(smooth((x - 1.7) / 0.9))
             };
-            // The hero cuts at the sim position, so nobody dodges in reach.
-            a.slide = a.dodge * free * smooth((x - 1.2) / 0.9);
+            // The hero cuts at the sim position, so whoever is right in front
+            // of him stays there. The next in line keeps its gap.
+            a.slide = a.dodge * free * smooth((x - 0.85) / 0.45);
             put(&p, "x", x + a.slide);
             put(&shared, "x", x + a.slide);
         }
@@ -1631,6 +1632,12 @@ impl ModelStage {
                 1.
             };
             reach.bare(&mut a.r, dt, on * clash.map_or(1., |c| 1. - c.weight()));
+            if k == 6 && clash.is_none() {
+                let hero = self.pool.iter().find(|h| h.r.key == 0 && h.seen + 1 >= self.frame);
+                let at = hero.map_or(0., |h| h.r.point("hips").x);
+                let spent = if tell == 0. { struck } else { -1. };
+                reach.part(&mut a.r, mv, spent, self.duel, at, dt);
+            }
         }
         if !locked && !self.reduced && clash.is_none() && k != 2 {
             reach.land(&mut a.r, blow, struck, self.duel, guarded);

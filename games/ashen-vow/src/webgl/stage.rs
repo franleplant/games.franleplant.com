@@ -153,6 +153,8 @@ struct Actor {
     /// Seconds into the fall, and the clearance below the body at its start.
     down: f64,
     top: f64,
+    /// Canvas height of the living root on the last frame.
+    at_y: f64,
     /// Where the road stops its body: age, place and weight.
     thuds: Vec<(f64, f64, f64, f64)>,
     trail: Trail,
@@ -203,6 +205,7 @@ impl Actor {
             frozen: None,
             down: 0.,
             top: 0.,
+            at_y: 0.,
             thuds: vec![],
             trail: Trail::default(),
             gait: None,
@@ -1230,6 +1233,13 @@ impl ModelStage {
         } else {
             y
         };
+        let y = if clash.is_some() && a.pose.is_some() {
+            let dt = (self.time - last).clamp(0., 0.12);
+            mix(a.at_y, y, 1. - (-dt * 12.).exp())
+        } else {
+            y
+        };
+        a.at_y = y;
         // A leap that is broken off ends on the road, not in mid-air.
         let aloft = crate::foes::aloft(mv, tell != 0., tell - fraction);
         let grounded = !matches!(n(&p, "sprite") as i32, 2 | 4) && k != 2;
@@ -1295,8 +1305,15 @@ impl ModelStage {
             } else if k == 6 && !locked && flag(&e, "stun") && wound < 0.12 {
                 // A keeper is driven to its knees, not switched there.
                 34.
+            } else if clash.is_some() && !lord && key != 100 {
+                // The next move may already have begun. The body still has
+                // to come up out of the blow that was stopped.
+                13.
             } else if instant {
                 0.
+            } else if k == 6 && !hit && tell != 0. && n(&e, "windup") - tell + fraction < 7. {
+                // A new warning grows out of the last pose.
+                13.
             } else if hit {
                 88.
             } else {

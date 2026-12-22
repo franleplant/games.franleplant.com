@@ -1091,7 +1091,7 @@ impl ModelStage {
             && (k == 6 || k == 4 || sickle)
             && (cut || sickle || mv == attack::SLAM || chained)
             && age >= if cut { -0.08 } else { -0.085 }
-            && age <= if cut || slam { 0. } else { 1. / FPS }
+            && age <= if cut || slam { 0.07 } else { 1. / FPS }
         {
             a.trail.record(
                 &a.r,

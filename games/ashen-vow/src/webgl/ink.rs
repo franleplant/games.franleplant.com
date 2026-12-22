@@ -106,7 +106,7 @@ impl Trail {
             let dt = t - last.t;
             let speed = projected(tip - last.tip).truncate().length() / dt;
             if speed < 0.6 && t > start {
-                self.held = (self.held + dt).min(0.12);
+                self.held = (self.held + dt).min(0.06);
             }
             let threshold = match kind {
                 "salute" => 2.,

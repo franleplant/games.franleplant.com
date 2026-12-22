@@ -6475,6 +6475,8 @@ impl CanvasArt {
                 ctx(&self.c).restore();
             }
         }
+        // An ink plate separates the badge from the sun and any stroke behind.
+        self.ellipse(0.0, 0.0, 1.3, 1.3, js("#1a0d1cd8"), J::UNDEFINED);
         let reach: f64 = 72.0 / 46.0;
         ctx(&self.c)
             .draw_image_with_html_canvas_element_and_dw_and_dh(
@@ -6544,23 +6546,7 @@ impl CanvasArt {
             let x: f64 = fire_wave_edge(scalar(&p, "x"), a);
             let rise: f64 = ease((1.0 - a) * 4.0);
             let size: f64 = (0.41 + (0.47 * rise)) + (0.014 * sin(t * 4.0));
-            // Keep the leading edge on the hit clock. Thin the trailing plume
-            // where the wave overlaps either fighter at launch and contact.
-            let clear: f64 = ease(f64::min(a, 1.0 - a) / 0.31);
-            if scalar(&e, "kind") == 6. {
-                ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (0.32 + 0.21 * clear));
-            }
-            self.glow(x + 0.31, -0.21, 0.43, orange(), J::UNDEFINED);
-            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (0.63 + (0.29 * clear)));
-            self.draw(lookup(&cinders, js(1.0)), x, 0.0, size, js(0.0));
-            ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * (0.48 + (0.28 * clear)));
-            self.draw(
-                lookup(&cinders, js(4.0)),
-                x + 0.49,
-                0.05,
-                size * 1.04,
-                J::UNDEFINED,
-            );
+            crate::strike_fx::blaze(ctx(&self.c), x, size, if self.reduced { 0. } else { t });
             ctx(&self.c).restore();
             return;
         }

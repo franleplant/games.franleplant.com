@@ -70,6 +70,9 @@ pub(crate) fn crescent(c: &Context, sweep: &[(Point, Point, f64)], reach: f64, f
     if n < 3 || fade <= 0. {
         return;
     }
+    // What is left of a drying stroke thins with its length.
+    let run: f64 = sweep.windows(2).map(|p| (p[1].0.0 - p[0].0.0).hypot(p[1].0.1 - p[0].0.1)).sum();
+    let short = clamp(run / 0.95);
     let edge = |i: usize, s: f64| {
         let (tip, grip, _) = sweep[i];
         (mix(tip.0, grip.0, s), mix(tip.1, grip.1, s))
@@ -77,7 +80,7 @@ pub(crate) fn crescent(c: &Context, sweep: &[(Point, Point, f64)], reach: f64, f
     let width = |i: usize| {
         let u = i as f64 / (n - 1) as f64;
         let tip = 1. - (0.42 + 0.5 * (1. - fade)) * u.powi(7);
-        reach * u.powf(0.82) * tip * sweep[i].2 * (0.35 + 0.65 * fade)
+        reach * short * u.powf(0.82) * tip * sweep[i].2 * (0.35 + 0.65 * fade)
     };
     let band = |from: usize, outer: f64, inner: f64, lip: f64, color: &str| {
         let near = (from..n).map(|i| {
@@ -363,8 +366,8 @@ pub(crate) fn bolt(c: &Context, from: Point, to: Point, seed: f64, width: f64, d
         return;
     }
     let (nx, ny) = (-dy / length, dx / length);
-    let n = (length * 3.4).ceil().clamp(4., 17.) as usize;
-    let sway = (length * 0.13).min(0.24);
+    let n = (length * 2.5).ceil().clamp(3., 13.) as usize;
+    let sway = (length * 0.09).min(0.17);
     let points: Vec<_> = (0..=n)
         .map(|i| {
             let q = i as f64 / n as f64;
@@ -373,7 +376,7 @@ pub(crate) fn bolt(c: &Context, from: Point, to: Point, seed: f64, width: f64, d
             } else {
                 // Mostly alternate, with the odd run in one direction.
                 let side = if i % 2 == 0 { 1. } else { -1. };
-                sway * (0.75 * side + 1.5 * (hash(seed, 7. + i as f64) - 0.5))
+                sway * (0.55 * side + 2.4 * (hash(seed, 7. + i as f64) - 0.5))
             };
             let slip = if i == 0 || i == n { 0. } else { 0.5 * (hash(seed, 40. + i as f64) - 0.5) };
             let u = q + slip / n as f64;
@@ -382,7 +385,7 @@ pub(crate) fn bolt(c: &Context, from: Point, to: Point, seed: f64, width: f64, d
         .collect();
     let swell = |i: usize| {
         let q = i as f64 / n as f64;
-        (0.4 + 0.75 * hash(seed, 70. + i as f64)) * (0.3 + 0.7 * (PI * (0.08 + 0.84 * q)).sin())
+        (0.22 + 1.25 * hash(seed, 70. + i as f64)) * (0.12 + 1.05 * (PI * (0.03 + 0.94 * q)).sin())
     };
     let twigs: Vec<_> = (1..n)
         .filter(|&i| hash(seed, 90. + i as f64) > 0.6)
@@ -426,6 +429,41 @@ pub(crate) fn bolt(c: &Context, from: Point, to: Point, seed: f64, width: f64, d
             rail(1.).map(place).chain(rail(-1.).map(place).collect::<Vec<_>>().into_iter().rev()),
         );
     }
+}
+
+/// A running wall of fire. The front edge is at `x` and moves left.
+pub(crate) fn blaze(c: &Context, x: f64, size: f64, t: f64) {
+    // Each tongue is one stroke that rises, then streams back with the wind.
+    // Foot, height, lean, weight.
+    const TONGUES: [(f64, f64, f64, f64); 7] = [
+        (1.42, 0.3, 0.42, 0.1),
+        (1.16, 0.48, 0.5, 0.13),
+        (0.9, 0.42, 0.62, 0.13),
+        (0.72, 0.78, 0.55, 0.17),
+        (0.44, 0.62, 0.66, 0.17),
+        (0.3, 1.12, 0.42, 0.21),
+        (0.12, 0.7, 0.5, 0.17),
+    ];
+    let layers = [(1.45, 0.055, EMBER.ink, 7), (1., 0., "#d8321c", 7), (0.66, -0.07, EMBER.body, 7), (0.3, -0.2, "#ffd27a", 4)];
+    c.save();
+    c.translate(x, 0.).unwrap_throw();
+    for (weight, grow, color, count) in layers {
+        for (i, &(foot, tall, lean, half)) in TONGUES.iter().enumerate().skip(7 - count) {
+            let lick = f64::sin(t * 12. + i as f64 * 2.1);
+            let h = size * tall * (1. + 0.09 * lick) + grow;
+            let w = size * half * weight;
+            let (l, r) = (size * foot - w, size * foot + w);
+            let tip = size * (foot + lean + 0.05 * lick) + grow;
+            c.begin_path();
+            c.move_to(l, 0.03);
+            c.bezier_curve_to(l - 0.9 * w, -0.62 * h, l + 0.2 * w, -0.95 * h, tip, -h);
+            c.bezier_curve_to(r + 0.5 * w, -0.74 * h, r + 0.1 * w, -0.4 * h, r + 0.9 * w, 0.03);
+            c.close_path();
+            c.set_fill_style_str(color);
+            c.fill();
+        }
+    }
+    c.restore();
 }
 
 /// A brush circle drawn by hand. `drawn` opens it, `fade` dries it.

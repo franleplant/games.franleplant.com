@@ -440,6 +440,7 @@ pub struct Scene {
     road: Road,
     approach: Option<Approach>,
     lens: stage_camera::Follow,
+    headroom: stage_camera::Follow,
     arrival: Cell<(f64, f64)>,
     victory: Cell<f64>,
 }
@@ -528,6 +529,7 @@ impl Scene {
             road: Road::default(),
             approach: None,
             lens: stage_camera::Follow::default(),
+            headroom: stage_camera::Follow::default(),
             arrival: Cell::new((-9., 0.)),
             victory: Cell::new(-9.),
         };
@@ -930,14 +932,15 @@ impl Scene {
                 }
             };
             if !flag(e, "slot") {
-                call!(
-                    v,
-                    "glow",
-                    scalar(p, "x"),
-                    scalar(p, "y") - scalar(p, "size") * 0.5,
-                    scalar(p, "size") * 0.81,
-                    color
-                );
+                // The captain carries a brushed halo behind the shoulders.
+                let dye = match color {
+                    ORANGE => strike_fx::EMBER,
+                    AQUA => strike_fx::WATER,
+                    _ => strike_fx::JADE,
+                };
+                let size = scalar(p, "size");
+                let at = (scalar(p, "x"), scalar(p, "y") - size * 0.56);
+                strike_fx::seal(&self.c, at, size * 0.56, 1., 0.88, dye);
                 continue;
             }
             let Some(next) = actors.iter().find(|a| {
@@ -1316,6 +1319,15 @@ impl Scene {
             )
         ))
         .into();
+        if boss {
+            // Keepers are wide. Ease a distant stance in from the frame edge.
+            let Layout { w, ox, body, .. } = self.layout;
+            let edge = (0.985 * w - ox) / body - 0.52 * scalar(&live, "size");
+            let x = scalar(&live, "x");
+            if x > edge {
+                put(&live, "x", edge + 0.45 * (x - edge));
+            }
+        }
         if !self.skeletal && boss {
             let walk = !prev.is_truthy() || scalar(prev, "x") > scalar(e, "x");
             put(
@@ -1664,6 +1676,8 @@ impl Scene {
                 fx::STAR => 0.082,
                 fx::TIDE | fx::PARRY => motion::tide_time(distance, edge),
                 fx::BOLT => 0.122 + (distance * 0.015).min(0.078),
+                // A riposte inside the lunge lands with the steel itself.
+                fx::RIPOSTE if dash.is_none() && distance <= BLADE_REACH => BLADE_CONTACT,
                 fx::REFLECT | fx::EMBER | fx::RIPOSTE => {
                     flight = js(start);
                     0.046 + (distance * 0.036).min(0.164)
@@ -2148,7 +2162,6 @@ impl Scene {
         let v = &self.v;
         let reduced = self.reduced;
         let cinders = &self.cinders;
-        let elements = &self.elements;
         let age = t - scalar(m, "start");
         let k = scalar(m, "kind");
         let x = scalar(m, "x") * unit;
@@ -2161,7 +2174,9 @@ impl Scene {
             return;
         }
         let flight = scalar(m, "flight");
-        if t >= flight && age < 0.11 {
+        // A lunge that lands without a flight still shows its cut crossing.
+        let lunge = get(m, "flight").as_f64().is_none() && blade_strike(k) && age >= 0.;
+        if (t >= flight || lunge) && age < 0.11 {
             let f = clamp((t - scalar(m, "flight")) / (scalar(m, "start") - scalar(m, "flight")));
             let origin = self
                 .casts
@@ -2209,9 +2224,15 @@ impl Scene {
                 _ => strike_fx::STEEL,
             };
             let size = 0.36 + 0.2 * strike_fx::force(m).power;
-            // A body already at the sword needs no flight. The crescent is there.
-            if age < 0. && (x - sx).hypot(y - sy) > 1.25 {
-                strike_fx::flying_cut(c, (sx, sy), (x, y), f, size, dye);
+            // A body already at the sword needs no flight. The crescent is
+            // there. Any gap gets a cut that touches on the last drawing.
+            let gap = (x - sx).hypot(y - sy);
+            // One tick is too short to follow, so a quick cut keeps its wake
+            // through the first drawings of the stop.
+            let quick = lunge || scalar(m, "start") - flight < 0.08;
+            if gap > 0.72 && (age < 0. || quick && blade_strike(k) && age < 0.05) {
+                let size = size * clamp(0.45 + 0.4 * gap);
+                strike_fx::flying_cut(c, (sx, sy), (x, y), if age < 0. { f * 1.18 } else { 1. }, size, dye);
             }
         }
         if age < 0.0 {
@@ -2358,7 +2379,12 @@ impl Scene {
                 } else {
                     0.43
                 }) * (0.4 + 0.6 * ease(age * 18.0));
-                call!(v, "draw", at(elements, 2.0), 0.0, flare * 0.5, flare);
+                for j in 0..7 {
+                    let a = j as f64 * TAU / 7. + 0.5 * sin(j as f64 * 7.3);
+                    let r = flare * (0.55 + 0.4 * strike_fx::hash(scalar(m, "id"), j as f64));
+                    let to = (r * cos(a), r * sin(a));
+                    strike_fx::bolt(c, (0., 0.), to, j as f64, 0.1, strike_fx::STORM);
+                }
                 c.restore();
             } else {
                 if k == fx::TIDE as f64 && age < 0.175 {
@@ -2810,15 +2836,26 @@ impl Scene {
             put(&shot, "drop", scalar(&shot, "drop") + 0.011 * step.max(thud));
         }
         let mut right = 0.704f64;
+        let mut apex = 0f64;
         for Actor { e, p, .. } in actors {
-            if !flag(e, "tell") && kind(e) != 6 {
+            let boss = kind(e) == 6;
+            // Hold warnings, keepers and anyone being cut inside the frame.
+            let struck = self.marks.iter().any(|m| {
+                same(&m, e) && flag(&m, "damage") && (0.0..0.4).contains(&(t - scalar(&m, "start")))
+            });
+            if !flag(e, "tell") && !boss && !struck {
                 continue;
             }
-            right =
-                right.max(0.978f64.min(
-                    (ox + body * (scalar(p, "x") + if kind(e) == 6 { 0.38 } else { 0.23 })) / w,
-                ));
+            let size = scalar(p, "size");
+            let half = if boss { 0.5 * size } else { 0.3 * size.max(0.8) };
+            right = right.max(0.978f64.min((ox + body * (scalar(p, "x") + half)) / w));
+            // A leap carries the weapon above the head.
+            if boss && scalar(p, "y") < -0.12 {
+                apex = apex.max(size * 1.3 - scalar(p, "y"));
+            }
         }
+        let apex = self.headroom.follow(t, apex);
+        put(&shot, "headroom", scalar(&shot, "headroom").max(apex));
 
         for m in self.marks.iter() {
             if scalar(&m, "target") == -6. && flag(&m, "pose") {

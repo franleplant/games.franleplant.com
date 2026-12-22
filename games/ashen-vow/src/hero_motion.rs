@@ -849,10 +849,10 @@ pub(crate) const FINISHER_STOP: f64 = 2. / 60.;
 pub(crate) const COUNTER_STOP: f64 = 2. / 60.;
 // Seconds of visible hitstop on a landed hit, separate from the short
 // checks built into the clips above.
-pub(crate) const HOLD_LIGHT: f64 = 0.050;
-pub(crate) const HOLD_HEAVY: f64 = 0.084;
-pub(crate) const HOLD_COUNTER: f64 = 0.100;
-pub(crate) const HOLD_SIGNATURE: f64 = 0.117;
+pub(crate) const HOLD_LIGHT: f64 = 0.067;
+pub(crate) const HOLD_HEAVY: f64 = 0.100;
+pub(crate) const HOLD_COUNTER: f64 = 0.134;
+pub(crate) const HOLD_SIGNATURE: f64 = 0.150;
 fn target_lives(mark: Mark) -> bool {
     mark.target > 0.
 }
@@ -869,7 +869,7 @@ pub fn finisher_time(age: f64, impact: f64, heavy: bool, hold: f64) -> f64 {
     hit_stop(
         age,
         CONTACT + 0.006 + late,
-        if heavy { 0.27 } else { 0.25 },
+        if heavy { 0.315 } else { 0.31 },
         hold,
     )
 }
@@ -1228,11 +1228,11 @@ mod tests {
             for heavy in [false, true] {
                 let cut = |age| finisher_time(age, CONTACT, heavy, hold);
                 assert_eq!(cut(CONTACT + 0.010), cut(CONTACT + hold));
-                assert_eq!(cut(0.3), 0.3);
+                assert_eq!(cut(0.32), 0.32);
                 let sample = |age| {
                     [
                         cut(age),
-                        reaction_time(age, hold, 0.235),
+                        reaction_time(age, hold, 0.29),
                         dash_counter_time(age, 0.16, hold),
                         dash_counter_time(age, 0.38, hold),
                     ]

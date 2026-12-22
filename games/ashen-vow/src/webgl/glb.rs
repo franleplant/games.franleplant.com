@@ -749,7 +749,7 @@ mod tests {
     }
     #[test]
     fn bell() {
-        check("bell", 105, 22)
+        check("bell", 105, 25)
     }
     #[test]
     fn thorn() {

@@ -247,9 +247,9 @@ pub(super) enum Haul {
 fn carriage(key: u32, attack: i32, t: f64) -> Option<(V, V, f64)> {
     let (hand, tip, from) = match (key, attack) {
         // The odachi stands over the helmet, both fists above the horns.
-        (102, RUSH) => (V::new(-0.1, 0.96, 0.24), V::new(0.5, 1.66, 0.3), -0.62),
-        // The lie: edge trailing low behind the hip.
-        (102, FEINT) => (V::new(0.12, 0.4, 0.3), V::new(0.92, 0.16, 0.42), -0.62),
+        (102, RUSH) => (V::new(-0.1, 0.96, 0.24), V::new(0.3, 1.74, 0.3), -1.5),
+        // The lie: the point low in front, and it leads the lunge.
+        (102, FEINT) => (V::new(0.08, 0.4, 0.3), V::new(-0.84, 0.2, 0.42), -1.5),
         // Couched under the arm, below the mask.
         (108, RUSH) => (V::new(0.16, 0.44, 0.24), V::new(-0.56, 0.5, 0.34), -1.1),
         _ => return None,
@@ -323,6 +323,46 @@ pub(super) struct Reach {
     /// Angle of the club shaft from straight down, growing away from the
     /// hero, and its share towards the camera.
     shaft: Option<(f64, f64)>,
+    /// The arms of the last picture in which the swing was still free.
+    clear: Option<[Quat; 3]>,
+    /// Turn that keeps the shaft off the bearer's own face, and its side.
+    dodge: (f64, f64),
+    /// How far the fist is lowered from in front of the face.
+    sink: f64,
+    /// How far a spent club is lowered to the hip.
+    rest: f64,
+    /// How far the ogre's fist is brought out of his belly.
+    out: f64,
+}
+/// The front of the hero at height `y` (upwards, in his own heights). It
+/// holds for his guard, his brace and his run.
+fn front(y: f64) -> Option<f64> {
+    const X: [f64; 7] = [0.25, 0.25, 0.27, 0.3, 0.25, 0.18, 0.15];
+    if !(-0.05..1.16).contains(&y) {
+        return None;
+    }
+    let u = (y / 0.2).clamp(0., 5.999);
+    let i = u as usize;
+    Some(X[i] + (X[i + 1] - X[i]) * u.fract())
+}
+/// How far the striking edge is inside the hero on the picture. Negative
+/// while there is still air between them.
+pub(super) fn bite(r: &Rig, hero: f64) -> f64 {
+    let root = r.root.local();
+    let mut last = usize::MAX;
+    let mut m = Mat::IDENTITY;
+    let mut deep = -9_f64;
+    for &(i, p) in &r.edge {
+        if i != last {
+            (last, m) = (i, root * world(&r.bones, i));
+        }
+        let q = super::ink::projected(m.transform_point3(p)) / hero;
+        // What has already passed behind his back does not count.
+        if let Some(x) = front(-q.y).filter(|_| q.x > -0.9) {
+            deep = deep.max(x - q.x);
+        }
+    }
+    deep * hero
 }
 impl Reach {
     /// `t` is the age of the damage tick, negative during the swing.
@@ -406,6 +446,15 @@ impl Reach {
         if self.weight > 0.004 {
             solve(r, r.root.pos + self.goal * size, self.weight);
         }
+        if r.key == 100 {
+            // The fist comes down with the spent iron, never past the face.
+            let on = haul == Haul::Rest && !(melee(attack) && t < 0.16);
+            self.rest += (f64::from(on) - self.rest) * (1. - (-dt * 10.).exp());
+            if self.rest > 0.01 {
+                let hand = r.root.pos + V::new(-0.12, 0.4, 0.3) * size;
+                super::collapse::reach(r, ARM, hand, V::new(0.4, -0.5, 0.6), f64::NEG_INFINITY, self.rest);
+            }
+        }
         self.arm = club.then(|| ARM.map(|n| r.bone(n).q));
         if let Some((hand, tip, w)) = carriage(r.key, attack, t) {
             let hand = r.root.pos + hand * size;
@@ -472,6 +521,152 @@ impl Reach {
         let tip = r.index("tip");
         for _ in 0..4 {
             turn(r, "hand", tip, goal, 1.);
+        }
+    }
+
+    /// No weapon crosses the face of the one who carries it. The shaft turns
+    /// about the fist to the side it is on. `on` fades it out for the blow.
+    pub fn bare(&mut self, r: &mut Rig, dt: f64, on: f64) {
+        if matches!(r.key, 2 | 3 | 106) || !r.has("tip") || !r.has("head") {
+            return;
+        }
+        let size = r.root.scale.y;
+        let club = matches!(r.key, 4 | 100);
+        let flat = |p: V| {
+            let q = super::ink::projected(p);
+            glam::DVec2::new(q.x, q.y)
+        };
+        if r.key == 4 {
+            // His belly is wide. The fist goes round it on the near side.
+            let (fist, belt, nape) = (r.point("hand"), r.point("hips"), r.point("head"));
+            let u = ((fist - belt).dot(nape - belt) / (nape - belt).length_squared()).clamp(0., 1.);
+            let gap = fist - belt.lerp(nape, u);
+            let wide = 0.4 * size;
+            let want = if gap.x.abs() < wide && gap.y.abs() < wide {
+                ((wide * wide - gap.x * gap.x).sqrt() - gap.z).clamp(0., 0.6 * size) * on
+            } else {
+                0.
+            };
+            self.out += (want / size - self.out) * (1. - (-dt * 14.).exp());
+            if self.out > 1e-3 {
+                let to = r.point("tip");
+                let push = V::Z * self.out * size;
+                super::collapse::reach(r, ARM, fist + push, V::new(0.3, -0.2, 1.2), f64::NEG_INFINITY, 1.);
+                let goal = r.root.local().inverse().transform_point3(r.point("hand") + to - fist);
+                let end = r.index("tip");
+                for _ in 0..3 {
+                    turn(r, "hand", end, goal, 1.);
+                }
+            }
+        }
+        // The joint sits at the nape. The face is above it.
+        let face = r.point("head") + V::Y * 0.06 * size;
+        let held = grip_of(r);
+        let gap = flat(r.point("hand")) - flat(face);
+        let clear = 0.26 * size;
+        let low = if gap.x.abs() < clear {
+            ((clear * clear - gap.x * gap.x).sqrt() - gap.y).clamp(0., 0.5 * size) * on
+        } else {
+            0.
+        };
+        // A fist held well above the crown stays there.
+        let low = if gap.y < -0.2 * size { 0. } else { low };
+        self.sink += (low / size - self.sink) * (1. - (-dt * if club { 11. } else { 18. }).exp());
+        if self.sink > 1e-3 {
+            let (from, to) = (r.point("hand"), r.point("tip"));
+            let drop = V::Y * self.sink * size;
+            super::collapse::reach(r, ARM, from - drop, V::new(0.3, -0.6, 0.6), f64::NEG_INFINITY, 1.);
+            let goal = r.root.local().inverse().transform_point3(r.point("hand") + to - from);
+            let end = r.index("tip");
+            for _ in 0..3 {
+                turn(r, "hand", end, goal, 1.);
+            }
+        }
+        let fist = r.point("hand");
+        let tip = r.point("tip");
+        let (d, h) = (flat(tip) - flat(fist), flat(face) - flat(fist));
+        let room = 0.17 * size;
+        let near = h.length();
+        let mut want = 0.;
+        if on > 0. && near > 1.02 * room && near < d.length() + room && d.length() > 1e-6 {
+            let off = d.angle_to(h);
+            let need = (room / near).asin();
+            if off.abs() < need {
+                let side = if self.dodge.0.abs() > 0.02 { self.dodge.1 } else if off > 0. { -1. } else { 1. };
+                self.dodge.1 = side;
+                want = (off + side * need) * on;
+            }
+        }
+        let turned = (want - self.dodge.0) * (1. - (-dt * 22.).exp());
+        // Heavy iron gives way slowly.
+        let fast = if club { 7. } else { 40. } * dt;
+        self.dodge.0 += turned.clamp(-fast, fast);
+        if self.dodge.0.abs() < 1e-3 {
+            support(r, held);
+            return;
+        }
+        // The picture looks along this line, so depth does not change.
+        let eye = V::new(0., pitch(), rise()).normalize();
+        let goal = fist + Quat::from_axis_angle(eye, -self.dodge.0) * (tip - fist);
+        let goal = r.root.local().inverse().transform_point3(goal);
+        let end = r.index("tip");
+        for _ in 0..3 {
+            turn(r, "hand", end, goal, 1.);
+        }
+        support(r, held);
+    }
+
+    /// One rule for every blow: air before the damage tick, contact on it.
+    /// `t` is the age of the damage tick. The swing is stopped on its own arc
+    /// at the last pose that leaves the hero clear, so it lands in one picture.
+    pub fn land(&mut self, r: &mut Rig, attack: i32, t: f64, hero: f64, guarded: bool) {
+        const AIR: f64 = 0.05;
+        if !melee(attack) || !(-0.6..0.1).contains(&t) || r.edge.is_empty() {
+            self.clear = None;
+            return;
+        }
+        let armed = r.has("tip") && !matches!(r.key, 2 | 3 | 106);
+        if t >= 0. {
+            self.clear = None;
+            // Jaws and skulls have no arm to close the last hand's width.
+            if !armed {
+                let short = (0.22 - bite(r, hero)).clamp(0., 0.5);
+                r.root.pos.x -= short * (1. - smooth((t - 0.04) / 0.06));
+            }
+            return;
+        }
+        // A raised guard stands further out than the body behind it.
+        let air = if guarded { 0.3 } else { AIR } * hero;
+        let now = ARM.map(|n| r.bone(n).q);
+        let stopped = bite(r, hero) > -air;
+        if armed && stopped {
+            let held = grip_of(r);
+            if let Some(from) = self.clear {
+                let mut swing = |f: f64| {
+                    for ((n, a), b) in ARM.iter().zip(from).zip(now) {
+                        r.edit(n).q = a.slerp(b, f);
+                    }
+                    bite(r, hero)
+                };
+                let mut at = 0.;
+                while at < 0.95 && swing(at + 0.05) <= -air {
+                    at += 0.05;
+                }
+                swing(at);
+            }
+            // The back bows under an overhead blow. The head stays up there.
+            let high = V::new(0.42 * hero, 1.2 * hero, 0.42);
+            let tip = super::ink::projected(r.point("tip")).y / hero;
+            if attack == SLAM && tip > -0.7 {
+                let y = (pitch() * high.z + high.y) / rise();
+                solve(r, V::new(high.x + air, y, high.z), 1.);
+            }
+            support(r, held);
+        }
+        // The trunk itself may carry the edge in.
+        r.root.pos.x += (bite(r, hero) + air).max(0.);
+        if armed && !stopped {
+            self.clear = Some(now);
         }
     }
 

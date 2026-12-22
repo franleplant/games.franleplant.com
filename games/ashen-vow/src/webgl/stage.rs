@@ -48,6 +48,8 @@ fn lane(p: &J, e: &J) -> f64 {
 /// Sideways shift of a runner from its own lane. Two side by side split up.
 /// Escorts wait in the far lane. Going past, the whole runner is nearer than
 /// the keeper, so it never threads between the legs.
+/// Marks a corpse in the list of those on the road.
+const BODY: u32 = 99;
 fn runner_lane(k: i32, id: i32, x: f64, base: f64, standing: &[(i32, f64, u32)]) -> f64 {
     let (mut want, mut pass): (f64, f64) = (0., 0.);
     for &(other, ox, key) in standing {
@@ -55,6 +57,9 @@ fn runner_lane(k: i32, id: i32, x: f64, base: f64, standing: &[(i32, f64, u32)])
         // Imps and wolves pass an ogre as they pass a keeper.
         if key >= 100 || key == 4 && k < 3 {
             pass = pass.max(smooth((2.3 - gap) / 0.7));
+        } else if key == BODY {
+            // Around the dead, not over them.
+            pass = pass.max(smooth((1.5 - gap) / 0.5));
         } else if other != id && k != 2 && !(k == 4 && key < 3) {
             let side = if id % 2 == 0 { 0.11 } else { -0.09 };
             want += side * clamp((1.1 - gap) / 0.5);
@@ -155,6 +160,9 @@ struct Actor {
     top: f64,
     /// Canvas height of the living root on the last frame.
     at_y: f64,
+    /// Road position on the last frame, and how much it is backing away.
+    was: f64,
+    back: f64,
     /// Where the road stops its body: age, place and weight.
     thuds: Vec<(f64, f64, f64, f64)>,
     trail: Trail,
@@ -209,6 +217,8 @@ impl Actor {
             down: 0.,
             top: 0.,
             at_y: 0.,
+            was: f64::NAN,
+            back: 0.,
             thuds: vec![],
             trail: Trail::default(),
             smear: Default::default(),
@@ -508,14 +518,14 @@ impl ModelStage {
         self.standing = self
             .active
             .iter()
-            .filter(|a| a.fall.is_none() && a.r.key != 0)
-            .map(|a| (a.id, a.x, a.r.key))
+            .filter(|a| a.r.key != 0 && a.fall.as_ref().is_none_or(|f| t - f.1 < 1.3))
+            .map(|a| (a.id, a.x, if a.fall.is_some() { BODY } else { a.r.key }))
             .collect();
         self.queue = self
             .active
             .iter()
             // A fresh body holds its place in the line until it is ash.
-            .filter(|a| a.fall.as_ref().is_none_or(|f| t - f.1 < 0.5) && matches!(a.r.key, 1 | 2 | 4 | 7 | 8))
+            .filter(|a| a.fall.as_ref().is_none_or(|f| t - f.1 < 1.05) && matches!(a.r.key, 1 | 2 | 4 | 7 | 8))
             .map(|a| (a.id, if a.fall.is_some() { a.x } else { a.sim }, a.r.key as i32))
             .collect();
         self.warning = self
@@ -1400,9 +1410,18 @@ impl ModelStage {
             );
         }
         let dt = (time - last).clamp(0., 0.1);
+        // Backing off, whatever the reason: the drawn body moves away.
+        let at = a.r.root.pos.x + self.scroll;
+        if dt > 0. {
+            let away = a.was.is_finite() && (at - a.was) / dt > 0.12;
+            let ease = 1. - (-dt * if away { 14. } else { 5. }).exp();
+            a.back += (f64::from(away) - a.back) * ease;
+        }
+        a.was = at;
+        let backing = k == 6 && !self.reduced && !locked && a.back > 0.08;
         let haul = if tell != 0. && !flag(&e, "stun") {
             Haul::Swing
-        } else if walk {
+        } else if walk && !(k == 6 && (backing || incoming < 0.9)) {
             Haul::Trail
         } else {
             Haul::Rest
@@ -1441,9 +1460,10 @@ impl ModelStage {
         if !air && k != 2 && !marching {
             let leap = aloft || falling;
             let lunging = blow != 0 && contact::melee(mv) && tell != 0. && tell - fraction < 9.;
-            let step = !self.reduced && k == 6 && !walk && !leap && !lunging;
+            let step = !self.reduced && k == 6 && (!walk || backing) && !leap && !lunging;
             let floor = a.r.root.pos.y;
             let mut feet = a.feet;
+            feet.back = if step { a.back } else { 0. };
             feet.apply(&mut a.r, floor, self.scroll, time, step);
             a.feet = feet;
         }
@@ -1463,6 +1483,17 @@ impl ModelStage {
             };
             let floor = if aloft || falling { f64::NEG_INFINITY } else { a.r.root.pos.y };
             reach.carry(&mut a.r, blow != 0 && contact::melee(blow), struck, dt, kick, floor);
+        }
+        if !locked && !self.reduced && k != 2 {
+            let on = if blow != 0 && contact::melee(mv) {
+                1. - smooth((struck + 0.12) / 0.05) * (1. - smooth((struck - 0.1) / 0.1))
+            } else {
+                1.
+            };
+            reach.bare(&mut a.r, dt, on);
+        }
+        if !locked && !self.reduced && clash.is_none() && k != 2 {
+            reach.land(&mut a.r, blow, struck, self.duel, guarded);
         }
         a.reach = reach;
         if k == 2 || marching {

@@ -434,6 +434,8 @@ impl Rig {
         ] {
             uniform(n, js(0.));
         }
+        // His dark robe needs a pale edge on every stage.
+        uniform("lunar", js((key == 0) as u8 as f64));
         for n in ["scarfPull", "lampA", "lampB", "lightA", "lightB", "light"] {
             uniform(n, vector(V::ZERO));
         }

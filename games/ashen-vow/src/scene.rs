@@ -3298,16 +3298,25 @@ impl Scene {
     }
 
     /// Dusk falls over the last seal, and the keeper burns through it.
-    fn dusk(&self, t: f64) {
+    fn dusk(&self, t: f64, actors: &[Actor]) {
         let rage = self.rage.get();
         if rage < 0. || t < rage {
             return;
         }
-        let Layout { w, h, .. } = self.layout;
+        let Layout { w, h, ox, floor, body, .. } = self.layout;
         let deep =
             foes::smooth((t - rage) / 0.5) * (1. - foes::smooth((t - self.calm.get()) / 0.6));
-        self.c.set_global_alpha(0.42 * deep);
-        self.c.set_fill_style_str("#1c0714");
+        // The dark gathers at the edges. The keeper stands in the open light.
+        let at = actors.iter().find(|a| kind(&a.e) == 6).map_or((0.7 * w, floor - body), |a| {
+            let x = get(&a.p, "drawn").as_f64().unwrap_or(scalar(&a.p, "x"));
+            (ox + body * x, floor + body * (scalar(&a.p, "y") - 0.6 * scalar(&a.p, "size")))
+        });
+        let shade = self.c.create_radial_gradient(at.0, at.1, 0.9 * body, at.0, at.1, 5.2 * body).unwrap_throw();
+        shade.add_color_stop(0., "#1c071400").unwrap_throw();
+        shade.add_color_stop(0.45, "#1c071470").unwrap_throw();
+        shade.add_color_stop(1., "#1c0714").unwrap_throw();
+        self.c.set_global_alpha(0.4 * deep);
+        self.c.set_fill_style_canvas_gradient(&shade);
         self.c.fill_rect(-0.2 * w, -0.2 * h, 1.4 * w, 1.4 * h);
         self.c.set_global_alpha(1.);
     }
@@ -3331,10 +3340,12 @@ impl Scene {
         };
         strike_fx::seal(
             c,
-            (x, y - size * 0.55),
-            size * 0.66,
+            // A halo behind the head and shoulders. It leaves the arms, the
+            // weapon and the road clear.
+            (x, y - size * 0.8),
+            size * 0.42,
             drawn,
-            0.75,
+            0.5,
             strike_fx::EMBER,
         );
         if self.reduced {
@@ -3644,7 +3655,7 @@ impl Scene {
         if flag(s, "fury") {
             self.moon.draw(c, w, h, scalar(s, "fury") - fraction);
         }
-        self.dusk(t);
+        self.dusk(t, &actors);
         c.translate(ox, floor).unwrap_throw();
         c.scale(body, body).unwrap_throw();
         invoke(&self.mist, &[js(stage - 1.), js(0.), js(0.), js(1.12)]);
@@ -3785,7 +3796,8 @@ impl Scene {
         for m in self.marks.iter() {
             let at = get(&m, "contact");
             let at = if at.is_truthy() { (scalar(&at, "x"), scalar(&at, "y")) } else { (scalar(&m, "x") * ratio, scalar(&m, "y")) };
-            strike_fx::backing(c, &m, at, age(t, &m), reduced);
+            let axis = get(&m, "axis").as_f64().unwrap_or_else(|| crate::combat_fx::strike_angle(kind(&m) as f64, false));
+            strike_fx::backing(c, &m, at, axis, age(t, &m), reduced);
         }
         if skeletal {
             call!(models, "flush", &overlay);

@@ -49,7 +49,8 @@ pub(super) struct Fall {
 /// The ash starts once the body lies still.
 pub(super) fn ash(f: &Fall, boss: bool, s: f64) -> f64 {
     let start = f.settled + if boss { 0.28 } else { 0. };
-    smooth((s - start) / if boss { 0.36 } else { 0.34 })
+    // The shader opens the first gap at a fifth of the way.
+    smooth((s - start) / if boss { 0.86 } else { 0.34 })
 }
 pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
     let odd = if id.rem_euclid(2.) < 1. { 1. } else { -1. };

@@ -2,6 +2,7 @@
 //! Each stroke has three flat passes, dark sumi ink, a pigment and a paper-white
 //! core, so the effects sit in the same print as the painted backgrounds.
 use crate::{
+    flag,
     canvas::*,
     combat_fx::{clamp, ease, mix},
     fx,
@@ -234,9 +235,13 @@ pub(crate) fn impact(c: &Context, m: &J, at: Point, axis: f64, age: f64, reduced
     c.rotate(axis).unwrap_throw();
     let alpha = c.global_alpha() * if reduced { 0.55 } else { 1. };
     c.set_global_alpha(alpha);
-    if !reduced {
+    // His own blows throw their sparks behind the bodies. In front stays a
+    // small mark, so the blade and the wound can be read through it.
+    let taken = scalar(m, "kind") as i32 == fx::HIT;
+    if !reduced && taken {
         spray(c, seed, age, size, f, d);
     }
+    let size = if taken { size } else { 0.54 * size };
     // The cut itself opens in one drawing and closes from the tail.
     // A wound on the hero stays small enough to leave the body readable.
     let size = if scalar(m, "kind") as i32 == fx::HIT { 0.68 * size } else { size };
@@ -290,10 +295,10 @@ pub(crate) fn impact(c: &Context, m: &J, at: Point, axis: f64, age: f64, reduced
 
 /// The large part of a decisive blow. It belongs behind the bodies, so the
 /// struck one stays readable in front of it.
-pub(crate) fn backing(c: &Context, m: &J, at: Point, age: f64, reduced: bool) {
+pub(crate) fn backing(c: &Context, m: &J, at: Point, axis: f64, age: f64, reduced: bool) {
     let f = force(m);
     let kind = scalar(m, "kind") as i32;
-    if !(0.0..0.3).contains(&age) || kind == fx::HIT || kind == fx::EVADE || !(f.critical || f.finisher) {
+    if !(0.0..IMPACT_LIFE).contains(&age) || kind == fx::HIT || !flag(m, "target") || kind == fx::EVADE {
         return;
     }
     let d = pigment(m, f);
@@ -302,6 +307,17 @@ pub(crate) fn backing(c: &Context, m: &J, at: Point, age: f64, reduced: bool) {
     let size = if f.finisher { 1.55 } else { 1. };
     c.save();
     c.translate(at.0, at.1).unwrap_throw();
+    let blade = crate::combat_fx::blade_strike(kind as f64) || matches!(kind, fx::BREAK | fx::PARRY | fx::EMBER);
+    if !reduced && blade && !flag(m, "breaksSeal") && !flag(m, "parried") {
+        c.save();
+        c.rotate(axis).unwrap_throw();
+        spray(c, seed, age, 1.15 * (0.5 + 0.5 * f.power), f, d);
+        c.restore();
+    }
+    if u >= 1. || !(f.critical || f.finisher) {
+        c.restore();
+        return;
+    }
     if reduced {
         c.set_global_alpha(0.4 * c.global_alpha());
     } else if f.finisher {
@@ -747,6 +763,32 @@ pub(crate) fn briar(c: &Context, from: f64, to: f64, f: f64) {
         }
     }
     c.restore();
+}
+
+/// An arc laid down with one loaded brush. It swells where the brush lands,
+/// frays towards the end and is never a perfect circle.
+pub(crate) fn brushed(c: &Context, at: Point, r: f64, width: f64, start: f64, arc: f64) {
+    if r <= 0. || width <= 0. || arc == 0. {
+        return;
+    }
+    let steps = 12 + (arc.abs() * 9.) as i32;
+    let edge = |i: i32, side: f64| {
+        let q = i as f64 / steps as f64;
+        let a = start + arc * q;
+        let bristle = 1. + (0.2 + 0.45 * q) * f64::sin(q * 47. + side * 5.) * f64::cos(q * 19. + r * 9.);
+        // The ends taper. A full turn overlaps its own tail.
+        let press = (q * 7.).min(1.).sqrt() * (1.12 - 0.72 * q) * bristle;
+        let rr = r + (0.012 * r).min(0.6 * width) * f64::sin(2. * a + 0.7) + side * width * press.max(0.08);
+        (at.0 + rr * a.cos(), at.1 + rr * a.sin())
+    };
+    c.begin_path();
+    let (x, y) = edge(0, 0.56);
+    c.move_to(x, y);
+    for (x, y) in (1..=steps).map(|i| edge(i, 0.56)).chain((0..=steps).rev().map(|i| edge(i, -0.56))) {
+        c.line_to(x, y);
+    }
+    c.close_path();
+    c.fill();
 }
 
 /// A brush circle drawn by hand. `drawn` opens it, `fade` dries it.

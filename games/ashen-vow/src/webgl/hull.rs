@@ -42,6 +42,14 @@ impl Hull {
                 .collect(),
         )
     }
+    /// Lowest point of what hangs on one bone, in canvas units.
+    pub fn low(&self, r: &Rig, bone: usize) -> f64 {
+        let root = r.root.local();
+        self.0.iter().filter(|(b, _)| *b == bone).flat_map(|(b, points)| {
+            let m: Mat = root * world(&r.bones, *b);
+            points.iter().map(move |p| projected(m.transform_point3(*p)).y)
+        }).fold(f64::MIN, f64::max)
+    }
     /// Left, top, right and bottom on the canvas, in body units.
     pub fn bounds(&self, r: &Rig) -> [f64; 4] {
         let root = r.root.local();

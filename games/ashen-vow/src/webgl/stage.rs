@@ -1598,6 +1598,16 @@ impl ModelStage {
         }
         reach.keep(&a.r);
         a.reach = reach;
+        if k == 6 && !self.reduced && a.r.has("tip") && !matches!(key, 103 | 106) {
+            // A long weapon rests on the road, not in the ledge below it.
+            for _ in 0..2 {
+                let low = self.hulls.get(&key).map_or(0., |h| h.low(&a.r, a.r.index("weapon")));
+                let over = low - (self.gpu.bar - 0.1);
+                if over > 0. {
+                    contact::Reach::raise(&mut a.r, over.min(0.9));
+                }
+            }
+        }
         if k == 6 {
             self.contain(&mut a, dt);
         }

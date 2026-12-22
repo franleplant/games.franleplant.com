@@ -485,7 +485,7 @@ pub fn contact_type(m: J) -> J {
 }
 
 // Canvas Y increases downwards. Send sparks along the contact tangent.
-fn strike_angle(kind: f64, sweep: bool) -> f64 {
+pub(crate) fn strike_angle(kind: f64, sweep: bool) -> f64 {
     if sweep {
         return PI - 0.19;
     }
@@ -981,56 +981,28 @@ pub(crate) fn ink() -> J {
     VALUE.with(Clone::clone)
 }
 
+/// Three overlapping brush strokes, each with its ink, pigment and light.
 fn corona(c: J, radius: f64, dye: J, edge: J, width: f64) {
     if (radius <= 0.0) || (width <= 0.0) {
         return;
     }
-    ctx(&c).save();
-    ctx(&c).set_line_join("round");
+    let c = ctx(&c);
     let w: f64 = f64::min(radius * 0.38, width);
+    c.save();
     for i in 0..3 {
-        let i = f64::from(i);
-        // Hook the inner edge, split the dry tip and let the pressure drop
-        // toward the tail. Vary the gap between successive brush passes.
-        let start: f64 = (-1.0) + (0.084 * i);
-        let r: f64 = radius - (w * (0.87 + (i * 0.11)));
-        ctx(&c).begin_path();
-        ctx(&c).arc(0.0, 0.0, radius, start, 1.03).unwrap_throw();
-        ctx(&c).quadratic_curve_to(radius * 0.71, radius * 0.67, r * 0.75, r * 0.66);
-        ctx(&c).line_to(r * 0.59, r * 0.84);
-        ctx(&c).quadratic_curve_to(r, r * 0.49, r, 0.0);
-        ctx(&c)
-            .arc_with_anticlockwise(0.0, 0.0, r, 0.0, -0.36, true)
-            .unwrap_throw();
-        ctx(&c).quadratic_curve_to(
-            radius * 0.89,
-            (-radius) * 0.48,
-            radius * cos(start),
-            radius * sin(start),
-        );
-        ctx(&c).close_path();
-        ctx(&c).set_line_width(f64::min(0.013, w * 0.33));
-        ctx(&c).set_stroke_style_str("#180e2d98");
-        ctx(&c).stroke();
-        ctx(&c).set_fill_style(&dye);
-        ctx(&c).fill();
-        ctx(&c).begin_path();
-        ctx(&c)
-            .arc(0.0, 0.0, radius - (0.19 * w), -0.61, 0.88)
-            .unwrap_throw();
-        ctx(&c).move_to(
-            (radius + (w * 0.42)) * cos(0.26),
-            (radius + (w * 0.42)) * sin(0.26),
-        );
-        ctx(&c)
-            .arc(0.0, 0.0, radius + (w * 0.42), 0.26, 0.92)
-            .unwrap_throw();
-        ctx(&c).set_line_width(f64::min(0.022, w * 0.29));
-        ctx(&c).set_stroke_style(&edge);
-        ctx(&c).stroke();
-        ctx(&c).rotate(TAU / 3.0).unwrap_throw();
+        let start = -1.05 + 0.13 * f64::from(i);
+        let r = radius - w * (0.4 + 0.14 * f64::from(i));
+        for (wide, from, arc, color) in [
+            (1.5, start - 0.03, 2.5, js("#180e2dc0")),
+            (1.0, start, 2.4, dye.clone()),
+            (0.26, start + 0.3, 1.5, edge.clone()),
+        ] {
+            c.set_fill_style(&color);
+            crate::strike_fx::brushed(c, (0., 0.), r, wide * w, from, arc);
+        }
+        c.rotate(TAU / 3.0).unwrap_throw();
     }
-    ctx(&c).restore();
+    c.restore();
 }
 
 // Register the opaque plates to the translucent petals in overlays.back.
@@ -4253,20 +4225,12 @@ pub fn warning_rim(c: &Context, e: J, fraction: f64) {
     c.save();
     c.scale(extent, extent * 0.205).unwrap_throw();
     c.set_global_alpha(c.global_alpha() * ((0.61 + (0.36 * progress)) * ease(progress * 5.0)));
-    c.begin_path();
-    c.arc(0.0, 0.0, 0.99, 0.0, TAU).unwrap_throw();
-    c.set_stroke_style_str("#210920bc");
-    c.set_line_width(0.115);
-    c.stroke();
-    c.set_stroke_style(&(if feint { violet() } else { hue }));
-    c.set_line_width(0.077);
-    c.stroke();
-    c.begin_path();
-    c.arc(0.0, 0.0, 0.84, (-PI) * 0.5, (TAU * progress) - (PI * 0.5))
-        .unwrap_throw();
-    c.set_stroke_style_str("#ffebae");
-    c.set_line_width(0.046);
-    c.stroke();
+    c.set_fill_style_str("#210920bc");
+    crate::strike_fx::brushed(c, (0., 0.), 0.99, 0.16, -2.2, TAU + 0.3);
+    c.set_fill_style(&(if feint { violet() } else { hue }));
+    crate::strike_fx::brushed(c, (0., 0.), 0.99, 0.1, -2.15, TAU + 0.2);
+    c.set_fill_style_str("#ffebae");
+    crate::strike_fx::brushed(c, (0., 0.), 0.84, 0.056, -PI * 0.5, TAU * progress);
     let x: f64 = 1.06 - (0.82 * closing);
     c.set_fill_style_str("#ffebaa");
     for entry in items(&array(&[js(-1.0), js(1.0)])) {
@@ -4390,11 +4354,8 @@ impl CanvasArt {
             num(&start)
         };
         let arc = if arc.is_undefined() { TAU } else { num(&arc) };
-        ctx(&self.c).set_stroke_style(&color);
-        ctx(&self.c).set_line_width(width);
-        ctx(&self.c).begin_path();
-        ctx(&self.c).arc(x, y, r, start, start + arc).unwrap_throw();
-        ctx(&self.c).stroke();
+        ctx(&self.c).set_fill_style(&color);
+        crate::strike_fx::brushed(ctx(&self.c), (x, y), r, width, start, arc);
     }
     fn ellipse(&self, x: f64, y: f64, w: f64, h: f64, color: J, angle: J) {
         let angle = if angle.is_undefined() {

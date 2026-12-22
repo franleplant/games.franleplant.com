@@ -604,7 +604,7 @@ pub fn road_stride(kind: f64) -> f64 {
         0.91
     } else {
         if kind == 4.0 {
-            1.1
+            0.74
         } else {
             0.92
         }

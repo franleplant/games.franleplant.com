@@ -219,7 +219,7 @@ impl Foe {
         }
         if !matches!(self.key, 2 | 3 | 5 | 9 | 101 | 103 | 106 | 108) {
             let floor = r.root.pos.y;
-            let lunging = super::contact::melee(attack) && tell != 0. && left < 9.;
+            let lunging = super::contact::melee(attack) && tell != 0. && left < 3.;
             self.feet.apply(r, floor, 0., time, self.key >= 100 && !lunging && p.y > -0.01);
         }
         let dt = self.last.as_ref().map_or(0., |l| time - l.1);
@@ -231,6 +231,10 @@ impl Foe {
             let floor = if air { f64::NEG_INFINITY } else { r.root.pos.y };
             self.reach.carry(r, super::contact::melee(attack), if tell > 0. { -left / FPS } else { t }, dt, 0., floor);
         }
+        let struck = if tell > 0. { -left / FPS } else { t };
+        let on = if super::contact::melee(attack) { 1. - f64::from((-0.12..0.12).contains(&struck)) } else { 1. };
+        self.reach.bare(r, dt, on);
+        self.reach.land(r, attack, if tell > 0. { -left / FPS } else { t }, if self.key >= 100 { DUEL } else { 1. }, false);
         self.root = r.root.pos;
         self.size = p.size;
         self.last = Some((c, time));
@@ -302,8 +306,8 @@ fn bodies_stay_apart_from_the_damage_tick_on() {
     sweep(|key, attack, t, f, hero| {
         let gap = trunk(&f.skin())[0] - hero[1];
         println!("{key} {attack} {t:.3} gap {gap:.2}");
-        // A wolf bites and the wyrm butts, so only their heads come close.
-        let least = match key { 2 => 0.04, 3 => 0.15, _ => 0.25 };
+        // Jaws and the wyrm's skull are the weapon, so those heads land on him.
+        let least = match key { 2 | 3 | 106 => -0.16, _ => 0.25 };
         if gap <= least {
             close.push(format!("{key} {attack} at {t:.3}: {gap:.2} of {least}"));
         }
@@ -496,7 +500,7 @@ fn sheet() {
         let mut i = 0;
         let mut t = -(w as f64) / FPS;
         while i < times.len() {
-            f.at(t, 1.);
+            f.at((t * 60.).round() / 60., 1.);
             if t >= times[i] - 0.008 {
                 let clip = [i * cw, j * ch, (i + 1) * cw, (j + 1) * ch];
                 let follow = std::env::var("PROBE_FOLLOW").is_ok();
@@ -631,5 +635,211 @@ fn joints() {
             if r.has(n) { let p = (r.point(n) - r.root.pos) / s; print!("{n} {:.2},{:.2},{:.2} ", p.x, p.y, p.z); }
         }
         println!();
+    }
+}
+
+/// Screen cells of 0.02 hero heights covered by the parts that `keep` picks.
+fn mask(s: &Skin, keep: impl Fn(Part) -> bool) -> std::collections::HashSet<(i32, i32)> {
+    const CELL: f64 = 0.02;
+    let mut out = std::collections::HashSet::new();
+    for t in s.indices.chunks_exact(3) {
+        if !keep(s.part[t[0] as usize]) { continue }
+        let q = [0, 1, 2].map(|i| { let p = s.points[t[i] as usize]; (p.x / CELL, p.y / CELL) });
+        let area = (q[1].0 - q[0].0) * (q[2].1 - q[0].1) - (q[2].0 - q[0].0) * (q[1].1 - q[0].1);
+        let lo = |f: fn(&(f64, f64)) -> f64| q.iter().map(f).fold(f64::MAX, f64::min).floor() as i32;
+        let hi = |f: fn(&(f64, f64)) -> f64| q.iter().map(f).fold(f64::MIN, f64::max).ceil() as i32;
+        for y in lo(|p| p.1)..hi(|p| p.1) { for x in lo(|p| p.0)..hi(|p| p.0) {
+            let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+            let a = ((q[1].0 - px) * (q[2].1 - py) - (q[2].0 - px) * (q[1].1 - py)) / area;
+            let b = ((q[2].0 - px) * (q[0].1 - py) - (q[0].0 - px) * (q[2].1 - py)) / area;
+            if a >= 0. && b >= 0. && a + b <= 1. { out.insert((x, y)); }
+        }}
+    }
+    out
+}
+/// What a foe strikes with: its weapon, or its jaws and claws.
+fn strikes(key: u32, p: Part) -> bool {
+    if matches!(key, 2 | 3 | 106) { p != Part::Cloth } else { p == Part::Weapon }
+}
+
+/// The first picture in which a weapon covers the hero is the one of the hit.
+#[test]
+fn every_blow_lands_on_the_damage_tick_and_not_before() {
+    let mut wrong = vec![];
+    for (key, a, w) in melee() {
+        let duel = if key >= 100 { DUEL } else { 1. };
+        let body = mask(&skin(&hero(duel, 0., 10., 10., 1.), &asset(0)), |p| p != Part::Weapon);
+        // Pictures at 60 Hz, in step with the tick and up to a picture early.
+        for phase in [0., 0.25, 0.5, 0.95] {
+            let mut f = Foe::new(key, a, w);
+            for i in -(2 * w)..=1 {
+                let t = (i as f64 - phase) / 60.;
+                f.at(t, 1.);
+                if t < -4.5 / 60. { continue }
+                let cells = mask(&f.skin(), |p| strikes(key, p)).intersection(&body).count();
+                if (t < 0.) != (cells == 0) {
+                    wrong.push(format!("{key} {} at {:.1} ms: {cells} cells", name(a), t * 1000.));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "contact off the tick: {wrong:#?}");
+}
+
+#[test]
+#[ignore = "prints the picture cells a weapon shares with the hero around the blow"]
+fn overlap() {
+    for duel in [DUEL, 1.] {
+        let s = skin(&hero(duel, 0., 10., 10., 1.), &asset(0));
+        for (what, keep) in [("body", false), ("sword", true)] {
+            let m = mask(&s, |p| (p == Part::Weapon) == keep);
+            for band in 0..14 {
+                let row: Vec<i32> = m.iter().filter(|c| (-c.1) / 5 == band).map(|c| c.0).collect();
+                if let (Some(a), Some(b)) = (row.iter().min(), row.iter().max()) {
+                    println!("hero {duel} {what} y -{:.1}: {:.2}..{:.2}", band as f64 / 10., *a as f64 * 0.02, *b as f64 * 0.02);
+                }
+            }
+        }
+    }
+    for (key, a, w) in melee() {
+        let duel = if key >= 100 { DUEL } else { 1. };
+        let body = mask(&skin(&hero(duel, 0., 10., 10., 1.), &asset(0)), |p| p != Part::Weapon);
+        let mut f = Foe::new(key, a, w);
+        let mut row = String::new();
+        for i in -(2 * w)..=4 {
+            f.at(i as f64 / 60., 1.);
+            if i >= -5 {
+                let m = mask(&f.skin(), |p| strikes(key, p));
+                let tip = f.tip();
+                row += &format!(" | {i:2}: {:4} ({:.2},{:.2})", m.intersection(&body).count(), tip.x, tip.y);
+            }
+        }
+        println!("{key:3} {:6}{row}", name(a));
+    }
+}
+
+/// PROBE_KEYS="4,1" PROBE_OUT=file.ppm
+#[test]
+#[ignore = "draws a road walk for an artist"]
+fn walks() {
+    let keys: Vec<u32> = std::env::var("PROBE_KEYS").unwrap_or("4,1".into()).split(',').map(|k| k.parse().unwrap()).collect();
+    let (cw, ch, k) = (200, 190, 110.);
+    let mut s = Sheet::new(cw * 12, ch * keys.len());
+    for (j, &key) in keys.iter().enumerate() {
+        let mut f = Foe::new(key, if key == 2 { POUNCE } else { SLASH }, 40);
+        f.path = vec![[0., 400., 0.]; 2];
+        let mut phase = 0.;
+        let speed = 1.7;
+        for i in 0..72 {
+            let t = i as f64 / 60.;
+            // Off the clock of the blow, so nothing but the walk is drawn.
+            f.at(t + 2., 1.);
+            let x = f.rig.root.pos.x;
+            let (q, c) = (f.pose.take().unwrap(), f.last.clone().unwrap().0);
+            phase += speed / 60. / (f.size * crate::rig_motion::road_stride(key as f64));
+            f.rig.gait(&q, &c, phase, 1., 0., 0., 12., 0.);
+            let floor = f.rig.root.pos.y;
+            f.feet.apply(&mut f.rig, floor, -speed * t, 20. + t, true);
+            if key == 4 {
+                f.reach.apply(&mut f.rig, 0, 1., 1., Haul::Trail, 1. / 60., None, None, false);
+                f.reach.carry(&mut f.rig, false, 1., 1. / 60., 0., floor);
+            }
+            if i >= 24 && i % 4 == 0 {
+                let i = (i - 24) / 4;
+                let clip = [i * cw, j * ch, (i + 1) * cw, (j + 1) * ch];
+                let (ox, oy) = (clip[0] as f64 + 90. - x * k, clip[3] as f64 - 25.);
+                s.draw(&f.skin(), ox, oy, k, Vec3::new(0.8, 0.35, 0.25), clip);
+                s.line(clip[0], clip, [0.; 3]);
+            }
+        }
+    }
+    s.save(&std::env::var("PROBE_OUT").unwrap());
+}
+
+/// A blade may pass the face of its bearer in a swing. It never rests there.
+#[test]
+fn no_weapon_rests_across_its_bearers_face() {
+    let mut wrong = vec![];
+    for key in [100, 101, 102, 103, 104, 105, 107, 108] {
+        for (a, w) in [(SLAM, 57), (RUSH, 43), (FEINT, 46), (BLINK, 41), (ORB, 40), (WAVE, 48), (VOLLEY, 48), (RAIN, 48)] {
+            let mut f = Foe::new(key, a, w);
+            let mut run = 0;
+            for i in -(2 * w)..=50 {
+                let t = i as f64 / 60.;
+                f.at(t, 1.);
+                let flat = |p: V| glam::DVec2::new(projected(p).x, projected(p).y);
+                let (hand, tip) = (flat(f.rig.point("hand")), flat(f.rig.point("tip")));
+                let face = flat(f.rig.point("head") + V::Y * 0.06 * f.size);
+                let d = tip - hand;
+                let u = ((face - hand).dot(d) / d.length_squared()).clamp(0., 1.);
+                let near = (hand + d * u - face).length() / f.size;
+                run = if near < 0.1 { run + 1 } else { 0 };
+                // Heavy iron takes a quarter second to pass on its way up.
+                if run == if key == 100 { 15 } else { 9 } {
+                    wrong.push(format!("{key} {} at {t:.2}: {near:.2}", name(a)));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "across the face: {wrong:#?}");
+}
+
+/// A keeper that is carried backwards walks there on planted boots.
+/// The stage never draws one faster than 2.1 hero heights a second.
+#[test]
+fn a_retreat_takes_steps() {
+    for key in [100, 102, 104, 105, 107] {
+        for speed in [0.8, 1.5, 2.1] {
+            let mut f = Foe::new(key, ORB, 40);
+            f.at(-1.2, 1.);
+            let start = f.rig.root.pos;
+            let held: Vec<_> = f.rig.bones.iter().map(|b| (b.pos, b.q)).collect();
+            let mut last: Option<[V; 2]> = None;
+            let (mut slides, mut steps, mut air) = (0, 0, [false; 2]);
+            for i in 0..90 {
+                let t = i as f64 / 60.;
+                for (b, &(pos, q)) in f.rig.bones.iter_mut().zip(&held) {
+                    (b.pos, b.q) = (pos, q);
+                }
+                f.rig.root.pos = start + V::X * speed * t;
+                f.feet.back = (t * 8.).min(1.);
+                f.feet.apply(&mut f.rig, start.y, 0., 30. + t, true);
+                let now = ["foot", "offFoot"].map(|n| f.rig.point(n));
+                let low = now[0].y.min(now[1].y) - start.y;
+                assert!(low < 0.11 * f.size, "{key} at {speed} floats {low:.2} at {t:.2}");
+                if let Some(last) = last.filter(|_| i > 12) {
+                    let mut down = 0;
+                    for j in 0..2 {
+                        let lifted = now[j].y > start.y + 0.075 * f.size;
+                        steps += i32::from(lifted && !air[j]);
+                        air[j] = lifted;
+                        down += i32::from(!lifted && (now[j].x - last[j].x).abs() > 0.012);
+                    }
+                    slides += i32::from(down == 2);
+                }
+                last = Some(now);
+            }
+            println!("{key} at {speed}: {steps} steps, both boots slide in {slides} pictures");
+            assert!(steps >= 2, "{key} at {speed} takes {steps} steps");
+            assert!(slides <= 4, "{key} at {speed} slides in {slides} pictures");
+        }
+    }
+}
+
+/// A chained warning is short. Its turn still grows from the first picture.
+#[test]
+fn a_short_warning_turns_from_rest() {
+    for key in 101..=108 {
+        for attack in [MIRROR, TOLL, BLINK] {
+            for windup in [12., 18., 24., 45.] {
+                let spin = |i: i32| {
+                    let since = i as f64 / 30.;
+                    super::contact::gesture(key, attack, since - windup / 30., since).map_or(0., |g| g.spin)
+                };
+                assert_eq!(spin(0), 0., "{key} {} starts turned", name(attack));
+                let first = (spin(1) - spin(0)).abs();
+                assert!(first < 0.2, "{key} {} jumps {first:.2}", name(attack));
+            }
+        }
     }
 }

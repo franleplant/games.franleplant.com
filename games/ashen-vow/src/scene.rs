@@ -3704,6 +3704,7 @@ impl Scene {
                     ("fraction", motion_fraction),
                     ("incoming", foes::impact_age(e, &self.marks, t)),
                     ("wound", self.pain(e, t)),
+                    ("doom", get(s, "doom")),
                     ("reduced", reduced),
                     ("locked", locked)
                 )

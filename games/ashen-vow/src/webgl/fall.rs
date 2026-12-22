@@ -66,7 +66,7 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
             settled: 0.5,
             ..Default::default()
         },
-        // Bowled over the shoulder and left lying on its flank.
+        // Bowled over the shoulder and left lying half on its back, legs to the player.
         2 => Fall {
             away: 1.15 * force * slide(0.52),
             near: road,
@@ -74,7 +74,7 @@ pub(super) fn finish(key: u32, id: f64, s: f64, force: f64, drop: f64) -> Fall {
             // One in two is knocked off its feet and skids on its flank.
             roll: if odd > 0. { -2. * PI * smooth(s / 0.42) } else { 0. },
             spin: if odd > 0. { 0. } else { 0.35 * smooth(s / 0.3) },
-            side: -1.35 * smooth((s - if odd > 0. { 0.2 } else { 0.03 }) / 0.26),
+            side: 2.35 * smooth((s - if odd > 0. { 0.2 } else { 0.03 }) / 0.26),
             settled: 0.52,
             ..Default::default()
         },

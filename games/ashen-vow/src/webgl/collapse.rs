@@ -101,7 +101,7 @@ const THORN: Death = Death {
 // The sword goes first. Both knees, a hand put out too late, and he rolls onto
 // his shoulder with his face to the player.
 const RONIN: Death = Death {
-    drop: 0.3,
+    drop: 0.05,
     spin: [0.42, 0.8, 0.9],
     side: [0.46, 0.8, 0.3],
     keys: &[
@@ -146,9 +146,9 @@ const TWIN: Death = Death {
 };
 // Reaches for the disc, hangs, and falls out of the sky. The disc pulls him over.
 const SUN: Death = Death {
-    drop: 0.4,
+    drop: 0.05,
     spin: [0.; 3],
-    side: [0.62, 0.86, 1.2],
+    side: [0.62, 0.86, 0.95],
     keys: &[
         k(0.16, 0, [0.04, 0.54], -0.16, -0.2, -0.5, [0.14, 1.02], [-0.12, 1.04], [0.06, 0.12], [0., 0.16]),
         k(0.32, 0, [0.06, 0.55], 0.1, -0.1, -0.4, [0.12, 1.01], [-0.06, 1.05], [0.08, 0.13], [0.02, 0.17]),
@@ -351,44 +351,18 @@ impl Frozen {
         for (name, share) in [("hair", hair), ("scarf", 0.8 * hair), ("mantle1", 0.4), ("train1", 0.4)] {
             bend(r, name, share * self.turned);
         }
-        // Once he lies still, the cloth lies along the back and sinks.
-        let w = smooth((s - 0.6) / 0.28);
-        if w <= 0. || !r.has("neck") {
+        // The Lord lies still from here, and so do his long mane and cape.
+        let w = smooth((s - 0.62) / 0.08);
+        if w <= 0. || r.key != 102 {
             return;
         }
         if self.folds.is_empty() {
             self.folds = r.bones.iter().map(|b| b.q).collect();
         }
         for (b, q) in r.bones.iter_mut().zip(&self.folds) {
-            if b.name.starts_with("mantle") || b.name.starts_with("train") {
-                b.q = b.q.slerp(*q, smooth((s - 0.6) / 0.1));
+            if ["hair", "scarf", "mantle", "train"].iter().any(|n| b.name.starts_with(n)) {
+                b.q = b.q.slerp(*q, w);
             }
-        }
-        let mut along = r.point("hips") - r.point("neck");
-        along.y = 0.;
-        let along = (along.normalize_or(-V::X) + V::NEG_Y * 0.12).normalize();
-        for i in 0..r.bones.len() {
-            let name = r.bones[i].name.clone();
-            if !name.starts_with("mantle") && !name.starts_with("train") {
-                continue;
-            }
-            // Swing the whole panel from its first joint. Its folds stay.
-            let first = r.bones[i].parent.is_none_or(|j| {
-                let up = &r.bones[j].name;
-                !up.starts_with("mantle") && !up.starts_with("train")
-            });
-            let mut end = i;
-            while let Some(next) = r.bones.iter().position(|b| b.parent == Some(end)) {
-                end = next;
-            }
-            if !first || end == i {
-                continue;
-            }
-            let from = r.point(&name);
-            let child = r.bones[end].name.clone();
-            let long = (r.point(&child) - from).length();
-            let goal = r.root.local().inverse().transform_point3(from + along * long);
-            turn(r, &name, end, goal, w);
         }
     }
     /// The weapon leaves the hand, falls on its own and rings once on the road.
@@ -465,7 +439,7 @@ pub(super) fn span(key: u32) -> Option<[f64; 2]> {
     // Armour and the bulk of a round body reach past the joints.
     let bulk = match key {
         105 => 0.42,
-        107 => 0.34,
+        107 => 0.52,
         108 => 0.3,
         _ => 0.16,
     };

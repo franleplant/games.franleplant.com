@@ -1072,7 +1072,7 @@ impl ModelStage {
                 a.glide = 0.;
             } else {
                 let jump = a.drawn - x - a.glide;
-                if jump.abs() > 0.1 + 11. * dt {
+                if jump.abs() > 0.1 + 22. * dt {
                     a.glide += jump;
                     a.span = a.glide.abs().max(0.3);
                 } else {

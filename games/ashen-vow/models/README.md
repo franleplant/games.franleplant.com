@@ -39,6 +39,11 @@ and contact all measure from them, so never move a joint to fix a silhouette.
 Scale the vertices instead. `scarf`, `hair` and `tail` are simulated. The hero
 and Lord add `train1` to `train3`, and the hero adds finger joints.
 
+The falls in `collapse.rs` move joints that stay still in life: `mane` (Oni, on
+`head`), `skirt` (River, Thorn, Bell, Sun), `disc` (Sun, on `torso`), `scabbard`
+(Ronin, on `hips`) and `offWeapon` (Twin, on `offHand`). A new export must keep
+them.
+
 ## Materials
 
 The shader reads the finish from the ORM texel and base color, not from the

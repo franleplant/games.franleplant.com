@@ -79,7 +79,7 @@ pub(crate) fn crescent(c: &Context, sweep: &[(Point, Point, f64)], reach: f64, f
     };
     let width = |i: usize| {
         let u = i as f64 / (n - 1) as f64;
-        let tip = 1. - (0.42 + 0.5 * (1. - fade)) * u.powi(7);
+        let tip = 1. - (0.72 + 0.26 * (1. - fade)) * u.powi(6);
         reach * short * u.powf(0.82) * tip * sweep[i].2 * (0.35 + 0.65 * fade)
     };
     let band = |from: usize, outer: f64, inner: f64, lip: f64, color: &str| {
@@ -120,27 +120,38 @@ pub(crate) fn flying_cut(c: &Context, from: Point, to: Point, f: f64, size: f64,
     c.save();
     c.translate(from.0, from.1).unwrap_throw();
     c.rotate(angle).unwrap_throw();
-    // The wake ties the crescent to the sword that threw it.
-    let tail = (travel - 1.9).max(0.);
     let alpha = c.global_alpha();
-    for (off, w, col) in [
-        (0., 0.085, d.ink),
-        (0., 0.05, d.body),
-        (0., 0.018, d.hot),
-        (-0.34, 0.02, d.body),
-        (0.3, 0.026, d.ink),
+    // Hairs bend from the horns back toward the sword that threw them.
+    let tail = travel.min(1.5);
+    c.translate(travel, 0.).unwrap_throw();
+    for (at, w, long, col) in [
+        (-0.86, 0.05, 0.75, d.ink),
+        (-0.7, 0.07, 1., d.body),
+        (-0.36, 0.035, 0.62, d.ink),
+        (0.1, 0.04, 0.5, d.body),
+        (0.44, 0.05, 0.8, d.ink),
+        (0.74, 0.075, 0.95, d.body),
+        (0.9, 0.04, 0.6, d.hot),
     ] {
-        c.set_global_alpha(alpha * if off == 0. { 0.9 } else { 0.7 });
-        let lag = tail + 0.5 * f64::abs(off);
-        stroke(c, (lag, off * r), (travel, off * r * 1.1), w * r * 2., 0.82, col);
+        let (x0, y0) = (r * (0.42 - 1.02 * at * at), at * r);
+        let (x1, y1) = (x0 - tail * long, y0 * 0.45);
+        let bend = (mix(x0, x1, 0.4), y0 * 1.12);
+        c.set_global_alpha(alpha * 0.85);
+        c.begin_path();
+        c.move_to(x0, y0 - w * r);
+        c.quadratic_curve_to(bend.0, bend.1 - w * r, x1, y1);
+        c.quadratic_curve_to(bend.0, bend.1 + w * r * 0.5, x0, y0 + w * r);
+        c.close_path();
+        c.set_fill_style_str(col);
+        c.fill();
     }
     c.set_global_alpha(alpha);
-    c.translate(travel, 0.).unwrap_throw();
-    for (outer, inner, col) in [(1.1, 0.42, d.ink), (1., 0.56, d.body), (0.95, 0.76, d.hot)] {
+    // The upper horn runs long, as a wrist would pull it.
+    for (outer, inner, col) in [(1.1, 0.34, d.ink), (1., 0.5, d.body), (0.95, 0.72, d.hot)] {
         c.begin_path();
-        c.move_to(-0.62 * r, -0.98 * r * outer);
-        c.quadratic_curve_to(0.92 * r * outer, 0., -0.62 * r, 0.98 * r * outer);
-        c.quadratic_curve_to(0.92 * r * inner - 0.28 * r, 0., -0.62 * r, -0.98 * r * outer);
+        c.move_to(-0.95 * r, -1.14 * r);
+        c.bezier_curve_to(0.2 * r * outer, -0.95 * r * outer, 0.75 * r * outer, 0.35 * r, -0.42 * r, 0.96 * r * outer);
+        c.bezier_curve_to(0.75 * r * inner - 0.12 * r, 0.3 * r, 0.2 * r * inner, -0.72 * r, -0.95 * r, -1.14 * r);
         c.set_fill_style_str(col);
         c.fill();
     }
@@ -432,32 +443,105 @@ pub(crate) fn bolt(c: &Context, from: Point, to: Point, seed: f64, width: f64, d
 }
 
 /// A running wall of fire. The front edge is at `x` and moves left.
-pub(crate) fn blaze(c: &Context, x: f64, size: f64, t: f64) {
+/// `spent` runs from 0 to 1 as the wall breaks apart.
+pub(crate) fn blaze(c: &Context, x: f64, size: f64, t: f64, spent: f64) {
     // Each tongue is one stroke that rises, then streams back with the wind.
     // Foot, height, lean, weight.
-    const TONGUES: [(f64, f64, f64, f64); 7] = [
-        (1.42, 0.3, 0.42, 0.1),
-        (1.16, 0.48, 0.5, 0.13),
-        (0.9, 0.42, 0.62, 0.13),
-        (0.72, 0.78, 0.55, 0.17),
-        (0.44, 0.62, 0.66, 0.17),
-        (0.3, 1.12, 0.42, 0.21),
-        (0.12, 0.7, 0.5, 0.17),
+    const TONGUES: [(f64, f64, f64, f64); 9] = [
+        (1.7, 0.2, 0.5, 0.07),
+        (1.46, 0.4, 0.62, 0.09),
+        (1.22, 0.3, 0.56, 0.1),
+        (1.0, 0.66, 0.66, 0.12),
+        (0.78, 0.46, 0.7, 0.12),
+        (0.6, 0.98, 0.6, 0.14),
+        (0.4, 0.62, 0.72, 0.14),
+        (0.26, 1.1, 0.46, 0.16),
+        (0.1, 0.58, 0.44, 0.12),
     ];
-    let layers = [(1.45, 0.055, EMBER.ink, 7), (1., 0., "#d8321c", 7), (0.66, -0.07, EMBER.body, 7), (0.3, -0.2, "#ffd27a", 4)];
+    let left = 1. - spent;
+    let alpha = c.global_alpha();
     c.save();
     c.translate(x, 0.).unwrap_throw();
-    for (weight, grow, color, count) in layers {
-        for (i, &(foot, tall, lean, half)) in TONGUES.iter().enumerate().skip(7 - count) {
-            let lick = f64::sin(t * 12. + i as f64 * 2.1);
-            let h = size * tall * (1. + 0.09 * lick) + grow;
-            let w = size * half * weight;
-            let (l, r) = (size * foot - w, size * foot + w);
-            let tip = size * (foot + lean + 0.05 * lick) + grow;
+    // Warm light on the wet stones.
+    c.save();
+    c.scale(1., 0.2).unwrap_throw();
+    c.translate(0.7 * size, 0.1).unwrap_throw();
+    let g = c.create_radial_gradient(0., 0., 0., 0., 0., 1.7 * size).unwrap_throw();
+    g.add_color_stop(0., "#ff8a2ecc").unwrap_throw();
+    g.add_color_stop(1., "#ff5a1400").unwrap_throw();
+    c.set_fill_style_canvas_gradient(&g);
+    c.set_global_alpha(alpha * left * 0.7);
+    c.fill_rect(-2. * size, -2. * size, 4. * size, 4. * size);
+    c.restore();
+    let tongue = |i: usize, weight: f64, grow: f64, color: &str| {
+        let (foot, tall, lean, half) = TONGUES[i];
+        let k = i as f64;
+        // Tongues climb and drop out of step, so the outline never repeats.
+        let lick = 0.6 * f64::sin(t * 9. + k * 2.4) + 0.4 * f64::sin(t * 17. + k * 4.1);
+        let h = size * tall * (1. + 0.3 * lick) * (0.35 + 0.65 * left) + grow;
+        let w = size * half * weight * left;
+        if h <= 0.02 || w <= 0. {
+            return;
+        }
+        let drift = spent * size * 0.5 * (hash(3., k) - 0.3);
+        let (l, r) = (size * foot + drift - w, size * foot + drift + w);
+        let tip = size * (foot + lean * (1. + 0.25 * lick)) + drift + grow;
+        // Feet sit at different depths on the road.
+        let base = 0.05 * (hash(5., k) - 0.35) - 0.3 * spent * hash(9., k);
+        c.begin_path();
+        c.move_to(l, base);
+        c.bezier_curve_to(l - 1.1 * w, base - 0.55 * h, l + 0.3 * w, base - 0.95 * h, tip, base - h);
+        c.bezier_curve_to(r + 0.3 * w, base - 0.8 * h, r - 0.2 * w, base - 0.4 * h, r + 1.2 * w, base - 0.02);
+        c.quadratic_curve_to(size * foot + drift, base + 0.045, l, base);
+        c.set_fill_style_str(color);
+        c.fill();
+    };
+    c.set_global_alpha(alpha * left.sqrt());
+    for (weight, grow, color, from) in
+        [(1.3, 0.03, "#3a0f14", 0), (1.12, 0.012, "#c22a1a", 0), (0.78, -0.04, EMBER.body, 1), (0.42, -0.12, "#ffb43c", 3), (0.17, -0.2, EMBER.hot, 5)]
+    {
+        for i in from..TONGUES.len() {
+            tongue(i, weight, grow, color);
+        }
+    }
+    // Dry hairs lift off the tips, and sparks run ahead of the wind.
+    for i in 0..9 {
+        let k = i as f64;
+        let p = (t * 1.9 + hash(1., k)).fract();
+        let (sx, sy) = (size * (0.2 + 1.5 * hash(2., k) + 0.6 * p), -size * (0.35 + 0.95 * p * (0.6 + hash(4., k))));
+        let s = size * 0.13 * (1. - p);
+        stroke(c, (sx, sy), (sx + 1.6 * s, sy - s), 0.3 * s, 0.4, if i % 3 == 0 { "#3a0f14" } else { EMBER.body });
+    }
+    c.restore();
+}
+
+/// Briars that split the paving from `from` toward `to`, grown by `f`.
+pub(crate) fn briar(c: &Context, from: f64, to: f64, f: f64) {
+    c.save();
+    for i in 0..13 {
+        let k = i as f64;
+        let q = (k + 0.4) / 13.;
+        let rise = ease(clamp((f - q + 0.1) * 6.));
+        if rise <= 0. {
+            continue;
+        }
+        let x = mix(from, to, q);
+        let y = 0.09 * (hash(11., k) - 0.4);
+        // A dark split in the stone, then one hooked thorn.
+        let half = 0.12 + 0.08 * hash(12., k);
+        stroke(c, (x - half, y + 0.02 * (hash(13., k) - 0.5)), (x + half, y), 0.05, 0.5, "#120b16");
+        let h = rise * (0.2 + 0.42 * hash(14., k));
+        let w = 0.055 + 0.03 * hash(15., k);
+        let hook = -(0.12 + 0.2 * hash(16., k)) * rise;
+        for (s, grow, color) in [(1.35, 0.03, "#1b0a18"), (1., 0., "#7a1f43"), (0.36, -0.06, "#e58aa4")] {
+            let (w, h) = (w * s, h + grow);
+            if h <= 0. {
+                continue;
+            }
             c.begin_path();
-            c.move_to(l, 0.03);
-            c.bezier_curve_to(l - 0.9 * w, -0.62 * h, l + 0.2 * w, -0.95 * h, tip, -h);
-            c.bezier_curve_to(r + 0.5 * w, -0.74 * h, r + 0.1 * w, -0.4 * h, r + 0.9 * w, 0.03);
+            c.move_to(x - w, y);
+            c.quadratic_curve_to(x - w * 0.5, y - 0.75 * h, x + hook, y - h);
+            c.quadratic_curve_to(x + w * 1.5, y - 0.6 * h, x + w * 1.2, y);
             c.close_path();
             c.set_fill_style_str(color);
             c.fill();

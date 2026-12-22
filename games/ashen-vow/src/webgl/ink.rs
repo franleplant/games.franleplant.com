@@ -224,7 +224,9 @@ impl Trail {
             _ if heavy => 0.74,
             _ => 0.62,
         };
-        let fade = 1. - (time - head) / STROKE_LIFE;
+        // A heavy weapon leaves its stroke behind fast. Dry it sooner.
+        let life = if matches!(self.kind, "slam" | "odachi") { 0.3 * STROKE_LIFE } else { STROKE_LIFE };
+        let fade = 1. - (time - head) / life;
         crescent(c, &sweep, reach, fade, dye);
     }
 }

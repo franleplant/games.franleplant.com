@@ -1320,6 +1320,12 @@ impl Scene {
         ))
         .into();
         if boss {
+            // A leap stays under the HUD, with room for the raised weapon.
+            let ceiling = 1.42 * scalar(&live, "size") - 0.86 * self.layout.floor / self.layout.body;
+            let y = scalar(&live, "y");
+            if y < ceiling.min(-0.2) {
+                put(&live, "y", ceiling.min(-0.2) + 0.12 * (y - ceiling.min(-0.2)));
+            }
             // Keepers are wide. Ease a distant stance in from the frame edge.
             let Layout { w, ox, body, .. } = self.layout;
             let edge = (0.985 * w - ox) / body - 0.52 * scalar(&live, "size");
@@ -2239,6 +2245,11 @@ impl Scene {
             return;
         }
         let incoming = k == fx::HIT as f64 || k == fx::EVADE as f64;
+        // The fire breaks over the hero and dies along the road.
+        if incoming && scalar(m, "attack") == attack::WAVE as f64 && age < 0.3 {
+            let clock = if reduced { 0. } else { t };
+            strike_fx::blaze(c, -0.25 - 0.9 * ease(age / 0.3), 0.72, clock, 0.25 + 0.75 * age / 0.3);
+        }
         let lord = combat_fx::lord_contact(m);
         if incoming && age < 0.29 && ground_strike(scalar(m, "attack")) {
             let f = age / 0.29;
@@ -2920,13 +2931,13 @@ impl Scene {
                 let dry = foes::smooth((0.8 - since) / 0.35);
                 let reach = ease(since / 0.32);
                 c.set_global_alpha(dry * if self.reduced { 0.4 } else { 0.92 });
-                for i in 0..4 {
+                for i in 0..3 {
                     let q = i as f64;
-                    let at = y - size * (0.2 + 0.24 * q);
+                    let at = y - size * (0.24 + 0.3 * q);
                     let start = edge + 0.6;
                     let long = 1.7 + 0.9 * f64::sin(q * 5.1 + 1.);
                     let tip = start + (x - 0.55 * long - start) * reach;
-                    let wide = 0.15 + 0.06 * f64::sin(q * 3.7);
+                    let wide = 0.09 + 0.05 * f64::sin(q * 3.7);
                     let slant = 0.2 + 0.06 * f64::cos(q * 2.3);
                     strike_fx::stroke(c, (start, at - slant), (tip, at + slant), wide, 0.38, "#1a0d1c");
                     if i % 2 == 0 {

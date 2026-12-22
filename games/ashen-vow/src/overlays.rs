@@ -938,36 +938,6 @@ impl Overlays {
         invoke(&self.star, &[js(-0.055), js(0.0), js(0.092), pearl()]);
         ctx(&self.c).restore();
     }
-    fn thorn(&self, x: f64, flight: f64, age: f64) {
-        let tip: f64 = crate::combat_fx::mix(x, 0.04, flight);
-        let count: f64 = if self.reduced { 4.0 } else { 8.0 };
-        let root = js(Path2d::new().unwrap_throw());
-        as_path(&root).move_to(x, 0.0);
-        for i in steps_from(1.0, count, 1.0, true) {
-            let a: f64 = i / count;
-            let px: f64 = crate::combat_fx::mix(x, 0.04, a);
-            let rise: f64 = crate::combat_fx::clamp(((flight - a) + 0.12) * 5.0);
-            if !truth(rise) {
-                break;
-            }
-            as_path(&root).line_to(f64::max(tip, px), 0.04 * sin(i * 8.95));
-            let size: f64 = rise * (0.22 + (0.43 * frac(i * 0.578)));
-            ctx(&self.c).save();
-            ctx(&self.c).translate(px, 0.0).unwrap_throw();
-            ctx(&self.c).scale(size, size).unwrap_throw();
-            ctx(&self.c)
-                .rotate((-0.41) + (0.21 * sin((i * 12.01) + age)))
-                .unwrap_throw();
-            invoke(&self.line, &[self.petal.clone(), shade(), js(0.09)]);
-            self.fill(self.petal.clone(), js("#802547"));
-            invoke(&self.line, &[self.petal.clone(), bloom(), js(0.035)]);
-            self.ray(0.0, 0.0, 0.075, -0.8, 0.022, bloom());
-            ctx(&self.c).restore();
-        }
-        self.stroke(root.clone(), js("#b5205d"), 0.071);
-        invoke(&self.glow, &[js(tip), js(-0.09), js(0.305), bloom()]);
-        invoke(&self.star, &[js(tip), js(-0.13), js(0.125), pearl()]);
-    }
     fn rose(&self, x: f64, y: f64, r: f64, phase: f64) {
         ctx(&self.c).save();
         ctx(&self.c).translate(x, y).unwrap_throw();
@@ -1422,7 +1392,7 @@ impl Overlays {
             } else {
                 if scalar(&e, "move") == (crate::attack::ROOTS as f64) {
                     if truth(flight) {
-                        self.thorn(x, flight, spin);
+                        crate::strike_fx::briar(ctx(&self.c), x, 0.04, flight);
                     } else {
                         self.rune(x, 0.0, 0.47 * swell, bloom(), spin, J::UNDEFINED);
                         self.rose(x, -0.18, 0.213 * swell, spin);

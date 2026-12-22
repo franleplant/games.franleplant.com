@@ -293,14 +293,14 @@ pub(crate) fn fracture(
                 c.set_global_alpha(alpha * (0.3 + 0.7 * force));
             }
             let loose = pit && n(id + 9.) + 0.5 < force * 1.3;
-            trace(if loose { &slab[..] } else { &slab[1..4] }, seam, &ink, 0.);
+            trace(if loose { &slab[..] } else { &slab[1..4] }, if pit { seam } else { 0.5 * seam }, &ink, 0.);
             if loose {
                 trace(&slab[..2], 0.004 + 0.005 * force, &lip, 0.5 * seam + 0.004);
             }
             // Splits run from the corner nearest the blow to the far edge.
             let from = (near, 0f64.clamp(top, bottom));
             let splits = if !pit {
-                (force > 0.3) as i32
+                (force > 0.62) as i32
             } else if force > 0.6 {
                 3
             } else {

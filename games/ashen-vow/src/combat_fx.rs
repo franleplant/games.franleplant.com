@@ -6476,7 +6476,8 @@ impl CanvasArt {
             }
         }
         // An ink plate separates the badge from the sun and any stroke behind.
-        self.ellipse(0.0, 0.0, 1.3, 1.3, js("#1a0d1cd8"), J::UNDEFINED);
+        self.ellipse(0.0, 0.0, 1.42, 1.42, js("#fff3d2"), J::UNDEFINED);
+        self.ellipse(0.0, 0.0, 1.32, 1.32, js("#1a0d1c"), J::UNDEFINED);
         let reach: f64 = 72.0 / 46.0;
         ctx(&self.c)
             .draw_image_with_html_canvas_element_and_dw_and_dh(
@@ -6546,7 +6547,7 @@ impl CanvasArt {
             let x: f64 = fire_wave_edge(scalar(&p, "x"), a);
             let rise: f64 = ease((1.0 - a) * 4.0);
             let size: f64 = (0.41 + (0.47 * rise)) + (0.014 * sin(t * 4.0));
-            crate::strike_fx::blaze(ctx(&self.c), x, size, if self.reduced { 0. } else { t });
+            crate::strike_fx::blaze(ctx(&self.c), x, 0.84 * size, if self.reduced { 0. } else { t }, 0.);
             ctx(&self.c).restore();
             return;
         }

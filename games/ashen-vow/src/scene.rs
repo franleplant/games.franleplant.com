@@ -3617,7 +3617,13 @@ impl Scene {
         let tick = scalar(s, "tick");
         let t = (tick + fraction) / FPS;
         let (visual_scroll, _) = self.road.sample(fraction);
-        self.marks = self.marks.iter().filter(|m| age(t, m) < if scalar(m, "target") < 0. { 1.7 } else { 1. }).collect();
+        // A keeper's body needs its mark until the last of it has burnt away.
+        let life = |m: &J| match scalar(m, "target") {
+            -6. => 2.4,
+            v if v < 0. => 1.7,
+            _ => 1.,
+        };
+        self.marks = self.marks.iter().filter(|m| age(t, m) < life(m)).collect();
         self.casts = self.casts.iter().filter(|m| age(t, m) < 0.8).collect();
         let Layout {
             w,

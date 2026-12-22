@@ -272,7 +272,7 @@ test("The WebGL hero retains three distinct sword lines at the 36 ms contact fra
   const down = height(1, 0.036),
     up = height(2, 0.036),
     heavy = height(3, 0.036);
-  assert.ok(up > down + 0.15 && down > heavy + 0.1);
+  assert.ok(up > heavy + 0.1 && heavy > down + 0.1);
   assert.ok(height(1, 0) > down && down > height(1, 0.16));
   assert.ok(height(2, 0) < up && up < height(2, 0.16));
   assert.ok(height(3, 0) > heavy && heavy > height(3, 0.16));

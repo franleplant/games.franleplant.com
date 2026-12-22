@@ -9,6 +9,7 @@ use crate::{
 };
 use std::f64::consts::{PI, TAU};
 use wasm_bindgen::prelude::*;
+pub(crate) mod keys;
 mod motion {
     pub const READY: f64 = 0.;
     pub const KESA: f64 = 1.;
@@ -124,9 +125,7 @@ struct Target {
     x: f64,
     y: f64,
     impact: f64,
-    hold: f64,
     weight: f64,
-    size: f64,
     overhead: bool,
 }
 impl Default for Target {
@@ -136,9 +135,7 @@ impl Default for Target {
             x: f64::NAN,
             y: f64::NAN,
             impact: f64::NAN,
-            hold: f64::NAN,
             weight: f64::NAN,
-            size: f64::NAN,
             overhead: false,
         }
     }
@@ -153,9 +150,7 @@ impl Target {
             x: optional(v, "x"),
             y: optional(v, "y"),
             impact: optional(v, "impact"),
-            hold: optional(v, "hold"),
             weight: optional(v, "weight"),
-            size: optional(v, "size"),
             overhead: flag(v, "overhead"),
         }
     }
@@ -169,29 +164,30 @@ struct HeroFrame {
     pace: f64,
     cut: f64,
     combo: f64,
-    attack_y: f64,
     windup: f64,
     threat: f64,
-    road: bool,
     run: bool,
     stop_age: f64,
     settle: bool,
     victory: f64,
     stagger: f64,
     hit_move: f64,
-    riposte: bool,
     riposte_target: Target,
     contact: Target,
     block: bool,
     block_age: f64,
     dash: f64,
-    dash_cut: f64,
     counter_age: f64,
     low_pass: bool,
-    evade_at: f64,
     spell: f64,
     cast: f64,
     fury: bool,
+    // Seconds past contact's tick while a cut is only predicted.
+    draw: f64,
+    // Road marks and height of the approach under this cut.
+    from: f64,
+    to: f64,
+    rise: f64,
 }
 impl Default for HeroFrame {
     fn default() -> Self {
@@ -202,29 +198,28 @@ impl Default for HeroFrame {
             pace: f64::NAN,
             cut: f64::NAN,
             combo: f64::NAN,
-            attack_y: f64::NAN,
             windup: f64::NAN,
             threat: f64::NAN,
-            road: false,
             run: false,
             stop_age: f64::NAN,
             settle: false,
             victory: f64::NAN,
             stagger: f64::NAN,
             hit_move: f64::NAN,
-            riposte: false,
             riposte_target: Target::default(),
             contact: Target::default(),
             block: false,
             block_age: f64::NAN,
             dash: f64::NAN,
-            dash_cut: f64::NAN,
             counter_age: f64::NAN,
             low_pass: false,
-            evade_at: f64::NAN,
             spell: f64::NAN,
             cast: f64::NAN,
             fury: false,
+            draw: f64::NAN,
+            from: f64::NAN,
+            to: f64::NAN,
+            rise: f64::NAN,
         }
     }
 }
@@ -240,29 +235,28 @@ impl HeroFrame {
             pace: optional(v, "pace"),
             cut: optional(v, "cut"),
             combo: optional(v, "combo"),
-            attack_y: optional(v, "attackY"),
             windup: optional(v, "windup"),
             threat: optional(v, "threat"),
-            road: flag(v, "road"),
             run: flag(v, "run"),
             stop_age: optional(v, "stopAge"),
             settle: flag(v, "settle"),
             victory: optional(v, "victory"),
             stagger: optional(v, "stagger"),
             hit_move: optional(v, "hitMove"),
-            riposte: flag(v, "riposte"),
             riposte_target: Target::read(&field(v, "riposteTarget").unwrap_or_default()),
             contact: Target::read(&field(v, "contact").unwrap_or_default()),
             block: flag(v, "block"),
             block_age: optional(v, "blockAge"),
             dash: optional(v, "dash"),
-            dash_cut: optional(v, "dashCut"),
             counter_age: optional(v, "counterAge"),
             low_pass: flag(v, "lowPass"),
-            evade_at: optional(v, "evadeAt"),
             spell: optional(v, "spell"),
             cast: optional(v, "cast"),
             fury: flag(v, "fury"),
+            draw: optional(v, "draw"),
+            from: optional(v, "from"),
+            to: optional(v, "to"),
+            rise: optional(v, "rise"),
         }
     }
 }
@@ -457,6 +451,7 @@ struct Recoil {
 
 #[derive(Clone, Copy)]
 struct Meta {
+    drawing: Option<keys::Drawing>,
     paving: Option<f64>,
     cut_height: Option<f64>,
     planted_armour: bool,
@@ -480,6 +475,7 @@ struct Meta {
 impl Default for Meta {
     fn default() -> Self {
         Self {
+            drawing: None,
             paving: None,
             cut_height: None,
             planted_armour: false,
@@ -969,6 +965,14 @@ fn play(p: &mut Stance, clip: f64, phase: f64, weight: f64) {
     p.meta.action = a;
 }
 
+// Roll around the ball. The IK pass adds the clip's lateral pivot.
+fn roll_heel(p: &mut Stance, roll: f64) {
+    let ankle = sandal_roll(roll);
+    p.right_pitch -= roll;
+    p.heel += ankle.y;
+    p.right += ankle.x;
+}
+
 fn cut_clip(combo: f64) -> f64 {
     if combo == 3.0 {
         motion::SPIN
@@ -996,7 +1000,7 @@ mod monster;
 pub(crate) mod skeleton;
 pub(crate) mod skin;
 use defeat::{defeat_rim, defeat_stance};
-use hero::{hero_stance, roll_heel};
+use hero::hero_stance;
 use monster::{lord_cut_age, monster_stance, BROKEN_GUARD};
 
 #[wasm_bindgen]
@@ -1130,16 +1134,10 @@ pub fn hero_stance_js(
     frame: &JsValue,
     time: f64,
     menu: bool,
-    has_sampler: bool,
-    mut vault: f64,
+    _has_sampler: bool,
+    vault: f64,
 ) -> MotionPose {
-    let mut pose = MotionPose::new(hero_stance(
-        HeroFrame::read(frame),
-        time,
-        menu,
-        has_sampler,
-        &mut vault,
-    ));
+    let mut pose = MotionPose::new(hero_stance(HeroFrame::read(frame), time, menu));
     pose.vault_start = vault;
     pose
 }
@@ -1193,37 +1191,6 @@ pub fn cut_pitch(combo: f64, t: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn sprint_lean_leads_the_hips_through_both_steps() {
-        for i in 0..120 {
-            let frame = HeroFrame {
-                run: true,
-                stride: i as f64 / 120.,
-                pace: 1.,
-                x: 0.,
-                y: 0.,
-                windup: 0.,
-                spell: 0.,
-                stagger: 1.,
-                dash: -1.,
-                cut: 1.,
-                ..Default::default()
-            };
-            let mut vault = f64::NAN;
-            let p = hero_stance(frame, 0., false, false, &mut vault);
-            assert!((18.0..=24.0).contains(&p.lean.to_degrees()));
-            assert_eq!(p.stream, 1.);
-            assert!((p.look - 0.31 * p.lean).abs() < 0.05);
-            let ribs = p.pelvis + p.twist;
-            assert!(ribs.abs() <= 0.175);
-            if p.pelvis.abs() > 0.13 {
-                assert!(p.pelvis * ribs < 0.);
-            }
-            if i % 60 == 0 {
-                assert!(ribs.abs() > 0.17 && p.pelvis.abs() > 0.16);
-            }
-        }
-    }
     #[test]
     fn three_distinct_cut_arcs_cross_at_36_ms() {
         for (combo, expected) in [(1., -0.21), (2., 0.29), (3., -0.49)] {

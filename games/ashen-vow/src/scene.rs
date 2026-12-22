@@ -1360,13 +1360,22 @@ impl Scene {
         else {
             return Step::default();
         };
-        let drive = motion::clip_arc(t, start, impact, 0., 1., 0., 0.);
-        let mut settle = motion::clip_arc(t - impact, 0.08, 0.244, 1., 0., 0., 0.);
+        // Hold the mark through the coil, cross it in the strike, stay for
+        // the follow-through and spring home on the rig's backstep.
+        let drive = motion::clip_arc(t, mix(start, impact, 0.3), impact, 0., 1., 0., 0.);
+        let mut settle = motion::clip_arc(t - impact, 0.105, 0.295, 1., 0., 0., 0.);
+        // A leaping cut falls from its contact instead of hanging there.
+        let fall = clamp((t - impact) / 0.295);
+        let mut drop = if to.lift > 0.2 {
+            1. - fall * (0.35 + 0.65 * fall)
+        } else {
+            settle
+        };
         if !flag(s, "frost") && settle != 0. {
             let fraction = t * FPS - scalar(s, "tick");
             for e in items(&get(s, "enemies")) {
                 if flag(&e, "tell") && !(flag(&e, "leader") && flag(&e, "slot")) {
-                    settle = settle.min(motion::clip_arc(
+                    let hurry = motion::clip_arc(
                         scalar(&e, "tell") - fraction,
                         0.,
                         2.,
@@ -1374,13 +1383,15 @@ impl Scene {
                         1.,
                         0.,
                         0.,
-                    ));
+                    );
+                    settle = settle.min(hurry);
+                    drop = drop.min(hurry);
                 }
             }
         }
         Step {
             x: mix(from.x, to.x, drive) * settle,
-            lift: mix(from.lift, to.lift, drive) * settle,
+            lift: mix(from.lift, to.lift, drive) * drop,
         }
     }
 
@@ -1995,28 +2006,40 @@ impl Scene {
             }
             c.set_global_alpha(1.0);
         }
-        // A travelling spin must bypass the rig's stationary driving-toe lock.
-        let spin = skeletal && ready.is_some() && combo == 2. && age >= 0.345 && jump > 0.;
         record!(
             ("x", x),
             ("y", y),
             ("stride", stride),
             ("pace", stride_length / 0.94),
-            (
-                "cut",
-                if spin {
-                    (t - ready.unwrap_throw().impact + BLADE_CONTACT).clamp(-0.125, 0.)
-                } else {
-                    age
-                }
-            ),
-            ("combo", if spin { 3. } else { combo }),
+            ("cut", age),
+            ("combo", combo),
             ("reach", self.reach * unit / body),
-            ("attackY", if spin { -0.6 } else { attack_y }),
+            ("attackY", attack_y),
             (
                 "windup",
-                if ready.is_some() && !spin {
-                    clamp((5. - scalar(s, "swing")) / 4.)
+                if ready.is_some() {
+                    clamp((6. - scalar(s, "swing")) / 5.)
+                } else {
+                    0.
+                }
+            ),
+            // The rig counts down to the predicted contact and steps
+            // between the same road marks as the approach.
+            (
+                "draw",
+                ready.map_or(J::UNDEFINED, |a| js(t - a.impact + BLADE_CONTACT))
+            ),
+            ("from", self.approach.map_or(0., |a| a.from.x)),
+            ("to", self.approach.map_or(0., |a| a.to.x)),
+            ("rise", self.approach.map_or(0., |a| a.to.lift)),
+            // Brace a raised guard over the last eight ticks of a tell.
+            (
+                "threat",
+                if flag(s, "shield") {
+                    items(&get(s, "enemies"))
+                        .filter(|e| flag(e, "tell"))
+                        .map(|e| clamp((8. - scalar(&e, "tell")) / 5.))
+                        .fold(0., f64::max)
                 } else {
                     0.
                 }

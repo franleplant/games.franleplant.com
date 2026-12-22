@@ -24,11 +24,12 @@ pub(crate) fn fallback(x: f64, default: f64) -> f64 {
 
 #[wasm_bindgen(js_name=imminentSwing)]
 pub fn imminent_swing(swing: f64, dash: f64, enemies: &[f64]) -> bool {
-    swing <= 4.
+    // Five ticks of warning buy a readable coil before the release.
+    swing <= 5.
         && !active(dash)
         && enemies
             .chunks_exact(3)
-            .any(|e| e[0] > swing || e[1] - 3. * (e[2] - e[1]).max(0.) <= 215.)
+            .any(|e| e[0] > swing || e[1] - 5. * (e[2] - e[1]).max(0.) <= 215.)
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Enemy {
@@ -1053,14 +1054,6 @@ pub fn checked_time(age: f64, hit: f64, resume: f64, duration: f64) -> f64 {
     let u = (age - hit) / span;
     let depth = (duration / span).clamp(0., 0.04);
     age - span * depth * (PI * u).sin().powi(2) / PI
-}
-
-// Use the full ascent to extend the legs. At the highest approach the
-// first 40 ms of this arc contribute only .048 heights, leaving room
-// for the knee extension and the transition off the planted sole.
-pub(crate) fn cut_height(age: f64) -> f64 {
-    let u = clamp((age + 0.095) / 0.350);
-    (PI * u).sin().powi(2)
 }
 
 // Keep the root and tucked legs on the same drawing. Allow the heavy

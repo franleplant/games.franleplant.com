@@ -740,6 +740,8 @@ impl ModelStage {
             a.r.cloth(&p.p, &p.c, a.clock, dt);
             if let Some(f) = &mut a.frozen {
                 f.drape(&mut a.r, a.down);
+            } else {
+                collapse::halo(&mut a.r);
             }
             a.r.sync();
             call!(&self.light, "apply", &a.r.shader, a.x, a.y);
@@ -1845,12 +1847,12 @@ impl ModelStage {
                 // Its last rise stays on the canvas too.
                 y = y.max(self.gpu.top + 0.4 + 0.95 * size).min(depth.max(y));
             }
-            // The road's dead turn to cinder at once, a wolf's fire first,
-            // so that they never read as another living body.
+            // The road's dead lose a little colour at once, a wolf first. Shape
+            // and dye stay until the ash takes them.
             let out = match k {
                 6 => 0.,
-                2 => 0.3 * smooth(age / 0.14),
-                _ => 0.34 * smooth((age - 0.1) / 0.3),
+                2 => 0.12 * smooth(age / 0.14),
+                _ => 0.12 * smooth((age - 0.1) / 0.3),
             };
             fade = fall::ash(f, k == 6, age).max(out);
         }
@@ -1969,7 +1971,7 @@ impl ModelStage {
                 fall::relax(&mut a.r, f, floor, fall);
             }
             a.thuds = if k == 6 {
-                collapse::impacts(key).into_iter().map(|(t, at, force)| (fall - t, x + at * size, depth, force * size)).collect()
+                a.frozen.as_ref().map_or(vec![], |f| f.impacts(key)).into_iter().map(|(t, at, force)| (fall - t, x + at * size, depth, force * size)).collect()
             } else {
                 vec![]
             };

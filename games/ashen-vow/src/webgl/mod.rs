@@ -1,6 +1,7 @@
 //! Shared, immutable geometry and actor-local pose graphs.
 use glam::{DMat4 as Mat, DQuat as Quat, DVec3 as V};
 use std::collections::HashMap;
+mod collapse;
 mod contact;
 mod fall;
 mod feet;

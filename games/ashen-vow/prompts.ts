@@ -43,6 +43,7 @@ type Combat = Pick<
       | "edge"
       | "rest"
       | "calls"
+      | "doom"
       | "foxSlot"
       | "foxTicks"
     >
@@ -134,7 +135,14 @@ export function promptFor(s: Combat, boss?: Enemy): Cue {
   data[wasm.outcomeOffset + 4] = s.guard ?? 0;
   data[wasm.outcomeOffset + 5] = s.brace ?? 0;
   data.set(
-    [s.omen ?? 0, s.omenAnswer ?? 0, s.edge ?? 0, s.rest ?? 0, s.calls ?? 0],
+    [
+      s.omen ?? 0,
+      s.omenAnswer ?? 0,
+      s.edge ?? 0,
+      s.rest ?? 0,
+      s.calls ?? 0,
+      s.doom ?? 0,
+    ],
     wasm.outcomeOffset + 8,
   );
   data.set([s.foxSlot ?? -1, s.foxTicks ?? 0], 42);

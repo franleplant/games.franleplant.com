@@ -130,6 +130,7 @@ function read(data: Int32Array<ArrayBuffer>): State {
     edge: data[outcomeOffset + 10],
     rest: data[outcomeOffset + 11],
     calls: data[outcomeOffset + 12],
+    doom: data[outcomeOffset + 13],
     enemies,
     effects,
   };

@@ -87,18 +87,19 @@ pub fn reaction(key: &str) -> Option<String> {
             "blink" => "Blink Reset!",
             "overload" => "Overload!",
             "blossom" => "Counter Blossom!",
-            "seal" => "Seal Shattered!",
+            "seal" => "Seal shattered",
+            "last" => "Last seal · It strikes twice",
             "early" => "Too early",
             "late" => "Too late",
             "spent" => "Not ready",
             "wrong" => "Wrong counter",
-            "slip" => "Slipped through · +8% life",
-            "stand" => "Held firm · Long opening",
+            "slip" => "Slipped through",
+            "stand" => "Held firm",
             "stagger" => "Windup broken",
-            "hurry" => "Provoked · Long opening next",
-            "slow" => "Drenched · Slower, Bolt breaks it",
-            "load" => "Blade loaded · Next riposte cuts deep",
-            "mend" => "Mended · Bloom is spent",
+            "hurry" => "Provoked",
+            "slow" => "Bolt breaks the next",
+            "load" => "Blade loaded",
+            "mend" => "Mended",
             _ => return None,
         }
         .into(),
@@ -329,7 +330,7 @@ fn imminent_break(s: &Run, b: &Foe) -> bool {
         base
     };
     let damage = cut * 5 / 8 * 105 / 100 * 2;
-    damage > (b.hp - 1) % (b.max_hp / 3)
+    damage >= b.hp - b.floor()
 }
 
 /// What each core skill does to the keeper's next strike.
@@ -363,7 +364,8 @@ fn lull(s: &Run, b: &Foe) -> Option<Cue> {
 }
 
 pub(super) fn prompt(s: &Run, boss: Option<&Foe>) -> Cue {
-    if s.hp == 0 {
+    // Nothing is left to press once the finishing cut is on its way.
+    if s.hp == 0 || s.doom > 0 {
         return Cue::default();
     }
     if let Some(b) = boss {
@@ -391,7 +393,7 @@ pub(super) fn prompt(s: &Run, boss: Option<&Foe>) -> Cue {
             // A dry Bolt may leave the seal standing. Soak first when both
             // skills are ready and there is time to use them.
             let spell = (29 + 3 * (s.level - 1)) * (100 + 40 * s.ranks[ELEMENTS]) / 100;
-            let seal = (b.hp - 1) % (b.max_hp / 3) + 1;
+            let seal = b.hp - b.floor();
             if !wet
                 && b.open > 14
                 && s.can_cast(1)

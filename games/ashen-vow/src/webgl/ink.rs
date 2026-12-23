@@ -6,7 +6,7 @@ use crate::{
     canvas::*,
     combat_fx::{clamp, mix},
     stage::{pitch, rise},
-    strike_fx::{crescent, BLOOD, EMBER, GOLD, STEEL, STROKE_LIFE},
+    strike_fx::{swath, BLOOD, EMBER, GOLD, STEEL, STROKE_LIFE},
 };
 use glam::DVec2 as P;
 pub const EXPOSURE: f64 = 2. / 60.;
@@ -30,7 +30,10 @@ pub struct Trail {
     crimson: bool,
     peak: f64,
     held: f64,
+    done: f64,
 }
+/// Seconds a stroke needs to dry once the cut is over.
+const DRY: f64 = 0.05;
 struct Sample {
     base: V,
     tip: V,
@@ -46,6 +49,50 @@ fn gate(kind: &str) -> [f64; 3] {
         "sickle" => [-0.05, 0.02, 6.],
         _ => [0.025, 0.042, 24.],
     }
+}
+/// The ground a blade swept, from (tip, grip) samples: its outer edge is the
+/// path of the point and its inner edge lies on the steel, `depth` of the way
+/// to the grip at the live end and closing to nothing at the tail. The last
+/// pair is therefore the blade as it is drawn now.
+pub(crate) fn sweep(path: &[(P, P)], depth: f64) -> Vec<(P, P)> {
+    const N: usize = 48;
+    let mut at = vec![0.];
+    for w in path.windows(2) {
+        at.push(at.last().unwrap() + w[0].0.distance(w[1].0));
+    }
+    let travel = *at.last().unwrap();
+    if path.len() < 2 || travel < 1e-6 {
+        return vec![];
+    }
+    // Even steps by distance: the clip's substeps bunch up near its keys.
+    let mut k = 1;
+    let mut fan: Vec<_> = (0..=N)
+        .map(|i| {
+            let s = travel * i as f64 / N as f64;
+            while k + 1 < path.len() && at[k] < s {
+                k += 1;
+            }
+            let u = clamp((s - at[k - 1]) / (at[k] - at[k - 1]).max(1e-9));
+            (path[k - 1].0.lerp(path[k].0, u), path[k - 1].1.lerp(path[k].1, u))
+        })
+        .collect();
+    // Iron out the wrist, but never move either end.
+    for _ in 0..14 {
+        let old = fan.clone();
+        for i in 1..N {
+            fan[i].0 = old[i].0 * 0.5 + (old[i - 1].0 + old[i + 1].0) * 0.25;
+            fan[i].1 = old[i].1 * 0.5 + (old[i - 1].1 + old[i + 1].1) * 0.25;
+        }
+    }
+    let depth = depth * (travel / 0.9).min(1.);
+    fan.iter()
+        .enumerate()
+        .map(|(i, &(tip, grip))| {
+            let u = i as f64 / N as f64;
+            let most = 0.42 / tip.distance(grip).max(1e-6);
+            (tip, tip.lerp(grip, depth.min(most) * u.powf(1.35)))
+        })
+        .collect()
 }
 impl Trail {
     pub fn clear(&mut self) {
@@ -98,6 +145,7 @@ impl Trail {
         self.kind = kind;
         self.start = start;
         self.crimson = crimson;
+        self.done = t;
         while self.path.len() > 1 && (self.path[1].t <= t - STROKE_LIFE - self.held || self.path.len() >= 96) {
             self.path.remove(0);
         }
@@ -121,29 +169,30 @@ impl Trail {
             frame,
         });
     }
-    // One continuous crescent through every sampled blade position. The age
+    /// Keep the live end on the blade as it is finally drawn, after the arms
+    /// have met their mark and for as long as the stroke is wet.
+    pub fn hold(&mut self, r: &Rig, t: f64) {
+        let Some(last) = self.path.last() else { return };
+        if t < last.t || t - self.done >= DRY {
+            return self.clear();
+        }
+        let live = Sample { base: r.point("weapon"), tip: r.point("tip"), t, frame: last.frame };
+        if last.t == t {
+            self.path.pop();
+        }
+        self.path.push(live);
+    }
+    // One continuous stroke through every sampled blade position. The age
     // clock stops with the blade, so a landed hit holds the full stroke.
-    pub fn paint(&mut self, c: &Context, time: f64) {
-        let Some(head) = self.path.last().map(|s| s.t) else {
-            return;
-        };
-        if time < head || time - head >= STROKE_LIFE {
-            self.clear();
-            return;
-        }
-        if self.path.len() < 2 || self.peak < 0.045 && self.held == 0. {
-            return;
-        }
+    pub fn paint(&self, c: &Context, time: f64) {
         // The brush strokes of the dash itself already show the way he went.
-        if self.kind == "dash" {
+        if self.path.len() < 2 || self.kind == "dash" || self.peak < 0.045 && self.held == 0. {
             return;
         }
-        let heavy = matches!(self.kind, "spin" | "slam" | "odachi");
-        let [open, _, gate] = gate(self.kind);
+        let long = matches!(self.kind, "slam" | "odachi" | "sickle");
+        let [open, _, _] = gate(self.kind);
         let cutoff = (time - STROKE_LIFE - self.held).max(self.start + open - 0.06);
-        // Sample the path evenly by distance. The clip's substeps bunch up
-        // near its keys and would otherwise crease the outline.
-        let mut arc: Vec<(P, P, f64, f64)> = vec![];
+        let mut arc: Vec<(P, P)> = vec![];
         for pair in self.path.windows(2) {
             let (a, b) = (&pair[0], &pair[1]);
             if b.t <= cutoff {
@@ -153,92 +202,45 @@ impl Trail {
             let ((ta, ga), (tb, gb)) = (flat(a), flat(b));
             if arc.is_empty() {
                 let u = clamp((cutoff - a.t) / (b.t - a.t));
-                arc.push((ta.lerp(tb, u), ga.lerp(gb, u), 0., 0.));
+                arc.push((ta.lerp(tb, u), ga.lerp(gb, u)));
             }
-            let last = *arc.last().unwrap();
-            let step = tb.distance(last.0);
-            if step > 0.004 {
-                let speed = step / (b.t - a.t.max(cutoff)).max(1e-4);
-                arc.push((tb, gb, last.2 + step, clamp(speed / (0.3 * gate) - 0.1).sqrt()));
+            if tb.distance(arc.last().unwrap().0) > 0.004 {
+                arc.push((tb, gb));
+            } else if arc.len() > 1 {
+                *arc.last_mut().unwrap() = (tb, gb);
             }
         }
         // Keep only the last pass. A blade that turns back on itself would
-        // fold the crescent into a ribbon.
+        // fold the stroke into a ribbon.
         let turn = (2..arc.len()).rev().find(|&i| {
             let (a, b) = (arc[i - 1].0 - arc[i - 2].0, arc[i].0 - arc[i - 1].0);
             a.dot(b) < 0.25 * a.length() * b.length()
         });
-        if let Some(i) = turn {
-            arc.drain(..i - 1);
-            let base = arc[0].2;
-            arc.iter_mut().for_each(|p| p.2 -= base);
-        }
-        // An enemy's long weapon would otherwise paint its whole windup.
-        if matches!(self.kind, "slam" | "odachi" | "sickle") {
-            let end = arc.last().map_or(0., |p| p.2);
-            let from = arc.iter().rposition(|p| p.1.y > 0.1 || p.0.y > 0.1 || end - p.2 > 1.25);
-            arc.drain(..from.map_or(0, |i| i + 1));
-            let base = arc.first().map_or(0., |p| p.2);
-            arc.iter_mut().for_each(|p| p.2 -= base);
-        }
-        let travel = arc.last().map_or(0., |p| p.2);
-        if arc.len() < 3 || travel < if heavy { 0.5 } else { 0.6 } {
+        arc.drain(..turn.map_or(0, |i| i - 1));
+        // The brush never passes under the paving, and an enemy's long weapon
+        // does not paint its whole windup.
+        let mut run = 0.;
+        let from = (1..arc.len()).rev().find(|&i| {
+            run += arc[i].0.distance(arc[i - 1].0);
+            arc[i - 1].0.y > 0.1 || long && run > 1.25
+        });
+        arc.drain(..from.unwrap_or(0));
+        let travel: f64 = arc.windows(2).map(|w| w[0].0.distance(w[1].0)).sum();
+        if arc.len() < 3 || travel < 0.3 {
             return;
         }
-        // One true curve through the start, middle and live end of the pass.
-        // Whatever the wrist did between them, the brush made a single arc.
-        const N: usize = 48;
-        let (a, z) = (arc[0].0, arc[arc.len() - 1].0);
-        let half = arc.iter().position(|p| p.2 >= 0.5 * travel).unwrap_or(1);
-        let mid = arc[half].0;
-        let grip = arc[half].1;
-        let (u, v) = (mid - a, z - a);
-        let area = u.x * v.y - u.y * v.x;
-        let center = a + P::new(
-            v.y * u.length_squared() - u.y * v.length_squared(),
-            u.x * v.length_squared() - v.x * u.length_squared(),
-        ) / (2. * if area.abs() < 1e-9 { 1e-9 } else { area });
-        let radius = center.distance(z);
-        if radius >= 2.5 * travel && matches!(self.kind, "slam" | "odachi") {
-            // A heavy blade that has not turned yet has no arc to show.
-            return;
-        }
-        let points: Vec<(P, P)> = if radius < 2.5 * travel {
-            let angle = |p: P| (p.y - center.y).atan2(p.x - center.x);
-            let turn = area.signum();
-            let sweep = ((angle(a) - angle(z)) * -turn).rem_euclid(TAU).min(3.4);
-            (0..=N)
-                .map(|i| {
-                    let t = angle(z) - turn * sweep * (1. - i as f64 / N as f64);
-                    let out = P::new(t.cos(), t.sin());
-                    (center + out * radius, -out)
-                })
-                .collect()
-        } else {
-            // Nearly straight: a lens on the side of the grip.
-            let side = (z - a).perp().normalize_or_zero();
-            let side = if (grip - mid).dot(side) < 0. { -side } else { side };
-            (0..=N).map(|i| (a.lerp(z, i as f64 / N as f64), side)).collect()
-        };
-        // The brush never passes under the paving.
-        let from = points.iter().rposition(|p| p.0.y > 0.1).map_or(0, |i| i + 1);
-        let points = &points[from..];
-        let travel = travel * points.len() as f64 / (N + 1) as f64;
         let dye = match self.kind {
-            _ if matches!(self.kind, "slam" | "odachi" | "sickle") => EMBER,
+            _ if long => EMBER,
             _ if self.crimson => BLOOD,
             "spin" => GOLD,
             _ => STEEL,
         };
-        let steel = self.path.last().map_or(P::ZERO, |s| (projected(s.base) - projected(s.tip)).truncate());
-        // Every stroke is one bare curve that closes on the tip. Bending its
-        // live end along the steel put a corner in it.
-        let arc: Vec<_> = points.iter().map(|(p, n)| ((p.x, p.y), (n.x, n.y))).collect();
-        let width = (travel * if heavy { 0.12 } else { 0.14 }).min(0.25);
-        // A heavy weapon leaves its stroke behind fast. Dry it sooner.
-        let life = if matches!(self.kind, "slam" | "odachi") { 0.3 * STROKE_LIFE } else { STROKE_LIFE };
-        let fade = 1. - (time - head) / life;
-        crescent(c, &arc, width.min(0.7 * steel.length()), fade, 0., dye);
+        let fan: Vec<_> = sweep(&arc, if long { 0.4 } else { 0.66 })
+            .iter()
+            .map(|(a, b)| ((a.x, a.y), (b.x, b.y)))
+            .collect();
+        let fade = (1. - (time - self.done) / DRY) * clamp((travel - 0.3) / 0.25);
+        swath(c, &fan, fade, dye);
     }
 }
 

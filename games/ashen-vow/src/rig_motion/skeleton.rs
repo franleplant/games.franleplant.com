@@ -3604,6 +3604,141 @@ mod tests {
         assert!(up > split + 0.1 && split > down + 0.1, "{lines:?}");
     }
 
+    // Where a point is drawn, in hero heights.
+    fn seen(p: V) -> glam::DVec2 {
+        glam::DVec2::new(p.x, p.z * crate::stage::pitch() - p.y * crate::stage::rise())
+    }
+
+    fn finisher(style: f64, t: f64) -> HeroFrame {
+        HeroFrame { finish: style, cut: t, ..still() }
+    }
+
+    #[test]
+    fn every_stroke_starts_on_the_blade_and_follows_its_point() {
+        use crate::webgl::sweep;
+        for style in 1..=7 {
+            let mut r = human();
+            let mut path = vec![];
+            for i in -8..=48 {
+                let t = i as f64 / 480.;
+                let f = if style > 3 { finisher(style as f64 - 3., t) } else { approach(style as f64, 0.9, t) };
+                play(&mut r, f, 1. + t);
+                path.push((seen(r.world(TIP, V::default())), seen(r.world(WEAPON, V::default()))));
+                if i < 12 || i % 4 != 0 {
+                    continue;
+                }
+                let last = &path[path.len().saturating_sub(40)..];
+                let fan = sweep(last, 0.66);
+                let (tip, inner) = *fan.last().unwrap();
+                let (point, grip) = *path.last().unwrap();
+                // The live edge is the outer part of the steel itself.
+                let along = (grip - point).normalize();
+                assert!(tip.distance(point) < 1e-9, "{style} at {t}");
+                assert!((inner - point).perp_dot(along).abs() < 1e-9, "{style} at {t}");
+                assert!((inner - point).dot(along) <= grip.distance(point) + 1e-9);
+                // The rest lies where the point has been.
+                for (p, _) in &fan {
+                    let off = last.windows(2).map(|w| {
+                        let (a, d) = (w[0].0, w[1].0 - w[0].0);
+                        let u = ((*p - a).dot(d) / d.length_squared().max(1e-12)).clamp(0., 1.);
+                        p.distance(a + d * u)
+                    });
+                    let off = off.fold(f64::MAX, f64::min);
+                    assert!(off < 0.05, "{style} at {t} strays {off}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_sword_leaves_and_joins_a_run_through_poses_between() {
+        for combo in [1., 2., 3.] {
+            for stride in [0.1, 0.35, 0.6, 0.85] {
+                let mut r = human();
+                let mut last: Option<f64> = None;
+                for i in 0..48 {
+                    let t = i as f64 / 60.;
+                    let f = if i < 6 {
+                        still()
+                    } else if i < 36 {
+                        HeroFrame { run: true, stride: stride + 1.9 * t, pace: 1.12, ..still() }
+                    } else {
+                        approach(combo, 0.9, t - 0.77)
+                    };
+                    play(&mut r, f, 1. + t);
+                    let edge = seen(r.world(TIP, V::default())) - seen(r.world(WEAPON, V::default()));
+                    let angle = edge.y.atan2(edge.x);
+                    if let Some(from) = last {
+                        let turn = ((angle - from + PI).rem_euclid(TAU) - PI).abs();
+                        assert!(turn < 0.55 || i >= 45, "{combo} {stride} frame {i} turns {turn}");
+                    }
+                    last = Some(angle);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_bearing_boot_stays_on_its_stone_when_a_run_ends() {
+        // Road speed in his heights a second, and the 0.09 s it takes to stop.
+        let (speed, ramp, hz) = (1.74, 0.09, 120.);
+        for phase in [0.02, 0.1, 0.18, 0.52, 0.6, 0.68] {
+            let mut r = human();
+            let (mut road, mut mark) = (0., [None; 2]);
+            for i in -60..24 {
+                let t = i as f64 / hz;
+                let grip = clamp(1. - t / ramp);
+                road = if t <= 0. { speed * t } else { speed * ramp * 0.5 * (1. - grip * grip) };
+                let f = if i <= 0 {
+                    HeroFrame { run: true, stride: 4. + phase + road / 1.05, pace: 1.05 / 0.94, ..still() }
+                } else {
+                    let drift = speed * ramp * 0.5 * grip * grip;
+                    // He is on guard for a moment, then coils.
+                    if t < 0.034 { HeroFrame { drift, ..still() } } else { HeroFrame { drift, ..approach(1., 0.9, t - 0.17) } }
+                };
+                play(&mut r, f, 1. + t);
+                for (j, foot) in [FOOT, OFF_FOOT].into_iter().enumerate() {
+                    // The tip of the boot stays put while the heel peels.
+                    let p = r.world(foot, V::new(0.091, -sole_height(&r), 0.));
+                    let down = p.y < 0.004 && t < 0.06;
+                    let at = p.x + road;
+                    mark[j] = down.then(|| *mark[j].get_or_insert(at));
+                    if let Some(m) = mark[j].filter(|_| i > -20) {
+                        let slip: f64 = at - m;
+                        assert!(slip.abs() < 0.015, "phase {phase} foot {j} slips {slip} at {t}");
+                    }
+                }
+            }
+            let _ = road;
+        }
+    }
+
+    #[test]
+    fn every_finisher_bites_forward_and_holds_on_both_feet() {
+        let mut heights = vec![];
+        for style in [1., 2., 3., 4.] {
+            let mut r = human();
+            for i in -160..=141 {
+                let t = i as f64 / 1000.;
+                play(&mut r, finisher(style, t), 1. + t);
+                let tip = r.world(TIP, V::default());
+                assert!(tip.y > -0.03, "{style} buries the point at {t}: {tip:?}");
+                if i == 36 {
+                    assert!(tip.x > 0.75, "{style} {tip:?}");
+                }
+                if i == 70 {
+                    heights.push(tip.y);
+                }
+            }
+            for j in [FOOT, OFF_FOOT] {
+                assert!(sole(&r, j).y < 0.03, "{style} hangs {:?}", sole(&r, j));
+            }
+            assert!(r.world(TIP, V::default()).x > 0.6, "{style} leaves the body");
+        }
+        // Low, flat and high: three pictures, not one.
+        assert!(heights[1] + 0.12 < heights[3] && heights[3] + 0.3 < heights[2], "{heights:?}");
+    }
+
     #[test]
     fn a_cut_plants_both_boots_and_springs_home_without_skating() {
         for combo in [1., 2., 3.] {

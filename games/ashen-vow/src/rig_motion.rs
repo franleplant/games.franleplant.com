@@ -196,7 +196,9 @@ struct HeroFrame {
     // Seconds he waits, loaded, before it.
     slip_wait: f64,
     // The cut that ends a duel, and how long it stays in the body.
-    finish: bool,
+    finish: f64,
+    /// How far the road still slides before it stands, in his heights.
+    drift: f64,
     linger: f64,
     slip_from: f64,
     slip_to: f64,
@@ -240,7 +242,8 @@ impl Default for HeroFrame {
             slip: f64::NAN,
             slip_time: f64::NAN,
             slip_wait: f64::NAN,
-            finish: false,
+            finish: f64::NAN,
+            drift: f64::NAN,
             linger: f64::NAN,
             slip_from: f64::NAN,
             slip_to: f64::NAN,
@@ -288,7 +291,8 @@ impl HeroFrame {
             slip: optional(v, "slip"),
             slip_time: optional(v, "slipTime"),
             slip_wait: optional(v, "slipWait"),
-            finish: flag(v, "finish"),
+            finish: optional(v, "finish"),
+            drift: optional(v, "drift"),
             linger: optional(v, "linger"),
             slip_from: optional(v, "slipFrom"),
             slip_to: optional(v, "slipTo"),

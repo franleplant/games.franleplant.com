@@ -10,6 +10,8 @@ mod gpu;
 mod hull;
 mod ink;
 #[cfg(test)]
+pub(crate) use ink::sweep;
+#[cfg(test)]
 mod probe;
 mod rig;
 mod shaders;

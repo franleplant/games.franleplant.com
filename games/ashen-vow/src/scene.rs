@@ -301,9 +301,30 @@ struct Road {
     delta: f64,
     grip: f64,
     running: bool,
+    /// Where this run began. Its first step pushes off the foot he stands on.
+    origin: f64,
 }
+/// The phase of the stride in which the rear foot leaves the road.
+const PUSH_OFF: f64 = 0.27;
 
 impl Road {
+    fn run(&mut self, on: bool) {
+        if on && !self.running {
+            self.origin = self.start;
+        }
+        self.running = on;
+    }
+    /// How much more road passes before a stop is complete.
+    fn drift(&self, fraction: f64) -> f64 {
+        if self.running {
+            return 0.;
+        }
+        let grip = self.sample(fraction).1;
+        self.delta * grip * grip * 0.5 * 0.09 * FPS
+    }
+    fn stride(&self, scroll: f64) -> f64 {
+        (scroll - self.origin) / 111. + PUSH_OFF
+    }
     fn position(travel: f64, stage: f64) -> f64 {
         let ramp = 70.0;
         let span = GATE - ramp;
@@ -359,6 +380,16 @@ const LINGER: f64 = 0.2;
 /// of the blade is through the body and his own stays outside it.
 fn finish_reach(boss: f64) -> f64 {
     [1.22, 1.18, 1.22, 1.2, 1.18, 1.22, 1.34, 1.18, 1.22][(boss as usize).min(8)]
+}
+/// How high a cut takes him. A cut begun in the air is made on the way down,
+/// so a fury of them against something high is leap, cut, land and leap again.
+fn leap(from: f64, to: f64) -> f64 {
+    if from > 0.12 { to.min(0.028) } else { to }
+}
+/// The finisher for a keeper's build: a reap under the giants, a leap for the
+/// ones over his head, a drawn cut for the swordsmen and an overhead cut.
+fn finish_style(boss: f64) -> f64 {
+    [2., 4., 1., 1., 4., 2., 3., 4., 3.][(boss as usize).min(8)]
 }
 /// The killing blow bites before it throws him.
 const FALL_HOLD: f64 = 0.05;
@@ -1562,9 +1593,11 @@ impl Scene {
                 }
             }
         }
+        // Already in the air he keeps falling; only a leap waits for the drive.
+        let rise = if to.lift < from.lift { ease((t - start) / (impact - start).max(1e-6)) } else { drive };
         Step {
             x: mix(from.x, to.x, drive) * settle,
-            lift: mix(from.lift, to.lift, drive) * drop,
+            lift: mix(from.lift, to.lift, rise) * drop,
         }
     }
 
@@ -1738,8 +1771,10 @@ impl Scene {
             if self.finish.is_some() {
                 to.lift = 0.;
             }
+            let from = if fled.is_some() { Step { x: left, lift: 0. } } else { self.step_at(swing, previous) };
+            to.lift = leap(from.lift, to.lift);
             self.approach = Some(Approach {
-                from: if fled.is_some() { Step { x: left, lift: 0. } } else { self.step_at(swing, previous) },
+                from,
                 to,
                 start: if fled.is_some() { tick } else { swing },
                 impact,
@@ -1788,14 +1823,17 @@ impl Scene {
                 );
                 let p = self.pose(&predicted, scalar(s, "stage"), tick, 1., &J::UNDEFINED);
                 let held = foes::impact_age(foe, &self.marks, tick) + ticks / FPS;
-                self.approach = Some(Approach {
-                    from: self.step_at(tick, previous),
-                    to: self.contact_step(
+                let from = self.step_at(tick, previous);
+                let mut to = self.contact_step(
                         foes::stand(foe, self.boss_id as usize, scalar(&p, "x"), held),
                         scalar(&p, "y") - scalar(&p, "size") * 0.54,
                         scalar(s, "combo") % 3. + 1.,
                         foes::girth(kind(foe), self.boss_id as usize),
-                    ),
+                    );
+                to.lift = leap(from.lift, to.lift);
+                self.approach = Some(Approach {
+                    from,
+                    to,
                     start: tick,
                     impact: tick + ticks / FPS + BLADE_CONTACT,
                     preview: true,
@@ -1815,7 +1853,7 @@ impl Scene {
         let guarding = enemies
             .iter()
             .any(|e| kind(e) == 6 || scalar(e, "x") < 287. || flag(e, "open"));
-        self.road.running = Road::can_run(
+        let run = Road::can_run(
             busy,
             tick - self.hurt,
             tick - self.last_cut,
@@ -1823,6 +1861,7 @@ impl Scene {
             self.preview(),
             guarding,
         );
+        self.road.run(run);
     }
 }
 
@@ -2161,7 +2200,7 @@ impl Scene {
         let attack_y = self.attack_y;
         let heavy_hit = self.heavy_hit;
         let hero_running = self.road.running;
-        let stride = visual_scroll / 111.0;
+        let stride = self.road.stride(visual_scroll);
         let stride_length = 111.0 * unit / body;
         let age = t - self.last_cut;
         let ready = self.approach.filter(|a| a.preview);
@@ -2179,7 +2218,11 @@ impl Scene {
         let since_hit = t - self.hurt;
         let stagger = since_hit < 0.135;
         let dash = self.dash(t);
-        let magic = self.spell(t).filter(|_| !self.answering(t));
+        // A cut that follows the release of a spell is swung, not only thrown.
+        let magic = self.spell(t).filter(|m| {
+            let since = self.last_cut - scalar(m, "start");
+            !self.answering(t) && !(since > 0.16 && (0. ..0.35).contains(&(t - self.last_cut)))
+        });
         let blocked = self.blocked(t);
         let beaten = scalar(s, "hp") <= 0. && since_hit >= 0.;
         let evade = self.marks.iter().rev().find(|m| {
@@ -2436,11 +2479,12 @@ impl Scene {
             ("blow", self.blow),
             ("force", self.force),
             ("stride", stride),
+            ("drift", self.road.drift((t * FPS - scalar(s, "tick")).clamp(0., 1.)) * unit / body),
             ("pace", stride_length / 0.94),
             ("cut", if beaten || slip.is_some() || stale { 9. } else { age }),
             // The countdown winds up the last cut, the third of the set.
             ("combo", if self.finish.is_some() && ready.is_some() { 2. } else { combo }),
-            ("finish", self.finish.is_some()),
+            ("finish", if self.finish.is_some() { finish_style(self.boss_id) } else { 0. }),
             ("linger", self.approach.map_or(0., |a| a.linger)),
             ("reach", self.reach * unit / body),
             ("attackY", attack_y),
@@ -2462,7 +2506,7 @@ impl Scene {
             ),
             ("from", shift + self.approach.map_or(0., |a| a.from.x)),
             ("to", shift + self.approach.map_or(0., |a| a.to.x)),
-            ("rise", self.approach.map_or(0., |a| a.to.lift)),
+            ("rise", self.approach.map_or(0., |a| a.to.lift.max(a.from.lift))),
             // Brace a raised guard over the last eight ticks of a tell.
             (
                 "threat",
@@ -4049,12 +4093,15 @@ mod tests {
                 start: 100.,
                 delta: 10.,
                 grip: 1.,
+                origin: 0.,
             };
+            assert!((road.drift(0.) - 13.5).abs() < 1e-12);
             for _ in 0..3 {
                 road.advance(10.)
             }
             assert_eq!(road.grip, 0.);
             let planted = road.start;
+            assert_eq!(road.drift(0.5), 0.);
             assert!((planted - 113.5).abs() < 1e-12);
             for _ in 0..30 {
                 assert_eq!(road.sample(0.375), (planted, 0.));
@@ -4065,6 +4112,25 @@ mod tests {
             assert_eq!(road.sample(0.), (planted, 0.));
             assert!(road.sample(1.).0 > planted && road.sample(1.).0 < planted + 2.);
         }
+    }
+    #[test]
+    fn cuts_at_something_high_land_between_leaps() {
+        let (mut lift, mut landed, mut top) = (0., 0, 0f64);
+        for _ in 0..12 {
+            lift = leap(lift, 0.9);
+            top = top.max(lift);
+            landed += (lift < 0.05) as i32;
+        }
+        assert_eq!((landed, top), (6, 0.9));
+    }
+    #[test]
+    fn a_run_starts_off_the_rear_foot() {
+        let mut road = Road { start: 1234.5, delta: 9., ..Default::default() };
+        road.run(true);
+        assert_eq!(road.stride(road.start), PUSH_OFF);
+        road.advance(9.);
+        road.run(true);
+        assert!(road.stride(road.start) > PUSH_OFF);
     }
     #[test]
     fn crossing_gate_keeps_same_stone() {

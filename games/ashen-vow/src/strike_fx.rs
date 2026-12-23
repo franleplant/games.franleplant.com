@@ -245,6 +245,15 @@ pub(crate) fn impact(c: &Context, m: &J, at: Point, axis: f64, age: f64, reduced
     c.rotate(axis).unwrap_throw();
     let alpha = c.global_alpha() * if reduced { 0.55 } else { 1. };
     c.set_global_alpha(alpha);
+    // A thrown cut lands as one slash in the color it flew in.
+    let thrown = flag(m, "thrown");
+    if thrown {
+        let d = if d == BLOOD { BLOOD } else { STEEL };
+        c.save();
+        c.rotate(-axis).unwrap_throw();
+        gash(c, age, size * if flag(m, "yields") { 0.75 } else { 1. }, d);
+        c.restore();
+    }
     // His own blows throw their sparks behind the bodies. In front stays a
     // small mark, so the blade and the wound can be read through it.
     let taken = scalar(m, "kind") as i32 == fx::HIT;
@@ -256,7 +265,7 @@ pub(crate) fn impact(c: &Context, m: &J, at: Point, axis: f64, age: f64, reduced
     // A wound on the hero stays small enough to leave the body readable.
     let size = if scalar(m, "kind") as i32 == fx::HIT { 0.68 * size } else { size };
     let cut = clamp(age / (0.1 + 0.08 * f.power));
-    if cut < 1. {
+    if cut < 1. && !thrown {
         let open = 0.72 + 0.28 * ease(age / 0.034);
         let thin = (1. - cut * cut) * if reduced { 0.6 } else { 1. };
         let (back, front) = (-0.62 * size * open * (1. - cut), 0.98 * size * open);
@@ -302,6 +311,37 @@ pub(crate) fn impact(c: &Context, m: &J, at: Point, axis: f64, age: f64, reduced
         }
     }
     c.restore();
+}
+
+/// Where a thrown cut lands: one steep slash that opens downwards across the
+/// body on the damage frame, holds, and dries from its top.
+fn gash(c: &Context, age: f64, size: f64, d: Dye) {
+    let u = age / 0.24;
+    if u >= 1. {
+        return;
+    }
+    let half = 0.62 * size;
+    let open = 0.7 + 0.3 * ease(age / 0.035);
+    let dry = ease(((u - 0.4) / 0.6).max(0.));
+    // The slash leans the way the crescent flew and bows with it.
+    let point = |q: f64| {
+        let s = 2. * q - 1.;
+        (half * (0.3 * (1. - s * s) - 0.42 * s), half * s)
+    };
+    let from = 0.85 * dry;
+    let to = open;
+    for (w, col, trim) in [(0.2, d.ink, 0.), (0.125, d.body, 0.03), (0.06, d.hot, 0.08)] {
+        let (a, b) = (from + trim, to - trim);
+        if b <= a {
+            continue;
+        }
+        let edge = |i: i32, side: f64| {
+            let q = i as f64 / 16.;
+            let (x, y) = point(mix(a, b, q));
+            (x + side * 0.5 * w * size * (1. - 0.6 * dry) * (PI * q).sin().max(0.).powf(0.8), y)
+        };
+        fill(c, col, (0..=16).map(|i| edge(i, 1.)).chain((0..=16).rev().map(|i| edge(i, -1.))));
+    }
 }
 
 /// The large part of a decisive blow. It belongs behind the bodies, so the

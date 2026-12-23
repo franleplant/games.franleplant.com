@@ -2735,6 +2735,7 @@ impl Scene {
                 // A body he has already dashed past was cut by the sword itself.
                 let size = size * clamp(0.45 + 0.4 * gap);
                 strike_fx::flying_cut(c, (sx, sy), (x, y), f * 1.18, size, dye);
+                put(m, "thrown", true);
             }
         }
         if age < 0.0 {

@@ -764,11 +764,11 @@ pub(super) fn dust(c: &crate::canvas::Context, key: u32, x: f64, y: f64, age: f6
     let (shade, body, light, mass) = match key {
         100 => ("#6d4a3c", "#b48a68", "#e2bf95", 1.25),
         101 => ("#1f4c63", "#6fc0c8", "#dcfbf4", 1.),
-        102 => ("#4d4460", "#a99bb4", "#ece0ea", 1.15),
+        102 => ("#4a4a68", "#8f8ba8", "#cfc6d8", 1.1),
         103 => ("#4a5138", "#a9ad78", "#e8e8b8", 0.95),
         104 => ("#3d2747", "#a4738f", "#efc0c4", 1.),
-        105 => ("#5d86a6", "#b9d6e6", "#f4fbff", 1.4),
-        106 => ("#4c8fb8", "#a4d8ea", "#eefcff", 1.3),
+        105 => ("#27506c", "#5f93ad", "#b4d8e4", 1.2),
+        106 => ("#2b5c78", "#6ba3b8", "#bfe3ea", 1.2),
         107 => ("#33224f", "#9379b4", "#dcc6ea", 1.),
         _ => ("#3a1a16", "#c8622c", "#ffc25a", 1.1),
     };
@@ -795,19 +795,38 @@ pub(super) fn dust(c: &crate::canvas::Context, key: u32, x: f64, y: f64, age: f6
             }
             continue;
         }
-        // Three sheets skim outwards. The far one is the widest and thinnest.
-        for (j, color) in [shade, body, light].into_iter().enumerate() {
-            let q = j as f64;
-            c.set_global_alpha(alpha * (1. - u * u) * [0.55, 0.75, 0.85][j]);
-            for n in 0..6 {
-                let k = n as f64;
-                let h = hash(seed + q, k + side * 5.);
-                let start = 0.05 + 0.5 * out * (0.4 + 0.6 * h);
-                let long = force * (0.3 + 0.42 * h) * (0.35 + 0.65 * out) * (1. - 0.22 * q);
-                let a = (x + side * force * start, y - 0.012 * k + 0.02 * q);
-                let b = (a.0 + side * long, a.1 - long * (0.03 + 0.05 * k * h) * (0.3 + out));
-                stroke(c, a, b, force * (0.085 - 0.02 * q) * (0.6 + 0.4 * h) * (1. - 0.8 * u), 0.62, color);
+        // Low curls of dust roll out over the stones and thin as they go.
+        for n in 0..5 {
+            let k = n as f64;
+            let h = |i: f64| hash(seed + 1.3 * k, i + side * 5.);
+            let away = force * (0.1 + (0.2 + 0.17 * k) * out * (0.8 + 0.4 * h(1.)));
+            let r = force * (0.05 + 0.075 * out) * (1.15 - 0.13 * k) * (0.8 + 0.4 * h(2.));
+            let at = (x + side * away, y + 0.03 * (h(3.) - 0.3) - 0.42 * r - 0.1 * force * u * h(4.));
+            let roll = side * (1.2 * out + 2. * h(5.));
+            // Eaten away from inside, so no large flat shape is left to fade.
+            let fade = (1. - u).powf(1.3);
+            for (grow, dx, dy, color, strength) in [
+                (1.1, 0., 0.1, shade, 0.34),
+                (0.94, 0., 0., body, 0.42),
+                (0.52, -0.22 * side, -0.24, light, 0.4),
+            ] {
+                c.set_global_alpha(alpha * fade * strength);
+                c.set_fill_style_str(color);
+                c.begin_path();
+                for i in 0..=22 {
+                    let a = i as f64 * std::f64::consts::TAU / 22.;
+                    let lobe = 0.8 + 0.2 * (2.5 * (a + roll)).sin().abs() + 0.08 * (7. * a + 3. * roll).sin();
+                    // Flat underneath, where it lies on the road.
+                    let flat = if a.sin() > 0. { 0.36 } else { 0.74 };
+                    c.line_to(at.0 + r * (dx + 1.45 * grow * lobe * a.cos()), at.1 + r * (dy + grow * lobe * flat * a.sin()));
+                }
+                c.close_path();
+                c.fill();
             }
+            c.set_global_alpha(alpha * fade * 0.7);
+            // One dry stroke draws the curl.
+            let (sx, sy) = (at.0 - 0.9 * side * r, at.1 - 0.1 * r);
+            stroke(c, (sx, sy), (at.0 + 1.1 * side * r, at.1 - 0.62 * r), 0.09 * r, 0.6, shade);
         }
     }
     c.restore();

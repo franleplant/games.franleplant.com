@@ -725,7 +725,7 @@ impl Overlays {
             invoke(&self.star, &[js(x), js(y), js(0.20), pearl(), js(-0.77)]);
             ctx(&self.c).restore();
         }
-        if age <= 0.0 {
+        if age <= 0.0 || crate::flag(&m, "yields") {
             return;
         }
         let a = crate::combat_fx::clamp(age / 0.53);
@@ -1406,18 +1406,22 @@ impl Overlays {
                         let ax: f64 = f64::max(px, 0.14);
                         let ay: f64 = py;
                         if !truth(flight) {
-                            self.rune(x, y, 0.4 * swell, purple(), -spin, js(1.0));
+                            // The draw gathers at the grip. Face and stance stay clear.
+                            let palm = get(&p, "palm");
+                            let at = if palm.is_truthy() { (scalar(&palm, "x"), scalar(&palm, "y")) } else { (x, y) };
+                            crate::strike_fx::gather(ctx(&self.c), at, 0.34 * size, u, spin, crate::strike_fx::STORM);
                         }
                         let alpha: f64 = if truth(flight) { 1.0 } else { 0.53 };
                         ctx(&self.c).set_global_alpha(ctx(&self.c).global_alpha() * alpha);
                         if truth(flight) {
                             crate::strike_fx::flying_cut(ctx(&self.c), (x, y), (ax, ay), flight, 0.42, crate::strike_fx::STORM);
-                        } else {
-                            invoke(&self.glow, &[js(ax), js(ay), js(0.26), purple()]);
                         }
                     } else {
                         if scalar(&e, "move") == (crate::attack::TOLL as f64) {
-                            let height: f64 = 0.12 + (0.5 * swell);
+                            // Small in front of the bell until it leaves, so the hammer
+                            // can be read. It opens on the way.
+                            let height: f64 = (0.12 + 0.5 * swell) * crate::combat_fx::mix(0.42, 1., crate::foes::smooth(flight * 3.));
+                            let px = px - 0.3 * swell * (1. - crate::foes::smooth(flight * 3.));
                             self.reflect(px, 0.85, 0.48, gold());
                             invoke(&self.glow, &[js(px), js(py), js(height * 0.87), ember()]);
                             if (!self.reduced) && truth(flight) {

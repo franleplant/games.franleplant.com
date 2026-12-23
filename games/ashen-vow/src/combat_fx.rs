@@ -2136,17 +2136,10 @@ impl SkillPlates {
                         ctx(&self.c)
                             .translate(scalar(&m, "x") * scalar(&f, "ratio"), scalar(&m, "y"))
                             .unwrap_throw();
-                        if overload {
-                            // Wet targets carry a single cyan front behind the body.
-                            corona(
-                                self.c.clone(),
-                                0.21 + (0.51 * ease(age / 0.15)),
-                                js("#22edff"),
-                                js("#c6ffff"),
-                                0.046,
-                            );
+                        // The forked web alone marks a wet target. A ring would cross the body.
+                        if !crate::flag(&m, "yields") {
+                            spiderweb(self.c.clone(), scalar(&m, "id"), age, overload);
                         }
-                        spiderweb(self.c.clone(), scalar(&m, "id"), age, overload);
                     }
                 }
             } else {
@@ -5723,35 +5716,21 @@ impl CanvasArt {
         ctx(&self.c).save();
         ctx(&self.c).set_global_alpha(
             ctx(&self.c).global_alpha()
-                * (if self.reduced { 0.13 } else { 0.21 })
+                * (if self.reduced { 0.24 } else { 0.42 })
                 * crate::foes::smooth(u / 0.32)
                 * crate::foes::smooth((1. - u) / 0.68),
         );
-        ctx(&self.c).save();
-        ctx(&self.c)
-            .translate(scalar(&point, "x"), scalar(&point, "y"))
-            .unwrap_throw();
-        ctx(&self.c)
-            .scale(1.38 + (1.16 * open), 1.29 + (1.42 * open))
-            .unwrap_throw();
-        ctx(&self.c).rotate(-0.13).unwrap_throw();
-        print_cel(
-            self.c.clone(),
-            self.hiss.clone(),
-            js("#c1f7ff"),
-            js("#102048"),
-            0.026,
-        );
-        ctx(&self.c).set_fill_style_str("#ffffff");
-        ctx(&self.c).fill_with_path_2d(as_path(&self.billow));
-        // Split the two banks at the hot seam. The center stays white as
-        // the leading roll peels back over the breaker.
-        self.filament(0.0, 0.0, -0.062, -0.238, 0.038, 0.089, js("#ffffff"));
-        self.filament(-0.014, -0.034, -0.279, -0.211, 0.052, 0.018, js("#eaffff"));
-        self.filament(0.024, -0.032, 0.178, -0.193, -0.05, 0.022, js("#ffffff"));
-        self.star(0.0, 0.0, 0.106 * (1.0 - u), js("#ffdb69"), js(-0.19));
-        self.star(0.0, 0.0, 0.075 * (1.0 - u), js("#ffffff"), js(-0.19));
-        ctx(&self.c).restore();
+        // Steam curls off the hot blade in thin strokes. The sky stays clear.
+        for i in 0..6 {
+            let k = f64::from(i);
+            let h = |n: f64| crate::strike_fx::hash(k + 5., n);
+            let x = scalar(&point, "x") + 0.7 * (h(1.) - 0.5);
+            let y = scalar(&point, "y") - (0.1 + 0.5 * h(2.)) * open;
+            let long = (0.2 + 0.25 * h(3.)) * (0.4 + 0.6 * open);
+            let sway = 0.1 * sin(6. * u + 5. * h(4.));
+            crate::strike_fx::stroke(ctx(&self.c), (x, y), (x + sway, y - long), 0.07, 0.4, "#dff6ff");
+            crate::strike_fx::stroke(ctx(&self.c), (x + sway, y - 0.8 * long), (x - 0.6 * sway, y - 1.6 * long), 0.05, 0.4, "#dff6ff");
+        }
         if !self.reduced {
             // Spray separates on impact. Only the steam follows the hot
             // blade when the Lord snaps his guard back above his shoulder.
@@ -6356,6 +6335,12 @@ impl CanvasArt {
                     } else {
                         0.57
                     }));
+            let palm = get(&p, "palm");
+            let (x, y) = if boss && !rain && palm.is_truthy() {
+                (scalar(&palm, "x"), scalar(&palm, "y"))
+            } else {
+                (x, y)
+            };
             self.glow(x, y, radius * 1.85, color.clone(), js(true));
             self.star(x, y, radius, js("#fffdf0"), js(t * 4.0));
             if !self.reduced {

@@ -204,6 +204,16 @@ pub(crate) fn force(m: &J) -> Force {
     }
 }
 
+/// Which of several blows on one body gets the full effect.
+pub(crate) fn rank(m: &J) -> f64 {
+    force(m).power
+        + match scalar(m, "kind") as i32 {
+            fx::BREAK => 2.,
+            fx::SHATTER => 1.,
+            _ => 0.,
+        }
+}
+
 fn pigment(m: &J, power: Force) -> Dye {
     let kind = scalar(m, "kind") as i32;
     let cause = get(m, "cause").as_f64().map_or(kind, |v| v as i32);
@@ -239,7 +249,7 @@ pub(crate) fn impact(c: &Context, m: &J, at: Point, axis: f64, age: f64, reduced
     // small mark, so the blade and the wound can be read through it.
     let taken = scalar(m, "kind") as i32 == fx::HIT;
     if !reduced && taken {
-        spray(c, seed, age, size, f, d);
+        spray(c, seed, age, 0.8 * size, f, Matter::Flesh);
     }
     let size = if taken { size } else { 0.54 * size };
     // The cut itself opens in one drawing and closes from the tail.
@@ -263,7 +273,8 @@ pub(crate) fn impact(c: &Context, m: &J, at: Point, axis: f64, age: f64, reduced
     }
     // A jagged flare for the hold. Heavier blows get more and longer points.
     let flare = 0.052 + 0.05 * f.power;
-    if age < flare && !reduced {
+    // Steel rings on steel. Softer bodies open without a star.
+    if age < flare && !reduced && !flag(m, "yields") && (taken || matter(m) == Matter::Steel || f.finisher) {
         let grow = 0.8 + 0.2 * ease(age / 0.02);
         let points = if f.finisher {
             11
@@ -298,7 +309,7 @@ pub(crate) fn impact(c: &Context, m: &J, at: Point, axis: f64, age: f64, reduced
 pub(crate) fn backing(c: &Context, m: &J, at: Point, axis: f64, age: f64, reduced: bool) {
     let f = force(m);
     let kind = scalar(m, "kind") as i32;
-    if !(0.0..IMPACT_LIFE).contains(&age) || kind == fx::HIT || !flag(m, "target") || kind == fx::EVADE {
+    if !(0.0..IMPACT_LIFE).contains(&age) || flag(m, "yields") || kind == fx::HIT || !flag(m, "target") || kind == fx::EVADE {
         return;
     }
     let d = pigment(m, f);
@@ -311,107 +322,229 @@ pub(crate) fn backing(c: &Context, m: &J, at: Point, axis: f64, age: f64, reduce
     if !reduced && blade && !flag(m, "breaksSeal") && !flag(m, "parried") {
         c.save();
         c.rotate(axis).unwrap_throw();
-        spray(c, seed, age, 1.15 * (0.5 + 0.5 * f.power), f, d);
+        spray(c, seed, age, 1.15 * (0.5 + 0.5 * f.power), f, matter(m));
         c.restore();
     }
-    if u >= 1. || !(f.critical || f.finisher) {
+    // Only a broken seal opens a ring. A killing cut has the hero's own arc.
+    if u >= 1. || kind != fx::BREAK {
         c.restore();
         return;
     }
     if reduced {
         c.set_global_alpha(0.4 * c.global_alpha());
-    } else if f.finisher {
-        // Ink rays start past the outline of the body.
-        for i in 0..15 {
-            let h = |k: f64| hash(seed, i as f64 * 2.7 + k);
-            let a = (i as f64 + 0.7 * h(1.)) * TAU / 15.;
-            let near = 0.7 + 0.6 * ease(u) + 0.2 * h(2.);
-            let far = near + (0.35 + 0.85 * h(3.)) * (1. - u);
-            let p = |r: f64| (r * a.cos(), r * a.sin());
-            let w = 0.03 * (1. - u);
-            stroke(c, p(near), p(far), w * 1.8, 0.22, d.ink);
-            stroke(c, p(near), p(far), w, 0.22, if i % 3 == 0 { d.hot } else { d.body });
+    }
+    sundered(c, seed, u, size, d);
+    c.restore();
+}
+
+/// A keeper's seal breaks: the brush ring comes apart in five pieces.
+fn sundered(c: &Context, seed: f64, u: f64, size: f64, d: Dye) {
+    let alpha = c.global_alpha();
+    c.set_global_alpha(alpha * (1. - u * u));
+    for i in 0..5 {
+        let h = |k: f64| hash(seed + 3., i as f64 * 2.3 + k);
+        let a = (i as f64 + 0.5 * h(1.)) * TAU / 5.;
+        let away = size * (0.1 + (0.3 + 0.3 * h(2.)) * ease(u));
+        let turn = (h(3.) - 0.5) * 2.2 * ease(u);
+        c.save();
+        c.translate(away * a.cos(), away * a.sin() + 0.5 * u * u).unwrap_throw();
+        c.rotate(turn).unwrap_throw();
+        let r = 0.34 * size;
+        for (w, col, trim) in [(0.11, d.ink, 1.), (0.06, d.body, 0.9), (0.018, d.hot, 0.6)] {
+            // Each piece is one lens of ink with the bend of the old ring.
+            let span = (0.75 + 0.3 * h(4.)) * trim;
+            let half = 0.5 * w * size * (1. - 0.6 * u);
+            let edge = |i: i32, side: f64| {
+                let q = i as f64 / 12.;
+                let b = a + span * (q - 0.5);
+                let rr = r + side * half * (PI * q).sin().max(0.).powf(0.7);
+                (rr * b.cos() - r * a.cos(), rr * b.sin() - r * a.sin())
+            };
+            fill(c, col, (0..=12).map(|i| edge(i, 1.)).chain((0..=12).rev().map(|i| edge(i, -1.))));
+        }
+        c.restore();
+    }
+    c.set_global_alpha(alpha);
+}
+
+/// Breath drawn into a grip before a strike: thin strokes run in from outside
+/// and end at `at`. `f` is the progress of the wind-up.
+pub(crate) fn gather(c: &Context, at: Point, r: f64, f: f64, t: f64, d: Dye) {
+    let alpha = c.global_alpha();
+    for i in 0..9 {
+        let k = i as f64;
+        let p = (t * 2.1 + hash(21., k)).fract();
+        let a = TAU * (k + 0.6 * hash(22., k)) / 9. + 0.5 * p;
+        let (far, near) = (r * (1.15 - 0.95 * p), r * (0.8 - 0.72 * p).max(0.04));
+        let point = |r: f64, a: f64| (at.0 + r * a.cos(), at.1 + 0.8 * r * a.sin());
+        c.set_global_alpha(alpha * (PI * p).sin() * clamp(f * 4.));
+        for (w, col) in [(0.05, d.ink), (0.03, if i % 3 == 0 { d.hot } else { d.body })] {
+            stroke(c, point(far, a), point(near, a + 0.35), w, 0.7, col);
         }
     }
-    enso(c, seed, u, size, d);
-    c.restore();
-}
-
-/// A broken brush ring that opens from a decisive blow.
-fn enso(c: &Context, seed: f64, u: f64, size: f64, d: Dye) {
-    let r = size * (0.24 + 0.4 * ease(u));
-    let turn = TAU * hash(seed, 5.);
-    c.save();
-    let alpha = c.global_alpha();
-    for (width, col, from, span) in [
-        (0.2, d.ink, 0., 4.7),
-        (0.1, d.body, 0.16, 3.9),
-        (0.03, d.hot, 0.5, 2.3),
-    ] {
-        let steps = 30;
-        let ring = |i: usize, side: f64| {
-            let q = i as f64 / steps as f64;
-            let w = width * size * (1. - u).powf(1.4) * (PI * q.powf(0.6)).sin();
-            let a = turn + from + span * q;
-            ((r + side * w) * a.cos(), (r + side * w) * a.sin())
-        };
-        c.set_global_alpha(alpha * (1. - u * u));
-        fill(
-            c,
-            col,
-            (0..=steps)
-                .map(|i| ring(i, 0.5))
-                .chain((0..=steps).rev().map(|i| ring(i, -0.5))),
-        );
+    c.set_global_alpha(alpha * clamp(f * 3.));
+    // A glint on the grip grows until the blade leaves.
+    let s = 0.09 + 0.12 * f;
+    for (grow, col) in [(1., d.body), (0.6, d.hot)] {
+        for (dx, dy) in [(1., 0.), (0., 1.)] {
+            let l = s * grow;
+            stroke(c, (at.0 - dx * l, at.1 - dy * l), (at.0 + dx * l, at.1 + dy * l), 0.3 * l, 0.5, col);
+        }
     }
-    c.restore();
+    c.set_global_alpha(alpha);
 }
 
-/// Sparks along the cut, then ink drops that fall under gravity.
-fn spray(c: &Context, seed: f64, age: f64, size: f64, f: Force, d: Dye) {
+/// What the struck body is made of. It decides what flies off it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Matter {
+    Flesh,
+    Steel,
+    Water,
+    Wood,
+    Shell,
+    Ice,
+    Fire,
+}
+fn matter(m: &J) -> Matter {
+    material(scalar(m, "target").abs() as i32, scalar(m, "keeper") as i32)
+}
+fn material(target: i32, keeper: i32) -> Matter {
+    match target {
+        6 => match keeper {
+            0 => Matter::Flesh,
+            1 => Matter::Water,
+            3 => Matter::Wood,
+            6 => Matter::Ice,
+            7 => Matter::Shell,
+            8 => Matter::Fire,
+            _ => Matter::Steel,
+        },
+        2 => Matter::Fire,
+        5 | 9 => Matter::Shell,
+        7 | 8 => Matter::Steel,
+        _ => Matter::Flesh,
+    }
+}
+impl Matter {
+    /// Dark, middle and light pigment of the pieces.
+    fn dye(self) -> Dye {
+        match self {
+            Matter::Flesh => dye("#2a0510", "#a8152b", "#ff6a4d"),
+            Matter::Steel => dye("#34130c", "#ffb322", "#fff7cf"),
+            Matter::Water => dye("#0b2c4e", "#46b7d3", "#e9ffff"),
+            Matter::Wood => dye("#22130f", "#8a5a34", "#e8c98c"),
+            Matter::Shell => dye("#2b1030", "#d9c3d4", "#fffaf2"),
+            Matter::Ice => dye("#16315e", "#86c9ee", "#f6ffff"),
+            Matter::Fire => dye("#4a0f08", "#ff6a1c", "#ffe08a"),
+        }
+    }
+}
+
+/// What the blow throws off the body: sparks from armor, ink from flesh,
+/// drops, splinters, porcelain, ice or embers.
+fn spray(c: &Context, seed: f64, age: f64, size: f64, f: Force, what: Matter) {
+    let d = what.dye();
     let alpha = c.global_alpha();
     // Local axes are turned by the cut. Recover screen-down for gravity.
     let m = c.get_transform().unwrap_throw();
     let scale = m.a().hypot(m.b()).max(1e-6);
     let down = (m.b() / scale, m.d() / scale);
-    let sparks = 7 + (13. * f.power) as i32;
-    for i in 0..sparks {
-        let h = |k: f64| hash(seed, i as f64 * 4.1 + k);
-        let life = 0.13 + 0.17 * h(1.);
-        let u = age / life;
-        if u >= 1. {
-            continue;
+    // Count, half-angle of the cone, speed, seconds, gravity.
+    let (count, cone, speed, time, weight) = match what {
+        Matter::Steel => (13., 0.42, 1.25, 0.24, 1.2),
+        Matter::Flesh => (11., 0.6, 0.72, 0.34, 4.6),
+        Matter::Water => (13., 0.95, 0.74, 0.36, 5.4),
+        Matter::Wood => (10., 0.8, 0.85, 0.36, 3.4),
+        Matter::Shell => (9., 0.75, 0.8, 0.36, 3.8),
+        Matter::Ice => (10., 0.7, 0.95, 0.34, 3.6),
+        Matter::Fire => (14., 0.9, 0.62, 0.4, -2.2),
+    };
+    if what == Matter::Flesh {
+        // One wet lash of the brush carries the drops.
+        let u = age / 0.17;
+        if u < 1. {
+            let long = size * (0.35 + 0.65 * ease(u));
+            for (w, col) in [(0.13, d.ink), (0.075, d.body)] {
+                for (bend, share) in [(-0.2, 1.), (0.12, 0.72)] {
+                    let tail = long * 0.75 * u * u;
+                    stroke(c, (tail, bend * tail * 0.5), (long * share, bend * long), w * size * (1. - u), 0.72, col);
+                }
+            }
         }
-        // Four in five follow the blade. The rest kick back off the bone.
-        let back = i % 5 == 4;
-        let a = (h(2.) - 0.5) * if back { 1.7 } else { 1.15 } + if back { PI } else { 0. };
-        let speed = size * (0.55 + 1.05 * h(3.)) * if back { 0.55 } else { 1. };
-        let head = 0.09 + speed * ease(u);
-        let tail = 0.05 + speed * ease((u - 0.24).max(0.)) + 0.02;
-        let fall = 0.32 * age * age * 10.;
-        let p = |r: f64, g: f64| (r * a.cos() + g * down.0, r * a.sin() + g * down.1);
-        let w = (0.02 + 0.018 * h(4.)) * size * (1. - u * u);
-        stroke(c, p(tail, fall * 0.4), p(head, fall), w * 2.1, 0.7, d.ink);
-        stroke(c, p(tail, fall * 0.4), p(head, fall), w * 1.3, 0.72, if i % 3 == 0 { d.hot } else { d.body });
     }
-    let drops = 3 + (9. * f.power) as i32;
-    for i in 0..drops {
-        let h = |k: f64| hash(seed + 31., i as f64 * 3.3 + k);
-        let life = 0.24 + 0.18 * h(1.);
+    for i in 0..(count * (0.45 + 0.75 * f.power)) as i32 {
+        let h = |k: f64| hash(seed, i as f64 * 4.1 + k);
+        let life = time * (0.6 + 0.4 * h(1.));
         let u = age / life;
         if u >= 1. {
             continue;
         }
-        let a = (h(2.) - 0.5) * 1.9;
-        let r = size * (0.12 + (0.5 + 0.6 * h(3.)) * ease(u));
-        let fall = 3.4 * age * age;
+        // One in five kicks back off the bone.
+        let back = i % 5 == 4;
+        let a = (h(2.) - 0.5) * 2. * cone + if back { PI } else { 0. };
+        let r = 0.06 + size * speed * (0.35 + 0.75 * h(3.)) * ease(u) * if back { 0.5 } else { 1. };
+        let fall = weight * age * age * (0.7 + 0.6 * h(6.));
         let (x, y) = (r * a.cos() + fall * down.0, r * a.sin() + fall * down.1);
-        let s = size * (0.02 + 0.032 * h(4.)) * (1. - u);
-        c.set_global_alpha(alpha * 0.92);
-        c.set_fill_style_str(if i % 3 == 0 { d.body } else { d.ink });
-        c.begin_path();
-        c.ellipse(x, y, s * (1.3 + h(5.)), s, a + u, 0., TAU).unwrap_throw();
-        c.fill();
+        let s = size * (0.026 + 0.03 * h(4.)) * (1. - 0.75 * u * u);
+        let turn = TAU * h(5.) + (h(7.) - 0.5) * 18. * age;
+        let tone = if i % 3 == 0 { d.hot } else { d.body };
+        // A piece is a small polygon in its own frame, printed over its ink.
+        let piece = |points: &[Point], turn: f64, color: &str, grow: f64| {
+            let (sin, cos) = turn.sin_cos();
+            fill(c, color, points.iter().map(|&(px, py)| {
+                let (px, py) = (px * s * grow, py * s * grow);
+                (x + px * cos - py * sin, y + px * sin + py * cos)
+            }));
+        };
+        match what {
+            Matter::Steel => {
+                let tail = 0.05 + (r - 0.06) * (0.55 + 0.35 * u);
+                let from = (tail * a.cos() + 0.4 * fall * down.0, tail * a.sin() + 0.4 * fall * down.1);
+                stroke(c, from, (x, y), 0.8 * s, 0.7, d.ink);
+                stroke(c, from, (x, y), 0.5 * s, 0.72, tone);
+            }
+            Matter::Flesh | Matter::Water => {
+                // Drops lean along their path and round off as they fall.
+                let long = 1.1 + 1.5 * (1. - u);
+                let path = (fall * down.1 * 2. + (y - fall * down.1)).atan2(x);
+                c.set_fill_style_str(if what == Matter::Water || i % 4 == 0 { d.body } else { d.ink });
+                c.begin_path();
+                c.ellipse(x, y, s * long, 0.85 * s, path, 0., TAU).unwrap_throw();
+                c.fill();
+                if what == Matter::Water {
+                    piece(&[(-0.6, -0.4), (0.5, -0.5), (0.1, 0.)], path, d.hot, 1.);
+                }
+            }
+            Matter::Wood => {
+                if i % 3 == 0 {
+                    // A torn petal or leaf among the splinters.
+                    let leaf = [(-1.4, 0.), (-0.3, -0.75), (1.3, -0.1), (0., 0.7)];
+                    piece(&leaf, turn, d.ink, 1.3);
+                    piece(&leaf, turn, if i % 2 == 0 { "#e4588f" } else { "#7fae4c" }, 1.);
+                } else {
+                    let chip = [(-2.2, -0.15), (1.6, -0.5), (2.4, 0.1), (-1.5, 0.45)];
+                    piece(&chip, turn, d.ink, 1.25);
+                    piece(&chip, turn, tone, 0.85);
+                }
+            }
+            Matter::Shell | Matter::Ice => {
+                let shard = if what == Matter::Ice {
+                    [(-1.9, 0.1), (0.2, -0.75), (2.1, -0.1), (0., 0.6)]
+                } else {
+                    [(-1.1, -0.8), (0.9, -1.), (1.2, 0.5), (-0.5, 1.)]
+                };
+                piece(&shard, turn, d.ink, 1.3);
+                piece(&shard, turn, d.body, 1.);
+                piece(&shard[..3], turn, d.hot, 0.8);
+            }
+            Matter::Fire => {
+                // Embers curl upwards and cool.
+                let sway = 0.05 * f64::sin(9. * age + 6. * h(8.));
+                let tip = (x + sway * down.1 - 2.4 * s * down.0, y - 2.4 * s * down.1);
+                stroke(c, (x, y), tip, 1.5 * s, 0.3, if u > 0.6 { d.ink } else { d.body });
+                stroke(c, (x, y), tip, 0.7 * s, 0.3, if u > 0.6 { d.body } else { d.hot });
+            }
+        }
     }
     c.set_global_alpha(alpha);
 }
@@ -501,7 +634,7 @@ fn wave(keeper: i32) -> Wave {
     let w = |dyes, tall, lean, thin| Wave { dyes, tall, lean, thin };
     match keeper {
         // The Lord's black blade throws upright crimson sheets.
-        2 => w(["#1c0510", "#6d0a1d", "#c81a2c", "#ff5a34", "#ffd9a0"], 1.32, 0.45, 0.72),
+        2 => w(["#4a0814", "#b3141f", "#ee3d1c", "#ff9a2e", "#fff0b4"], 1.2, 0.6, 1.),
         // The Ronin cuts low violet reeds of dusk.
         4 => w(["#160a35", "#3d1d86", "#7c45e0", "#c08bff", "#f6e9ff"], 0.74, 1.65, 0.66),
         // The Bell Keeper rolls bronze sound along the stones.
@@ -512,22 +645,43 @@ fn wave(keeper: i32) -> Wave {
     }
 }
 
+/// One tongue of flame: a bent spine whose width swells and thins, so the
+/// edge flickers like a loaded brush. `grow` pads it for the outline.
+#[derive(Clone, Copy)]
+struct Tongue {
+    foot: Point,
+    tall: f64,
+    wide: f64,
+    lean: f64,
+    phase: f64,
+}
+impl Tongue {
+    fn trace(&self, c: &Context, tall: f64, wide: f64, grow: f64) {
+        const N: usize = 14;
+        let h = self.tall * tall;
+        let p = self.phase;
+        let edge = |i: usize, side: f64| {
+            let q = i as f64 / N as f64;
+            let sway = 0.11 * h * f64::sin(4.6 * q - p) * q;
+            let body = (1. - q).powf(0.85) * (0.72 + 0.3 * f64::sin(8.5 * q - 1.6 * p + 0.8 * side));
+            let w = self.wide * wide * body * (0.55 + 5. * q).min(1.) + grow * (1. - q * q);
+            (
+                self.foot.0 + self.lean * h * q.powf(1.7) + sway + side * w,
+                self.foot.1 - (h + grow) * q + if i == 0 { grow } else { 0. },
+            )
+        };
+        let (x, y) = edge(0, -1.);
+        c.move_to(x, y);
+        for (x, y) in (1..=N).map(|i| edge(i, -1.)).chain((0..N).rev().map(|i| edge(i, 1.))) {
+            c.line_to(x, y);
+        }
+        c.close_path();
+    }
+}
+
 /// A running wall of fire. The front edge is at `x` and moves left.
 /// `spent` runs from 0 to 1 as the wall breaks apart.
 pub(crate) fn blaze(c: &Context, x: f64, size: f64, t: f64, spent: f64, keeper: i32) {
-    // Each tongue is one stroke that rises, then streams back with the wind.
-    // Foot, height, lean, weight.
-    const TONGUES: [(f64, f64, f64, f64); 9] = [
-        (1.7, 0.2, 0.5, 0.07),
-        (1.46, 0.4, 0.62, 0.09),
-        (1.22, 0.3, 0.56, 0.1),
-        (1.0, 0.66, 0.66, 0.12),
-        (0.78, 0.46, 0.7, 0.12),
-        (0.6, 0.98, 0.6, 0.14),
-        (0.4, 0.62, 0.72, 0.14),
-        (0.26, 1.1, 0.46, 0.16),
-        (0.1, 0.58, 0.44, 0.12),
-    ];
     let style = wave(keeper);
     let dyes = style.dyes;
     let left = 1. - spent;
@@ -546,36 +700,60 @@ pub(crate) fn blaze(c: &Context, x: f64, size: f64, t: f64, spent: f64, keeper: 
     c.fill_rect(-2. * size, -2. * size, 4. * size, 4. * size);
     c.restore();
     c.set_global_alpha(alpha * left.sqrt());
-    let tongue = |i: usize, weight: f64, grow: f64, color: &str| {
-        let (foot, tall, lean, half) = TONGUES[i];
-        let k = i as f64;
-        // Tongues climb and drop out of step, so the outline never repeats.
-        let lick = 0.6 * f64::sin(t * 9. + k * 2.4) + 0.4 * f64::sin(t * 17. + k * 4.1);
-        let h = size * tall * style.tall * (1. + 0.3 * lick) * (0.35 + 0.65 * left) + grow;
-        let w = size * half * style.thin * weight * left;
-        if h <= 0.02 || w <= 0. {
-            return;
+    // Tall in front and torn off by the wind behind. Every third tongue forks
+    // from the side of the one before it.
+    const COUNT: usize = 17;
+    let tongues: Vec<_> = (0..COUNT)
+        .map(|i| {
+            let k = i as f64;
+            let h = |n: f64| hash(k * 1.3 + 2., n);
+            let q = (k + 0.7 * h(1.)) / COUNT as f64;
+            let lick = 0.6 * f64::sin(t * 9. + k * 2.4) + 0.4 * f64::sin(t * 17. + k * 4.1);
+            let crest = (0.45 + 2.6 * q).min(1.) * (1. - 0.82 * q);
+            let tall = size * style.tall * 1.25 * crest * (0.5 + 0.6 * h(2.)) * (1. + 0.22 * lick) * (0.35 + 0.65 * left);
+            let fork = i % 3 == 2;
+            let drift = 0.5 * spent * size * (h(3.) - 0.3);
+            Tongue {
+                foot: (
+                    size * (0.08 + 1.6 * q) + drift,
+                    if fork { -0.34 * tall } else { 0.05 * (h(4.) - 0.3) } - 0.3 * spent * h(5.),
+                ),
+                tall: if fork { 0.8 * tall } else { tall },
+                wide: size * style.thin * (0.115 + 0.07 * h(6.)) * if fork { 0.62 } else { 1. } * left,
+                lean: style.lean * (0.42 + 0.25 * h(7.) + 0.08 * lick),
+                phase: t * 11. + 6. * h(8.),
+            }
+        })
+        .collect();
+    // The fire is hot at the stones and cools towards its tips.
+    let top = -1.15 * size * style.tall;
+    let ramp = |stops: [&str; 3]| {
+        let g = c.create_linear_gradient(0., 0.04, 0., top);
+        for (at, col) in [0.04, 0.42, 0.95].into_iter().zip(stops) {
+            g.add_color_stop(at, col).unwrap_throw();
         }
-        let drift = spent * size * 0.5 * (hash(3., k) - 0.3);
-        let (l, r) = (size * foot + drift - w, size * foot + drift + w);
-        let tip = size * (foot + lean * style.lean * (1. + 0.25 * lick)) + drift + grow;
-        // Feet sit at different depths on the road.
-        let base = 0.05 * (hash(5., k) - 0.35) - 0.3 * spent * hash(9., k);
-        c.begin_path();
-        c.move_to(l, base);
-        c.bezier_curve_to(l - 1.1 * w, base - 0.55 * h, l + 0.3 * w, base - 0.95 * h, tip, base - h);
-        c.bezier_curve_to(r + 0.3 * w, base - 0.8 * h, r - 0.2 * w, base - 0.4 * h, r + 1.2 * w, base - 0.02);
-        c.quadratic_curve_to(size * foot + drift, base + 0.045, l, base);
-        c.set_fill_style_str(color);
-        c.fill();
+        g
     };
-    for ((weight, grow, from), color) in
-        [(1.3, 0.03, 0), (1.12, 0.012, 0), (0.78, -0.04, 1), (0.42, -0.12, 3), (0.17, -0.2, 5)].into_iter().zip(dyes)
-    {
-        for i in from..TONGUES.len() {
-            tongue(i, weight, grow * size.min(1.), color);
+    let outer = ramp([dyes[3], dyes[2], dyes[1]]);
+    let inner = ramp([dyes[4], dyes[3], dyes[2]]);
+    for (tall, wide, grow, paint) in [(1., 1.05, 0.013, None), (1., 1., 0., Some(&outer)), (0.72, 0.56, 0., Some(&inner))] {
+        c.begin_path();
+        for tongue in &tongues {
+            tongue.trace(c, tall, wide, grow * size.min(1.));
         }
+        match paint {
+            Some(g) => c.set_fill_style_canvas_gradient(g),
+            None => c.set_fill_style_str(dyes[0]),
+        }
+        c.fill();
     }
+    // Bright threads in the heart of the larger tongues.
+    c.set_fill_style_str(dyes[4]);
+    c.begin_path();
+    for tongue in tongues.iter().step_by(2) {
+        tongue.trace(c, 0.46, 0.2, 0.);
+    }
+    c.fill();
     if keeper == 5 {
         // Upright rings of struck bronze, the nearest one largest.
         for i in (0..3).rev() {
@@ -591,13 +769,15 @@ pub(crate) fn blaze(c: &Context, x: f64, size: f64, t: f64, spent: f64, keeper: 
             crescent(c, &arc, 0.24 * r, 1., 0., Dye { ink: dyes[0], body: dyes[2], hot: dyes[4] });
         }
     }
-    // Dry hairs lift off the tips, and sparks run ahead of the wind.
-    for i in 0..9 {
+    // Torn licks lift off the tips and curl away on the wind.
+    for i in 0..12 {
         let k = i as f64;
         let p = (t * 1.9 + hash(1., k)).fract();
         let (sx, sy) = (size * (0.2 + 1.5 * hash(2., k) + 0.6 * p), -size * (0.35 + 0.95 * p * (0.6 + hash(4., k))));
         let s = size * 0.13 * (1. - p);
-        stroke(c, (sx, sy), (sx + 1.6 * s, sy - s), 0.3 * s, 0.4, if i % 3 == 0 { dyes[0] } else { dyes[2] });
+        let bend = s * (0.5 + hash(6., k));
+        stroke(c, (sx, sy), (sx + 1.3 * s, sy - bend), 0.42 * s, 0.35, if i % 3 == 0 { dyes[1] } else { dyes[2] });
+        stroke(c, (sx + 0.2 * s, sy), (sx + s, sy - 0.8 * bend), 0.18 * s, 0.35, dyes[3]);
     }
     c.restore();
 }
@@ -618,22 +798,20 @@ pub(crate) fn hex(c: &Context, at: Point, dir: f64, r: f64, spin: f64, keeper: i
     c.rotate(dir).unwrap_throw();
     for (k, w, long, col) in [(0., 1.5, 3.6, d.ink), (0., 1.05, 3.1, d.body), (0.35, 0.3, 2.4, d.hot), (-0.6, 0.35, 2.8, d.body)] {
         let sway = 0.3 * r * f64::sin(spin * 9. + 3. * k);
+        let w = if thorn { 0.55 * w } else { w };
         stroke(c, (r * 0.4, k * r), (-long * r, k * r * 1.4 + sway), w * r, 0.16, col);
     }
     c.rotate(spin * if thorn { 5. } else { 9. }).unwrap_throw();
     if thorn {
-        for (s, col) in [(1.25, d.ink), (1., d.body)] {
-            fill(c, col, (0..14).map(|i| {
-                let a = i as f64 * TAU / 14.;
-                let q = s * r * if i % 2 == 0 { 1.35 } else { 0.78 };
-                (q * a.cos(), q * a.sin())
-            }));
+        // Hooked thorns stand out from under an opening bloom.
+        for (s, col) in [(1.18, d.ink), (1., d.body)] {
+            for i in 0..5 {
+                let a = 0.4 + i as f64 * TAU / 5.;
+                let (x, y) = (1.55 * s * r * f64::cos(a + 0.3), 1.55 * s * r * f64::sin(a + 0.3));
+                stroke(c, (0.4 * r * a.cos(), 0.4 * r * a.sin()), (x, y), 0.42 * s * r, 0.3, col);
+            }
         }
-        for i in 0..3 {
-            let a = i as f64 * TAU / 3.;
-            stroke(c, (0., 0.), (0.8 * r * a.cos(), 0.8 * r * a.sin()), 0.5 * r, 0.6, "#ff5fa2");
-        }
-        stroke(c, (-0.3 * r, 0.), (0.3 * r, 0.), 0.3 * r, 0.5, d.hot);
+        rose(c, (0., 0.), 1.05 * r, 0.);
     } else if keeper == 5 {
         // A small bronze bell, mouth first, rocking on its crown.
         c.rotate(-spin * 9. + 0.35 * f64::sin(spin * 12.)).unwrap_throw();
@@ -859,5 +1037,22 @@ pub(crate) fn leaves(c: &Context, t: f64, count: usize, span: f64, height: f64, 
             );
         }
         c.restore();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keepers_do_not_all_burst_alike() {
+        let kinds: Vec<_> = (0..9).map(|k| material(6, k)).collect();
+        // The Lord, the Ronin and the Bell wear plate. The others are unique.
+        for (i, a) in kinds.iter().enumerate() {
+            for (j, b) in kinds.iter().enumerate().skip(i + 1) {
+                let plate = [2, 4, 5].contains(&i) && [2, 4, 5].contains(&j);
+                assert_eq!(a == b, plate, "keepers {i} and {j}");
+            }
+        }
     }
 }

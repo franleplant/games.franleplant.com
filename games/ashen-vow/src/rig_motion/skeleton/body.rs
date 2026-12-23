@@ -165,6 +165,8 @@ struct Carry {
     shown: Key,
     /// Leaving a run, the foot that bears him: right, left or neither.
     bears: [bool; 2],
+    /// Speed of that foot under him.
+    slide: f64,
     /// When the picture before this one was drawn, and the sword's pitch in it.
     before: (f64, f64),
 }
@@ -180,7 +182,16 @@ pub(super) fn blend(d: Drawing, time: f64) -> Key {
         ..Default::default()
     });
     if now.tag != d.tag || (previous.is_some() && d.clock < now.clock - 0.06) {
-        let (from, to) = (now.shown.array(), d.key.array());
+        let low = now.shown.right_y < now.shown.left_y;
+        let apart = (now.shown.right_y - now.shown.left_y).abs() > 0.02;
+        now.bears = if now.tag == 8 || apart && now.bears != [false; 2] { [low, !low] } else { [false; 2] };
+        // The stone under it went on since the last picture.
+        let mut from = now.shown;
+        if now.tag == 8 {
+            let gone = now.slide * (time - now.time).max(0.);
+            *(if low { &mut from.right } else { &mut from.left }) += gone;
+        }
+        let (from, to) = (from.array(), d.key.array());
         now.offset = std::array::from_fn(|i| {
             let gap = from[i] - to[i];
             if EDGE.contains(&i) {
@@ -189,8 +200,6 @@ pub(super) fn blend(d: Drawing, time: f64) -> Key {
                 gap
             }
         });
-        let low = now.shown.right_y < now.shown.left_y;
-        now.bears = if now.tag == 8 { [low, !low] } else { [false; 2] };
         now.since = previous.map_or(time, |c| c.time);
         now.blend = d.blend;
     }
@@ -253,6 +262,11 @@ pub(super) fn blend(d: Drawing, time: f64) -> Key {
         let most = WRIST * (time - then);
         let turn = (key.pitch - pitch + PI).rem_euclid(TAU) - PI;
         key.pitch += turn.clamp(-most, most) - turn;
+    }
+    if d.tag == 8 && previous.is_some_and(|c| c.tag == 8 && c.time < time) {
+        let old = now.shown;
+        let step = if key.right_y < key.left_y { key.right - old.right } else { key.left - old.left };
+        now.slide = (step / (time - then)).min(0.);
     }
     now.shown = key;
     CARRY.set(Some(now));

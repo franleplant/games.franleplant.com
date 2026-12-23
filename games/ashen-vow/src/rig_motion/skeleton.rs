@@ -3679,6 +3679,41 @@ mod tests {
     }
 
     #[test]
+    fn a_bearing_boot_stays_on_its_stone_when_a_run_ends() {
+        // Road speed in his heights a second, and the 0.09 s it takes to stop.
+        let (speed, ramp, hz) = (1.74, 0.09, 120.);
+        for phase in [0.02, 0.1, 0.18, 0.52, 0.6, 0.68] {
+            let mut r = human();
+            let (mut road, mut mark) = (0., [None; 2]);
+            for i in -60..24 {
+                let t = i as f64 / hz;
+                let grip = clamp(1. - t / ramp);
+                road = if t <= 0. { speed * t } else { speed * ramp * 0.5 * (1. - grip * grip) };
+                let f = if i <= 0 {
+                    HeroFrame { run: true, stride: 4. + phase + road / 1.05, pace: 1.05 / 0.94, ..still() }
+                } else {
+                    let drift = speed * ramp * 0.5 * grip * grip;
+                    // He is on guard for a moment, then coils.
+                    if t < 0.034 { HeroFrame { drift, ..still() } } else { HeroFrame { drift, ..approach(1., 0.9, t - 0.17) } }
+                };
+                play(&mut r, f, 1. + t);
+                for (j, foot) in [FOOT, OFF_FOOT].into_iter().enumerate() {
+                    // The tip of the boot stays put while the heel peels.
+                    let p = r.world(foot, V::new(0.091, -sole_height(&r), 0.));
+                    let down = p.y < 0.004 && t < 0.06;
+                    let at = p.x + road;
+                    mark[j] = down.then(|| *mark[j].get_or_insert(at));
+                    if let Some(m) = mark[j].filter(|_| i > -20) {
+                        let slip: f64 = at - m;
+                        assert!(slip.abs() < 0.015, "phase {phase} foot {j} slips {slip} at {t}");
+                    }
+                }
+            }
+            let _ = road;
+        }
+    }
+
+    #[test]
     fn every_finisher_bites_forward_and_holds_on_both_feet() {
         let mut heights = vec![];
         for style in [1., 2., 3., 4.] {

@@ -22,7 +22,9 @@ pub(super) fn melee(attack: i32) -> bool {
 /// into the road stays there until the arms haul it back.
 fn grip(attack: i32, t: f64) -> f64 {
     let (hold, out) = if attack == SLAM { (0.3, 0.2) } else { (0.075, 0.13) };
-    smooth((t + 0.045) / 0.044) * (1. - smooth((t - hold) / out))
+    // An overhead blow is seen coming down, three drawings long.
+    let fall = if attack == SLAM { 0.72 * ((t + 0.11) / 0.11).clamp(0., 1.).powi(2) } else { 0. };
+    smooth((t + 0.045) / 0.044).max(if t < 0. { fall } else { 0. }) * (1. - smooth((t - hold) / out))
 }
 /// Where the blow travels, in stage coordinates (y grows downwards).
 pub(super) fn wound(attack: i32, t: f64, hero: f64) -> V {
@@ -217,7 +219,12 @@ pub(super) fn recoil(t: f64, lands: Option<f64>) -> f64 {
 /// The trunk folds away from a hit and whips back, on top of any stance.
 /// `down` drives it into the ground instead.
 pub(super) fn flinch(r: &mut Rig, t: f64, force: f64, down: bool) {
-    let bow = keys(t, &[(0., 0.), (0.035, -1.), (0.09, -0.8), (0.2, 0.3), (0.34, 0.)]);
+    // Without feet to catch it, a floating body swings back like a bell.
+    let bow = if matches!(r.key, 101 | 103) {
+        keys(t, &[(0., 0.), (0.035, -1.), (0.07, -0.5), (0.13, 0.7), (0.22, 0.45), (0.34, 0.)])
+    } else {
+        keys(t, &[(0., 0.), (0.035, -1.), (0.09, -0.8), (0.2, 0.3), (0.34, 0.)])
+    };
     let turn = keys(t, &[(0., 0.), (0.05, 0.3), (0.12, 0.2), (0.32, 0.)]);
     if t <= 0. || t >= 0.34 {
         return;
@@ -240,11 +247,33 @@ pub(super) fn rest(r: &mut Rig, time: f64, calm: f64) {
     let g = Gesture {
         bow: calm * (0.09 * (time * 3.1).sin() - 0.05 * slow),
         spin: calm * 0.2 * slow,
-        lift: calm * 0.05 * (time * 2.6).sin(),
+        lift: calm * if r.key == 108 { 0.1 } else { 0.05 } * (time * 2.6).sin(),
         weight: 1.,
         ..Default::default()
     };
     embody(r, &g);
+    if r.key == 108 {
+        hover(r, time, calm);
+    }
+}
+/// The Sun Eater treads the air: the near knee is drawn up, the far leg
+/// trails with its toes down, and the spear rides the same slow swell.
+fn hover(r: &mut Rig, time: f64, w: f64) {
+    let swell = (time * 2.6 - 0.7).sin();
+    let lean = |r: &mut Rig, name: &str, by: f64| {
+        let i = r.index(name);
+        let q = (Mat::from_quat(r.root.q) * world(&r.bones, i)).to_scale_rotation_translation().1;
+        let step = Quat::from_axis_angle(q.inverse() * V::Z, by * w);
+        let b = r.edit(name);
+        b.q = (b.q * step).normalize();
+    };
+    lean(r, "thigh", -0.75 - 0.12 * swell);
+    lean(r, "knee", 1.05 + 0.16 * swell);
+    lean(r, "foot", 0.35);
+    lean(r, "offThigh", 0.2 + 0.1 * swell);
+    lean(r, "offKnee", 0.35 - 0.1 * swell);
+    lean(r, "offFoot", 0.55);
+    lean(r, "arm", 0.16 * (time * 1.9 + 0.8).sin());
 }
 /// Bend the trunk over the hips, or tip the whole body of a floating keeper.
 fn embody(r: &mut Rig, g: &Gesture) {
@@ -471,6 +500,18 @@ impl Reach {
         } else if let Some(g) = &pose {
             embody(r, g);
         }
+        if attack == SLAM && r.key > 100 && clash.is_none() && (-0.11..0.).contains(&t) {
+            // The body sinks into the blow before it lands, not after it.
+            let sink = smooth((t + 0.11) / 0.11);
+            let lift = if guarded { 0. } else { -0.3 * sink };
+            embody(r, &Gesture { lift, bow: 0.22 * sink, weight: 1., ..Default::default() });
+            // However deep, the boots stay on the road.
+            let road = pitch() * r.root.pos.z / rise() + 0.055 * size;
+            let low = ["foot", "offFoot"].into_iter().filter(|n| r.has(n)).map(|n| r.point(n).y).fold(f64::INFINITY, f64::min);
+            if low.is_finite() {
+                r.root.pos.y += (road - low).max(0.);
+            }
+        }
         // Jaws, wings and the wyrm's skull strike with the whole body.
         if matches!(r.key, 2 | 3 | 106) || !r.has("tip") {
             return;
@@ -534,6 +575,10 @@ impl Reach {
                 self.goal = (head - r.root.pos) / size;
             }
             self.weight = w;
+            // It comes down from where it was held, not from the drawing.
+            if let Some(g) = pose.filter(|g| attack == SLAM && t < 0. && !g.limp) {
+                solve(r, r.root.pos + g.tip * size, 1. - w);
+            }
         } else if let Some(g) = pose.filter(|g| !g.limp) {
             self.goal = g.tip;
             self.weight = g.weight;
@@ -553,6 +598,14 @@ impl Reach {
         } else {
             // Iron swings up from the road, it does not jump there.
             self.weight *= (-dt * if club { 9. } else { 16. }).exp();
+        }
+        // The ogre's axe and the Lord's blade go over the shoulder and come
+        // down from there, never in level, at the height of the hero's chest.
+        if matches!(r.key, 4 | 102) && attack == SLAM && clash.is_none() && (-0.24..0.).contains(&t) {
+            let up = smooth((t + 0.24) / 0.1) * (1. - self.weight.min(w));
+            let u = ((t + 0.12) / 0.12).clamp(0., 1.);
+            let high = V::new(0.15 - 0.6 * u, 1.62 - 0.1 * u, 0.34);
+            solve(r, r.root.pos + high * size, up);
         }
         // A flinch may throw the arm up. A spent club is too heavy to follow
         // it in one frame, so the solve starts from the arm it had before.
@@ -759,10 +812,12 @@ impl Reach {
             return;
         }
         // A raised guard stands further out than the body behind it.
-        let air = if guarded { 0.3 } else { AIR } * hero;
+        // An overhead blow swings on, down to the blade that waits for it.
+        let meets = guarded && attack == SLAM;
+        let air = if meets { 0.12 } else if guarded { 0.3 } else { AIR } * hero;
         let now = ARM.map(|n| r.bone(n).q);
         let stopped = bite(r, hero) > -air;
-        if armed && stopped {
+        if armed && stopped && !meets {
             let held = grip_of(r);
             if let Some(from) = self.clear {
                 let mut swing = |f: f64| {
@@ -780,7 +835,8 @@ impl Reach {
             // The back bows under an overhead blow. The head stays up there.
             let high = V::new(0.42 * hero, 1.2 * hero, 0.42);
             let tip = super::ink::projected(r.point("tip")).y / hero;
-            if attack == SLAM && tip > -0.7 {
+            // An axe waits above his head, not against his chest.
+            if attack == SLAM && tip > if r.key == 4 { -1.1 } else { -0.7 } {
                 let y = (pitch() * high.z + high.y) / rise();
                 solve(r, V::new(high.x + air, y, high.z), 1.);
             }

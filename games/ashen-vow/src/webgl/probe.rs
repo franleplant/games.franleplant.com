@@ -122,6 +122,8 @@ pub(super) struct Foe {
     pub root: V,
     pub size: f64,
     pub pose: Option<MotionPose>,
+    /// The hero has raised his blade against the blow.
+    pub guarded: bool,
     reach: Reach,
     feet: super::feet::Feet,
 }
@@ -150,6 +152,7 @@ impl Foe {
             root: V::ZERO,
             size: 1.,
             pose: None,
+            guarded: false,
             reach: Reach::default(),
             feet: Default::default(),
         }
@@ -225,7 +228,7 @@ impl Foe {
         let dt = self.last.as_ref().map_or(0., |l| time - l.1);
         let haul = if tell > 0. { Haul::Swing } else { Haul::Rest };
         self.reach.apply(r, attack, if tell > 0. { -left / FPS } else { t }, if self.key >= 100 { DUEL } else { 1. }, haul, dt,
-            (tell > 0.).then(|| super::contact::gesture(self.key, attack, -left / FPS + crate::rig_motion::cast_frames(attack as f64).max(0.) / FPS, (self.e.windup - left) / FPS)).flatten(), None, false);
+            (tell > 0.).then(|| super::contact::gesture(self.key, attack, -left / FPS + crate::rig_motion::cast_frames(attack as f64).max(0.) / FPS, (self.e.windup - left) / FPS)).flatten(), None, self.guarded);
         if matches!(self.key, 4 | 100) {
             let air = crate::foes::aloft(attack, tell > 0., left);
             let floor = if air { f64::NEG_INFINITY } else { r.root.pos.y };
@@ -234,7 +237,7 @@ impl Foe {
         let struck = if tell > 0. { -left / FPS } else { t };
         let on = if super::contact::melee(attack) { 1. - f64::from((-0.12..0.12).contains(&struck)) } else { 1. };
         self.reach.bare(r, dt, on);
-        self.reach.land(r, attack, if tell > 0. { -left / FPS } else { t }, if self.key >= 100 { DUEL } else { 1. }, false);
+        self.reach.land(r, attack, if tell > 0. { -left / FPS } else { t }, if self.key >= 100 { DUEL } else { 1. }, self.guarded);
         super::collapse::halo(r);
         self.root = r.root.pos;
         self.size = p.size;
@@ -497,6 +500,7 @@ fn sheet() {
     let mut s = Sheet::new(cw * times.len(), ch * rows.len());
     for (j, &(key, a, w)) in rows.iter().enumerate() {
         let mut f = Foe::new(key, a, w);
+        f.guarded = std::env::var("PROBE_GUARD").is_ok();
         let duel = if key >= 100 { DUEL } else { 1. };
         let mut i = 0;
         let mut t = -(w as f64) / FPS;
@@ -782,6 +786,30 @@ fn mask(s: &Skin, keep: impl Fn(Part) -> bool) -> std::collections::HashSet<(i32
     out
 }
 /// What a foe strikes with: its weapon, or its jaws and claws.
+/// Prints the path of every blow, thirty pictures a second.
+#[test]
+#[ignore]
+fn paths() {
+    for (key, a, w) in melee() {
+        let mut f = Foe::new(key, a, w);
+        let mut line = String::new();
+        let mut last: Option<[V; 2]> = None;
+        let mut most: (f64, f64) = (0., 0.);
+        for i in -(2 * w)..=24 {
+            let t = i as f64 / 60.;
+            f.at(t, 1.);
+            if i < -14 || i % 2 != 0 { continue }
+            let now = [f.tip(), projected(f.rig.point("torso"))];
+            if let Some(l) = last {
+                let d = [(now[0] - l[0]).truncate().length(), (now[1] - l[1]).truncate().length()];
+                most = (most.0.max(d[0]), most.1.max(d[1]));
+            }
+            last = Some(now);
+            line += &format!(" {:+.2}:{:.1},{:.1}/{:.1},{:.1}", t, now[0].x, -now[0].y, now[1].x, -now[1].y);
+        }
+        println!("{key} {:6} tip {:.2} trunk {:.2} {line}", name(a), most.0, most.1);
+    }
+}
 fn strikes(key: u32, p: Part) -> bool {
     if matches!(key, 2 | 3 | 106) { p != Part::Cloth } else { p == Part::Weapon }
 }
@@ -1053,6 +1081,53 @@ fn a_short_warning_turns_from_rest() {
                 assert_eq!(spin(0), 0., "{key} {} starts turned", name(attack));
                 let first = (spin(1) - spin(0)).abs();
                 assert!(first < 0.2, "{key} {} jumps {first:.2}", name(attack));
+            }
+        }
+    }
+}
+
+/// PROBE_OUT=file.ppm
+#[test]
+#[ignore = "draws the floating keepers at rest for an artist"]
+fn hovers() {
+    let (cw, ch, k) = (230, 210, 62.);
+    let mut s = Sheet::new(cw * 10, ch * 2);
+    for (j, calm) in [0., 1.].into_iter().enumerate() {
+        for i in 0..10 {
+            let mut f = Foe::new(108, SLASH, 40);
+            f.path = vec![[0., 400., 0.]; 2];
+            f.at(3., 1.);
+            super::contact::rest(&mut f.rig, 3. + i as f64 * 0.27, calm);
+            let clip = [i * cw, j * ch, (i + 1) * cw, (j + 1) * ch];
+            let (ox, oy) = (clip[0] as f64 + 115. - f.rig.root.pos.x * k, clip[3] as f64 - 25.);
+            s.draw(&f.skin(), ox, oy, k, Vec3::new(0.8, 0.35, 0.25), clip);
+            s.line(clip[0], clip, [0.; 3]);
+        }
+    }
+    s.save(&std::env::var("PROBE_OUT").unwrap());
+}
+
+/// Thirty pictures a second must show an overhead blow on its way down.
+#[test]
+fn overhead_blows_are_seen_coming_down() {
+    for key in 100..109 {
+        for guarded in [false, true] {
+            let mut f = Foe::new(key, SLAM, 57);
+            f.guarded = guarded;
+            let mut tips = vec![];
+            for i in -114..=0 {
+                f.at(i as f64 / 60., 1.);
+                if i >= -6 && i % 2 == 0 {
+                    tips.push(f.tip());
+                }
+            }
+            let up = |i: usize| -tips[i].y;
+            assert!(up(2) > 1.1, "{key} is already down one picture early: {:.2}", up(2));
+            assert!(up(2) > up(3) + 0.2, "{key} does not come down");
+            for w in tips.windows(2) {
+                assert!(w[1].x < w[0].x + 0.05, "{key} swings away from the hero");
+                let step = (w[1] - w[0]).truncate().length();
+                assert!(step < 2.4, "{key} jumps {step:.2} in one picture");
             }
         }
     }

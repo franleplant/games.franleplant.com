@@ -1,6 +1,7 @@
 //! The stage works in hero heights. Projected sockets, foot plants and
 //! sub-frame blade samples share the same root and orthographic camera.
 use super::{
+    berth::{girth, Berth, Span},
     collapse::{self, Frozen},
     contact::{self, Clash, Haul, Reach},
     feet::Feet,
@@ -68,16 +69,6 @@ fn runner_lane(k: i32, id: i32, x: f64, base: f64, standing: &[(i32, f64, u32)])
     }
     mix(want.clamp(-0.09, 0.11), 0.2 - base, pass)
 }
-/// Body length on the road, in hero heights.
-fn girth(k: i32) -> f64 {
-    match k {
-        // At full stretch, muzzle to tail.
-        2 => 1.65,
-        4 => 1.05,
-        3 => 0.9,
-        _ => 0.62,
-    }
-}
 /// The road is cleared for whoever comes next: a corpse burns off as soon as
 /// a living body is this near.
 fn in_the_way(corpse: i32, k: i32, gap: f64) -> bool {
@@ -89,6 +80,14 @@ const BURN: f64 = 0.2;
 fn sidle(now: f64, to: f64, dt: f64) -> f64 {
     let step = (to - now) * (1. - (-dt * 13.).exp());
     now + step.clamp(-5.5 * dt, 5.5 * dt)
+}
+/// Bodies that can meet: runners, bats, floating casters.
+fn layer(k: i32) -> u8 {
+    match k {
+        3 => 1,
+        5 | 9 => 2,
+        _ => 0,
+    }
 }
 /// How far a runner hangs back so that nobody runs inside another body.
 /// The one in front keeps its place.
@@ -107,16 +106,6 @@ fn queue_offset(k: i32, id: i32, x: f64, queue: &[(i32, f64, i32)]) -> f64 {
         last = Some((at, key));
     }
     0.
-}
-/// Where a runner may be while a keeper at `keeper` gives a warning.
-/// `now` is where it is drawn, which decides the side it waits on.
-fn clear_of(k: i32, x: f64, now: f64, keeper: f64) -> f64 {
-    let room = 1.3 + 0.5 * girth(k);
-    if now >= keeper || keeper - room < 1.7 {
-        x.max(keeper + room)
-    } else {
-        x.min(keeper - room)
-    }
 }
 fn idle() -> J {
     record!(
@@ -221,6 +210,8 @@ struct Actor {
     /// When a keeper came into view.
     born: f64,
     feet: Feet,
+    /// Its side of the keeper.
+    berth: Berth,
     /// Sideways offset on the road that keeps a pack apart.
     lane: f64,
     shift: f64,
@@ -285,6 +276,7 @@ impl Actor {
             warns: false,
             born: f64::NEG_INFINITY,
             feet: Feet::default(),
+            berth: Berth::default(),
             lane: 0.,
             shift: 0.,
             bounds: None,
@@ -334,11 +326,13 @@ pub struct ModelStage {
     /// Live foes of the last frame: id, road position, model.
     standing: Vec<(i32, f64, u32)>,
     /// Runners of the last frame in road order: id, sim position, model.
-    queue: Vec<(i32, f64, i32)>,
-    /// Where a keeper stands while it gives a warning.
-    warning: Option<f64>,
-    /// Where the living keeper stands.
-    keeper_x: Option<f64>,
+    /// Then whether it stands before the keeper, and when it joined the line behind,
+    /// and where it was drawn.
+    queue: Vec<(i32, f64, i32, bool, f64, f64)>,
+    /// The keeper gives a warning.
+    warning: bool,
+    /// The room the living keeper takes.
+    room: Option<Span>,
     frame: u32,
     time: f64,
     last: f64,
@@ -535,8 +529,8 @@ impl ModelStage {
             active: vec![],
             standing: vec![],
             queue: vec![],
-            warning: None,
-            keeper_x: None,
+            warning: false,
+            room: None,
             frame: 0,
             time: 0.,
             last: f64::NAN,
@@ -615,19 +609,24 @@ impl ModelStage {
             .active
             .iter()
             // A fresh body holds its place in the line until it is ash.
-            .filter(|a| a.fall.as_ref().is_none_or(|f| t - f.1 < 1.05 && a.hurry < 0.7) && matches!(a.r.key, 1 | 2 | 4 | 7 | 8))
-            .map(|a| (a.id, if a.fall.is_some() { a.x } else { a.sim }, a.r.key as i32))
+            .filter(|a| a.fall.as_ref().is_none_or(|f| t - f.1 < 1.05 && a.hurry < 0.7) && (1..10).contains(&a.r.key) && (a.fall.is_none() || layer(a.r.key as i32) == 0))
+            .map(|a| {
+                let dead = a.fall.is_some();
+                (a.id, if dead { a.x } else { a.sim }, a.r.key as i32, dead || a.berth.front, if dead || a.berth.front { f64::NAN } else { a.berth.joined }, a.x)
+            })
             .collect();
         self.warning = self
             .active
             .iter()
-            .find(|a| a.fall.is_none() && a.r.key >= 100 && a.warns)
-            .map(|a| a.x);
-        self.keeper_x = self
+            .any(|a| a.fall.is_none() && (100..109).contains(&a.r.key) && a.warns);
+        self.room = self
             .active
             .iter()
-            .find(|a| a.fall.is_none() && a.r.key >= 100)
-            .map(|a| a.x);
+            .find(|a| a.fall.is_none() && (100..109).contains(&a.r.key))
+            .map(|a| {
+                let b = a.bounds.unwrap_or([a.x - 1., 0., a.x + 1., 0.]);
+                Span::follow(self.room, b[0], b[2], step)
+            });
         self.pool.append(&mut self.active);
         self.boss = J::UNDEFINED;
         self.resized = (self.gpu.width - w / body).abs() > 1e-8;
@@ -1003,7 +1002,7 @@ impl ModelStage {
                 n(&p, "y") + dy,
                 false,
                 depth + dy,
-                0.,
+                a.berth.fade(),
                 (!self.reduced).then_some((&mut a.soles, clock, self.scroll, self.resized)),
             );
         }
@@ -1138,21 +1137,21 @@ impl ModelStage {
             // they leave a keeper alone while it gives a warning.
             let x = n(&p, "x");
             let mut to = x;
-            if !matches!(k, 3 | 5 | 9) {
-                to += queue_offset(k, id, x, &self.queue);
-            }
+            // Bats and floating casters have the air to themselves, except
+            // around a keeper, where everybody stands in one line.
+            let duel = self.room.is_some();
+            let queue: Vec<_> = self
+                .queue
+                .iter()
+                .filter(|q| duel && q.3 || !duel && layer(q.2) == layer(k))
+                .map(|q| (q.0, q.1, q.2))
+                .collect();
+            to += queue_offset(k, id, x, &queue);
             if k == 2 && mv == attack::HOWL && tell - fraction > 14. {
                 // The pack falls back to gather and closes in again. It does
                 // not gallop on one spot of the screen.
                 let u = (tell - fraction - 14.) / (n(&e, "windup") - 14.).max(1.);
                 to += 0.7 * (std::f64::consts::PI * u.clamp(0., 1.)).sin();
-            }
-            if let Some(keeper) = self.keeper_x.filter(|_| matches!(k, 5 | 9)) {
-                // A helper of the keeper floats behind it, never through it.
-                to = to.max((keeper + 1.15).min(self.gpu.left + self.gpu.width - 0.45));
-            }
-            if let Some(keeper) = self.warning {
-                to = clear_of(k, to, x + a.dodge, keeper);
             }
             let dt = (self.time - last).clamp(0., 0.12);
             a.dodge = if a.pose.is_none() {
@@ -1171,6 +1170,14 @@ impl ModelStage {
             // The hero cuts at the sim position, so whoever is right in front
             // of him stays there. The next in line keeps its gap.
             a.slide = a.dodge * free * smooth((x - 0.85) / 0.45);
+            if let Some(room) = self.room {
+                let busy = tell != 0. || n(&m, "incoming") < 0.45;
+                let line: Vec<_> = self.queue.iter().filter(|q| q.0 != id && q.4.is_finite()).map(|q| (q.4, q.2, q.5)).collect();
+                let edge = self.gpu.left + self.gpu.width;
+                a.slide = a.berth.step(k, x + a.slide, busy, self.warning, &line, room, edge, self.time + id as f64 * 1e-6, dt) - x;
+            } else {
+                a.berth.leave(dt);
+            }
             put(&p, "x", x + a.slide);
             put(&shared, "x", x + a.slide);
         }
@@ -1494,6 +1501,7 @@ impl ModelStage {
                     same(v) && flag(v, "damage") && kind(v) != fx::HIT && gap > 1e-5 && gap < 0.34
                 })
                 .is_truthy();
+        let fade = a.berth.fade();
         self.place(
             &mut a,
             q,
@@ -1506,7 +1514,7 @@ impl ModelStage {
             clamp(1. - (n(&m, "wound") - 0.034) / 0.03)
                 * if k == 6 { 0.85 } else { 0.95 }
                 * if recent { 0.2 } else { 1. },
-            0.,
+            fade,
             locked,
             tremor,
         );
@@ -1686,7 +1694,7 @@ impl ModelStage {
             a.pack = Some((pm, tremor));
         } else {
             a.gait = None;
-            self.footing(&mut a, y, air, depth, 0., keeper);
+            self.footing(&mut a, y, air, depth, fade, keeper);
         }
         // The striking blade crosses in front of the hero, never through.
         // Towards the camera only: the picture does not move.
@@ -1875,6 +1883,10 @@ impl ModelStage {
             // Remembered, or the next picture would start its fall again.
             self.pool.push(a);
             return;
+        }
+        if let Some(room) = self.room.filter(|_| k != 6 && !a.berth.front && !self.reduced) {
+            // A keeper that backs into a fallen escort shoves the body along.
+            a.inset = a.inset.min(x - (room.right + 0.45));
         }
         x -= a.inset;
         let z = depth / pitch() - if k == 6 { 0.02 } else { 0.06 };
@@ -2627,15 +2639,6 @@ mod crowd_tests {
                         );
                     }
                 }
-            }
-        }
-    }
-    #[test]
-    fn runners_leave_a_warning_keeper_alone() {
-        for k in [1, 2, 3, 4, 7, 8] {
-            for x in [2.5, 3.5, 4.5, 4.7, 6.] {
-                let at = clear_of(k, x, x, 4.6);
-                assert!((at - 4.6).abs() > 1.2 + 0.5 * girth(k), "{k} {x}: {at}");
             }
         }
     }

@@ -389,6 +389,9 @@ pub(super) struct Frozen {
     loose: [Option<Mat>; 2],
     /// The joints and the root at the far end of the recoil.
     driven: Vec<Quat>,
+    /// Which way each thigh was drawn last, and when.
+    thighs: [Option<V>; 2],
+    drawn: f64,
     thrown: Quat,
     /// Loose parts on the last drawing, as they hang in the picture.
     hung: Vec<Option<Quat>>,
@@ -409,6 +412,8 @@ impl Frozen {
             side: 1.,
             loose: [None; 2],
             driven: vec![],
+            thighs: [None; 2],
+            drawn: 0.,
             thrown: r.root.q,
             hung: vec![None; r.bones.len()],
             wrist: Quat::IDENTITY,
@@ -528,6 +533,31 @@ impl Frozen {
             r.root.pos.y -= (Self::heights(r, floor)[1] - self.cap[1]).max(0.);
         }
     }
+    /// A knee that meets the road splays to its own side. It swings there
+    /// instead of appearing there.
+    fn steady(&mut self, r: &mut Rig, age: f64) {
+        const FASTEST: f64 = 34.;
+        let most = FASTEST * (age - self.drawn).max(0.);
+        self.drawn = age;
+        for (n, (joint, end)) in [("thigh", "knee"), ("offThigh", "offKnee")].into_iter().enumerate() {
+            if !r.has(end) {
+                continue;
+            }
+            let from = r.point(joint);
+            let leg = r.point(end) - from;
+            let mut now = leg.normalize_or(-V::Y);
+            if let Some(old) = self.thighs[n] {
+                let angle = old.angle_between(now);
+                if angle > most {
+                    now = Quat::IDENTITY.slerp(Quat::from_rotation_arc(old, now), most / angle) * old;
+                    let goal = r.root.local().inverse().transform_point3(from + now * leg.length());
+                    let tip = r.index(end);
+                    turn(r, joint, tip, goal, 1.);
+                }
+            }
+            self.thighs[n] = Some(now);
+        }
+    }
     /// Cloth that sinks spreads out.
     fn sink(&self, r: &mut Rig, k: f64) {
         let wide = 1. + 0.3 * (1. - k);
@@ -595,8 +625,9 @@ impl Frozen {
         // Struck in the air, it drops like a stone until the first thud.
         let land = d.keys.iter().find(|k| k.hit > 0).map_or(0.4, |k| k.t);
         let air = self.clear * (1. - (s / land).powi(2)).max(0.) * size;
-        let hit = 1. - (1. - (age / RECOIL).clamp(0., 1.)).powi(2);
+        let hit = 1. - (1. - (age / RECOIL).clamp(0., 1.)).powf(1.2);
         self.settle(r, d, (i, u, hit), floor, air);
+        self.steady(r, age);
         let now = Self::heights(r, floor);
         self.cap = [0, 1].map(|n| self.cap[n].min(now[n]));
         r.root.pos.z = at.z;

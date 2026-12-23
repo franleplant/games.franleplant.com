@@ -794,7 +794,6 @@ fn a_struck_keeper_only_sinks() {
     let mut bad = vec![];
     for key in 100..109 {
         let mut worst = [(0f64, 0., 0, 0., 0); 3];
-        let mut snap = 0f64;
         for attack in [SLAM, RUSH, ORB, WAVE] {
             for before in [-0.5, -0.3, -0.12, -0.03, 0.03, 0.15, 0.5] {
                 let mut old: Option<([f64; 2], Vec<V>)> = None;
@@ -804,16 +803,14 @@ fn a_struck_keeper_only_sinks() {
                     let limbs: Vec<V> = ["head", "knee", "offKnee"].iter().filter(|n| f.rig.has(n)).map(|n| (f.rig.point(n) - hips) / f.size).collect();
                     if let Some((o, l)) = &old {
                         let (limb, jump) = limbs.iter().zip(l).map(|(a, b)| (*a - *b).length()).enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
-                        // The blow itself is allowed to be quick.
-                        let jump = if t < 0.08 { snap = snap.max(jump); 0. } else { jump };
                         for (w, v) in worst.iter_mut().zip([up[0] - o[0], up[1] - o[1], jump]) { if v > w.0 { *w = (v, t, attack, before, limb) } }
                     }
                     old = Some((up, limbs));
                 });
             }
         }
-        println!("{key} hips {:.3?} head {:.3?} jump {:.3?} snap {snap:.3}", worst[0], worst[1], worst[2]);
-        if worst[0].0 > 0.004 || worst[1].0 > 0.004 || worst[2].0 > 0.25 || snap > 0.4 { bad.push((key, worst)) }
+        println!("{key} hips {:.3?} head {:.3?} jump {:.3?}", worst[0], worst[1], worst[2]);
+        if worst[0].0 > 0.004 || worst[1].0 > 0.004 || worst[2].0 > 0.25 { bad.push((key, worst)) }
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }

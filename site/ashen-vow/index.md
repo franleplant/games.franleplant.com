@@ -20,6 +20,6 @@ Tap a skill to cast it. Tap it again when the fox glows. When the shared meter r
 
 ## Tip
 
-Open with Tide and Bolt. As the next pack arrives, tap whichever skill shows Fox Spirit. Three calls in a row unleash Nine Tails for double damage.
+Hold your skills for warnings. Each keeper strike has one right answer, and it only works in the last half second. Three calls in a row unleash Nine Tails for double damage.
 
 [Franleplant Arcade](https://games.franleplant.com/) · [Game guide](https://games.franleplant.com/guides/#ashen-vow)

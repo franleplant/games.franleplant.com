@@ -35,6 +35,14 @@ export class Cue {
     [Symbol.dispose](): void;
     get action(): string | undefined;
     set action(value: string | null | undefined);
+    /**
+     * The foe this answers, so its warning can wear the same colour.
+     */
+    get foe(): number | undefined;
+    /**
+     * The foe this answers, so its warning can wear the same colour.
+     */
+    set foe(value: number | null | undefined);
     message: string;
     get slot(): number | undefined;
     set slot(value: number | null | undefined);
@@ -133,10 +141,18 @@ export class ModelStage {
     bladeSamples(id?: number | null): any;
     clear(): void;
     defeated(m: any, clock: number, locked: boolean): void;
+    /**
+     * Right edge and height of the keeper as last drawn, for the camera.
+     */
+    extent(): any;
     flush(overlay: any, flame: any): void;
     foe(motion: any): any;
     hero(frame: any, size?: number | null, menu?: boolean | null): any;
     install(model: GlbModel, images: ImageBitmap[]): void;
+    /**
+     * Four edges for every limb and weapon in the picture.
+     */
+    limbs(): Float64Array;
     constructor(c: CanvasRenderingContext2D, reduced: boolean, gl: WebGL2RenderingContext, layer: HTMLCanvasElement, aa: boolean);
     title(w: number, h: number, floor: number, size: number, foe: number, t: number): void;
     warm(): void;
@@ -199,8 +215,13 @@ export class Scene {
     constructor(c: CanvasRenderingContext2D, models: any, preference: any, imprint: any, landscape: any, images: Array<any>, reduced: boolean);
     paint(s: any, fraction: number, _dt: number): void;
     renderer(skeletal: boolean, sprites: any): void;
+    reply(foe: number, slot: number): void;
     reset(): void;
     resize(): void;
+    /**
+     * Whether the road under the runner is moving.
+     */
+    roadRuns(): boolean;
     title(t: number): void;
     update(s: any, previous: any): Array<any>;
 }
@@ -252,6 +273,10 @@ export class TrialRecords {
     free(): void;
     [Symbol.dispose](): void;
     get(id: number): Record | undefined;
+    /**
+     * Medal earned before counters needed timing. Kept on disk, shown apart.
+     */
+    legacy(id: number): Record | undefined;
     constructor(storage?: Storage | null);
     record(id: number, time: number, medal: number): Record | undefined;
 }
@@ -409,9 +434,11 @@ export function guardCoil(progress: number): Float64Array;
 
 export function heroCels(sheets: any): any;
 
-export function heroStance(frame: any, time: number, menu: boolean, has_sampler: boolean, vault: number): MotionPose;
+export function heroStance(frame: any, time: number, menu: boolean, _has_sampler: boolean, vault: number): MotionPose;
 
 export function hitPhase(age: number): Float64Array;
+
+export function hitStop(age: number, hit: number, resume: number, duration: number): number;
 
 export function imminentSwing(swing: number, dash: number, enemies: Float64Array): boolean;
 
@@ -486,8 +513,6 @@ export function recoverPose(p: any, before: any, age: number): any;
 export function recoveryPhase(age: number, phase: number): Float64Array;
 
 export function releaseCurve(fraction: number, slope: number): number;
-
-export function releaseSmear(c: CanvasRenderingContext2D): any;
 
 /**
  * Returns the byte offset of the sim.ts frame in the unified Wasm memory.
@@ -615,6 +640,7 @@ export interface InitOutput {
     readonly __wbg_get_attempt_time: (a: number) => number;
     readonly __wbg_get_attempt_victory: (a: number) => number;
     readonly __wbg_get_cue_action: (a: number, b: number) => void;
+    readonly __wbg_get_cue_foe: (a: number) => number;
     readonly __wbg_get_cue_message: (a: number, b: number) => void;
     readonly __wbg_get_cue_slot: (a: number) => number;
     readonly __wbg_get_cue_wait: (a: number) => number;
@@ -664,6 +690,7 @@ export interface InitOutput {
     readonly __wbg_report_free: (a: number, b: number) => void;
     readonly __wbg_scene_free: (a: number, b: number) => void;
     readonly __wbg_set_cue_action: (a: number, b: number, c: number) => void;
+    readonly __wbg_set_cue_foe: (a: number, b: number) => void;
     readonly __wbg_set_cue_message: (a: number, b: number, c: number) => void;
     readonly __wbg_set_cue_slot: (a: number, b: number) => void;
     readonly __wbg_set_cue_wait: (a: number, b: number) => void;
@@ -798,6 +825,7 @@ export interface InitOutput {
     readonly heroCels: (a: number) => number;
     readonly heroStance: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly hitPhase: (a: number, b: number) => void;
+    readonly hitStop: (a: number, b: number, c: number, d: number) => number;
     readonly imminentSwing: (a: number, b: number, c: number, d: number) => number;
     readonly impactAge: (a: number, b: number, c: number) => number;
     readonly impactDuration: (a: number, b: number) => number;
@@ -857,10 +885,12 @@ export interface InitOutput {
     readonly modelstage_bladeSamples: (a: number, b: number) => number;
     readonly modelstage_clear: (a: number) => void;
     readonly modelstage_defeated: (a: number, b: number, c: number, d: number) => void;
+    readonly modelstage_extent: (a: number) => number;
     readonly modelstage_flush: (a: number, b: number, c: number) => void;
     readonly modelstage_foe: (a: number, b: number) => number;
     readonly modelstage_hero: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly modelstage_install: (a: number, b: number, c: number, d: number) => void;
+    readonly modelstage_limbs: (a: number, b: number) => void;
     readonly modelstage_new: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly modelstage_title: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly modelstage_warm: (a: number) => void;
@@ -888,7 +918,6 @@ export interface InitOutput {
     readonly recoverPose: (a: number, b: number, c: number) => number;
     readonly recoveryPhase: (a: number, b: number, c: number) => void;
     readonly releaseCurve: (a: number, b: number) => number;
-    readonly releaseSmear: (a: number) => number;
     readonly report_foxes: (a: number, b: number) => void;
     readonly report_signatures: (a: number, b: number) => void;
     readonly report_stages: (a: number, b: number) => void;
@@ -910,8 +939,10 @@ export interface InitOutput {
     readonly scene_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
     readonly scene_paint: (a: number, b: number, c: number, d: number) => void;
     readonly scene_renderer: (a: number, b: number, c: number) => void;
+    readonly scene_reply: (a: number, b: number, c: number) => void;
     readonly scene_reset: (a: number) => void;
     readonly scene_resize: (a: number) => void;
+    readonly scene_roadRuns: (a: number) => number;
     readonly scene_title: (a: number, b: number) => void;
     readonly scene_update: (a: number, b: number, c: number) => number;
     readonly score: (a: number, b: number, c: number) => void;
@@ -952,6 +983,7 @@ export interface InitOutput {
     readonly trialSelection: (a: number, b: number, c: number) => number;
     readonly trialTarget: (a: number) => number;
     readonly trialrecords_get: (a: number, b: number) => number;
+    readonly trialrecords_legacy: (a: number, b: number) => number;
     readonly trialrecords_new: (a: number) => number;
     readonly trialrecords_record: (a: number, b: number, c: number, d: number) => number;
     readonly visibleBoss: (a: number, b: number, c: number) => number;
@@ -992,46 +1024,45 @@ export interface InitOutput {
     readonly extractSculpt: () => number;
     readonly stagePitch: () => number;
     readonly stageRise: () => number;
-    readonly __wasm_bindgen_func_elem_425: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => number;
-    readonly __wasm_bindgen_func_elem_401: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
-    readonly __wasm_bindgen_func_elem_437: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
-    readonly __wasm_bindgen_func_elem_451: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;
-    readonly __wasm_bindgen_func_elem_415: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
-    readonly __wasm_bindgen_func_elem_407: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
-    readonly __wasm_bindgen_func_elem_443: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-    readonly __wasm_bindgen_func_elem_468: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
-    readonly __wasm_bindgen_func_elem_472: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
-    readonly __wasm_bindgen_func_elem_421: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
-    readonly __wasm_bindgen_func_elem_403: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-    readonly __wasm_bindgen_func_elem_445: (a: number, b: number, c: number, d: number, e: number) => void;
-    readonly __wasm_bindgen_func_elem_460: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-    readonly __wasm_bindgen_func_elem_423: (a: number, b: number, c: number, d: number, e: number) => number;
-    readonly __wasm_bindgen_func_elem_413: (a: number, b: number, c: number, d: number) => void;
-    readonly __wasm_bindgen_func_elem_409: (a: number, b: number, c: number, d: number, e: number) => void;
-    readonly __wasm_bindgen_func_elem_411: (a: number, b: number, c: number) => number;
-    readonly __wasm_bindgen_func_elem_456: (a: number, b: number, c: number) => void;
-    readonly __wasm_bindgen_func_elem_458: (a: number, b: number, c: number) => void;
-    readonly __wasm_bindgen_func_elem_462: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
-    readonly __wasm_bindgen_func_elem_466: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-    readonly __wasm_bindgen_func_elem_464: (a: number, b: number, c: number, d: number, e: number) => void;
-    readonly __wasm_bindgen_func_elem_441: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
-    readonly __wasm_bindgen_func_elem_427: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
-    readonly __wasm_bindgen_func_elem_475: (a: number, b: number, c: number, d: number) => void;
-    readonly __wasm_bindgen_func_elem_429: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
-    readonly __wasm_bindgen_func_elem_433: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
-    readonly __wasm_bindgen_func_elem_405: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
-    readonly __wasm_bindgen_func_elem_453: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-    readonly __wasm_bindgen_func_elem_477: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-    readonly __wasm_bindgen_func_elem_419: (a: number, b: number, c: number, d: number, e: number) => void;
-    readonly __wasm_bindgen_func_elem_470: (a: number, b: number, c: number, d: number) => number;
-    readonly __wasm_bindgen_func_elem_447: (a: number, b: number, c: number, d: number) => void;
-    readonly __wasm_bindgen_func_elem_449: (a: number, b: number, c: number, d: number) => void;
-    readonly __wasm_bindgen_func_elem_447_15: (a: number, b: number, c: number, d: number) => void;
-    readonly __wasm_bindgen_func_elem_431: (a: number, b: number, c: number) => void;
-    readonly __wasm_bindgen_func_elem_431_36: (a: number, b: number, c: number) => void;
-    readonly __wasm_bindgen_func_elem_417: (a: number, b: number) => number;
-    readonly __wasm_bindgen_func_elem_435: (a: number, b: number) => void;
-    readonly __wasm_bindgen_func_elem_439: (a: number, b: number) => void;
+    readonly __wasm_bindgen_func_elem_442: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => number;
+    readonly __wasm_bindgen_func_elem_418: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly __wasm_bindgen_func_elem_452: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly __wasm_bindgen_func_elem_466: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;
+    readonly __wasm_bindgen_func_elem_432: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
+    readonly __wasm_bindgen_func_elem_424: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
+    readonly __wasm_bindgen_func_elem_458: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly __wasm_bindgen_func_elem_483: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly __wasm_bindgen_func_elem_487: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
+    readonly __wasm_bindgen_func_elem_438: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly __wasm_bindgen_func_elem_420: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly __wasm_bindgen_func_elem_460: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly __wasm_bindgen_func_elem_475: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly __wasm_bindgen_func_elem_440: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly __wasm_bindgen_func_elem_430: (a: number, b: number, c: number, d: number) => void;
+    readonly __wasm_bindgen_func_elem_426: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly __wasm_bindgen_func_elem_428: (a: number, b: number, c: number) => number;
+    readonly __wasm_bindgen_func_elem_471: (a: number, b: number, c: number) => void;
+    readonly __wasm_bindgen_func_elem_473: (a: number, b: number, c: number) => void;
+    readonly __wasm_bindgen_func_elem_477: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly __wasm_bindgen_func_elem_481: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly __wasm_bindgen_func_elem_479: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly __wasm_bindgen_func_elem_456: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
+    readonly __wasm_bindgen_func_elem_444: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly __wasm_bindgen_func_elem_490: (a: number, b: number, c: number, d: number) => void;
+    readonly __wasm_bindgen_func_elem_448: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly __wasm_bindgen_func_elem_422: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly __wasm_bindgen_func_elem_468: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly __wasm_bindgen_func_elem_492: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly __wasm_bindgen_func_elem_436: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly __wasm_bindgen_func_elem_485: (a: number, b: number, c: number, d: number) => number;
+    readonly __wasm_bindgen_func_elem_462: (a: number, b: number, c: number, d: number) => void;
+    readonly __wasm_bindgen_func_elem_464: (a: number, b: number, c: number, d: number) => void;
+    readonly __wasm_bindgen_func_elem_462_14: (a: number, b: number, c: number, d: number) => void;
+    readonly __wasm_bindgen_func_elem_446: (a: number, b: number, c: number) => void;
+    readonly __wasm_bindgen_func_elem_446_35: (a: number, b: number, c: number) => void;
+    readonly __wasm_bindgen_func_elem_434: (a: number, b: number) => number;
+    readonly __wasm_bindgen_func_elem_450: (a: number, b: number) => void;
+    readonly __wasm_bindgen_func_elem_454: (a: number, b: number) => void;
     readonly __wbindgen_export: (a: number, b: number) => number;
     readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_export3: (a: number) => void;

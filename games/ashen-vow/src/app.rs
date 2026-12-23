@@ -67,6 +67,8 @@ extern "C" {
     fn update(this: &Renderer, s: &J, previous: &J) -> Array;
     #[wasm_bindgen(method, js_name = bossState)]
     fn boss_state(this: &Renderer, boss: &J, tick: i32) -> J;
+    #[wasm_bindgen(method)]
+    fn reply(this: &Renderer, foe: i32, slot: usize);
     #[wasm_bindgen(method, js_name=roadRuns)]
     fn road_runs(this: &Renderer) -> bool;
     #[wasm_bindgen(typescript_type = "AppBridge")]
@@ -1187,14 +1189,7 @@ impl App {
             ] {
                 d.class("duel", class, on)
             }
-            d.write(
-                "key",
-                if self.touch {
-                    String::new()
-                } else {
-                    (slot + 1).to_string()
-                },
-            );
+            d.write("key", (slot + 1).to_string());
             d.write("phase", if danger { "Incoming" } else { "Chance" });
             d.write("tip", &cue.message);
             d.fill("clock", 0.);
@@ -1239,7 +1234,7 @@ impl App {
         d.write(
             "key",
             cue.slot
-                .filter(|_| boss && !self.touch)
+                .filter(|_| boss)
                 .map(|i| (i + 1).to_string())
                 .unwrap_or_default(),
         );
@@ -1255,7 +1250,7 @@ impl App {
                 cue.message.as_str(),
                 "Dash to dodge" | "Tide to parry" | "Bloom to guard"
             );
-        if let Some(slot) = cue.slot.filter(|_| aside) {
+        if let Some(slot) = cue.slot.filter(|_| aside || cue.foe.is_some()) {
             css(d.el("duel"), "--answer", ACCENTS[slot]);
         }
         let phase = if aside {
@@ -1374,6 +1369,10 @@ impl App {
                 ..Cue::default()
             };
         }
+        // The warning wears the colour of the skill the prompt names.
+        if let (Some(slot), Some(foe)) = (slot, get(&value, "foe").as_f64()) {
+            self.view.reply(foe as i32, slot);
+        }
         let action = get(&value, "action").as_string();
         let mut message = get(&value, "message").as_string().unwrap_or_default();
         if action.as_deref() == Some("Heal") {
@@ -1388,6 +1387,7 @@ impl App {
             slot,
             action,
             wait: get(&value, "wait").as_bool(),
+            foe: get(&value, "foe").as_f64().map(|i| i as i32),
         }
     }
     /// How much of the prompt the player has outgrown: nothing, the key and
@@ -1778,6 +1778,55 @@ fn badge(m: u8) -> String {
         r##"<span class="trialMedal m{m}" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 1h5l2 5 2-5h5l-4 8H9z"/><circle cx="12" cy="15" r="7"/><path d="M12 11l3 4-3 4-3-4z" fill="#2d1612"/></svg></span>"##
     )
 }
+/// The medal of the result page: the keeper's portrait set in a cast
+/// chrysanthemum, hung on red silk. Three studs stand for the three seals.
+fn crest(m: u8) -> String {
+    let ray = |n: usize, k: usize| (k as f64 / n as f64 * std::f64::consts::TAU).sin_cos();
+    let mut petals = String::new();
+    for (n, r, rx, ry, class) in [(24, 82., 9.6, 15., "back"), (24, 75., 8.4, 14., "front")] {
+        for k in 0..n {
+            let turn = (k as f64 + if class == "back" { 0.5 } else { 0. }) * 360. / n as f64;
+            petals += &format!(
+                r##"<g class="{class}" transform="rotate({turn} 110 146)"><ellipse cx="110" cy="{:.1}" rx="{rx}" ry="{ry}"/><path d="M110 {:.1}v{:.1}"/></g>"##,
+                146. - r,
+                146. - r - ry * 0.6,
+                ry * 1.1
+            )
+        }
+    }
+    let beads: String = (0..40)
+        .map(|k| {
+            let (s, c) = ray(40, k);
+            format!(
+                r#"<circle cx="{:.1}" cy="{:.1}" r="2.6"/>"#,
+                110. + 65.5 * s,
+                146. + 65.5 * c
+            )
+        })
+        .collect();
+    let studs: String = [-26, 0, 26]
+        .iter()
+        .map(|turn| {
+            format!(
+                r#"<g transform="rotate({turn} 110 146)"><path class="stud" d="M110 208l8 11-8 11-8-11z"/><path class="gem" d="M110 213l4.4 6-4.4 6-4.4-6z"/></g>"#
+            )
+        })
+        .collect();
+    format!(
+        r##"<span class="trialMedal crest m{m}" aria-hidden="true"><i class="crestFace"></i><svg viewBox="0 0 220 252"><defs>
+        <linearGradient id="cast" x1=".15" y1="0" x2=".75" y2="1"><stop offset="0" class="hi"/><stop offset=".42" class="mid"/><stop offset="1" class="lo"/></linearGradient>
+        <linearGradient id="castUp" x1=".8" y1="1" x2=".2" y2="0"><stop offset="0" class="hi"/><stop offset=".5" class="mid"/><stop offset="1" class="lo"/></linearGradient>
+        <linearGradient id="silk" x1="0" x2="1"><stop offset="0" stop-color="#5d0d1a"/><stop offset=".35" stop-color="#d43a35"/><stop offset=".6" stop-color="#a71d28"/><stop offset="1" stop-color="#4a0916"/></linearGradient>
+        <radialGradient id="glaze" cx=".35" cy=".25" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/><stop offset=".72" stop-color="#0a0408" stop-opacity="0"/><stop offset="1" stop-color="#0a0408" stop-opacity=".78"/></radialGradient>
+        <filter id="hammer" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".11 .16" numOctaves="3" seed="4"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  .0 2.6 0 0 -1.05"/><feComposite in2="SourceAlpha" operator="in" result="pits"/><feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="pits"/></feMerge></filter></defs>
+        <g class="cord"><path d="M64 0h34l22 66-18 12z"/><path d="M156 0h-34l-22 66 18 12z"/><path class="thread" d="M71 2l35 68M91 2l22 62M149 2l-35 68M129 2l-22 62"/></g>
+        <g filter="url(#hammer)"><g class="petals">{petals}</g>
+        <path class="band" fill-rule="evenodd" d="M36 146a74 74 0 1 0 148 0 74 74 0 1 0-148 0M52 146a58 58 0 1 1 116 0 58 58 0 1 1-116 0"/>
+        <circle class="lip" cx="110" cy="146" r="59"/><g class="beads">{beads}</g>
+        <path class="bail" d="M92 58q18-14 36 0l-5 16h-26z"/></g>
+        <circle cx="110" cy="146" r="57" fill="url(#glaze)"/>{studs}</svg></span>"##
+    )
+}
 fn personal_best(r: trials::Record) -> String {
     format!("Best {} · {}", seconds(r.time), medal(r.medal))
 }
@@ -1929,7 +1978,7 @@ impl App {
             .map(|r| format!("<p>{}</p>", personal_best(r)))
             .unwrap_or_default();
         let prize = if t.victory != 0 {
-            badge(t.medal)
+            crest(t.medal)
         } else {
             String::new()
         };
@@ -2697,7 +2746,8 @@ impl App {
             .filter(|i| (1..=7).contains(i))
             .map(|i| i - 1);
         if slot.is_some() || matches!(key.as_str(), "p" | "u" | "m" | "enter" | " ") {
-            self.set_touch(false)
+            // A phone with a keyboard still shows tiles without numbers.
+            self.set_touch(self.coarse.matches())
         }
         match key.as_str() {
             "p" | "escape" => {

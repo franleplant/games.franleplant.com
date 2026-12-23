@@ -374,9 +374,7 @@ impl ModelStage {
                 .meshes
                 .entry(key)
                 .or_insert_with(|| self.gpu.upload(key, Rc::new(rig::procedural(key)), &[]));
-            if key >= 100 {
-                self.hulls.entry(key).or_insert_with(|| Hull::new(&mesh.asset));
-            }
+            self.hulls.entry(key).or_insert_with(|| Hull::new(&mesh.asset));
             Actor::new(Rig::new(key, &mesh.asset), id, self.time)
         };
         if a.id != id || a.seen + 1 < self.frame || a.last > self.time {
@@ -562,9 +560,7 @@ impl ModelStage {
     pub fn install(&mut self, model: &GlbModel, images: Vec<ImageBitmap>) {
         let key = model.key;
         let mesh = self.gpu.upload(key, model.asset.clone(), &images);
-        if key >= 100 {
-            self.hulls.insert(key, Hull::new(&mesh.asset));
-        }
+        self.hulls.insert(key, Hull::new(&mesh.asset));
         for actor in self
             .pool
             .iter_mut()
@@ -649,6 +645,16 @@ impl ModelStage {
         self.active.iter().filter(|a| a.seen == self.frame).find_map(|a| a.bounds).map_or(J::UNDEFINED, |b| {
             record!(("right", b[2]), ("top", -b[1]))
         })
+    }
+    /// Four edges for every limb and weapon in the picture.
+    pub fn limbs(&self) -> Vec<f64> {
+        self.active
+            .iter()
+            .filter(|a| a.seen == self.frame)
+            .filter_map(|a| Some(self.hulls.get(&a.r.key)?.boxes(&a.r)))
+            .flatten()
+            .flatten()
+            .collect()
     }
     pub fn warm(&mut self) {
         self.begin(48., 48., 24., 38., 32., 0., 0., 0.);

@@ -65,6 +65,7 @@ export function modelStage(
     bladeSamples: (id = -1): readonly BladeSample[] => stage.bladeSamples(id),
     defeated: (mark: Mark, clock: number, locked: boolean) => stage.defeated(mark, clock, locked),
     extent: () => stage.extent(),
+    limbs: () => stage.limbs(),
     flush: (overlay?: OverlayFrame, flame?: Point) => stage.flush(overlay, flame),
     title: (
       w: number,

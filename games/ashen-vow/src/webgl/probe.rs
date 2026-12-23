@@ -722,6 +722,34 @@ fn fallen_keepers_stay_on_the_road_and_inside_their_span() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+#[test]
+fn a_warning_badge_never_covers_a_body() {
+    use crate::scene::{badge_cover, badge_seat};
+    let hero_hull = super::hull::Hull::new(&asset(0));
+    let mut bad = vec![];
+    for (key, a, w) in melee() {
+        let hull = super::hull::Hull::new(&asset(key));
+        // The hero stands, or is thrown up to where the badge likes to hang.
+        for lift in [0., 0.7, 1.2] {
+            let mut f = Foe::new(key, a, w);
+            let mut was = None;
+            for i in -(2 * w)..=0 {
+                f.at(i as f64 / 60., 1.);
+                let boss = key >= 100;
+                let man = hero_hull.boxes(&hero(if boss { DUEL } else { 1. }, 0.6 * lift, 0., 10., 1.));
+                let limbs: Vec<f64> = hull.boxes(&f.rig).into_iter()
+                    .chain(man.into_iter().map(|b| [b[0], b[1] - lift, b[2], b[3] - lift]))
+                    .flatten().collect();
+                let goal = if boss { (f.root.x - 0.95 * f.size - 0.3, -2.18) } else { (f.root.x, -f.size - 0.4) };
+                let at = badge_seat(&limbs, goal, was, (0.45, 6.2), -2.21, 1. / 60.);
+                was = Some(at);
+                let cover = badge_cover(&limbs, at);
+                if cover > 0. { bad.push((key, name(a), lift, i, at, cover)) }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} {:?}", bad.len(), &bad[..bad.len().min(12)]);
+}
 /// PROBE_KEYS="100,..." PROBE_ATTACK=n PROBE_T="0,0.1" PROBE_OUT=file.ppm
 #[test]
 #[ignore = "draws the keepers' falls for an artist"]

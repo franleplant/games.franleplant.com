@@ -10,6 +10,8 @@ pub struct Cue {
     pub action: Option<String>,
     pub slot: Option<usize>,
     pub wait: Option<bool>,
+    /// The foe this answers, so its warning can wear the same colour.
+    pub foe: Option<i32>,
 }
 
 fn message(text: &str) -> Cue {
@@ -289,6 +291,10 @@ fn windup(s: &Run, e: &Foe) -> Cue {
     }
     timed_counter(s, e, 3, "Bloom to brace", "Brace", COUNTER)
         .or_else(|| timed_counter(s, e, 0, "Dash to brace", "Brace", COUNTER))
+        .map(|c| Cue {
+            foe: c.slot.map(|_| e.id),
+            ..c
+        })
         .unwrap_or_else(|| message("No counter ready"))
 }
 
@@ -310,10 +316,13 @@ fn incoming(s: &Run, reserve: Option<usize>) -> Option<Cue> {
     let e = soon.max_by_key(|e| weight(e))?;
     let slot = e.answer() as usize - 1;
     let ready = |i: &usize| s.can_cast(*i) && Some(*i) != reserve;
-    [slot, 0, 1, 3].into_iter().find(ready).map(|i| match i {
-        0 => cast(0, "Dash to dodge", "Dodge"),
-        1 => cast(1, "Tide to parry", "Parry"),
-        _ => cast(3, "Bloom to guard", "Guard"),
+    [slot, 0, 1, 3].into_iter().find(ready).map(|i| Cue {
+        foe: Some(e.id),
+        ..match i {
+            0 => cast(0, "Dash to dodge", "Dodge"),
+            1 => cast(1, "Tide to parry", "Parry"),
+            _ => cast(3, "Bloom to guard", "Guard"),
+        }
     })
 }
 
@@ -371,7 +380,11 @@ pub(super) fn prompt(s: &Run, boss: Option<&Foe>) -> Cue {
     if let Some(b) = boss {
         if b.tell > 0 {
             return if b.leader != 0 {
-                formation(s, b)
+                let c = formation(s, b);
+                Cue {
+                    foe: c.foe.or(c.slot.filter(|&i| i < 4).map(|_| b.id)),
+                    ..c
+                }
             } else {
                 windup(s, b)
             };

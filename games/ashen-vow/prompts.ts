@@ -14,6 +14,7 @@ export type Cue = {
   action?: string;
   slot?: number;
   wait?: boolean;
+  foe?: number;
 };
 type Combat = Pick<
   State,
@@ -147,11 +148,12 @@ export function promptFor(s: Combat, boss?: Enemy): Cue {
   );
   data.set([s.foxSlot ?? -1, s.foxTicks ?? 0], 42);
   const cue = wasm.promptFor();
-  const { message, action, slot, wait } = cue;
+  const { message, action, slot, wait, foe } = cue;
   cue.free();
   const result: Cue = { message };
   if (action !== undefined) result.action = action;
   if (slot !== undefined) result.slot = slot;
   if (wait !== undefined) result.wait = wait;
+  if (foe !== undefined) result.foe = foe;
   return result;
 }

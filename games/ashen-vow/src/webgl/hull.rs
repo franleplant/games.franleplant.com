@@ -50,6 +50,20 @@ impl Hull {
             points.iter().map(move |p| projected(m.transform_point3(*p)).y)
         }).fold(f64::MIN, f64::max)
     }
+    /// The same four edges for each bone on its own.
+    pub fn boxes(&self, r: &Rig) -> Vec<[f64; 4]> {
+        let root = r.root.local();
+        self.0
+            .iter()
+            .map(|(bone, points)| {
+                let m: Mat = root * world(&r.bones, *bone);
+                points.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| {
+                    let p = projected(m.transform_point3(*p));
+                    [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)]
+                })
+            })
+            .collect()
+    }
     /// Left, top, right and bottom on the canvas, in body units.
     pub fn bounds(&self, r: &Rig) -> [f64; 4] {
         let root = r.root.local();

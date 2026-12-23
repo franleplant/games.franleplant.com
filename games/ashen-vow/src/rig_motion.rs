@@ -1440,6 +1440,14 @@ pub(crate) mod probe {
             false,
         ))
     }
+    /// The last cut of a duel, `cut` seconds after its key.
+    pub(crate) fn finisher(time: f64, x: f64, cut: f64, style: f64, linger: f64) -> MotionPose {
+        MotionPose::new(hero_stance(
+            HeroFrame { x, y: 0., cut, combo: 1., windup: 0., stagger: 10., dash: -1., spell: 0., cast: 0., finish: style, linger, ..Default::default() },
+            time,
+            false,
+        ))
+    }
     pub(crate) fn defeat(m: Mark, base: &MotionPose, c: &[f64], time: f64) -> MotionPose {
         let d = defeat_stance(m, base.damped(c), time, false, false);
         let mut q = MotionPose::new(d.p);

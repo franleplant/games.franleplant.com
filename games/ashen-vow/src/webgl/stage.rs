@@ -1687,6 +1687,11 @@ impl ModelStage {
                 }
             }
         }
+        let doom = n(&m, "doom");
+        if k == 6 && doom > 0. && !self.reduced && !locked {
+            let floor = a.r.root.pos.y;
+            collapse::open(&mut a.r, smooth(1.4 * (1. - (doom - fraction).max(0.) / crate::engine::DOOM as f64)), floor);
+        }
         if k == 6 {
             self.contain(&mut a, dt);
             // Halo, mist, cast light and labels follow the finished pose.
@@ -1753,6 +1758,8 @@ impl ModelStage {
                     ("fraction", 1.),
                     ("incoming", 1.),
                     ("wound", 1.),
+                    // Beaten: his guard stays open until the cut lands.
+                    ("doom", 1e-3),
                     ("locked", locked),
                     ("reduced", self.reduced)
                 ));
@@ -1952,6 +1959,8 @@ impl ModelStage {
                 _ => 0.68,
             },
         );
+        // The Lord's sword and the Sun's disc burn on by themselves.
+        a.r.uniform("ebb", if k == 6 && !matches!(keeper, 2 | 8) { smooth((age - 0.1) / 0.5) } else { 0. });
         a.r.uniform(
             "split",
             if kind(&m) == fx::BANISH {
@@ -1989,14 +1998,14 @@ impl ModelStage {
                 let mut frozen = a.frozen.take().unwrap();
                 a.down = fall;
                 let at = V::new(x, 0., a.r.root.pos.z);
-                frozen.pose(&mut a.r, fall, at, floor);
+                frozen.pose(&mut a.r, fall, age, at, floor);
                 a.frozen = Some(frozen);
             } else {
                 fall::lay(&mut a.r, f, floor, fall);
                 fall::relax(&mut a.r, f, floor, fall);
             }
             a.thuds = if k == 6 {
-                a.frozen.as_ref().map_or(vec![], |f| f.impacts(key)).into_iter().map(|(t, at, force)| (fall - t, x + at * size, depth, force * size)).collect()
+                collapse::impacts(key).into_iter().map(|(t, at, force)| (fall - t, x + at * size, depth, force * size)).collect()
             } else {
                 vec![]
             };
@@ -2022,7 +2031,7 @@ impl ModelStage {
 }
 /// A keeper leaves the hit stop slowly and makes up the held time over the
 /// whole fall. Caught up at once, its first drawing was a single jump.
-fn heavy_stop(age: f64, hold: f64) -> f64 {
+pub(super) fn heavy_stop(age: f64, hold: f64) -> f64 {
     const END: f64 = 0.9;
     if hold <= 0. || age >= END {
         return age;

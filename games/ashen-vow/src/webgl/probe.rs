@@ -276,6 +276,121 @@ pub(super) fn trunk(s: &Skin) -> [f64; 2] {
     [x[n / 50], x[n - 1 - n / 50]]
 }
 
+/// The exchange that ends a duel. The keeper is beaten in the pose it has
+/// `before` seconds from its blow, its guard is knocked open, and he cuts it
+/// down `reach` hero heights in front of its root. Times count from contact.
+fn exchange(key: u32, attack: i32, before: f64, times: &[f64], mut look: impl FnMut(f64, &Foe, &Rig)) {
+    let boss = key - 100;
+    let (reach, style) = crate::scene::last_cut(boss as f64);
+    let mut f = Foe::new(key, attack, 40);
+    let z = -0.02;
+    let floor = crate::stage::pitch() * z / crate::stage::rise();
+    let mut h = Rig::offline(0, &asset(0));
+    h.root.scale = V::splat(DUEL);
+    h.root.pos.y = crate::stage::pitch() * 0.57 / crate::stage::rise();
+    h.root.pos.z = 0.57;
+    // Until the blow its pose does not move on.
+    for i in 0..20 { f.at(before - (20 - i) as f64 / 60., 1.); }
+    f.rig.root.pos.z = z;
+    f.rig.root.pos.x = 0.;
+    let living: Vec<_> = f.rig.bones.iter().map(|b| (b.pos, b.q)).collect();
+    let mut frozen = None;
+    let mut t = -0.34;
+    for &to in times {
+        loop {
+            t = f64::min(t + 1. / 60., to);
+            // The scene's clock for him starts at the key press.
+            let cut = t + crate::hero_motion::CONTACT;
+            let home = smooth((cut - 0.341) / 0.19);
+            h.root.pos.x = -reach * DUEL * (1. + 0.6 * home) - 0.5 * (1. - smooth((t + 0.2) / 0.2));
+            let x = reach * (1. - home);
+            let q = probe::finisher(9. + t, x, cut, style, crate::scene::LINGER);
+            h.pose(&q, &q.channels(), 9. + t, 0.);
+            for (b, &(p, q)) in f.rig.bones.iter_mut().zip(&living) { (b.pos, b.q) = (p, q); }
+            if t < 0. {
+                let floor = f.rig.root.pos.y;
+                super::collapse::open(&mut f.rig, smooth(1.4 * (t + 0.34) / 0.34), floor);
+                super::collapse::halo(&mut f.rig);
+            } else {
+                let last = frozen.get_or_insert_with(|| {
+                    let floor = f.rig.root.pos.y;
+                    super::collapse::open(&mut f.rig, 1., floor);
+                    super::collapse::Frozen::new(&f.rig)
+                });
+                let s = super::stage::heavy_stop(t, HOLD);
+                last.pose(&mut f.rig, s, t, V::new(0., 0., z), floor);
+                last.drape(&mut f.rig, s);
+            }
+            if t >= to { break }
+        }
+        look(t, &f, &h);
+    }
+}
+const HOLD: f64 = 0.12;
+fn smooth(v: f64) -> f64 { let v = v.clamp(0., 1.); v * v * (3. - 2. * v) }
+/// A beaten keeper's weapon is out of the way before he arrives and never comes
+/// back over him, whatever the keeper was doing.
+#[test]
+fn no_weapon_lies_on_the_hero_in_the_last_exchange() {
+    let times: Vec<f64> = (-3..=30).map(|i| i as f64 / 30.).collect();
+    let mut bad = vec![];
+    for key in (100..109).filter(|k| *k != 106) {
+        let mut worst = (0, 0., 0, 0.);
+        for attack in [SLAM, RUSH, ORB, WAVE] {
+            for before in [-0.5, -0.12, 0.03, 0.5] {
+                exchange(key, attack, before, &times, |t, f, h| {
+                    let body = mask(&skin(h, &asset(0)), |p| !matches!(p, Part::Weapon | Part::Cloth));
+                    let n = mask(&f.skin(), |p| p == Part::Weapon).intersection(&body).count();
+                    if n > worst.0 { worst = (n, t, attack, before) }
+                });
+            }
+        }
+        println!("{key} weapon on him {worst:.3?}");
+        if worst.0 > 0 { bad.push((key, worst)) }
+    }
+    assert!(bad.is_empty(), "cells, time, attack, start: {bad:?}");
+}
+/// The last cut drives head, chest and weapon arm away from him within two
+/// pictures, by a different drawing for every keeper.
+#[test]
+fn the_last_cut_moves_the_victim_at_once() {
+    let mut seen: Vec<(u32, V)> = vec![];
+    for key in 100..109 {
+        let mut at = vec![];
+        exchange(key, ORB, -0.3, &[-0.001, 0.067], |_, f, _| {
+            at.push(["head", "torso", if key == 106 { "wrist1" } else { "hand" }].map(|n| f.rig.point(n) / f.size));
+        });
+        let d = [0, 1, 2].map(|i| at[1][i] - at[0][i]);
+        println!("{key} head {:.2?} chest {:.2?} arm {:.2?}", d[0], d[1], d[2]);
+        assert!(d[0].length() > 0.12 && d[1].length() > 0.05 && d[2].length() > 0.1, "{key} hardly moves: {d:?}");
+        assert!(d[0].x > 0.05, "{key} leans into the blade: {d:?}");
+        for (other, e) in &seen { assert!((*e - d[0]).length() > 0.03, "{key} reacts like {other}"); }
+        seen.push((key, d[0]));
+    }
+}
+/// PROBE_KEYS PROBE_ATTACK PROBE_BEFORE PROBE_T PROBE_OUT as for the falls.
+#[test]
+#[ignore = "draws the last exchange for an artist"]
+fn exchanges() {
+    let var = |n: &str, d: &str| std::env::var(n).unwrap_or(d.into());
+    let keys: Vec<u32> = var("PROBE_KEYS", "100,101,102,103,104,105,106,107,108").split(',').map(|k| k.parse().unwrap()).collect();
+    let times: Vec<f64> = var("PROBE_T", "-0.3,-0.2,-0.1,-0.03,0,0.033,0.067,0.133,0.2,0.27,0.36,0.5").split(',').map(|x| x.parse().unwrap()).collect();
+    let (cw, ch, k) = (330, 230, 80.);
+    let mut s = Sheet::new(cw * times.len(), ch * keys.len());
+    for (j, &key) in keys.iter().enumerate() {
+        let mut i = 0;
+        exchange(key, var("PROBE_ATTACK", &ORB.to_string()).parse().unwrap(), var("PROBE_BEFORE", "-0.3").parse().unwrap(), &times, |_, f, h| {
+            let clip = [i * cw, j * ch, (i + 1) * cw, (j + 1) * ch];
+            let (ox, oy) = (clip[0] as f64 + 190., clip[3] as f64 - 40.);
+            s.draw(&f.skin(), ox, oy, k, Vec3::new(0.85, 0.4, 0.28), clip);
+            s.draw(&skin(h, &asset(0)), ox, oy, k, Vec3::new(0.2, 0.55, 0.45), clip);
+            s.line(clip[0], clip, [0.; 3]);
+            i += 1;
+        });
+    }
+    s.save(&std::env::var("PROBE_OUT").unwrap());
+}
+
 /// Every melee entry a kind can reach, with its shortest and longest windup.
 pub(super) fn melee() -> Vec<(u32, i32, i32)> {
     let mut all = vec![(1, SLASH, 17), (2, POUNCE, 24), (3, POUNCE, 19), (4, SLAM, 33), (8, BRACE, 35)];
@@ -612,7 +727,7 @@ fn deaths() {
             let floor = crate::stage::pitch() * z / crate::stage::rise();
             let scripted = super::collapse::settled(key).is_some();
             if scripted {
-                frozen.pose(r, t, V::new(1.1, 0., z), floor);
+                frozen.pose(r, t, t, V::new(1.1, 0., z), floor);
             } else {
                 super::fall::lay(r, &g, floor, t);
                 super::fall::relax(r, &g, floor, t);
@@ -642,7 +757,7 @@ fn falls(key: u32, attack: i32, before: f64, times: &[f64], mut look: impl FnMut
         loop {
             s = (s + 1. / 60.).min(t);
             for (b, &(p, q)) in f.rig.bones.iter_mut().zip(&cloth) { (b.pos, b.q) = (p, q); }
-            frozen.pose(&mut f.rig, s, V::new(0., 0., z), floor);
+            frozen.pose(&mut f.rig, s, s, V::new(0., 0., z), floor);
             frozen.drape(&mut f.rig, s);
             if s >= t { break }
         }
@@ -668,7 +783,7 @@ fn a_fallen_keeper_rises_whole_for_the_next_fight() {
         let old: Vec<_> = f.rig.bones.iter().map(|b| (b.pos, b.q, b.scale)).collect();
         let mut frozen = super::collapse::Frozen::new(&f.rig);
         for i in 0..70 {
-            frozen.pose(&mut f.rig, i as f64 / 60., V::ZERO, 0.);
+            frozen.pose(&mut f.rig, i as f64 / 60., i as f64 / 60., V::ZERO, 0.);
             frozen.drape(&mut f.rig, i as f64 / 60.);
         }
         frozen.restore(&mut f.rig);

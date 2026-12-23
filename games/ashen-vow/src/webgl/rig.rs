@@ -429,7 +429,7 @@ impl Rig {
             put(&uniforms, n, slot);
         };
         for n in [
-            "clock", "counter", "pixel", "flash", "dissolve", "frost", "bloodRim", "fracture",
+            "clock", "ebb", "counter", "pixel", "flash", "dissolve", "frost", "bloodRim", "fracture",
             "split", "rite", "age", "fan", "fire", "lift",
         ] {
             uniform(n, js(0.));

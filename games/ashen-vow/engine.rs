@@ -72,7 +72,7 @@ const CLINCH: i32 = 6;
 const THAW: i32 = 12;
 // A keeper always falls to the sword. The hit that beats it leaves it reeling
 // for this long, stumbling onto the blade, and nothing else may touch it.
-const DOOM: i32 = 10;
+pub(crate) const DOOM: i32 = 10;
 /// Where a beaten keeper stumbles to, inside the reach of the lunge.
 const BLOCK: i32 = 260;
 const STRIDE: i32 = 90;

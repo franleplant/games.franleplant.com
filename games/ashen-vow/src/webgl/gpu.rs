@@ -355,7 +355,9 @@ impl Renderer {
             p.vector(gl, "bladeAxis", a.blade);
             p.vector(gl, "hairAxis", inv.transform_vector3(-V::X).normalize());
             p.vector(gl, "diffuse", V::ONE);
-            p.vector(gl, "emissive", m.emission);
+            // The light in the eyes goes out with the life.
+            let ebb = get(&get(u, "ebb"), "value").as_f64().unwrap_or(0.);
+            p.vector(gl, "emissive", m.emission * (1. - ebb));
             for name in ["roughness", "metalness", "opacity"] {
                 p.float(gl, name, 1.);
             }

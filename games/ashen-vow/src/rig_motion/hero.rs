@@ -235,10 +235,86 @@ fn finish(t: f64) -> Key {
     )
 }
 
+// Under the guard: he sinks past it with the blade trailing behind his hip and
+// draws it flat across the legs.
+fn finish_low(t: f64) -> Key {
+    let coil = Key {
+        x: -0.12, y: 0.31, hip_yaw: -1., hip_lean: 0.2, chest_yaw: -1.35, chest_lean: 0.4, head_yaw: -0.2, head_pitch: -0.06,
+        hand_x: -0.17, hand_y: -0.12, hand_z: 0.1, pitch: 3.05, sweep: -0.1,
+        right: -0.27, right_pitch: 0.2, left: 0.2, left_y: 0.02, left_pitch: 0.3, ..O
+    };
+    let hit = Key {
+        x: 0.1, y: 0.255, hip_yaw: -0.1, hip_lean: 0.34, chest_yaw: 0.2, chest_lean: 0.86, head_yaw: -0.1, head_pitch: -0.3,
+        hand_x: 0.31, hand_y: -0.13, hand_z: 0., pitch: 0.02, sweep: 0.,
+        right: -0.44, right_pitch: 1.1, left: 0.33, left_pitch: 0., ..O
+    };
+    let end = Key { y: 0.235, hip_yaw: 0.3, chest_yaw: 0.75, hand_x: 0.27, hand_y: -0.1, hand_z: -0.1, pitch: 0.1, sweep: 0.5, ..hit };
+    let back = |body: Key| Key { pitch: 0.2, hand_x: 0.25, hand_y: -0.16, ..body };
+    timeline(
+        &[
+            (-0.34, O.mix(coil, 0.15)),
+            (-0.2, coil.mix(O, 0.2)),
+            (-0.1, coil),
+            (-0.03, Key { x: 0., hip_yaw: -0.5, chest_yaw: -0.9, y: 0.285, ..coil }),
+            (CONTACT, hit),
+            (0.085, end),
+            (0.141, Key { y: 0.225, x: end.x + 0.02, ..end }),
+            (0.175, back(PUSH)),
+            (0.235, TUCK),
+            (0.33, LAND),
+            (0.38, LAND),
+            (0.5, O),
+        ],
+        t,
+    )
+}
+
+// For what hangs above him: out of a crouch, the blade comes up through the
+// body and takes him off the road with it. `since` runs on while the cut
+// lingers, so he comes down again under the raised blade.
+fn finish_rising(t: f64, since: f64) -> Key {
+    let coil = Key { x: -0.1, y: 0.29, chest_lean: 0.7, head_pitch: -0.3, pitch: -2.9, right_pitch: 0.4, ..RISE_COIL };
+    let hit = Key {
+        x: 0.08, y: 0.46, hip_lean: -0.02, chest_lean: 0.1, head_pitch: -0.25, hand_x: 0.27, hand_y: 0.13, pitch: 0.8,
+        right: -0.3, right_y: 0.02, right_pitch: 1.35, left: 0.15, left_y: 0.2, left_pitch: 0.5, ..RISE_HIT
+    };
+    let end = Key {
+        y: 0.48, hand_x: 0.14, hand_y: 0.3, pitch: 1.75, head_pitch: -0.35,
+        right: -0.27, right_y: 0.05, right_pitch: 1.5, left: 0.14, left_y: 0.24, left_pitch: 0.55, ..RISE_END
+    };
+    let down = Key { x: 0.08, pitch: 1.2, hand_x: 0.2, hand_y: 0.06, chest_yaw: -0.7, chest_lean: 0.3, ..LAND };
+    let mut k = timeline(
+        &[
+            (-0.34, O.mix(coil, 0.15)),
+            (-0.2, coil.mix(O, 0.2)),
+            (-0.1, coil),
+            (-0.03, Key { x: 0., hip_yaw: 0.1, y: 0.33, ..coil }),
+            (CONTACT, hit),
+            (0.09, end),
+            (0.141, end),
+            (0.175, Key { pitch: 0.3, ..PUSH }),
+            (0.235, TUCK),
+            (0.33, LAND),
+            (0.38, LAND),
+            (0.5, O),
+        ],
+        t,
+    );
+    k = k.mix(down, pulse(since, 0.2, 0.31, 0.34, 0.39));
+    let up = if since < 0.1 { smooth((since + 0.045) / 0.145) } else { 1. - clamp((since - 0.1) / 0.2).powi(2) };
+    k.lift = 0.34 * up;
+    k
+}
+
+/// The first of the three cuts that end a duel.
 const FINISH: f64 = 4.;
-fn cut(combo: f64, t: f64) -> Key {
-    if combo == FINISH {
-        return finish(t);
+fn cut(combo: f64, t: f64, since: f64) -> Key {
+    if combo >= FINISH {
+        return match (combo - FINISH) as i32 {
+            1 => finish_low(t),
+            2 => finish_rising(t, since),
+            _ => finish(t),
+        };
     }
     let (coil, hit, end) = if combo == 3. {
         (SPLIT_COIL, SPLIT_HIT, SPLIT_END)
@@ -885,15 +961,15 @@ pub(super) fn hero_stance(f: HeroFrame, time: f64, menu: bool) -> Stance {
         // the coil and the strike are one uninterrupted drawing.
         let (combo, t) = if active(f.windup) {
             let t = if f.draw.is_nan() { -0.125 * (1. - f.windup) } else { f.draw };
-            (if f.finish { FINISH } else { next }, if t > 0. { -t.min(0.045) } else { t })
+            (if f.finish { FINISH + f.finisher as f64 } else { next }, if t > 0. { -t.min(0.045) } else { t })
         } else {
             let haste = if f.fury && f.cut > CONTACT { 1.3 } else { 1. };
             let t = CONTACT + (f.cut - CONTACT) * haste;
             // The last cut stays in the body before he springs home.
             let t = if t > HOME.0 { (t - late).max(HOME.0) } else { t };
-            (if f.finish { FINISH } else { f.combo }, homeward(f, t))
+            (if f.finish { FINISH + f.finisher as f64 } else { f.combo }, homeward(f, t))
         };
-        let mut k = cut(combo, t);
+        let mut k = cut(combo, t, if active(f.windup) { t } else { f.cut });
         travel(&mut k, f, t);
         aerial(&mut k, f, t);
         // An answering cut has no coil of its own and must arrive on time.

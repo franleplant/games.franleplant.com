@@ -197,6 +197,8 @@ struct HeroFrame {
     slip_wait: f64,
     // The cut that ends a duel, and how long it stays in the body.
     finish: bool,
+    /// Which one: 0 from overhead, 1 low across the legs, 2 rising off the road.
+    finisher: i32,
     linger: f64,
     slip_from: f64,
     slip_to: f64,
@@ -241,6 +243,7 @@ impl Default for HeroFrame {
             slip_time: f64::NAN,
             slip_wait: f64::NAN,
             finish: false,
+            finisher: 0,
             linger: f64::NAN,
             slip_from: f64::NAN,
             slip_to: f64::NAN,
@@ -289,6 +292,7 @@ impl HeroFrame {
             slip_time: optional(v, "slipTime"),
             slip_wait: optional(v, "slipWait"),
             finish: flag(v, "finish"),
+            finisher: fallback(optional(v, "finisher"), 0.) as i32,
             linger: optional(v, "linger"),
             slip_from: optional(v, "slipFrom"),
             slip_to: optional(v, "slipTo"),
@@ -1432,6 +1436,14 @@ pub(crate) mod probe {
                 cast: 0.,
                 ..Default::default()
             },
+            time,
+            false,
+        ))
+    }
+    /// The last cut of a duel, `cut` seconds after its key.
+    pub(crate) fn finisher(time: f64, x: f64, cut: f64, finisher: i32, linger: f64) -> MotionPose {
+        MotionPose::new(hero_stance(
+            HeroFrame { x, y: 0., cut, combo: 1., windup: 0., stagger: 10., dash: -1., spell: 0., cast: 0., finish: true, finisher, linger, ..Default::default() },
             time,
             false,
         ))

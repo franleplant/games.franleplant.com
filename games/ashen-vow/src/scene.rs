@@ -354,11 +354,16 @@ struct Step {
 /// From a dodged blow to the release of the cut that answers it.
 const ANSWER: f64 = 0.12;
 /// How long the finishing cut stays in the body.
-const LINGER: f64 = 0.2;
+pub(crate) const LINGER: f64 = 0.2;
 /// How far from a beaten keeper's root he stops to cut it down: the last hand
 /// of the blade is through the body and his own stays outside it.
 fn finish_reach(boss: f64) -> f64 {
-    [1.22, 1.18, 1.22, 1.2, 1.18, 1.22, 1.34, 1.18, 1.22][(boss as usize).min(8)]
+    last_cut(boss).0
+}
+/// That distance and the cut that suits the body: 0 from overhead for those who
+/// kneel, 1 across the legs of those who stand, 2 up into what towers over him.
+pub(crate) fn last_cut(boss: f64) -> (f64, i32) {
+    [(1.22, 0), (1.18, 1), (1.22, 0), (1.2, 1), (1.18, 0), (1.22, 1), (1.34, 2), (1.18, 1), (1.22, 2)][(boss as usize).min(8)]
 }
 /// The killing blow bites before it throws him.
 const FALL_HOLD: f64 = 0.05;
@@ -2441,6 +2446,7 @@ impl Scene {
             // The countdown winds up the last cut, the third of the set.
             ("combo", if self.finish.is_some() && ready.is_some() { 2. } else { combo }),
             ("finish", self.finish.is_some()),
+            ("finisher", last_cut(self.boss_id).1),
             ("linger", self.approach.map_or(0., |a| a.linger)),
             ("reach", self.reach * unit / body),
             ("attackY", attack_y),

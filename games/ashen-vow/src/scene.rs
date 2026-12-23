@@ -559,8 +559,10 @@ pub struct Scene {
     lens: stage_camera::Follow,
     headroom: stage_camera::Follow,
     arrival: Cell<(f64, f64)>,
-    /// The road badge's owner, sideways step and last draw time.
-    badge: Cell<(f64, f64, f64)>,
+    /// The badge's owner, seat and last draw time.
+    badge: Cell<(f64, f64, f64, f64)>,
+    /// The foe a prompt speaks of, the skill it names and the ticks left.
+    reply: Cell<Option<(f64, usize, f64)>>,
     /// The keeper as last drawn: id, x and time.
     strode: Cell<(f64, f64, f64)>,
     victory: Cell<f64>,
@@ -663,7 +665,8 @@ impl Scene {
             lens: stage_camera::Follow::default(),
             headroom: stage_camera::Follow::default(),
             arrival: Cell::new((-9., 0.)),
-            badge: Cell::new((-1., 0., 0.)),
+            badge: Cell::new((-1., 0., 0., 0.)),
+            reply: Cell::new(None),
             strode: Cell::new((-1., 0., 0.)),
             victory: Cell::new(-9.),
             rage: Cell::new(-9.),
@@ -712,6 +715,9 @@ impl Scene {
     #[wasm_bindgen(js_name=bossState)]
     pub fn boss_state(&self, boss: &J, tick: f64) -> J {
         foes::visible_boss(boss, &self.marks, tick / FPS).into()
+    }
+    pub fn reply(&self, foe: i32, slot: usize) {
+        self.reply.set(Some((foe as f64, slot, f64::MAX)))
     }
     /// Whether the road under the runner is moving.
     #[wasm_bindgen(js_name=roadRuns)]
@@ -1402,6 +1408,57 @@ impl Scene {
 
 fn kind(e: &J) -> i32 {
     scalar(e, "kind") as i32
+}
+
+/// Half the badge with its frame.
+pub(crate) const BADGE: f64 = 0.36;
+/// How much of a badge at this seat lies on a limb or a weapon.
+pub(crate) fn badge_cover(limbs: &[f64], (x, y): (f64, f64)) -> f64 {
+    limbs
+        .chunks_exact(4)
+        .map(|b| {
+            let w = (x + BADGE).min(b[2]) - (x - BADGE).max(b[0]);
+            let h = (y + BADGE).min(b[3]) - (y - BADGE).max(b[1]);
+            w.max(0.) * h.max(0.)
+        })
+        .sum()
+}
+/// The open air nearest to where the badge would like to hang. It drifts
+/// there, and hops when drifting would take it across a body.
+pub(crate) fn badge_seat(
+    limbs: &[f64],
+    goal: (f64, f64),
+    was: Option<(f64, f64)>,
+    (left, right): (f64, f64),
+    top: f64,
+    dt: f64,
+) -> (f64, f64) {
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() + 1.3 * (a.1 - b.1).abs();
+    let cost = |at| {
+        let cover = badge_cover(limbs, at);
+        let stay = was.map_or(0., |was| 0.4 * near(at, was));
+        near(at, goal) + stay + if cover > 0. { 20. + 60. * cover } else { 0. }
+    };
+    let goal_in = (goal.0.min(right).max(left), goal.1.max(top));
+    let mut best = (cost(goal_in), goal_in);
+    for i in 0..=((right - left).max(0.) / 0.05) as usize {
+        for j in 0..=15 {
+            let at = (left + 0.05 * i as f64, top + 0.08 * j as f64);
+            let c = cost(at);
+            if c < best.0 {
+                best = (c, at)
+            }
+        }
+    }
+    let to = best.1;
+    let Some(was) = was else { return to };
+    let k = 1. - (-9. * dt.clamp(0., 0.1)).exp();
+    let at = (was.0 + (to.0 - was.0) * k, was.1 + (to.1 - was.1) * k);
+    if badge_cover(limbs, at) > badge_cover(limbs, to) {
+        to
+    } else {
+        at
+    }
 }
 
 fn same(a: &J, b: &J) -> bool {
@@ -2901,6 +2958,33 @@ impl Scene {
         }
     }
 
+    /// Blows that reach one body together share one number. Returns their
+    /// sum, whether any was heavy, and when the last one landed. None for a
+    /// mark whose number another one already carries.
+    fn tally(&self, m: &J, t: f64) -> Option<(f64, bool, f64)> {
+        let counts = |a: &J| {
+            same(a, m)
+                && flag(a, "damage")
+                && !matches!(kind(a), fx::HIT | fx::BLOOM)
+                && scalar(a, "start") <= t
+        };
+        let mut hits: Vec<J> = self.marks.iter().filter(counts).collect();
+        hits.sort_by(|a, b| scalar(a, "start").total_cmp(&scalar(b, "start")));
+        let mut lead = hits.first()?.clone();
+        let mut sum = (0., false, 0.);
+        for a in hits {
+            if scalar(&a, "start") - scalar(&lead, "start") > 0.3 {
+                if &lead == m {
+                    break;
+                }
+                lead = a.clone();
+                sum = (0., false, 0.);
+            }
+            let d = scalar(&a, "damage");
+            sum = (sum.0 + d.abs(), sum.1 || d < 0., scalar(&a, "start"));
+        }
+        (&lead == m).then_some(sum)
+    }
     fn label(
         &self,
         m: &J,
@@ -2923,11 +3007,16 @@ impl Scene {
         let age = age(t, m);
         let total = get(m, "chipTotal").as_f64();
         let chip = total.is_some();
-        let life = if chip { 0.36 } else { 0.5 };
+        let life = 0.5;
         let target = scalar(m, "target");
         let damage = scalar(m, "damage");
         let tick = scalar(m, "tick");
-        if age < 0. || age >= life || total == Some(0.) || kind(m) == fx::FOX || target == -6. {
+        let shared = damage != 0. && k != fx::HIT as f64 && kind(m) != fx::BLOOM;
+        if age < 0.
+            || !shared && (age >= life || total == Some(0.))
+            || kind(m) == fx::FOX
+            || target == -6.
+        {
             return;
         }
         let points = total.unwrap_or(damage.abs());
@@ -2985,7 +3074,14 @@ impl Scene {
                 })
                 .count();
         }
-        let crit = damage < 0.;
+        let (points, crit, last) = match text.is_empty() && !incoming && kind(m) != fx::BLOOM {
+            true => match self.tally(m, t) {
+                Some(sum) => sum,
+                None => return,
+            },
+            false => (points, damage < 0., scalar(m, "start")),
+        };
+        let age = t - last;
         let value = if count > 1 {
             format!("{text} ×{count}")
         } else if !text.is_empty() {
@@ -3060,6 +3156,9 @@ impl Scene {
         let climb = if reduced { 0. } else if chip { 0.09 } else { 0.15 };
         // Numbers take their final place at once and climb into it, so two of
         // them never meet on the way.
+        if age >= life {
+            return;
+        }
         let below = if text.is_empty() { climb * (1. - ease(age / 0.3)) } else { 0. };
         let lift = if text.is_empty() { climb } else { climb * ease(age / 0.3) };
         // A leaping keeper can reach the HUD. Ease the number to the opposite
@@ -3629,6 +3728,18 @@ impl Scene {
         let mut defenses = Vec::new();
         let mut warning = J::UNDEFINED;
         let first = threats.first().copied();
+        let limbs: Vec<f64> = if first.is_some() && self.skeletal {
+            js_sys::Float64Array::from(call!(&self.models, "limbs")).to_vec()
+        } else {
+            actors
+                .iter()
+                .flat_map(|a| {
+                    let [x, y, size] = ["x", "y", "size"].map(|k| scalar(&a.p, k));
+                    [x - 0.35 * size, y - size, x + 0.35 * size, y]
+                })
+                .chain([-0.3, -1., 0.3, 0.])
+                .collect()
+        };
         for &i in threats {
             let Actor { e, p, .. } = &actors[i];
             let boss = kind(e) == 6;
@@ -3639,58 +3750,32 @@ impl Scene {
                 // under the banner, and points back at whoever strikes.
                 let level = hud_bottom + if boss { 0.13 } else { 0.31 } + offset - y;
                 let drop = if boss { level } else { level.max(0.) };
-                let center = if boss {
-                    let (owner, was, at) = self.badge.get();
-                    let id = scalar(e, "id");
-                    let goal = (x - 0.95 * size - 0.3).max(0.8);
-                    let seat = if owner == id {
-                        was + (goal - was) * (1. - (-9. * (t - at).clamp(0., 0.1)).exp())
-                    } else {
-                        goal
-                    };
-                    self.badge.set((id, seat, t));
-                    seat
+                let id = scalar(e, "id");
+                let (owner, bx, by, at) = self.badge.get();
+                let was = (owner == id).then_some((bx, by));
+                let goal = if boss {
+                    x - 0.95 * size - 0.3
                 } else {
-                    // A big foe carries its weapon in front, so sit behind it.
-                    let behind = if size > 1.15 { 0.3 } else { 0. };
-                    let center = x + behind - (drop * 2.1).min(0.95);
-                    let level = y + drop - offset;
-                    // Step aside for a foe that hovers over the attacker.
-                    let clear = |dx: f64| {
-                        actors.iter().enumerate().all(|(j, a)| {
-                            let [ax, ay, tall] = ["x", "y", "size"].map(|k| scalar(&a.p, k));
-                            // The attacker itself counts once the badge sinks onto it.
-                            j == i && drop <= 0.
-                                || (ax - center - dx).abs() > 0.34 + 0.62 * tall
-                                || level + 0.24 < ay - tall
-                                || level - 0.24 > ay
-                        })
-                    };
-                    let (owner, was, at) = self.badge.get();
-                    let id = scalar(e, "id");
-                    let goal = [0., -0.55, -0.95, 0.55, 0.95, -1.3, 1.3]
-                        .into_iter()
-                        .find(|&dx| clear(dx))
-                        .unwrap_or(if owner == id { was } else { 1.3 });
-                    let step = if owner == id {
-                        was + (goal - was) * (1. - (-9. * (t - at).clamp(0., 0.1)).exp())
-                    } else {
-                        goal
-                    };
-                    self.badge.set((id, step, t));
-                    // Never over the hero's face.
-                    (center + step).max(0.72)
+                    x - (drop * 2.1).min(0.95)
                 };
-                {
-                    warning = copy(p);
-                    put(&warning, "x", center);
-                    put(&warning, "y", y + drop);
-                    put(&warning, "ownerX", x);
-                    put(&warning, "ownerY", y - if boss { 0.8 } else { 0.6 } * size);
-                }
+                let edge = scalar(overlay, "edge") - 0.42;
+                let seat = badge_seat(
+                    &limbs,
+                    (goal, y + drop - offset),
+                    was,
+                    (0.45, edge),
+                    hud_bottom + 0.1,
+                    t - at,
+                );
+                self.badge.set((id, seat.0, seat.1, t));
+                warning = copy(p);
+                put(&warning, "x", seat.0);
+                put(&warning, "y", seat.1 + offset);
+                put(&warning, "ownerX", x);
+                put(&warning, "ownerY", y - if boss { 0.8 } else { 0.6 } * size);
                 occupied.push(LabelBox {
-                    x: center,
-                    y: y + drop - offset,
+                    x: seat.0,
+                    y: seat.1,
                     half: if boss { 0.39 } else { 0.31 },
                     size: if boss { 0.62 } else { 0.47 },
                 });
@@ -3835,10 +3920,25 @@ impl Scene {
                 flag(e, "tell") && !(flag(e, "leader") && flag(e, "slot"))
             })
             .collect();
+        // A prompt holds until its blow lands. A fresh windup starts clean.
+        let named = self.reply.get().and_then(|(id, slot, left)| {
+            let e = threats
+                .iter()
+                .map(|&i| &actors[i].e)
+                .find(|e| scalar(e, "id") == id)?;
+            let tell = scalar(e, "tell");
+            (tell <= left).then(|| {
+                put(e, "reply", slot as f64);
+                (id, slot, tell)
+            })
+        });
+        self.reply.set(named);
+        let named = named.map(|n| n.0);
         threats.sort_by(|&i, &j| {
             let (a, b) = (&actors[i], &actors[j]);
-            (kind(&b.e) == 6)
-                .cmp(&(kind(&a.e) == 6))
+            (Some(scalar(&b.e, "id")) == named)
+                .cmp(&(Some(scalar(&a.e, "id")) == named))
+                .then_with(|| (kind(&b.e) == 6).cmp(&(kind(&a.e) == 6)))
                 .then_with(|| scalar(&a.e, "tell").total_cmp(&scalar(&b.e, "tell")))
                 .then_with(|| scalar(&a.p, "x").total_cmp(&scalar(&b.p, "x")))
         });

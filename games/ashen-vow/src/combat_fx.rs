@@ -4189,6 +4189,14 @@ pub fn rear_impact(c: &Context) -> J {
 fn answer_hue(e: &J) -> J {
     use crate::attack::*;
     let chain = scalar(e, "chain") as i32;
+    // The usual answer may be spent. Wear the colour of the one that is not.
+    match get(e, "reply").as_f64() {
+        Some(0.) => return orange(),
+        Some(1.) => return aqua(),
+        Some(2.) => return violet(),
+        Some(3.) => return jade(),
+        _ => {}
+    }
     match scalar(e, "move") as i32 {
         _ if chain == 1 => orange(),
         _ if chain == 2 => aqua(),

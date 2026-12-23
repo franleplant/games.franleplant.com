@@ -909,6 +909,8 @@ impl Run {
             }
         }
         let rain = self.rule(DOWNPOUR);
+        // Nothing to spend but the skill the next strike calls for.
+        let idle = (0..3).all(|i| self.cooldown[i] > 0 || self.omen_answer == i as i32 + 1);
         for i in 0..PACK {
             let f = self.foes[i];
             if f.hp <= 0 {
@@ -938,7 +940,9 @@ impl Run {
                 continue;
             }
             if e.open > 0 {
-                e.open -= 1;
+                // A long wound closes sooner when no skill is left to use on it.
+                let spare = idle && f.kind == LORD && f.open > 14;
+                e.open -= if spare { 3 } else { 1 };
                 e.leap = (e.leap - 14).max(0);
                 if e.open == 0 {
                     e.retreat = if f.kind == LORD { 8 } else { 11 };
@@ -1009,7 +1013,10 @@ impl Run {
                     e.hp > 0 && e.tell > 0 && (e.kind == LORD || (early && e.leader > 0))
                 });
             if f.kind == LORD && self.rest > 0 {
-                self.rest -= 1;
+                // With every skill spent there is nothing to weigh, so the
+                // next warning comes sooner if Dash answers it and will be back.
+                let hurry = idle && self.omen_answer == 1 && self.cooldown[0] < 20;
+                self.rest = (self.rest - if hurry { 3 } else { 1 }).max(0);
                 continue;
             }
             if x == near && !duelling {

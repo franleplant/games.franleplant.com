@@ -630,6 +630,15 @@ nav {
   font-size: 1.05em;
   line-height: 1.25;
 }
+/* Touch tiles carry no numbers, so the prompt names the skill alone. */
+.touch #duel kbd {
+  display: none;
+}
+.touch #duel kbd:not(:empty) + #tip:not(:empty)::before {
+  content: "·";
+  margin-right: 0.6em;
+  color: var(--gold);
+}
 /* A learned counter leaves the reading to the pose and the colour. */
 #duel.learned :is(kbd, #tip) {
   display: none;
@@ -1361,6 +1370,78 @@ kbd {
 .trialMedal.m1 {
   color: #ee9867;
 }
+.crest {
+  --hi: #fff3b8;
+  --mid: #d99a34;
+  --lo: #6b3512;
+  position: relative;
+}
+.crest.m2 {
+  --hi: #ffffff;
+  --mid: #9fb2c6;
+  --lo: #37465c;
+}
+.crest.m1 {
+  --hi: #ffd3a6;
+  --mid: #b8653a;
+  --lo: #4c1d15;
+}
+.crest svg {
+  stroke: #1d0b10;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.crest .hi {
+  stop-color: var(--hi);
+}
+.crest .mid {
+  stop-color: var(--mid);
+}
+.crest .lo {
+  stop-color: var(--lo);
+}
+.crest :is(.front, .band, .bail) {
+  fill: url(#cast);
+}
+.crest :is(.back, .beads, .stud) {
+  fill: url(#castUp);
+}
+.crest .petals path {
+  stroke: var(--lo);
+  stroke-width: 1.4;
+}
+.crest .beads {
+  stroke-width: 0.8;
+}
+.crest .lip {
+  fill: none;
+  stroke: #1d0b10;
+  stroke-width: 5;
+}
+.crest .cord {
+  fill: url(#silk);
+}
+.crest .thread {
+  fill: none;
+  stroke: #ffb08a;
+  stroke-opacity: 0.55;
+  stroke-width: 1.3;
+  stroke-dasharray: 4 3;
+}
+.crest .gem {
+  fill: #e2412f;
+  stroke: #ffb48a;
+  stroke-width: 0.8;
+}
+.crestFace {
+  position: absolute;
+  left: 23.2%;
+  top: 34.9%;
+  width: 53.6%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--keepers) var(--face) / 300% 300%;
+}
 
 /* Shared dialog frame */
 dialog {
@@ -1757,20 +1838,56 @@ h2,
 #panel[data-page="result"] .trialResult:has(.trialMedal) {
   width: fit-content;
   margin-inline: auto;
-  padding: 0.6em 2em;
+  flex-direction: column-reverse;
+  gap: 0.4em;
+  padding: 0;
   border: 0;
-  background: radial-gradient(ellipse, #070a13b0, transparent 72%);
+  background: none;
+  text-align: center;
+}
+#panel[data-page="result"] .trialResult:has(.trialMedal) .trialIcon {
+  display: none;
 }
 #panel[data-page="result"] .trialResult .trialMedal {
-  width: clamp(104px, 27dvh, 290px);
-  font-size: clamp(100px, 26dvh, 280px);
+  width: clamp(130px, 39dvh, 420px);
+  aspect-ratio: 220 / 252;
+  filter: drop-shadow(0 8px 14px #000a);
   animation: stamp 0.45s 0.25s cubic-bezier(0.2, 1.5, 0.4, 1) backwards;
 }
 #panel[data-page="result"]:has(.trialMedal) .trialResult p {
   color: var(--paper);
 }
-#panel[data-page="result"]:has(.trialMedal) .trialTip {
-  text-shadow: var(--readout);
+#panel[data-page="result"] .crest svg {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+/* Words over the road sit on the same ink stroke as the captions. */
+#panel[data-page="result"] .trialResult:has(.crest) > div,
+#panel[data-page="result"]:has(.crest) .trialTip {
+  width: fit-content;
+  margin-inline: auto;
+  padding: 0.35em 2.4em;
+  color: #fff4dc;
+  font-weight: 700;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    #0a0c14e0 18% 82%,
+    transparent
+  );
+}
+#panel[data-page="result"]:has(.crest) .trialTip {
+  margin-block: 0.4em;
+  color: var(--gold);
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  #panel[data-page="result"] .trialResult:has(.crest) {
+    flex-direction: row;
+  }
+  #panel[data-page="result"] .trialResult .crest {
+    width: 41dvh;
+  }
 }
 body:has(#panel[data-page="result"][open] .trialMedal) #hud {
   opacity: 0;
@@ -2403,6 +2520,7 @@ body:has(#panel[data-page="result"][open] .trialMedal) #hud {
   }
   #dock #signatures .spellLabel,
   #dock .spell kbd,
+  #duel kbd,
   #rankPips,
   #dock :is(.lifeHeading, #chargeHeading),
   .lip .secondary {

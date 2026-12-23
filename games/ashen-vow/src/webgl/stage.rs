@@ -1877,6 +1877,10 @@ impl ModelStage {
             self.pool.push(a);
             return;
         }
+        if let Some(room) = self.room.filter(|_| k != 6 && !a.berth.front && !self.reduced) {
+            // A keeper that backs into a fallen escort shoves the body along.
+            a.inset = a.inset.min(x - (room.right + 0.45));
+        }
         x -= a.inset;
         let z = depth / pitch() - if k == 6 { 0.02 } else { 0.06 };
         // A dead body has no breath, wing beat or wind left in it.

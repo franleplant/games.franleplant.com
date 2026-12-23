@@ -219,7 +219,12 @@ pub(super) fn recoil(t: f64, lands: Option<f64>) -> f64 {
 /// The trunk folds away from a hit and whips back, on top of any stance.
 /// `down` drives it into the ground instead.
 pub(super) fn flinch(r: &mut Rig, t: f64, force: f64, down: bool) {
-    let bow = keys(t, &[(0., 0.), (0.035, -1.), (0.09, -0.8), (0.2, 0.3), (0.34, 0.)]);
+    // Without feet to catch it, a floating body swings back like a bell.
+    let bow = if matches!(r.key, 101 | 103) {
+        keys(t, &[(0., 0.), (0.035, -1.), (0.07, -0.5), (0.13, 0.7), (0.22, 0.45), (0.34, 0.)])
+    } else {
+        keys(t, &[(0., 0.), (0.035, -1.), (0.09, -0.8), (0.2, 0.3), (0.34, 0.)])
+    };
     let turn = keys(t, &[(0., 0.), (0.05, 0.3), (0.12, 0.2), (0.32, 0.)]);
     if t <= 0. || t >= 0.34 {
         return;
@@ -498,7 +503,14 @@ impl Reach {
         if attack == SLAM && r.key > 100 && clash.is_none() && (-0.11..0.).contains(&t) {
             // The body sinks into the blow before it lands, not after it.
             let sink = smooth((t + 0.11) / 0.11);
-            embody(r, &Gesture { lift: -0.3 * sink, bow: 0.22 * sink, weight: 1., ..Default::default() });
+            let lift = if guarded { 0. } else { -0.3 * sink };
+            embody(r, &Gesture { lift, bow: 0.22 * sink, weight: 1., ..Default::default() });
+            // However deep, the boots stay on the road.
+            let road = pitch() * r.root.pos.z / rise() + 0.055 * size;
+            let low = ["foot", "offFoot"].into_iter().filter(|n| r.has(n)).map(|n| r.point(n).y).fold(f64::INFINITY, f64::min);
+            if low.is_finite() {
+                r.root.pos.y += (road - low).max(0.);
+            }
         }
         // Jaws, wings and the wyrm's skull strike with the whole body.
         if matches!(r.key, 2 | 3 | 106) || !r.has("tip") {
@@ -587,9 +599,9 @@ impl Reach {
             // Iron swings up from the road, it does not jump there.
             self.weight *= (-dt * if club { 9. } else { 16. }).exp();
         }
-        // The ogre's axe goes over his shoulder and comes down from there. It
-        // is never carried in level, at the height of the hero's chest.
-        if r.key == 4 && attack == SLAM && clash.is_none() && (-0.24..0.).contains(&t) {
+        // The ogre's axe and the Lord's blade go over the shoulder and come
+        // down from there, never in level, at the height of the hero's chest.
+        if matches!(r.key, 4 | 102) && attack == SLAM && clash.is_none() && (-0.24..0.).contains(&t) {
             let up = smooth((t + 0.24) / 0.1) * (1. - self.weight.min(w));
             let u = ((t + 0.12) / 0.12).clamp(0., 1.);
             let high = V::new(0.15 - 0.6 * u, 1.62 - 0.1 * u, 0.34);
@@ -800,10 +812,12 @@ impl Reach {
             return;
         }
         // A raised guard stands further out than the body behind it.
-        let air = if guarded { 0.3 } else { AIR } * hero;
+        // An overhead blow swings on, down to the blade that waits for it.
+        let meets = guarded && attack == SLAM;
+        let air = if meets { 0.12 } else if guarded { 0.3 } else { AIR } * hero;
         let now = ARM.map(|n| r.bone(n).q);
         let stopped = bite(r, hero) > -air;
-        if armed && stopped {
+        if armed && stopped && !meets {
             let held = grip_of(r);
             if let Some(from) = self.clear {
                 let mut swing = |f: f64| {
@@ -821,7 +835,8 @@ impl Reach {
             // The back bows under an overhead blow. The head stays up there.
             let high = V::new(0.42 * hero, 1.2 * hero, 0.42);
             let tip = super::ink::projected(r.point("tip")).y / hero;
-            if attack == SLAM && tip > -0.7 {
+            // An axe waits above his head, not against his chest.
+            if attack == SLAM && tip > if r.key == 4 { -1.1 } else { -0.7 } {
                 let y = (pitch() * high.z + high.y) / rise();
                 solve(r, V::new(high.x + air, y, high.z), 1.);
             }

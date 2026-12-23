@@ -122,6 +122,8 @@ pub(super) struct Foe {
     pub root: V,
     pub size: f64,
     pub pose: Option<MotionPose>,
+    /// The hero has raised his blade against the blow.
+    pub guarded: bool,
     reach: Reach,
     feet: super::feet::Feet,
 }
@@ -150,6 +152,7 @@ impl Foe {
             root: V::ZERO,
             size: 1.,
             pose: None,
+            guarded: false,
             reach: Reach::default(),
             feet: Default::default(),
         }
@@ -225,7 +228,7 @@ impl Foe {
         let dt = self.last.as_ref().map_or(0., |l| time - l.1);
         let haul = if tell > 0. { Haul::Swing } else { Haul::Rest };
         self.reach.apply(r, attack, if tell > 0. { -left / FPS } else { t }, if self.key >= 100 { DUEL } else { 1. }, haul, dt,
-            (tell > 0.).then(|| super::contact::gesture(self.key, attack, -left / FPS + crate::rig_motion::cast_frames(attack as f64).max(0.) / FPS, (self.e.windup - left) / FPS)).flatten(), None, false);
+            (tell > 0.).then(|| super::contact::gesture(self.key, attack, -left / FPS + crate::rig_motion::cast_frames(attack as f64).max(0.) / FPS, (self.e.windup - left) / FPS)).flatten(), None, self.guarded);
         if matches!(self.key, 4 | 100) {
             let air = crate::foes::aloft(attack, tell > 0., left);
             let floor = if air { f64::NEG_INFINITY } else { r.root.pos.y };
@@ -234,7 +237,7 @@ impl Foe {
         let struck = if tell > 0. { -left / FPS } else { t };
         let on = if super::contact::melee(attack) { 1. - f64::from((-0.12..0.12).contains(&struck)) } else { 1. };
         self.reach.bare(r, dt, on);
-        self.reach.land(r, attack, if tell > 0. { -left / FPS } else { t }, if self.key >= 100 { DUEL } else { 1. }, false);
+        self.reach.land(r, attack, if tell > 0. { -left / FPS } else { t }, if self.key >= 100 { DUEL } else { 1. }, self.guarded);
         super::collapse::halo(r);
         self.root = r.root.pos;
         self.size = p.size;
@@ -497,6 +500,7 @@ fn sheet() {
     let mut s = Sheet::new(cw * times.len(), ch * rows.len());
     for (j, &(key, a, w)) in rows.iter().enumerate() {
         let mut f = Foe::new(key, a, w);
+        f.guarded = std::env::var("PROBE_GUARD").is_ok();
         let duel = if key >= 100 { DUEL } else { 1. };
         let mut i = 0;
         let mut t = -(w as f64) / FPS;
@@ -1101,4 +1105,30 @@ fn hovers() {
         }
     }
     s.save(&std::env::var("PROBE_OUT").unwrap());
+}
+
+/// Thirty pictures a second must show an overhead blow on its way down.
+#[test]
+fn overhead_blows_are_seen_coming_down() {
+    for key in 100..109 {
+        for guarded in [false, true] {
+            let mut f = Foe::new(key, SLAM, 57);
+            f.guarded = guarded;
+            let mut tips = vec![];
+            for i in -114..=0 {
+                f.at(i as f64 / 60., 1.);
+                if i >= -6 && i % 2 == 0 {
+                    tips.push(f.tip());
+                }
+            }
+            let up = |i: usize| -tips[i].y;
+            assert!(up(2) > 1.1, "{key} is already down one picture early: {:.2}", up(2));
+            assert!(up(2) > up(3) + 0.2, "{key} does not come down");
+            for w in tips.windows(2) {
+                assert!(w[1].x < w[0].x + 0.05, "{key} swings away from the hero");
+                let step = (w[1] - w[0]).truncate().length();
+                assert!(step < 2.4, "{key} jumps {step:.2} in one picture");
+            }
+        }
+    }
 }

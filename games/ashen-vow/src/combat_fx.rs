@@ -6624,7 +6624,7 @@ impl CanvasArt {
         }
         if wave {
             // The Oni's fire leaps from the stones once the club has struck them.
-            let struck = if scalar(&e, "kind") == 6. && scalar(&p, "keeper") == 0. { 0.74 } else { 1. };
+            let struck = if scalar(&e, "kind") == 6. && scalar(&p, "keeper") == 0. { 0.65 } else { 1. };
             if a > struck {
                 ctx(&self.c).restore();
                 return;
